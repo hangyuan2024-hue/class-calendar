@@ -37,8 +37,9 @@ function create(o) {
       }
     }
     const u = (req.url || "").split("?")[0].replace(/\/+$/, "");
+    if (u === "/mcp") return mcp(req, res);
     if (u === "/v1/models" || u === "/models") return json(res, 200, { object: "list", data: [{ id: MODEL, object: "model", owned_by: "laolao" }] });
-    if (u !== "/v1/chat/completions" && u !== "/chat/completions") return err(res, 404, "没有这个接口（只有 /v1/models、/v1/chat/completions）", "invalid_request_error");
+    if (u !== "/v1/chat/completions" && u !== "/chat/completions") return err(res, 404, "没有这个接口（只有 /v1/models、/v1/chat/completions、/mcp）", "invalid_request_error");
     if (req.method !== "POST") return err(res, 405, "要用 POST", "invalid_request_error");
     if ((req.headers.authorization || "") !== "Bearer " + st.key) { req.resume(); return err(res, 401, "Key 不对：在捞小智「接入思维导图」里看本机的 Key", "invalid_api_key"); }
     let size = 0; const parts = [];
@@ -68,6 +69,47 @@ function create(o) {
     try { o.touch && o.touch(); } catch (e) {}
   }
 
+  // ---------- MCP（外面的 AI 通过捞小智操作 Blender 等）：Streamable HTTP，只回 JSON，不开推送流 ----------
+  //   Cursor / Claude Code 直接填 http://127.0.0.1:端口/mcp + Authorization: Bearer Key；Claude 桌面版用 mcp-stdio.js 转一下
+  const MCP_VERS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+  async function mcp(req, res) {
+    if (req.headers.origin) { req.resume(); return json(res, 403, { error: "MCP 接口不给网页用" }); }
+    if ((req.headers.authorization || "") !== "Bearer " + st.key) { req.resume(); return json(res, 401, { error: "Key 不对：在捞小智「接入 Blender」里看本机的 Key" }); }
+    if (req.method !== "POST") { req.resume(); res.writeHead(405, { Allow: "POST" }); return res.end(); }
+    if (!o.mcp) { req.resume(); return json(res, 503, { error: "这个版本没有带 MCP 工具" }); }
+    let size = 0; const parts = [];
+    for await (const c of req) { size += c.length; if (size > 8e6) return json(res, 413, { error: "请求太大" }); parts.push(c); }
+    let body; try { body = JSON.parse(Buffer.concat(parts).toString("utf8")); } catch (e) { return json(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "不是 JSON" } }); }
+    const one = async (m) => {
+      if (!m || m.jsonrpc !== "2.0" || typeof m.method !== "string") return m && m.id != null ? { jsonrpc: "2.0", id: m.id, error: { code: -32600, message: "请求格式不对" } } : null;
+      if (m.id == null) return null;   // 通知（notifications/initialized 等）：不用回
+      const ok = (result) => ({ jsonrpc: "2.0", id: m.id, result }), bad = (code, message) => ({ jsonrpc: "2.0", id: m.id, error: { code, message } });
+      try {
+        switch (m.method) {
+          case "initialize": {
+            const want = m.params && m.params.protocolVersion;
+            mcpSeen = Date.now(); log("外面的 AI 接进来了：" + ((m.params && m.params.clientInfo && m.params.clientInfo.name) || "未知"));
+            return ok({ protocolVersion: MCP_VERS.includes(want) ? want : MCP_VERS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: "laolao-xiaozhi", title: "捞小智", version: o.version || "1" },
+              instructions: o.mcp.instructions || "捞小智把你的请求转给老师电脑上的 Blender。先 blender_scene 看场景，再一步一步 blender_run；出错看 hints 改。" });
+          }
+          case "ping": return ok({});
+          case "tools/list": return ok({ tools: await o.mcp.tools() });
+          case "tools/call": {
+            const p = m.params || {};
+            mcpCalls++; try { o.touch && o.touch(); } catch (e) {}
+            try { return ok(await o.mcp.call(p.name, p.arguments || {})); }
+            catch (e) { return ok({ content: [{ type: "text", text: "出错了：" + e.message }], isError: true }); }
+          }
+          default: return bad(-32601, "没有这个方法：" + m.method);
+        }
+      } catch (e) { return bad(-32603, e.message); }
+    };
+    const out = Array.isArray(body) ? (await Promise.all(body.map(one))).filter(Boolean) : await one(body);
+    if (!out || (Array.isArray(out) && !out.length)) { res.writeHead(202); return res.end(); }
+    return json(res, 200, out);
+  }
+  let mcpSeen = null, mcpCalls = 0;
+
   function start() {
     if (server) return Promise.resolve(port);
     const base = o.port || PORT;
@@ -75,11 +117,11 @@ function create(o) {
       let p = base;
       const s = http.createServer((q, r) => handle(q, r).catch((e) => { if (!r.headersSent) err(r, 500, e.message); else r.end(); }));
       s.on("error", (e) => { if (e.code === "EADDRINUSE" && p < base + 5) { p++; s.listen(p, "127.0.0.1"); } else reject(e); });
-      s.listen(p, "127.0.0.1", () => { server = s; port = p; st.on = true; saveSt(); log("开在 127.0.0.1:" + p); resolve(p); });
+      s.listen(p, "127.0.0.1", () => { server = s; port = p; st.on = true; st.port = p; saveSt(); log("开在 127.0.0.1:" + p); resolve(p); });
     });
   }
   function stop(remember = true) { if (server) { try { server.close(); } catch (e) {} } server = null; port = null; if (remember) { st.on = false; saveSt(); } }
-  const info = () => ({ on: !!server, url: port ? `http://127.0.0.1:${port}/v1` : null, model: MODEL, key: st.key, served, connected: st.connected || null });
+  const info = () => ({ on: !!server, url: port ? `http://127.0.0.1:${port}/v1` : null, mcp: port ? `http://127.0.0.1:${port}/mcp` : null, mcpSeen, mcpCalls, model: MODEL, key: st.key, served, connected: st.connected || null });
 
   // ---------- 一键接入捞捞思维导图：用它自己的 /api/ai/config，把「自定义接口」填成本机接口并设为正在用的；记下原来用的哪一家，断开时换回去 ----------
   function mmReq(mport, method, p, body) {

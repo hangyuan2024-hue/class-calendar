@@ -739,6 +739,12 @@ function createService(o) {
     async showPersonaGlb(i) { return show.personaGlb(i); },
     showVoiceTest: async () => show.voiceTest(),
     showApi: async () => show.apiInfo(),
+    // Blender：捞小智当中转站（状态 / 打开 / 选 blender.exe / 插件文件 / 给外面的 AI 的接入配置）
+    showBlender: async () => show.blenderStatus(),
+    showBlenderOpen: async () => show.blenderOpen(),
+    async showBlenderPickExe() { const f = o.pickFile ? await o.pickFile(process.platform === "win32" ? ["exe"] : ["*"], "找到 blender.exe（一般在 C:\\Program Files\\Blender Foundation 里）", "Blender") : null; if (!f) return null; show.blenderSetExe(f); return show.blenderStatus(); },
+    async showBlenderAddon() { const f = show.blenderAddon(); if (o.reveal) o.reveal(f); return f; },
+    showBlenderMcp: async () => show.blenderMcp(),
     // 捞小智的大脑：本机模型 / 云端（DeepSeek）；Key 只存在这台电脑上，界面上只拿得到后四位
     showCloud: async () => show.cloudInfo(),
     async showCloudSet(patch) { show.cloudSet(patch || {}); return showSt(); },

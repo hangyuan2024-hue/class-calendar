@@ -186,6 +186,8 @@ function create(o) {
   const PPT_NAMES = AGENT.TOOLS.map((t) => t.name);
   const RE_MM = /导图|思维|脑图|mind\s*map|分支|节点/i;
   // 大任务（要查好几样、分几部分写、出一整套、整理一学期）：带上「多个助手一起干活」；界面上开了「多个助手」就一直带
+  // 说的是 Blender / 三维 / 动画的事（接了 Blender 才算）：带 Blender 的工具
+  const RE_BLENDER = /blender|建模|三维|\b3d\b|渲染|关键帧|材质|灯光|打光|摄像机|转台|网格|多边形|物体|动画|(做|建|捏|搭)(一个|个|一座|一张)?.{0,8}(模型|场景)/i;
   const RE_BIG = /对比|比较一下|调研|方案|计划|规划|整理|汇总|一整套|整套|分别|各自|每一[个章节门课]|几个方面|全面|报告|综述|一学期|大任务/;
   let teamMode = false;
   // 这一句带哪些工具（4B 的模型上下文有限，三十多个工具全带上它既慢又容易选错）：
@@ -196,13 +198,15 @@ function create(o) {
     // 联网的工具：搜网页、读网页一直带；新闻、视频、图片这几个只在说到的时候带（少带几个工具，省 token）
     const names = new Set(["make_ppt", "make_file", ...webTools.filter((t) => !t.when || t.when(text)).map((t) => t.name), ...groundTools.map((t) => t.name)]), ppt = RE_PPT.test(text), cam = RE_CAMPUS.test(text), chk = checkup.RE.test(text) || !!(imgs && imgs.length && /头|发/.test(text)), mm = RE_MM.test(text);
     // 都没提（「再简单一点」「好的」）：接着上一句说的那件事
-    const kind = [ppt && "ppt", cam && "campus", chk && "check", mm && "mindmap"].filter(Boolean).join("+") || lastKind || (cur ? "ppt" : "campus");
+    const bl = blenderTools.length > 0 && RE_BLENDER.test(text);
+    const kind = [ppt && "ppt", cam && "campus", chk && "check", mm && "mindmap", bl && "blender"].filter(Boolean).join("+") || lastKind || (cur ? "ppt" : "campus");
     lastKind = kind;
     const has = (k) => kind.split("+").includes(k);
-    if (cur && (has("ppt") || (!has("campus") && !has("check")))) { for (const n of PPT_NAMES) names.add(n); if (imgs && imgs.length) names.add("photo_to_slide"); }
-    if (has("campus") || (!cur && !has("check"))) for (const t of campusTools) names.add(t.name);
+    if (cur && (has("ppt") || (!has("campus") && !has("check") && !has("blender")))) { for (const n of PPT_NAMES) names.add(n); if (imgs && imgs.length) names.add("photo_to_slide"); }
+    if (has("campus") || (!cur && !has("check") && !has("blender"))) for (const t of campusTools) names.add(t.name);
     if (has("check")) for (const t of checkTools) names.add(t.name);
     if (has("mindmap")) for (const t of mindmapTools) names.add(t.name);
+    if (has("blender")) for (const t of blenderTools) names.add(t.name);
     if (teamMode || RE_BIG.test(text) || text.length > 120) names.add("team_work");
     if (folder && folder.root()) for (const t of folderTools) names.add(t.name);
     return names;
@@ -214,6 +218,7 @@ function create(o) {
     const hasEdit = !names || names.has("edit_slide"), hasCampus = !names || campusTools.some((x) => names.has(x.name)), hasCheck = !names || checkTools.some((x) => names.has(x.name));
     // 不变的规则放前面、这一句才有的情况（谁、今天几号、手上的 PPT）放最后：云端模型能缓存前面不变的那一大段，重复的部分便宜几十倍
     const hasTeam = !names || names.has("team_work");
+    const hasBlender = names ? names.has("blender_run") : blenderTools.length > 0;
     return `你是「捞小智」，捞捞课程表的校园智能体：会讲题、会做 PPT 和改 PPT、会帮师生办教务的事。
 
 你会${hasCheck ? "四" : "三"}类事，按对方说的挑：
@@ -246,7 +251,9 @@ ${hasCheck ? `四、${checkup.profile.name}报告（${checkup.profile.dims.map((
    · 结果里有 demo 就说明「这是演示数据」；有 fallback 就照实说这次用的是哪种分析；有 mixed 就提醒两次来源不同、仅供参考。
    · 这是护理参考，不是医学诊断：不要说得了什么病，不要推荐药品；有重度、疼痛或者掉发很多，建议去看皮肤科医生。
 ` : ""}
-回答用简体中文，口语化；不要输出 JSON 和代码（公式的 LaTeX、讲题时的代码除外）。
+${hasBlender ? `五、${BLENDER.RULES}
+   · Blender 的代码只写在 blender_run 里，回答里不要贴代码，用一句话说做了什么。
+` : ""}回答用简体中文，口语化；不要输出 JSON 和代码（公式的 LaTeX、讲题时的代码除外）。
 回答要有内容：讲题、讲知识至少讲清楚一个完整的点——是什么、为什么、举一个具体的例子（五到八句话）。对方说了想学什么就直接讲下去，不要只说一两句就反问「你从哪一步开始」；讲完一个点，最后再问一句要不要接着讲下一步。办事、闲聊照常简短。${hasTeam ? `
 大任务（要分别查好几样再对比、分几部分写、出一整套题、整理一学期的安排…）→ 用 team_work 拆成几件互不依赖的小事，交给几个助手同时做，拿到结果再汇总成一个完整的回答；${teamMode ? "对方打开了「多个助手一起做」，能拆就拆。" : "一步就能答的、闲聊、讲一道题不要拆。"}办事（请假、调课、审批）你自己来，不要交给助手。` : ""}
 
@@ -345,6 +352,9 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const folder = o.folder || null;
   const folderTools = folder ? folder.tools() : [];
   const fileTool = require("./files").tool({ dir, folder });
+  // Blender（core/blender.js）：接上了就带 Blender 的工具；渲染出的图放进对话（insert_image 能用），快照让本机能看图的模型说说画面
+  const BLENDER = require("./blender");
+  const blenderTools = o.blender ? o.blender.tools({ look, onImage: (u) => agent.addImage(u) }) : [];
   const tools = [
     { name: "make_ppt", desc: "按要求从头做一份新的 PPT（.pptx）。title 整份的标题，subtitle 副标题（课程、章节），theme 配色（" + Object.entries(DECK.THEMES).map(([k, v]) => `${k} ${v.name}`).join(" / ") + "，不写用 blue），slides 每一页（封面不用写，会自动加）",
       params: { title: { type: "string" }, subtitle: { type: "string" }, theme: { type: "string", enum: Object.keys(DECK.THEMES) }, slides: { type: "array", items: { type: "object", properties: AGENT.PAGE } } }, req: ["title", "slides"], changes: true,
@@ -369,10 +379,11 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
     team.tool,
     fileTool,
     ...folderTools,
+    ...blenderTools,
   ];
   const isPpt = new Set(PPT_NAMES);
   let tap = null;       // 考试的时候看它调了哪些工具
-  const agent = AGENT.create({ llm: o.llm, deck: () => (cur ? cur.d : null), tools, system: SYS, pick, onEvent: (e) => { if (tap) try { tap(e); } catch (x) {} if (o.onEvent) o.onEvent(e); }, maxRounds: o.maxRounds || 10, maxResult: o.maxResult || 3500,
+  const agent = AGENT.create({ llm: o.llm, deck: () => (cur ? cur.d : null), tools, system: SYS, pick, onEvent: (e) => { if (tap) try { tap(e); } catch (x) {} if (o.onEvent) o.onEvent(e); }, maxRounds: (names) => (names && names.has("blender_run") ? o.blenderRounds || 30 : o.maxRounds || 10), maxResult: o.maxResult || 3500,
     // 改了手上这份 PPT：马上存盘（界面上的预览跟着变）
     onChanged: async (name) => (isPpt.has(name) && cur ? saveCur() : null) });
 
@@ -446,7 +457,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
     sourceBad: (url) => { reputation.mark(url, false); reputation.flush(); let n = 0; for (const c of cards.list()) if ((c.mats || []).some((m) => m.src === url)) { cards.remove(c.q); n++; } return { ok: true, cards: n, score: reputation.score(url) }; },
     research, reputation, cards, reset: () => agent.reset(), load: (ms) => { lastKind = ""; return agent.load(ms); }, busy: () => !!rbusy || agent.busy(), history: () => agent.history(),
     setRole(r) { if (!["student", "teacher", "staff"].includes(r)) throw new Error("身份只有：学生、教师、教务员"); if (r !== role) { role = r; lastKind = ""; agent.reset(); } return who(); },
-    who, product, campus, checkup, kb, ground, mindmap, makePpt, openPpt, lastPpt, slides, pptTheme, pptUndo, pptExam, lastExam, pick, tools, ready: () => boot, deck: () => (cur ? cur.d : null),
+    who, product, campus, checkup, kb, blender: o.blender || null, ground, mindmap, makePpt, openPpt, lastPpt, slides, pptTheme, pptUndo, pptExam, lastExam, pick, tools, ready: () => boot, deck: () => (cur ? cur.d : null),
     // 打电话模式：开着时每一句都按语音通话的规则说
     setVoice(v) { voiceMode = !!v; return voiceMode; }, voice: () => voiceMode,
     // 「多个助手一起做」：开着时每一句都带上 team_work，提示里让它能拆就拆

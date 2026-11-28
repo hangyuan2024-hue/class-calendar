@@ -933,3 +933,9 @@ body.clean .sh-log > .sh-file { align-self: flex-start; }
 .sh-web.research .rj span { color: #555; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-web.research .rs b { color: #111; font-weight: 600; }
 .sh-web.research .muted { color: #8a8a8a; }
+
+/* Blender 快照、接入配置 */
+.sh-shot { display: grid; gap: 6px; max-width: 520px; }
+.sh-shot img { width: 100%; border-radius: 10px; border: 1px solid var(--line2); background: #111; }
+.sh-shot small { color: var(--mut); }
+.sh-code { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: rgba(0,0,0,.35); border: 1px solid var(--line2); border-radius: 8px; padding: 8px; margin: 6px 0; user-select: text; }

@@ -175,7 +175,9 @@ function create(opt) {
     let changed = 0;
     try {
       await llm.start();
-      for (let round = 0; round < (opt.maxRounds || 10); round++) {
+      // 回合数：可以按这句带了哪些工具定（Blender 的活一步一步做、每步核对，要的回合多）
+      const maxR = typeof opt.maxRounds === "function" ? opt.maxRounds(names) : (opt.maxRounds || 10);
+      for (let round = 0; round < maxR; round++) {
         const sys = { role: "system", content: await sysOf(names) };
         // 带着改 PPT 的工具：mode = ppt（成品展示里会打开训练出来的「改 PPT」LoRA）
         const p = llm.chat([sys, ...trim(messages)], { tools: toolSchema(use), onDelta: (t) => emit({ type: "delta", text: t }), ...(use.some((t) => PPT_NAMES.has(t.name)) ? { mode: "ppt" } : {}) });
@@ -267,7 +269,9 @@ function create(opt) {
     messages = out;
     return messages.length;
   }
-  return { send, stop, reset, load, ocr, history: () => messages.slice(), busy: () => !!busy };
+  // 工具自己做出来的图（比如 Blender 渲染的）：放进「老师发来的图片」里，insert_image 就能用；返回它是第几张
+  function addImage(u) { images.push(u); return images.length; }
+  return { send, stop, reset, load, ocr, addImage, history: () => messages.slice(), busy: () => !!busy };
 }
 
 module.exports = { create, runPpt, READS, SYSTEM, PPT_RULES, TOOLS, PAGE, PAGE0, pageOf, toolSchema, say };

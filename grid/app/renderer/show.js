@@ -385,7 +385,9 @@
       if (e.changed) refresh();
       // 改了 PPT：预览马上跟着变，跳到改的那一页
       if (window.LaoCheckup && /^checkup_/.test(e.name)) window.LaoCheckup.onTool(e, add);
-      if (e.ok && e.name === "make_file" && e.result && e.result.file) { el.remove(); fileCard(e.result); }
+      if (e.ok && /^(make_file|blender_render|blender_file)$/.test(e.name) && e.result && e.result.file) { if (e.name === "make_file") el.remove(); fileCard(e.result); }
+      // Blender 快照：直接显示在对话里（模型那边只拿到文字描述）
+      if (e.ok && e.name === "blender_look" && e.result && e.result.preview) add("sh-shot", `<img src="${e.result.preview}" alt="Blender 快照"><small>${esc(e.result.seen ? "捞小智看到的：" + e.result.seen.slice(0, 160) : "Blender 现在的样子")}</small>`);
       if (e.ok && e.result && (e.result.news || e.result.videos || e.result.images || e.result.results || e.result.pages)) webCard(e.name, e.result);
       if (e.ok && e.result && e.result.research) researchCard(e.result.research);
       if (e.ok && e.name === "make_ppt") add("sh-hello", `<span>做好了，左边能看到每一页。接着说怎么改就行，比如：</span><div class="grp">${["把第 3 页改成两栏对比", "整份换成绿色的", "字再大一点", "最后加一页练习题", "给每一页写上讲稿", "检查一遍有没有问题"].map((x) => `<button class="ex">${esc(x)}</button>`).join("")}</div>`);
@@ -677,6 +679,39 @@
         + "<br>" + esc("别的软件也想用：地址填 " + r.url + "，模型填 " + r.model + "，Key：") + "<code>" + esc(r.key) + "</code>");
     } finally { b.disabled = false; }
   });
+  // 接入 Blender：连上以后直接在对话里说（「做一张讲台和三排课桌，渲一张图」），外面的 AI 也能经捞小智操作
+  const BL_EX = ["做一个太阳系的模型：太阳和八大行星，做一段转一圈的动画", "搭一间教室：讲台、黑板、三排课桌，打好光渲一张图", "把场景里的东西都改成卡通配色", "做一段 5 秒的转台展示视频，放进课件用"];
+  if ($("#shBlender")) $("#shBlender").onclick = guard(async () => {
+    const b = $("#shBlender"); b.disabled = true; const t0 = b.textContent;
+    try {
+      let s = await call("showBlender");
+      if (!s.connected) {
+        if (!s.exe) {
+          if (!confirm("这台电脑上没找到 Blender。\n已经装了：点「确定」去找到 blender.exe；\n还没装：去 blender.org 下载安装（免费），装好再点「接入 Blender」。")) return;
+          s = await call("showBlenderPickExe"); if (!s) return;
+        }
+        if (!s.connected) {
+          b.textContent = "正在打开 Blender…";
+          const st = add("sh-step run", esc("正在打开 Blender 并连接（第一次打开要十几秒）…"));
+          try { s = await call("showBlenderOpen"); st.className = "sh-step ok"; st.textContent = "Blender 打开了"; }
+          catch (x) { st.className = "sh-step bad"; st.textContent = "没连上 Blender"; throw x; }
+        }
+      }
+      add("sh-hello", `<span>${esc(`Blender ${s.blender} 连上了${s.file ? "（" + s.file.split(/[\\/]/).pop() + "）" : ""}，场景里有 ${s.objects} 个物体。直接说要做什么，捞小智一步一步在 Blender 里做、每步都核对（复杂的活建议大脑用云端）。比如：`)}</span><div class="grp">${BL_EX.map((x) => `<button class="ex">${esc(x)}</button>`).join("")}</div>`
+        + `<div class="grp"><button class="btn small ghost" data-bl="mcp">让外面的 AI 也能操作（Cursor / Claude）</button><button class="btn small ghost" data-bl="addon">一直用：插件文件</button></div>`);
+    } finally { b.disabled = false; b.textContent = t0; }
+  });
+  $("#shLog").addEventListener("click", guard(async (e) => {
+    const x = e.target.closest("[data-bl]"); if (!x) return;
+    if (x.dataset.bl === "addon") { const f = await call("showBlenderAddon"); add("sh-step ok", esc("插件文件在：" + f + "。想不经过捞小智也一直连着：在 Blender「编辑 → 偏好设置 → 插件 → 从磁盘安装」选它，勾上「捞小智连接」。以后直接打开 Blender，捞小智就能连上。")); return; }
+    const m = await call("showBlenderMcp");
+    const pre = (v) => `<pre class="sh-code">${esc(typeof v === "string" ? v : JSON.stringify(v, null, 2))}</pre>`;
+    add("sh-step ok", esc("外面的 AI 经捞小智操作 Blender（MCP 接口，只在这台电脑上能用；Key 别发给别人）：") + "<br>" + esc("地址：" + m.url) + "<br>"
+      + esc("Cursor：设置 → MCP → 加一个，填进 mcp.json：") + pre(m.cursor)
+      + esc("Claude Code：在终端里运行：") + pre(m.claudeCode)
+      + esc("Claude 桌面版：设置 → 开发者 → 编辑配置，把下面这段合并进 claude_desktop_config.json，重启 Claude：") + pre(m.claudeDesktop)
+      + esc(m.seen ? `上次有 AI 接进来是 ${when(m.seen)}，一共调了 ${m.calls} 次工具。` : "接好以后，在那边说「用 Blender 做……」就会经捞小智转到这台电脑的 Blender。"));
+  }));
   if ($("#shVoiceTest")) $("#shVoiceTest").onclick = guard(async () => {
     const b = $("#shVoiceTest"); b.disabled = true; b.textContent = "试声音中…";
     try {

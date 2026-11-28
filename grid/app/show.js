@@ -91,6 +91,9 @@ function create(o) {
   // 云端大脑（DeepSeek）：选了云端、填了 Key，讲题、做 PPT、办事就交给它（不占这台电脑的显卡）；看图照旧用本机模型。配置存在数据文件夹的 cloud.json
   const cloud = (o.cloudFactory || CLOUD.create)({ file: () => path.join(o.dir(), "cloud.json"), onThinking: () => emit({ type: "note", text: "正在想（DeepSeek 思考中）…" }), ...(o.cloudOpt || {}) });
   const cloudOn = () => { try { return cloud.active(); } catch (e) { return false; } };
+  // Blender（core/blender.js）：捞小智当中转站——老师说的话、外面接进来的 AI（MCP）都经它变成 Blender 里的操作
+  let blenderInst = null;
+  const blender = () => blenderInst || (blenderInst = (o.blenderFactory || PPT("blender.js").create)({ dir: o.dir, log: (m) => log(m), ...(o.blenderOpt || {}) }));
   const log = o.log || (() => {});
   let cur = null;       // { dir, models, xz }：数据文件夹搬了就重新来
   let speakOn = true, active = false, timer = null, url = null, lastBuild = -1, checking = null, calling = false, eyes = false;
@@ -253,7 +256,7 @@ function create(o) {
     });
     // 本机文件夹：选了就让捞小智自己去里面找、读（文件留在原地）
     const folder = PPT("folder.js").create({ file: path.join(dir, "folder.json"), cacheDir: path.join(dir, "foldercache") });
-    const xz = XZ.create({ dir, llm, grid: models, folder, ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
+    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
     cur = { dir, models, xz, llm, folder, local };
     lastBuild = xz.product().build;
     return cur;
@@ -690,11 +693,29 @@ function create(o) {
   sysCheck();
   // 本机大模型接口（app/localapi.js）：给捞捞思维导图当「自定义接口」用，背后就是捞小智现在用的模型和 LoRA
   const api = (o.apiFactory || require("./localapi").create)({ dir: o.dir, log, busy: o.busy, port: o.apiPort, maxOut: o.apiMaxOut,
+    // 外面的 AI（Cursor、Claude…）走 /mcp：拿到的是 Blender 那一套工具（看场景、跑代码、查接口、快照、渲染…）
+    mcp: { tools: () => blender().mcpTools(), call: (n, a) => blender().mcpCall(n, a), instructions: "这是捞小智（捞捞课程表的校园智能体）转接的老师电脑上的 Blender。\n" + PPT("blender.js").RULES },
     touch: () => { try { o.llm.touch && o.llm.touch(); } catch (e) {} },
     backend: async ({ eyes: e }) => { const s = S(); await s.llm.start(e ? { eyes: true } : {}); return { url, extra: bigNow ? { chat_template_kwargs: { enable_thinking: false } } : null }; } });
   const mm = () => S().xz.mindmap;
   return {
-    apiInfo: () => api.info(), apiConnect: async () => { if (!mm()) throw new Error("没有带思维导图的接入"); return api.connect(mm()); }, apiDisconnect: async () => api.disconnect(mm()),
+    apiInfo: () => api.info(),
+    // Blender：状态、打开、选 blender.exe、插件文件（想一直用就在 Blender 里从磁盘安装它）、给外面的 AI 的接入配置
+    blenderStatus: () => blender().status(),
+    blenderOpen: (opt) => blender().open(opt || {}),
+    blenderSetExe: (p) => blender().setExe(p),
+    blenderAddon: () => blender().addonFile(),
+    blenderMcp: async () => {
+      await api.start(); const i = api.info();
+      // 命令行转接（Claude 桌面版这种只认命令的）：把 mcpstdio.js 放到数据文件夹里（安装包里的文件别的程序读不到）
+      const stdio = path.join(o.dir(), "mcpstdio.js"); try { fs.writeFileSync(stdio, fs.readFileSync(path.join(__dirname, "mcpstdio.js"))); } catch (e) {}
+      const exe = o.exePath ? o.exePath() : process.execPath;
+      return { url: i.mcp, key: i.key, seen: i.mcpSeen, calls: i.mcpCalls,
+        cursor: { mcpServers: { "laolao-blender": { url: i.mcp, headers: { Authorization: "Bearer " + i.key } } } },
+        claudeCode: `claude mcp add --transport http laolao-blender ${i.mcp} --header "Authorization: Bearer ${i.key}"`,
+        claudeDesktop: { mcpServers: { "laolao-blender": { command: exe, args: [stdio, o.dir()], env: { ELECTRON_RUN_AS_NODE: "1" } } } } };
+    },
+    apiConnect: async () => { if (!mm()) throw new Error("没有带思维导图的接入"); return api.connect(mm()); }, apiDisconnect: async () => api.disconnect(mm()),
     state, send, speak, fuse, product, setActive, hear, setCall, prepStatus, prepRun, setVoicePref, setSpeaker, personaGlb, voiceTest, voiceExam,
     // 知识库：捞小智「先核对再回答」查的本机资料（一个文件夹，放 .txt / .md）
     kb: async () => { const x = S().xz, k = x.kb; fs.mkdirSync(k.dir, { recursive: true }); let maps = null; try { maps = x.mindmap ? (await x.mindmap.list()).maps.map((m) => m.title) : null; } catch (e) {}

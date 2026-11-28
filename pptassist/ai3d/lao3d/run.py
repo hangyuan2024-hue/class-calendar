@@ -77,7 +77,7 @@ def setup(hy):
     index = None if reachable("https://pypi.org/simple/") else "https://pypi.tuna.tsinghua.edu.cn/simple"
     use_mirror()
     steps = [("基础组件", ["numpy", "scipy", "opencv-python", "pillow"], lambda: all(_has(m) for m in ("numpy", "scipy", "cv2", "PIL"))),
-             ("diffusers 新版（画立绘用）", ["diffusers>=0.36", "accelerate", "huggingface_hub", "transformers>=4.49,<5"], _edit_plus_ok),
+             ("diffusers 新版（画立绘用）", ["diffusers==0.36.0", "accelerate>=1.0", "huggingface_hub>=0.34,<1.0", "transformers>=4.57,<5"], _edit_plus_ok),
              ("4bit 读图（内存小时用）", ["bitsandbytes"], lambda: _has("bitsandbytes")),
              ("省显存组件 mmgp", ["mmgp==3.2.7"], lambda: _has("mmgp"))]
     for i, (name, pkgs, ok) in enumerate(steps):
