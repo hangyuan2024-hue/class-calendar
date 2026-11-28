@@ -3,6 +3,7 @@
 "use strict";
 const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), crypto = require("crypto");
 const Show = require("../app/show");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (m) => console.log("✓", m);
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 
@@ -353,6 +354,46 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
   assert.equal((await show2.state()).product.build, 8);
   show2.shutdown();
   ok("换身份；重开客户端，成品版本和记录都还在");
+
+  // 8. 捞捞声音轻量版发布了：不用声音组件（GPT-SoVITS）、在本机 CPU 上念（sherpa-onnx，这里是假的）
+  {
+    const fk = path.join(tmp, "fake-sherpa-lite.js");
+    fs.writeFileSync(fk, `const fs = require("fs");
+class GenerationConfig { constructor(o) { Object.assign(this, o); } }
+class OfflineTts { constructor(c) { if (!c.model.matcha) throw new Error("不是 matcha"); this.sampleRate = 22050; }
+  generate({ text }) { return { samples: new Float32Array([...text].length * 2205).map((_, i) => Math.sin(i / 5) * 0.3), sampleRate: 22050 }; } }
+function writeWave(f, { samples, sampleRate }) { const n = samples.length, b = Buffer.alloc(44 + n * 2); b.write("RIFF", 0); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(sampleRate, 24); b.writeUInt32LE(sampleRate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40); for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(samples[i] * 32767), 44 + i * 2); fs.writeFileSync(f, b); }
+module.exports = { OfflineTts, GenerationConfig, writeWave };`);
+    publish("speaker-zhao-lite", 1, { model: ["model.onnx", "m"], vocoder: ["vocoder.onnx", "v"], tokens: ["tokens.txt", "t"], lexicon: ["lexicon.txt", "l"], phonefst: ["phone.fst", "p"], datefst: ["date.fst", "d"], numberfst: ["number.fst", "n"], info: ["info.json", "{}"] });
+    hasGsv = false;
+    // 没选过演说人：有轻量版的那位（赵老师）自动当默认
+    fs.writeFileSync(path.join(tmp, "work", "show", "voice-pref.json"), JSON.stringify({ pref: "kokoro" }));
+    const show3 = Show.create({ dir: () => path.join(tmp, "work", "show"), server: () => base, llm, send() {}, busy: () => null, used: () => false, sysTtsFactory, liteOpt: { sherpa: fk } });
+    await show3.fuse("轻量版");
+    let v3 = (await show3.state()).voice;
+    // 一发布就能用（还没下到本机时请调度中心念）；在后台下到本机以后改成本机念
+    assert.equal(v3.kind, "lite", v3.label);
+    for (let i = 0; i < 80 && !/第 1 版/.test(v3.label); i++) { await sleep(100); v3 = (await show3.state()).voice; }
+    assert.equal(v3.kind, "lite", v3.label); assert.equal(v3.temp, false); assert.match(v3.label, /赵老师的声音（轻量版第 1 版/); assert.equal(v3.speaker, "speaker-zhao"); assert.equal(v3.chosen, null);
+    assert.ok(!v3.speakers.some((x) => /-lite$/.test(x.key)), "轻量版不是另一个演说人");
+    const ls = await show3.speak("我们来看这道题。");
+    assert.equal(ls.kind, "lite"); assert.equal(ls.where, "local"); assert.ok(ls.ms > 700 && ls.levels.length > 5);
+    assert.match((await show3.state()).voice.label, /这台电脑念/);
+    show3.shutdown();
+    // 赵老师的 3D 形象发布了（照片做的几个 Q版 3D 公仔）：下到本机，「换造型」在里面换；不是另一个演说人
+    publish("speaker-zhao-avatar", 1, { glb1: ["a1.glb", "glTF-1"], glb2: ["a2.glb", "glTF-2"], glb3: ["a3.glb", "glTF-2"], glb4: ["a4.glb", "glTF-2"], fig1: ["f1.png", "p"], fig2: ["f2.png", "p"], fig3: ["f3.png", "p"], fig4: ["f4.png", "p"], info: ["info.json", JSON.stringify({ count: 2 })] });
+    await show3.fuse("3D 形象");
+    let av3 = (await show3.state()).voice;
+    for (let i = 0; i < 80 && !av3.avatar; i++) { await sleep(100); av3 = (await show3.state()).voice; }
+    assert.deepEqual([av3.avatar.key, av3.avatar.n], ["speaker-zhao", 2], "做成了 2 个（凑数的不算）");
+    assert.ok(!av3.speakers.some((x) => /-avatar$/.test(x.key)), "3D 形象不是另一个演说人");
+    assert.equal(Buffer.from(show3.personaGlb(1), "base64").toString(), "glTF-2"); assert.equal(Buffer.from(show3.personaGlb(9), "base64").toString(), "glTF-2", "超出范围取最后一个");
+    // 选回捞捞：捞捞没有轻量版、这台电脑也没装声音组件 → 用临时声音
+    const lv0 = show3.setSpeaker("laolao-voice");
+    assert.notEqual(lv0.kind, "lite"); assert.equal(lv0.avatar, null, "捞捞没有照片做的 3D 形象");
+    show3.setSpeaker("speaker-zhao");
+    ok("赵老师的轻量版、3D 形象发布了：没选过演说人就默认用赵老师；没装声音组件也能说（本机 CPU 念，带口型）；3D 公仔下到本机能换着用；选回捞捞照旧");
+  }
 
   srv.close(); llama.close();
   console.log("成品展示：全部通过");

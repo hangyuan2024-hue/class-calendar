@@ -101,9 +101,43 @@ function create(o) {
   const tbase = () => (o.base ? o.base() : path.dirname(o.dir()));
   const kok = (o.kokoroFactory || require("./kokoro").create)({ base: tbase, log: (m) => log(m), ...(o.kokoroOpt || {}) });
   const real = (o.realFactory || require("./realvoice").create)({ base: tbase, log: (m) => log(m), ...(o.realOpt || {}) });
-  let voicePref = "kokoro", speaker = "laolao-voice";   // speaker：演说人（捞捞 / 赵老师……，公开发布的声音模型）
+  // 演说人的轻量版（「演说人-lite」，比如 speaker-zhao-lite：CPU 上实时念，见 litevoice.js）：本机念得动就本机念，太慢 / 念不了就请调度中心念
+  const LITE = require("./litevoice");
+  const liteName = (k) => k + "-lite";
+  function L(k) {
+    const s = S(), n = liteName(k);
+    s.lites = s.lites || {};
+    if (!s.lites[n]) s.lites[n] = (o.liteFactory || LITE.create)({ model: () => s.models.use(n), remote: s.models.sources ? LITE.remoteFrom(s.models.sources(), { ...(o.liteRemoteOpt || {}), voice: k }) : null, log: (m) => log(m), ...(o.liteOpt || {}) });
+    return s.lites[n];
+  }
+  // 这位演说人的轻量版能不能用：本机下好了，或者发布清单里有（调度中心能念；顺便开始下到本机）
+  function liteOk(k) {
+    const n = liteName(k), md = S().models, st = L(k).state();
+    if (st.local) return true;
+    const listed = !!(md.has && md.has(n));
+    if (listed && md.add) md.add(n);
+    return st.remote && listed;
+  }
+  // 演说人的 3D 形象（「演说人-avatar」，比如 speaker-zhao-avatar：照片做的几个 Q版 3D 公仔，老师端「换造型」在里面换）
+  function avatarOf(k) {
+    const n = k + "-avatar", md = S().models;
+    let m = md.use(n);
+    if (!m && md.has && md.has(n) && md.add) md.add(n);   // 发布了：下到本机（几十 M）
+    if (!m || !m.files) return null;
+    let cnt = 0; try { cnt = +JSON.parse(fs.readFileSync(m.files.info, "utf8")).count || 0; } catch (e) {}
+    const glbs = [1, 2, 3, 4].map((i) => m.files["glb" + i]).filter((f) => f && fs.existsSync(f)).slice(0, cnt || 4);
+    return glbs.length ? { name: n, version: m.version, glbs } : null;
+  }
+  // speaker：演说人（捞捞 / 赵老师……）。没选过：有轻量版的那位优先（教务室的低配电脑也能实时说话），都没有就是捞捞
+  let voicePref = "kokoro", speaker = null;
   try { const j = JSON.parse(fs.readFileSync(path.join(o.dir(), "voice-pref.json"), "utf8")); voicePref = ["real", "teacher"].includes(j.pref) ? j.pref : "kokoro"; if (GM.isSpeaker && GM.isSpeaker(j.speaker)) speaker = j.speaker; } catch (e) {}
-  const savePref = () => { try { fs.writeFileSync(path.join(o.dir(), "voice-pref.json"), JSON.stringify({ pref: voicePref, speaker })); } catch (e) {} };
+  const savePref = () => { try { fs.writeFileSync(path.join(o.dir(), "voice-pref.json"), JSON.stringify({ pref: voicePref, ...(speaker ? { speaker } : {}) })); } catch (e) {} };
+  function speakerNow() {
+    if (speaker) return speaker;
+    const md = S().models, sps = md.speakers ? md.speakers() : [];
+    const hit = sps.find((x) => x.key !== "laolao-voice" && ((md.has && md.has(liteName(x.key))) || md.use(liteName(x.key))));
+    return hit ? hit.key : "laolao-voice";
+  }
   let sysSt = { ok: false, why: "" };
   const sysCheck = () => sys.available().then((st) => { sysSt = st; return st; }).catch(() => sysSt);
   const ear = (o.hearFactory || require("./hear").create)({ log: (m) => log("听写：" + m), ...(o.hearOpt || {}) });
@@ -158,10 +192,10 @@ function create(o) {
   function S() {
     const dir = o.dir();
     if (cur && cur.dir === dir) return cur;
-    if (cur) { try { cur.models.stop(); } catch (e) {} }
+    if (cur) { try { cur.models.stop(); } catch (e) {} for (const l of Object.values(cur.lites || {})) { try { l.stop(); } catch (e) {} } }
     fs.mkdirSync(dir, { recursive: true });
     const server = String(o.server() || "").replace(/\/+$/, "");
-    const models = (o.modelsFactory || GM.create)({ dir: path.join(dir, "models"), want: [...XZ.PARTS.map((p) => p.key), ...(speaker !== "laolao-voice" ? [speaker] : [])], ...(server ? { sources: [server + "/pub/models/manifest.json"] } : {}),
+    const models = (o.modelsFactory || GM.create)({ dir: path.join(dir, "models"), want: [...XZ.PARTS.map((p) => p.key), ...(speaker && speaker !== "laolao-voice" ? [liteName(speaker)] : [])], ...(server ? { sources: [server + "/pub/models/manifest.json"] } : {}),
       onEvent: (e) => { if (e.stage === "download") emit({ type: "note", text: `有新版：正在下载「${nameOf(e.name)}」第 ${e.version} 版…` }); }, ...(o.modelsOpt || {}) });
     let loraIds = { base: [], main: -1, ground: -1, ppt: -1, eyes: -1, chat: -1 };
     const local = {
@@ -265,7 +299,7 @@ function create(o) {
       warming = S().local.start().catch((e) => log("预热本机大模型没成：" + e.message)).finally(() => { warming = null; });
     } catch (e) {}
   }
-  function setActive(v) { active = !!v; schedule(); if (active) { fuse("打开展示").catch(() => {}); earPrefetch(); setTimeout(prewarm, o.warmDelayMs != null ? o.warmDelayMs : 1500); } return active; }
+  function setActive(v) { active = !!v; schedule(); if (active) { fuse("打开展示").catch(() => {}); earPrefetch(); setTimeout(prewarm, o.warmDelayMs != null ? o.warmDelayMs : 1500); try { L(speakerNow()).warm(); } catch (e) {} } return active; }
   // 听写模型（几百 M）：打开展示时就在后台先下好（只在还没下过的时候；下好后 10 分钟没人用自己关），不用等到打电话说完第一句才开始下
   const earSay = (m, p) => emit({ type: "ear", text: m, pct: p && p.pct != null ? p.pct : null, done: !!(p && p.done) });
   function earPrefetch() {
@@ -283,12 +317,15 @@ function create(o) {
     if (t.length > max) { const cut = t.slice(0, max); const k = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？")); t = k > 20 ? cut.slice(0, k + 1) : cut + "……"; }
     return t;
   };
-  // 现在用哪种声音：训练好的捞捞声音（要声音组件）＞ 真人感（声音组件 + 公开录音，用户选了才用）＞ Kokoro 中文女声 ＞ 电脑自带朗读
+  // 现在用哪种声音：捞捞声音轻量版（CPU 实时念 / 调度中心念）＞ 训练好的捞捞声音（要声音组件）＞ 真人感（声音组件 + 公开录音，用户选了才用）＞ Kokoro 中文女声 ＞ 电脑自带朗读
   // 选的演说人的模型；还没下好就先用捞捞的（下好了下一句自动换上）
   function speakerModel() {
-    const ok = (x) => !!(x && x.files && x.files.gpt && x.files.sovits && x.files.ref);
-    if (speaker !== "laolao-voice") { const x = S().models.use(speaker); if (ok(x)) return { m: x, key: speaker }; }
-    return { m: S().models.use("laolao-voice"), key: "laolao-voice", fallback: speaker !== "laolao-voice" };
+    const ok = (x) => !!(x && x.files && x.files.gpt && x.files.sovits && x.files.ref), k = speakerNow();
+    if (k !== "laolao-voice") {
+      const x = S().models.use(k); if (ok(x)) return { m: x, key: k };
+      if (o.gsvDir && o.gsvDir() && S().models.add) S().models.add(k);   // 装了声音组件：完整版也下（轻量版没有时用）
+    }
+    return { m: S().models.use("laolao-voice"), key: "laolao-voice", fallback: k !== "laolao-voice" };
   }
   const speakerLabel = (k) => { const x = (S().models.speakers ? S().models.speakers() : []).find((y) => y.key === k); return (x && x.label) || (k === "laolao-voice" ? "捞捞" : k.replace(/^speaker-/, "")); };
   function engineNow() {
@@ -296,6 +333,10 @@ function create(o) {
     const ok = !!(m && m.files && m.files.gpt && m.files.sovits && m.files.ref);
     const gsv = o.gsvDir ? o.gsvDir() : null;
     if (voicePref === "teacher" && gsv && tv.ready()) return { eng: "teacher", m, gsv, ok };   // 选了老师的声音：比捞捞的声音优先
+    // 演说人有轻量版：用轻量版，不用起 GPT-SoVITS（几十秒、要显卡）；选的人没有就看捞捞有没有
+    const want = speakerNow();
+    if (liteOk(want)) return { eng: "lite", m, gsv, ok, key: want };
+    if (want !== "laolao-voice" && !(ok && gsv && sp.key === want) && liteOk("laolao-voice")) return { eng: "lite", m, gsv, ok, key: "laolao-voice", fallback: true };
     if (ok && gsv) return { eng: "trained", m, gsv, key: sp.key, fallback: sp.fallback };
     if (voicePref === "real" && gsv && real.ready()) return { eng: "real", m, gsv, ok };
     if (kok.ready()) return { eng: "kokoro", m, gsv, ok };
@@ -304,16 +345,19 @@ function create(o) {
   }
   function voiceInfo() {
     const e = engineNow(), m = e.m, ok = e.eng === "trained" || !!e.ok;
+    const ls = e.eng === "lite" ? L(e.key).state() : {};
     const after = ok ? `（捞捞的声音第 ${m.version} 版已下好，这台电脑装上声音组件就换上）` : "（捞捞的声音训练、考试通过后自动换上）";
     const label = e.eng === "teacher" ? "老师的声音（照着上传的录音说）"
-      : e.eng === "trained" ? `${speakerLabel(e.key)}的声音（第 ${m.version} 版）` + (e.fallback ? `（${speakerLabel(speaker)}的声音还在下载，下好了自动换）` : "")
+      : e.eng === "lite" ? `${speakerLabel(e.key)}的声音（轻量版${ls.version ? "第 " + ls.version + " 版" : ""}，${ls.where === "server" || (!ls.local) ? "调度中心念" : "这台电脑念"}${ls.why ? "：" + ls.why : ""}）` + (e.fallback ? `（${speakerLabel(speakerNow())}的声音还在下载，下好了自动换）` : "")
+      : e.eng === "trained" ? `${speakerLabel(e.key)}的声音（第 ${m.version} 版）` + (e.fallback ? `（${speakerLabel(speakerNow())}的声音还在下载，下好了自动换）` : "")
       : e.eng === "real" ? "真人感声音（声音组件照着公开录音说）" + after
       : e.eng === "kokoro" ? "好听的临时声音（Kokoro 中文女声）" + after
       : e.eng === "sys" ? "临时用电脑自带的朗读" + after
       : ok ? `捞捞的声音第 ${m.version} 版（这台电脑还没装声音组件）` : `捞捞的声音还没训练好${sysSt.why ? "，" + sysSt.why : ""}：回答先只出字（训练、考试通过后自动下载）`;
-    return { on: speakOn, model: ok, version: ok ? m.version : null, gsv: !!e.gsv, engine: voice.state.state, can: !!e.eng, temp: !["trained", "teacher"].includes(e.eng) && !!e.eng, kind: e.eng, pref: voicePref,
+    return { on: speakOn, model: ok, version: ok ? m.version : null, gsv: !!e.gsv, engine: voice.state.state, can: !!e.eng, temp: !["trained", "teacher", "lite"].includes(e.eng) && !!e.eng, kind: e.eng, pref: voicePref, lite: ls,
       choices: { kokoro: kok.ready(), real: !!(e.gsv && real.ready()), teacher: !!(e.gsv && tv.ready()) }, teacher: tv.info(), label,
-      speaker, speakers: S().models.speakers ? S().models.speakers() : [] };
+      speaker: speakerNow(), chosen: speaker, speakers: S().models.speakers ? S().models.speakers() : [],
+      avatar: (() => { const a = avatarOf(speakerNow()); return a ? { key: speakerNow(), version: a.version, n: a.glbs.length } : null; })() };
   }
   const cacheWav = (t, tag) => path.join(S().dir, "say", crypto.createHash("sha1").update(t + "|" + tag).digest("hex").slice(0, 20) + ".wav");
   function pack(buf, t, extra) { const w = MEDIA.readWav(buf); return { wav: buf.toString("base64"), text: t, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipLevels(w.samples, w.rate, 25), ...extra }; }
@@ -346,6 +390,18 @@ function create(o) {
     const t = sayable(text); if (!t) return null;
     await sysCheck();
     const e = engineNow();
+    if (e.eng === "lite") {
+      try {
+        const lv = L(e.key), st = lv.state(), tag = liteName(e.key) + (st.version || "srv");
+        let where = null;
+        const buf = await cached(t, tag, async () => { const r = await lv.tts(t); where = r.where; return r.wav; });
+        return pack(buf, t, { version: st.version || 0, kind: "lite", where: where || "cache" });
+      } catch (x) {
+        log("轻量版声音说不了（" + x.message + "）：这一句先用临时声音");
+        const r = await speakTemp(t); if (r) return r;
+        throw x;
+      }
+    }
     if (e.eng === "trained" || e.eng === "real" || e.eng === "teacher") {
       try {
         if (voice.state.state !== "ready") await voice.start(e.gsv, o.voiceOpt || {});
@@ -379,6 +435,7 @@ function create(o) {
       try { const r = await fn(); if (!r) throw new Error("没准备好"); out.push({ kind, name, ok: true, ms: Date.now() - t0 }); if (!play) play = r; }
       catch (e) { out.push({ kind, name, ok: false, err: String(e.message || e).slice(0, 300) }); }
     };
+    { const k = speakerNow(); if (liteOk(k)) await tryOne("lite", speakerLabel(k) + "的声音（轻量版）", async () => { const r = await L(k).tts(t); return pack(r.wav, t, { kind: "lite", where: r.where }); }); }   // 发布了轻量版才试
     await tryOne("kokoro", "Kokoro 中文女声", async () => { if (!kok.ready()) throw new Error("声音模型还没下好（在上面的「准备组件」里下）"); return pack(await kok.tts(t), t, { kind: "kokoro" }); });
     const st = await sysCheck(); sys.state && Object.assign(sysSt, st);
     await tryOne("sys", "Windows 自带的中文朗读" + (st.name ? "（" + st.name + "）" : ""), async () => { if (!st.ok) throw new Error(st.why || "这台电脑没有"); return pack(await sys.tts(t), t, { kind: "sys" }); });
@@ -401,12 +458,16 @@ function create(o) {
     log(`声音考试（${e.eng}）：错字率 ${Math.round(r.cer * 100)}%，数字念对 ${r.numOk == null ? "—" : Math.round(r.numOk * 100) + "%"}`);
     return out;
   }
+  // 演说人的第 i 个 3D 公仔（avatar.glb 的内容，base64）
+  function personaGlb(i) { const a = avatarOf(speakerNow()); if (!a) return null; const f = a.glbs[Math.max(0, Math.min(a.glbs.length - 1, +i || 0))]; return fs.readFileSync(f).toString("base64"); }
   function setVoicePref(v) { voicePref = ["real", "teacher"].includes(v) ? v : "kokoro"; savePref(); return voiceInfo(); }
   // 换演说人：记住；这台电脑还没有这个声音就开始下（下好之前先用捞捞的）
   function setSpeaker(k) {
     if (!GM.isSpeaker(k)) throw new Error("没有这个演说人");
     speaker = k; savePref();
-    if (k !== "laolao-voice" && S().models.add) S().models.add(k);
+    const md = S().models;
+    // 有轻量版就只下轻量版（几十 M、CPU 能念）；没有、而且装了声音组件，才下完整版（几百 M、要显卡）
+    if (k !== "laolao-voice" && md.add) { if (md.has && md.has(liteName(k))) md.add(liteName(k)); else md.add(k); }
     return voiceInfo();
   }
   // 说过的话留 200 段，再多删旧的
@@ -634,7 +695,7 @@ function create(o) {
   const mm = () => S().xz.mindmap;
   return {
     apiInfo: () => api.info(), apiConnect: async () => { if (!mm()) throw new Error("没有带思维导图的接入"); return api.connect(mm()); }, apiDisconnect: async () => api.disconnect(mm()),
-    state, send, speak, fuse, product, setActive, hear, setCall, prepStatus, prepRun, setVoicePref, setSpeaker, voiceTest, voiceExam,
+    state, send, speak, fuse, product, setActive, hear, setCall, prepStatus, prepRun, setVoicePref, setSpeaker, personaGlb, voiceTest, voiceExam,
     // 知识库：捞小智「先核对再回答」查的本机资料（一个文件夹，放 .txt / .md）
     kb: async () => { const x = S().xz, k = x.kb; fs.mkdirSync(k.dir, { recursive: true }); let maps = null; try { maps = x.mindmap ? (await x.mindmap.list()).maps.map((m) => m.title) : null; } catch (e) {}
       let r = null; try { r = await k.refresh({}); } catch (e) {}
@@ -692,7 +753,7 @@ function create(o) {
     pptExam: async () => { const t = o.busy ? o.busy() : null; if (t && !cloudOn()) throw new Error(`这台电脑正在算「${t}」，显卡腾不出来：先点「暂停计算」再考`); return S().xz.pptExam(); },
     slides: (rev) => S().xz.slides(rev), pptTheme: (k) => S().xz.pptTheme(k), pptUndo: () => S().xz.pptUndo(),
     openPpt: async (file) => { if (!/\.pptx$/i.test(String(file || ""))) throw new Error("只能打开 .pptx（老版本的 .ppt 先在 PowerPoint 里另存成 .pptx）"); await S().xz.openPpt(file); return state(); },
-    shutdown: () => { try { api.stop(false); } catch (e) {} clearInterval(timer); try { kok.stop(); } catch (e) {} try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} if (cur) { try { cur.models.stop(); } catch (e) {} } tidy(); },
+    shutdown: () => { try { api.stop(false); } catch (e) {} clearInterval(timer); try { kok.stop(); } catch (e) {} try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} if (cur) { try { cur.models.stop(); } catch (e) {} for (const l of Object.values(cur.lites || {})) { try { l.stop(); } catch (e) {} } } tidy(); },
     LLM_SPEC, MMPROJ_SPEC,
   };
 }

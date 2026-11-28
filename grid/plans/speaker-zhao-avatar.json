@@ -1,0 +1,47 @@
+{
+  "name": "赵老师的 3D 形象",
+  "mode": "continuous",
+  "stages": [
+    {
+      "key": "avatar",
+      "name": "赵老师的照片做成 Q版 3D 公仔（Qwen-Image-Edit 画立绘 → Hunyuan3D-2 做 3D → 绑骨骼、会眨眼说话）；照片在控制中心「老师的声音」里传到「赵hx」名下",
+      "kind": "map",
+      "recipe": "avatar_build",
+      "recipeFile": "../recipes/avatar_build.py",
+      "when": {
+        "tag": "avatar",
+        "manual": true
+      },
+      "params": {
+        "count": 1,
+        "voiceOf": "赵hx",
+        "count3d": 4,
+        "clothes": "photo",
+        "quality": "best",
+        "needGB": 45
+      },
+      "req": {
+        "vram": 20
+      },
+      "priority": 60
+    }
+  ],
+  "publish": {
+    "model": "speaker-zhao-avatar",
+    "from": "avatar",
+    "files": [
+      "glb1",
+      "glb2",
+      "glb3",
+      "glb4",
+      "fig1",
+      "fig2",
+      "fig3",
+      "fig4",
+      "info"
+    ],
+    "releaseEqual": true,
+    "metrics": [],
+    "label": "赵老师"
+  }
+}

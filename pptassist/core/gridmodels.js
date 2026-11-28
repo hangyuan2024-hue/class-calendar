@@ -70,6 +70,7 @@ function create(o) {
       st.checked = Date.now();
       if (!m) { save(); return status(); }
       // 公开的演说人（捞捞 + speaker-*）：记下清单里有哪些、叫什么，界面上列出来让人选；选了哪个才下哪个
+      st.names = Object.keys(m.models).filter((n) => !(m.models[n] && m.models[n].private));
       st.listed = {};
       for (const [n, v] of Object.entries(m.models)) if (isSpeaker(n) && !v.private) st.listed[n] = { version: v.version, label: (v.metrics && v.metrics.label) || LABELS[n] || n.replace(/^speaker-/, "") };
       const all = [...want, ...st.extra.filter((n) => !want.includes(n))];
@@ -150,7 +151,7 @@ function create(o) {
     for (const [k, v] of Object.entries(st.listed || {})) out[k] = { key: k, label: v.label, version: v.version };
     for (const k of Object.keys({ ...st.current, ...st.pending })) if (isSpeaker(k) && !out[k]) out[k] = { key: k, label: (st.current[k] && st.current[k].metrics && st.current[k].metrics.label) || LABELS[k] || k.replace(/^speaker-/, ""), version: (st.current[k] || st.pending[k]).version };
     if (!out["laolao-voice"]) out["laolao-voice"] = { key: "laolao-voice", label: LABELS["laolao-voice"], version: null };
-    return Object.values(out).map((x) => ({ ...x, ready: !!(st.current[x.key] || st.pending[x.key]) })).sort((a, b) => (a.key === "laolao-voice" ? -1 : b.key === "laolao-voice" ? 1 : a.label.localeCompare(b.label, "zh")));
+    return Object.values(out).map((x) => ({ ...x, lite: !!(st.names || []).includes(x.key + "-lite") || !!st.current[x.key + "-lite"], ready: !!(st.current[x.key] || st.pending[x.key] || st.current[x.key + "-lite"] || st.pending[x.key + "-lite"]) })).sort((a, b) => (a.key === "laolao-voice" ? -1 : b.key === "laolao-voice" ? 1 : a.label.localeCompare(b.label, "zh")));
   }
   function status() { return { current: Object.fromEntries(Object.entries(st.current).map(([k, v]) => [k, { version: v.version, metrics: v.metrics }])), pending: Object.fromEntries(Object.entries(st.pending).map(([k, v]) => [k, v.version])), checked: st.checked }; }
   function start() {
@@ -160,10 +161,13 @@ function create(o) {
     t0.unref && t0.unref(); timer.unref && timer.unref();   // 不拖住程序退出
   }
   function stop() { clearInterval(timer); timer = null; }
-  return { check, use, rollback, status, start, stop, tryCode, add, speakers, privateNames: () => privateNames.slice() };
+  // 发布清单里有没有这个模型（最近一次看到的）；清单的地址（老师端拿它推出调度中心念句子的地址）
+  const has = (name) => (st.names || []).includes(name);
+  const sources = () => (o.sources || SOURCES).slice();
+  return { check, use, rollback, status, start, stop, tryCode, add, speakers, has, sources, privateNames: () => privateNames.slice() };
 }
 // 演说人：捞捞（laolao-voice）和公开发布的 speaker-*（比如 speaker-zhao：赵老师）
-const isSpeaker = (n) => n === "laolao-voice" || /^speaker-[\w\-]+$/.test(n);
+const isSpeaker = (n) => n === "laolao-voice" || (/^speaker-[\w\-]+$/.test(n) && !/-(lite|avatar)$/.test(n));   // 「-lite」是某位演说人的轻量版、「-avatar」是 TA 的 3D 形象，不是另一个人
 const LABELS = { "laolao-voice": "捞捞" };
 // 公开清单的地址 → 凭码的清单地址（同一台服务器）
 const privateUrl = (u, code) => u.replace(/\/pub\/models\/manifest\.json$/, "") + "/pub/private/" + encodeURIComponent(code) + "/manifest.json";

@@ -174,7 +174,7 @@ W(FF, "import sys,shutil,os\na=sys.argv\nshutil.copy(a[a.index('-i')+1],a[-1])\n
   const vid = wav(path.join(tmp, "上课录像.mp4"), 4);
   const up = (who, name, body, tok = admin.token) => fetch(`${url}/api/admin/upload?member=${encodeURIComponent(who)}&name=${encodeURIComponent(name)}`, { method: "PUT", headers: { authorization: "Bearer " + tok }, body });
   assert.equal((await up("李老师", "a.mp4", fs.readFileSync(vid), "bad")).status, 401, "没有管理员口令传不了");
-  assert.match((await (await up("李老师", "a.exe", fs.readFileSync(vid))).json()).error, /音频或视频/);
+  assert.match((await (await up("李老师", "a.exe", fs.readFileSync(vid))).json()).error, /音频、视频或照片/);
   assert.match((await (await up("张三", "a.mp4", fs.readFileSync(vid))).json()).error, /先登记/);
   const ur = await (await up("李老师", "第一节 课.mp4", fs.readFileSync(vid))).json();
   assert.ok(ur.ok && ur.size === fs.statSync(vid).size);

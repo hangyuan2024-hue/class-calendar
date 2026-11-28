@@ -248,7 +248,7 @@
     ctx.restore();
   }
 
-  const MOODS = ["wave", "point", "gesture", "nod", "think"];   // 能选的动作（idle 是站着）
+  const MOODS = ["wave", "point", "gesture", "nod", "think", "happy", "bow", "shake", "tilt", "listen"];   // 能选的动作（idle 是站着）；后五个只有公仔风会（别的样子当 idle）
 
   // ---------- 形象数据 ----------
   function sanitize(s) {
@@ -265,6 +265,7 @@
       top: hexOf(p.top, 0xf3f5fb), collar: hexOf(p.collar, null),
       bottom: p.bottom === "skirt" ? "skirt" : "pants", pants: hexOf(p.pants, 0x3b4a6b), shoes: hexOf(p.shoes, 0x2f3650),
       accent: hexOf(p.accent, 0x22d3ee), antenna: !!p.antenna, earpods: p.earpods !== false, photoFace: p.photoFace !== false, tech: p.tech !== false, faceStyle: ["doll", "ai3d", "screen", "cyber", "photo", "soft", "cartoon"].includes(p.faceStyle) ? p.faceStyle : "doll", rig: p.rig === true, grid: p.grid !== false, body: p.body === "tall" ? "tall" : "chibi", faceLines: cleanLines(p.faceLines), faceShape: ["round", "oval", "long", "square"].includes(p.faceShape) ? p.faceShape : "round", part: p.part === "right" ? "right" : "left", shell: hexOf(p.shell, 0xeef1f6), stage: !!p.stage,
+      outfit: p.outfit === "modern" ? "modern" : "guochao",   // 公仔风的衣服：新中式（立领、盘扣、马面裙）/ 日常（素色 V 领上衣、半身裙）
     };
   }
 
@@ -635,7 +636,8 @@
     })();
     const cloth = (col, o = {}) => { const m = physM(col, { roughness: 0.82, sheen: 0.35, sheenRoughness: 0.6, sheenColor: C(mixHex(col, 0xffffff, 0.3)), ...o }); if (weave && !o.map) { m.normalMap = weave; m.normalScale = new T.Vector2(0.25, 0.25); } m.userData.envK = 0.7; return m; };
     // 颜色：衣服归到中国传统色；镶边和盘扣配金色或朱红
-    const topG = guoColor(P.top), botG = guoColor(P.pants), trim = trimOf(topG.hex);
+    const MOD = P.outfit === "modern";   // 日常装：不换成传统色、没有镶边和盘扣
+    const topG = MOD ? { hex: P.top } : guoColor(P.top), botG = MOD ? { hex: P.pants } : guoColor(P.pants), trim = trimOf(topG.hex);
     const skinHSL = figSkin(P.skin), skinCol = new T.Color().setHSL(skinHSL.h, skinHSL.s, skinHSL.l).getHex();
     const hairCol = figHair(P.hair);
     // 皮肤：哑光的软胶，边上一点暖暖的透光
@@ -648,6 +650,13 @@
       const c = typeof document !== "undefined" ? document.createElement("canvas") : null; if (!c) return null;
       c.width = 1024; c.height = 512; const g = c.getContext("2d");
       g.fillStyle = hexCss(topG.hex); g.fillRect(0, 0, 1024, 512);
+      if (MOD) {
+        // 日常装：素色上衣，正前方一个 V 领（露出锁骨那一块皮肤），领口一圈稍亮的滚边
+        const sk = hexCss(skinCol);
+        g.fillStyle = sk; g.beginPath(); g.moveTo(512 - 92, 0); g.lineTo(512 + 92, 0); g.lineTo(512, 190); g.closePath(); g.fill();
+        g.strokeStyle = rgba(mixHex(topG.hex, 0xffffff, 0.18), 1); g.lineWidth = 6; g.beginPath(); g.moveTo(512 - 95, 0); g.lineTo(512, 194); g.lineTo(512 + 95, 0); g.stroke();
+        const t = new T.CanvasTexture(c); t.encoding = T.sRGBEncoding; t.anisotropy = 8; texOwn.push(t); return t;
+      }
       const tc = hexCss(trim), soft = rgba(mixHex(topG.hex, trim, 0.55), 0.9);
       // 下摆的镶边（贴图下面一截 = 衣服的下摆）
       g.fillStyle = tc; g.fillRect(0, 446, 1024, 12);
@@ -691,9 +700,9 @@
       const pos = sk.geometry.attributes.position;
       for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i), y = pos.getY(i), r = Math.hypot(x, z); if (r < 1e-4) continue; const a = Math.atan2(x, z), k = 1 + 0.03 * Math.max(0, -y / 0.25) * Math.abs(Math.sin(a * 18)); pos.setXYZ(i, x * k, y, z * k); }
       pos.needsUpdate = true; sk.geometry.computeVertexNormals();
-      const band = lathe([[0.226, -0.215 * LS / 0.6], [0.229, -0.2 * LS / 0.6], [0.225, -0.18 * LS / 0.6]], goldM, hips, 0.845, 144); band.castShadow = false;
+      if (!MOD) { const band = lathe([[0.226, -0.215 * LS / 0.6], [0.229, -0.2 * LS / 0.6], [0.225, -0.18 * LS / 0.6]], goldM, hips, 0.845, 144); band.castShadow = false; }
     }
-    const legM = skirt ? cloth(0xf1ebdc) : pantsM;
+    const legM = skirt ? (MOD ? cloth(mixHex(P.pants, 0x2a2a30, 0.5), { sheen: 0.6 }) : cloth(0xf1ebdc)) : pantsM;   // 日常装配深色丝袜
     A.legs = [-1, 1].map((s) => {
       const hip = grp(hips, s * 0.074, -0.04, 0);
       mesh(G.ball, legM, hip).scale.setScalar(skirt ? 0.045 : 0.07);
@@ -716,10 +725,10 @@
     const chestR = (y) => { for (let i = 1; i < CH.length; i++) if (y <= CH[i][1]) { const [r0, y0] = CH[i - 1], [r1, y1] = CH[i]; return r0 + ((r1 - r0) * (y - y0)) / (y1 - y0 || 1); } return 0.06; };
     const onChest = (x, y, out = 0.004) => { const r = chestR(y), z = Math.sqrt(Math.max(0, r * r - x * x)) * CZ; return [x, y, z + out]; };
     // 立领：一圈直立的领子，前面留一个小口；上沿镶边
-    { const g = new T.CylinderGeometry(0.074, 0.08, 0.046, 48, 1, true, 0.22, Math.PI * 2 - 0.44); geosOwn.push(g); const col = mesh(g, cloth(topG.hex, { side: T.DoubleSide }), chest, false); col.position.y = 0.272; col.scale.z = 0.92;
+    if (!MOD) { const g = new T.CylinderGeometry(0.074, 0.08, 0.046, 48, 1, true, 0.22, Math.PI * 2 - 0.44); geosOwn.push(g); const col = mesh(g, cloth(topG.hex, { side: T.DoubleSide }), chest, false); col.position.y = 0.272; col.scale.z = 0.92;
       const rim = mesh(G.torus(0.074, 0.004, Math.PI * 2 - 0.44), trimM, chest, false); rim.rotation.set(Math.PI / 2, 0, Math.PI / 2 + 0.22); rim.position.y = 0.295; rim.scale.set(1, 0.92, 1); }
     // 盘扣：每一对是两个小圈 + 中间一颗扣子，横着扣在前襟上
-    for (const y of [0.205, 0.145, 0.085]) {
+    for (const y of MOD ? [] : [0.205, 0.145, 0.085]) {
       const [x0, y0, z0] = onChest(0, y, 0.003);
       for (const sd of [-1, 1]) { const lp = mesh(G.torus(0.011, 0.0032), trimM, chest, false); lp.position.set(x0 + sd * 0.017, y0, z0 - 0.002); lp.scale.set(1.25, 0.8, 1); }
       const kn = mesh(G.ball, trimM, chest, false); kn.scale.setScalar(0.0065); kn.position.set(x0, y0, z0 + 0.003);
@@ -733,7 +742,7 @@
       const el = grp(sh, 0, -0.155 * AS, 0);
       mesh(G.ball, sleeveM, el).scale.setScalar(0.058);
       lathe(sy([[0.001, 0.02], [0.056, 0.012], [0.06, -0.02], [0.064, -0.08], [0.068, -0.118], [0.066, -0.126], [0.001, -0.128]], AS), sleeveM, el, 1, 40);
-      lathe([[0.062, -0.112 * AS], [0.07, -0.118 * AS], [0.07, -0.126 * AS], [0.064, -0.13 * AS]], trimM, el, 1, 40);
+      if (!MOD) lathe([[0.062, -0.112 * AS], [0.07, -0.118 * AS], [0.07, -0.126 * AS], [0.064, -0.13 * AS]], trimM, el, 1, 40);
       const wr = grp(el, 0, -0.152 * AS, 0); wr.scale.setScalar(1.35);
       const seg = (len, r, parent) => { const b = mesh(G.cap(r, len), skinM, parent); b.position.y = -len / 2 - r * 0.6; return b; };
       mesh(G.ball, skinM, wr).scale.set(0.021, 0.018, 0.017);
@@ -791,7 +800,7 @@
         for (const sd of [-1, 1]) { const w = mesh(G.ball, redM, g); w.scale.set(0.06, 0.036, 0.02); w.position.set(sd * 0.056, 0.006, 0); w.rotation.z = sd * 0.25; const tl = mesh(G.cap(0.01, 0.06), redM, g); tl.position.set(sd * 0.02, -0.055, 0.004); tl.rotation.z = sd * 0.3; tl.scale.set(1.3, 1, 0.5); }
         const kn = mesh(G.ball, redM, g); kn.scale.set(0.022, 0.024, 0.018);
         A.hairTie = g;
-      } else if (x.kind === "pin") {
+      } else if (x.kind === "pin" && !MOD) {
         // 簪子：一根细金簪，一头一颗玉珠，下面挂两串小流苏
         const a = new T.Vector3(...x.a), b = new T.Vector3(...x.b), d = b.clone().sub(a), L = d.length();
         const rod = mesh(G.cyl(0.0035, 0.0035, L, 10), goldM, head, false); rod.position.copy(a).add(b).multiplyScalar(0.5); rod.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), d.clone().normalize());
@@ -806,10 +815,14 @@
     A.palette = { top: topG.name, bottom: botG.name };
 
     // ---------- 动起来（和别的样子同一套动作，按公仔的短胳膊调过角度）----------
-    const st = { t: Math.random() * 10, talk: 0, talkS: 0, talkSlow: 0, blink: 1 + Math.random() * 3, mood: "idle", moodT: 0, w: { wave: 0, point: 0, gesture: 0, nod: 0, think: 0 } };
+    const st = { t: Math.random() * 10, talk: 0, talkS: 0, talkSlow: 0, blink: 1 + Math.random() * 3, mood: "idle", moodT: 0, w: { wave: 0, point: 0, gesture: 0, nod: 0, think: 0, happy: 0, bow: 0, shake: 0, tilt: 0, listen: 0 },
+      lookT: [0, 0], lookHold: 0, lookW: 0, lookC: [0, 0], beat: 0 };
     A.state = st; A.eyes = [];
     A.talk = (v) => { st.talk = clamp(+v || 0, 0, 1); };
     A.mood = (m, secs = 0) => { st.mood = MOODS.includes(m) ? m : "idle"; st.moodT = secs; };
+    // 互动：看向某处（-1～1，右 / 上为正；hold 秒后自己收回来）、说话时的重音（点一下头、手跟着动一下）
+    A.look = (x, y, hold = 1.5) => { st.lookT = [clamp(+x || 0, -1, 1), clamp(+y || 0, -1, 1)]; st.lookHold = hold; };
+    A.beat = (k = 0.7) => { st.beat = Math.min(1, st.beat + clamp(+k || 0, 0, 1)); };
     const fingerCurl = (arm, k, index) => { arm.fingers.forEach((f, i) => { const isIndex = arm.s > 0 ? i === 2 : i === 1; const c = isIndex && index != null ? index : k; f.rotation.x = -c * 0.9; if (f.userData.f2) f.userData.f2.rotation.x = -c * 0.8; }); arm.th.rotation.x = -k * 0.5; };
     A.update = (dt) => {
       dt = Math.min(dt, 0.1); st.t += dt; const t = st.t, W = st.w;
@@ -818,9 +831,14 @@
       st.talkSlow = lerp(st.talkSlow, st.talk > 0.08 ? 1 : 0, 1 - Math.exp(-dt * 2.5));
       for (const k in W) W[k] = lerp(W[k], st.mood === k ? 1 : 0, 1 - Math.exp(-dt * 5));
       const talkG = st.talkSlow * (1 - W.wave) * (1 - W.point) * (1 - W.think), G2 = Math.max(W.gesture, talkG * 0.55);
-      body.position.y = 0.012 + Math.sin(t * 1.4) * 0.005;
+      // 眼神：有要看的地方就慢慢转过去（头转一部分、眼睛转剩下的），看够了收回来
+      st.lookHold -= dt; st.lookW = lerp(st.lookW, st.lookHold > 0 ? 1 : 0, 1 - Math.exp(-dt * 4));
+      st.lookC = [lerp(st.lookC[0], st.lookT[0], 1 - Math.exp(-dt * 6)), lerp(st.lookC[1], st.lookT[1], 1 - Math.exp(-dt * 6))];
+      st.beat *= Math.exp(-dt * 5);
+      const LW = st.lookW * (1 - W.think) * (1 - W.point), bounce = W.happy * Math.abs(Math.sin(t * 7)) * 0.012;
+      body.position.y = 0.012 + Math.sin(t * 1.4) * 0.005 + bounce;
       hips.position.x = Math.sin(t * 0.45) * 0.006; hips.rotation.z = Math.sin(t * 0.45) * 0.012;
-      spine.rotation.z = -Math.sin(t * 0.45) * 0.016; spine.rotation.x = Math.sin(t * 1.8) * 0.005 - W.think * 0.03;
+      spine.rotation.z = -Math.sin(t * 0.45) * 0.016; spine.rotation.x = Math.sin(t * 1.8) * 0.005 - W.think * 0.03 + W.bow * 0.34 + W.listen * 0.08 + st.beat * 0.03;
       chest.scale.set(1, 1 + Math.sin(t * 1.8) * 0.006, 1);
       for (const L of A.legs) { L.hip.rotation.z = -hips.rotation.z; L.knee.rotation.x = 0.02 + (L.s * Math.sin(t * 0.45) > 0 ? 0.03 : 0); L.hip.rotation.x = -L.knee.rotation.x / 2; L.ankle.rotation.x = -L.knee.rotation.x / 2; }
       const pulse = 0.5 + 0.5 * Math.sin(t * 2.4);
@@ -829,19 +847,25 @@
       if (st.blink < 0.12) ey = Math.max(0.1, Math.abs(st.blink - 0.06) / 0.06);
       if (st.blink <= 0) st.blink = 2 + Math.random() * 3.5;
       if (face) {
-        const look = [Math.sin(t * 0.37) * 0.25 * (1 - W.point) - W.point * 0.9 + W.think * 0.5, Math.sin(t * 0.29) * 0.15 - W.think * 0.8];
-        dollFaceDraw(face.ctx, face.S, P, { talk: st.talkS, blink: 1 - ey, look, happy: Math.max(W.wave, W.nod * 0.6), think: W.think, t });
+        const idle = [Math.sin(t * 0.37) * 0.25 * (1 - W.point) - W.point * 0.9 + W.think * 0.5, Math.sin(t * 0.29) * 0.15 - W.think * 0.8 + W.tilt * 0.3];
+        const look = [lerp(idle[0], st.lookC[0], LW), lerp(idle[1], -st.lookC[1], LW)];
+        dollFaceDraw(face.ctx, face.S, P, { talk: st.talkS, blink: 1 - ey, look, happy: Math.max(W.wave, W.nod * 0.6, W.happy), think: Math.max(W.think, W.tilt * 0.35), t });
         face.tex.needsUpdate = true;
       }
       head.rotation.set(
-        Math.sin(t * 6.5) * 0.03 * st.talkS + W.nod * (0.08 + Math.sin(t * 6) * 0.13) + W.think * 0.05,
-        Math.sin(t * 0.5) * 0.08 * (1 - W.point) - W.point * 0.35 + G2 * Math.sin(t * 0.9) * 0.07,
-        Math.sin(t * 0.7) * 0.025 + W.think * 0.14);
+        Math.sin(t * 6.5) * 0.03 * st.talkS + W.nod * (0.08 + Math.sin(t * 6) * 0.13) + W.think * 0.05 + W.bow * 0.2 + W.listen * 0.05 - W.tilt * 0.06 + st.beat * 0.14 - st.lookC[1] * 0.2 * LW,
+        (Math.sin(t * 0.5) * 0.08 * (1 - W.point) - W.point * 0.35 + G2 * Math.sin(t * 0.9) * 0.07) * (1 - LW) + st.lookC[0] * 0.38 * LW + W.shake * Math.sin(t * 11) * 0.3,
+        Math.sin(t * 0.7) * 0.025 + W.think * 0.14 + W.tilt * 0.24 + W.listen * 0.1 + W.happy * Math.sin(t * 3.5) * 0.06);
       for (const a of A.arms) {
         const s = a.s;
         let shX = Math.sin(t * 1.2 + s) * 0.02, shZ = s * 0.16, shY = 0, elX = -0.1, elZ = 0, wrX = 0, wrY = -s * 1.1, wrZ = 0, curl = 0.4, idx = null;   // 平时手心朝着身子、手指微微弯
         const ph = t * 2.2 + (s > 0 ? 0 : 1.7);
         shX = lerp(shX, -0.5 - 0.12 * Math.sin(ph), G2); shZ = lerp(shZ, s * 0.25, G2); elX = lerp(elX, -1.2 - 0.25 * Math.sin(ph * 1.3), G2); wrY = lerp(wrY, -s * 1.0, G2); curl = lerp(curl, 0.1, G2);
+        shX -= st.beat * 0.22 * (0.6 + G2); elX -= st.beat * 0.3 * (0.6 + G2);   // 重音：手往前顿一下
+        // 开心：两只手在身前握一握、跟着身子一跳一跳；鞠躬：手放回身边；在听：两手收在身前
+        const hold = Math.max(W.happy, W.listen * 0.7);
+        shX = lerp(shX, -0.55, hold); shZ = lerp(shZ, -s * 0.15, hold); elX = lerp(elX, -1.35 + W.happy * Math.sin(t * 7) * 0.12, hold); wrY = lerp(wrY, -s * 0.4, hold); curl = lerp(curl, 0.9, hold);
+        shX = lerp(shX, 0.1, W.bow); shZ = lerp(shZ, s * 0.08, W.bow); elX = lerp(elX, -0.05, W.bow);
         if (s < 0) {
           // 挥手：胳膊举起来，小臂在头旁边左右摆
           shZ = lerp(shZ, -2.35, W.wave); shX = lerp(shX, -0.15, W.wave); elZ = lerp(elZ, -0.55 + Math.sin(t * 8) * 0.38, W.wave); elX = lerp(elX, 0, W.wave); wrY = lerp(wrY, 0, W.wave); curl = lerp(curl, 0.05, W.wave);
@@ -1059,10 +1083,14 @@
       a.wr.quaternion.setFromUnitVectors(a.dH, hd);
     }
     // ---- 动起来（和公仔同一套节奏）
-    const st = { t: Math.random() * 10, talk: 0, talkS: 0, talkSlow: 0, blink: 1 + Math.random() * 3, mood: "idle", moodT: 0, w: { wave: 0, point: 0, gesture: 0, nod: 0, think: 0 } };
+    const st = { t: Math.random() * 10, talk: 0, talkS: 0, talkSlow: 0, blink: 1 + Math.random() * 3, mood: "idle", moodT: 0, w: { wave: 0, point: 0, gesture: 0, nod: 0, think: 0, happy: 0, bow: 0, shake: 0, tilt: 0, listen: 0 },
+      lookT: [0, 0], lookHold: 0, lookW: 0, lookC: [0, 0], beat: 0 };
     A.state = st; A.eyes = [];
     A.talk = (v) => { st.talk = clamp(+v || 0, 0, 1); };
     A.mood = (m, secs = 0) => { st.mood = MOODS.includes(m) ? m : "idle"; st.moodT = secs; };
+    // 互动（和公仔风一样）：看向某处、说话的重音
+    A.look = (x, y, hold = 1.5) => { st.lookT = [clamp(+x || 0, -1, 1), clamp(+y || 0, -1, 1)]; st.lookHold = hold; };
+    A.beat = (k = 0.7) => { st.beat = Math.min(1, st.beat + clamp(+k || 0, 0, 1)); };
     const hipsRest = bones.hips.userData.rest.clone();
     A.update = (dt) => {
       dt = Math.min(dt, 0.1); st.t += dt; const t = st.t, W = st.w;
@@ -1071,16 +1099,20 @@
       st.talkSlow = lerp(st.talkSlow, st.talk > 0.08 ? 1 : 0, 1 - Math.exp(-dt * 2.5));
       for (const k in W) W[k] = lerp(W[k], st.mood === k ? 1 : 0, 1 - Math.exp(-dt * 5));
       const talkG = st.talkSlow * (1 - W.wave) * (1 - W.point) * (1 - W.think), G2 = Math.max(W.gesture, talkG * 0.55);
-      body.position.y = Math.sin(t * 1.4) * 0.004;
+      st.lookHold -= dt; st.lookW = lerp(st.lookW, st.lookHold > 0 ? 1 : 0, 1 - Math.exp(-dt * 4));
+      st.lookC = [lerp(st.lookC[0], st.lookT[0], 1 - Math.exp(-dt * 6)), lerp(st.lookC[1], st.lookT[1], 1 - Math.exp(-dt * 6))];
+      st.beat *= Math.exp(-dt * 5);
+      const LW = st.lookW * (1 - W.think) * (1 - W.point);
+      body.position.y = Math.sin(t * 1.4) * 0.004 + W.happy * Math.abs(Math.sin(t * 7)) * 0.01;
       bones.hips.position.copy(hipsRest).add(V(Math.sin(t * 0.45) * 0.006, 0, 0)); bones.hips.rotation.set(0, 0, Math.sin(t * 0.45) * 0.012);
-      bones.spine.rotation.set(Math.sin(t * 1.8) * 0.006 - W.think * 0.03, 0, -Math.sin(t * 0.45) * 0.016);
+      bones.spine.rotation.set(Math.sin(t * 1.8) * 0.006 - W.think * 0.03 + W.bow * 0.32 + W.listen * 0.08 + st.beat * 0.03, 0, -Math.sin(t * 0.45) * 0.016);
       bones.chest.rotation.set(Math.sin(t * 1.8) * 0.008, 0, 0);
       for (const L of A.legs) if (L.hip) { L.hip.rotation.set(0, 0, -bones.hips.rotation.z); if (L.knee) L.knee.rotation.set(0.02, 0, 0); }
       bones.neck.rotation.set(0, 0, 0);
       bones.head.rotation.set(
-        Math.sin(t * 6.5) * 0.03 * st.talkS + W.nod * (0.08 + Math.sin(t * 6) * 0.13) + W.think * 0.08,
-        Math.sin(t * 0.5) * 0.08 * (1 - W.point) - W.point * 0.3 + G2 * Math.sin(t * 0.9) * 0.07,
-        Math.sin(t * 0.7) * 0.025 + W.think * 0.12);
+        Math.sin(t * 6.5) * 0.03 * st.talkS + W.nod * (0.08 + Math.sin(t * 6) * 0.13) + W.think * 0.08 + W.bow * 0.2 + W.listen * 0.05 - W.tilt * 0.06 + st.beat * 0.14 - st.lookC[1] * 0.2 * LW,
+        (Math.sin(t * 0.5) * 0.08 * (1 - W.point) - W.point * 0.3 + G2 * Math.sin(t * 0.9) * 0.07) * (1 - LW) + st.lookC[0] * 0.38 * LW + W.shake * Math.sin(t * 11) * 0.3,
+        Math.sin(t * 0.7) * 0.025 + W.think * 0.12 + W.tilt * 0.24 + W.listen * 0.1 + W.happy * Math.sin(t * 3.5) * 0.06);
       const pulse = 0.5 + 0.5 * Math.sin(t * 2.4);
       ring.scale.setScalar(1 + pulse * 0.03); ring.material.opacity = 0.45 + pulse * 0.25; ring2.rotation.z = t * 0.6;
       root3.updateMatrixWorld(true);
@@ -1092,6 +1124,9 @@
         // 边讲边比划：小臂往前，手在胸前上下动
         const gT = S.clone().add(V(s * 0.25 * L, -0.5 * L, 0.6 * L)).add(V(0, 0.05 * Math.sin(ph) * L, 0.04 * Math.cos(ph * 1.3) * L));
         Tg = lerpV(Tg, gT, G2); pole = lerpV(pole, V(s * 0.6, -1, -0.3), G2);
+        // 开心 / 在听：两手收到身前；重音：手往前顿一下
+        const hT = S.clone().add(V(-s * 0.05 * L, -0.55 * L, 0.55 * L)).add(V(0, W.happy * Math.sin(t * 7) * 0.04 * L, 0)), hold = Math.max(W.happy, W.listen * 0.7);
+        Tg = lerpV(Tg, hT, hold).add(V(0, 0, st.beat * 0.08 * L * (0.6 + G2)));
         if (s < 0) {
           const wT = S.clone().add(V(s * 0.55 * L, 0.62 * L, 0.15 * L));                       // 挥手：手举到头旁边
           const pT = S.clone().add(V(s * 0.82, 0.5, 0.38).normalize().multiplyScalar(L * 0.98));  // 指幻灯片：往左上方伸直
@@ -1109,8 +1144,9 @@
       if (st.blink < 0.12) bl = 1 - Math.max(0, Math.abs(st.blink - 0.06) / 0.06);
       if (st.blink <= 0) st.blink = 2 + Math.random() * 3.5;
       if (face) {
-        const look = [Math.sin(t * 0.37) * 0.25 * (1 - W.point) - W.point * 0.9, Math.sin(t * 0.29) * 0.15];
-        aiFaceDraw(face.ctx, face.CW, face.CH, F, AI.img, { talk: st.talkS, blink: bl, look, happy: Math.max(W.wave, W.nod * 0.6) });
+        const idle = [Math.sin(t * 0.37) * 0.25 * (1 - W.point) - W.point * 0.9, Math.sin(t * 0.29) * 0.15];
+        const look = [lerp(idle[0], st.lookC[0], LW), lerp(idle[1], -st.lookC[1], LW)];
+        aiFaceDraw(face.ctx, face.CW, face.CH, F, AI.img, { talk: st.talkS, blink: bl, look, happy: Math.max(W.wave, W.nod * 0.6, W.happy) });
         face.tex.needsUpdate = true;
       }
     };
@@ -1557,6 +1593,9 @@
       get model() { return A; },
       talk(v) { A.talk(v); },
       mood(m, secs) { A.mood(m, secs); },
+      look(x, y, hold) { if (A.look) A.look(x, y, hold); },   // 互动：看向某处（公仔风会；别的样子不动）
+      beat(k) { if (A.beat) A.beat(k); },
+      get moods() { return A.look ? MOODS.slice() : MOODS.slice(0, 5); },
       // 导出视频：手动一帧一帧画（dt 秒，这一帧的音量）
       frame(dt, level, mood) { if (mood !== undefined && mood !== A.state.mood) A.mood(mood); A.talk(level || 0); A.update(dt); ren.render(scene, cam); return ren.domElement; },
       setManual(on) { manual = !!on; if (!manual && !dead) { last = 0; raf = requestAnimationFrame(loop); } },

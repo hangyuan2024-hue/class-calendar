@@ -45,10 +45,11 @@
       const ch = S.voice.choices || {}, tOpt = vp.querySelector('[value="teacher"]');
       vp.value = S.voice.kind === "real" || S.voice.kind === "teacher" ? S.voice.kind : "kokoro";
       vp.querySelector('[value="real"]').disabled = !ch.real; if (tOpt) { tOpt.disabled = !ch.teacher; tOpt.hidden = !ch.teacher; }
-      vp.hidden = S.voice.kind === "trained" && !ch.teacher;   // 捞捞的声音训练好了就用它；有老师的声音时还能换
+      vp.hidden = (S.voice.kind === "trained" || S.voice.kind === "lite") && !ch.teacher;   // 捞捞的声音训练好了就用它；有老师的声音时还能换
     }
     if (S.prep) paintPrep(S.prep);
     paintBrain();
+    mountPersona(); paintPersona();
     $("#shChips").innerHTML = P.parts.map((p) => `<span class="sh-chip ${p.ready ? "" : "off"}">${esc(p.name)}<b>${p.ready ? "第 " + p.version + " 版" : "训练中"}</b></span>`).join("");
     $("#shParts").innerHTML = P.parts.map((p) => `<div class="sh-part ${p.ready ? "" : "tmp"}"><b>${esc(p.name)}</b><span class="v">${p.ready ? `第 ${p.version} 版` : "临时版在用"}${p.pending ? ` <span class="new">→ 第 ${p.pending} 版已下好</span>` : ""}</span><small>${esc(p.what)}${!p.ready && p.temp ? `<br>现在${esc(p.temp)}，训练、考试通过后自动换上` : ""}${p.metric != null ? ` · ${esc(p.metricName)} ${pct(p.metric)}${p.base != null ? `（没训练前 ${pct(p.base)}）` : ""}` : ""}</small></div>`).join("");
     $("#shHist").innerHTML = P.log.length ? P.log.map((l) => `<div><i>${when(l.at)}</i>${esc(l.name)} ${l.from ? `第 ${l.from} 版 → ` : ""}第 ${l.to} 版${l.metric != null ? `，${pct(l.metric)}` : ""}</div>`).join("") : `<div>还没有发布过的模型：训练、考试通过一版，这里自动记一笔、自动换上</div>`;
@@ -143,30 +144,88 @@
     if (!stage.tried) { stage.tried = true; loadAvatar(); }   // 只在第一次自动看一眼；之后换形象走 lg-avatar 事件
   }
   // 老师的 3D 小人（avatar.glb）：用捞捞PPT助手同一份渲染代码（avatar3d.js）；捞小智的表情、动作对到它会的那几个上
-  const MAP3D = { wave: "wave", celebrate: "wave", happy: "wave", love: "wave", wow: "wave", point: "point", explain: "gesture", gesture: "gesture", nod: "nod", bow: "nod", listen: "nod", think: "think", confused: "think", sad: "idle", shake: "idle", idle: "idle" };
+  //   公仔风（演说人的 Q版形象）会的多一些：开心、鞠躬、摇头、歪头、在听；AI 3D 小人不会的退回到它会的
+  const MAP3D = { wave: "wave", celebrate: "happy", happy: "happy", love: "happy", wow: "happy", point: "point", explain: "gesture", gesture: "gesture", nod: "nod", bow: "bow", listen: "listen", think: "think", confused: "tilt", tilt: "tilt", sad: "bow", shake: "shake", idle: "idle" };
+  const FALL3D = { happy: "wave", bow: "nod", listen: "nod", tilt: "think", shake: "idle" };
   function wrap3d(a) {
     let mode = "";
-    return { ok: true, talk: (v) => a.talk(v), mood: (m, secs) => a.mood(MAP3D[m] || "idle", secs),
+    const can = new Set(a.moods || ["wave", "point", "gesture", "nod", "think"]);
+    const pick = (m) => { const x = MAP3D[m] || "idle"; return can.has(x) || x === "idle" ? x : FALL3D[x] || "idle"; };
+    return { ok: true, talk: (v) => a.talk(v), mood: (m, secs) => a.mood(pick(m), secs), look: (x, y, h) => a.look && a.look(x, y, h), beat: (k) => a.beat && a.beat(k),
       setMode: (m) => { if (m === mode) return; mode = m; if (m === "think") a.mood("think", 20); else if (m === "listen") a.mood("nod", 1.2); else a.mood("idle", 0.5); },
       setManual: (v) => a.setManual(v), dispose: () => a.dispose() };
   }
   async function loadAvatar() {
     let b64 = null; try { b64 = await call("showAvatarModel"); } catch (e) { return; }
     const host = $("#shStage");
-    if (!b64) { if (av && av.is3d) { try { av.dispose(); } catch (e) {} av = null; host.innerHTML = ""; stage(); } return; }
+    if (!b64) { if (av && av.own) { try { av.dispose(); } catch (e) {} av = null; host.innerHTML = ""; personaKey = null; mountPersona(); } return; }
     if (!window.LaoAvatar || !window.THREE || !window.THREE.GLTFLoader) return;
     try {
       const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
       if (av) try { av.dispose(); } catch (e) {}
       av = null; host.innerHTML = "";
       const a = window.LaoAvatar.create(host, window.LaoAvatar.sanitize({}), { transparent: true });
-      try { await a.setAi(u8.buffer); } catch (e) { try { a.dispose(); } catch (x) {} host.innerHTML = ""; stage(); throw e; }
-      av = wrap3d(a); av.is3d = true;
+      try { await a.setAi(u8.buffer, window.LaoAvatar.sanitize({ faceStyle: "ai3d" })); } catch (e) { try { a.dispose(); } catch (x) {} host.innerHTML = ""; personaKey = null; mountPersona(); throw e; }
+      av = wrap3d(a); av.is3d = true; av.own = true; paintPersona();
       window.dispatchEvent(new Event("resize"));
       setTimeout(() => { try { av.mood("wave", 2); } catch (e) {} }, 400);
     } catch (e) { toast("3D 形象读不出来：" + msgOf(e), true); }
   }
   window.addEventListener("lg-avatar", () => loadAvatar());
+  // 演说人的样子：选了谁的声音，舞台上就是谁（赵老师是 Q版公仔，捞捞是机器人捞小智）；老师自己做的 3D 小人优先
+  let personaKey = null;
+  const personaNow = () => (window.LaoPersonas ? window.LaoPersonas.bySpeaker(S && S.voice ? S.voice.speaker : "laolao-voice") : null);
+  // 演说人发布了照片做的 3D 公仔（几个候选）：用它；记住这台电脑上选的是第几个
+  const glbOf = (p) => (S && S.voice && S.voice.avatar && S.voice.avatar.key === p.speaker && S.voice.avatar.n > 0 ? S.voice.avatar : null);
+  const glbIdx = (p, n) => { let i = 0; try { i = +localStorage.getItem("lg-look-" + p.key + "-glb") || 0; } catch (e) {} return Math.min(Math.max(0, i), n - 1); };
+  function mountPersona(force) {
+    if (av && av.own) return;
+    const p = personaNow(); if (!p) return;
+    const g = glbOf(p), gi = g ? glbIdx(p, g.n) : -1;
+    const lk = window.LaoPersonas.lookOf(p), key = p.key + (g ? `:g${g.version}:${gi}` : lk ? ":" + lk.key : "");
+    if (!force && key === personaKey && av) return;
+    if (p.kind !== "doll" && av && !av.persona && personaKey == null) { personaKey = key; return; }   // 机器人已经在了
+    personaKey = key;
+    const host = $("#shStage");
+    if (av) try { av.dispose(); } catch (e) {}
+    av = null; host.innerHTML = "";
+    if (p.kind === "doll" && window.LaoAvatar && window.THREE) {
+      try {
+        const a = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(lk.spec), { transparent: true }); av = wrap3d(a); av.is3d = true; av.persona = p.key;
+        window.dispatchEvent(new Event("resize")); setTimeout(() => act("wave", 2), 300);
+        // 照片做的 3D 公仔：先用公仔顶着，读好了换上（读不出来就一直用公仔）
+        if (g && window.THREE.GLTFLoader) call("showPersonaGlb", gi).then(async (b64) => {
+          if (!b64 || personaKey !== key) return;
+          const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          await a.setAi(u8.buffer, window.LaoAvatar.sanitize({ ...lk.spec, faceStyle: "ai3d" })); av.glb = true; setTimeout(() => act("wave", 2), 200);
+        }).catch((e) => toast(p.name + "的 3D 形象读不出来，先用公仔：" + msgOf(e), true));
+        return;
+      } catch (e) { av = null; host.innerHTML = ""; }
+    }
+    stage();
+  }
+  function paintPersona() {
+    const bar = $("#shPersonaBar"); if (!bar || !S || !window.LaoPersonas) return;
+    const sps = (S.voice.speakers || []).map((x) => x.key), cur = personaNow();
+    const others = window.LaoPersonas.LIST.filter((p) => p.key !== cur.key && sps.includes(p.speaker));
+    bar.hidden = !others.length || !!(av && av.own);
+    const nx = others[0];
+    if (nx) { $("#shPersona").textContent = "换成" + nx.name; $("#shPersona").dataset.to = nx.speaker; $("#shPersona").title = `换成${nx.name}：声音和形象一起换`; }
+    const g = glbOf(cur);
+    $("#shLook").hidden = !(g ? g.n > 1 : cur.looks && cur.looks.length > 1);
+    $("#shLook").title = g ? `换造型（照片做的 3D 公仔，现在是第 ${glbIdx(cur, g.n) + 1}/${g.n} 个）` : cur.looks ? "换造型（现在是" + window.LaoPersonas.lookOf(cur).name + "）" : "";
+  }
+  if ($("#shPersona")) $("#shPersona").onclick = guard(async () => {
+    const to = $("#shPersona").dataset.to; if (!to) return;
+    S.voice = await call("showSpeaker", to); spReset(); paint(); mountPersona(true);
+    const p = personaNow(); toast(`换成${p.name}了：声音和形象一起换` + (/还在下载/.test(S.voice.label) ? "（声音还在下载，下好了自动换上）" : ""));
+  });
+  if ($("#shLook")) $("#shLook").onclick = () => {
+    const p = personaNow(); if (!p) return;
+    const g = glbOf(p);
+    if (g) { const i = (glbIdx(p, g.n) + 1) % g.n; try { localStorage.setItem("lg-look-" + p.key + "-glb", String(i)); } catch (e) {} mountPersona(true); paintPersona(); toast(`换成第 ${i + 1}/${g.n} 个 3D 公仔`); return; }
+    if (!p.looks) return; const n = window.LaoPersonas.nextLook(p); mountPersona(true); paintPersona(); toast("换成" + n.name + "造型");
+  };
   // 形象卡片里换了老师的声音：重新看一下现在用哪种声音；「用老师的声音说一句」：照常念出来（带口型和动作）
   window.addEventListener("lg-voice", async () => { try { S = await call("showState"); spReset(); paint(); } catch (e) {} });
   window.addEventListener("lg-say", (e) => { if (!S) return; if (!S.voice.on) return toast("先勾上「开口说话」", true); spReset(); sayOne(String(e.detail || "")); });
@@ -201,6 +260,9 @@
   }
   function act(m, secs) { if (av) try { av.mood(m, secs); } catch (e) {} }
   function avMode(m) { if (av && av.setMode) try { av.setMode(m); } catch (e) {} }
+  // 互动动作引擎（interact.js）：看着你、听你打字、想、按每句话的意思和重音做动作、戳它会有反应、没人理它会东张西望
+  const IX = window.LaoInteract ? window.LaoInteract.create({ av: () => av, stage: $("#shStage"), input: $("#shText"),
+    onPoke: (line) => { if (S && S.voice.on && !sp.q && !busy) { spReset(); sayOne(line); } } }) : null;
   function sayOne(sentence) {
     if (window.LaoMd) sentence = window.LaoMd.speech(sentence).trim();   // 「**」「$x^2$」这些记号不念出来
     if (!S || !S.voice.on || sentence.replace(/[\s，。！？、,.!?：:；;（）()]/g, "").length < 2) return;
@@ -219,8 +281,8 @@
         const url = b64url(r.wav), a = new Audio(url);
         sp.player = a;
         const end = () => { URL.revokeObjectURL(url); done(); };
-        a.onplay = () => { $("#shSub").textContent = r.text; lip(r.levels || [], r.ms || 0, a); const [m, secs] = moodOf(r.text || ""); act(m, Math.min(secs, Math.max(1, (r.ms || 2000) / 1000))); };
-        a.onended = end; a.onerror = end; a.onpause = () => { if (a !== sp.player || gen !== sp.gen) end(); };
+        a.onplay = () => { $("#shSub").textContent = r.text; lip(r.levels || [], r.ms || 0, a); if (IX) IX.sentence(r.text || "", r.levels || [], r.ms || 0); else { const [m, secs] = moodOf(r.text || ""); act(m, Math.min(secs, Math.max(1, (r.ms || 2000) / 1000))); } };
+        a.onended = () => { if (IX && sp.q <= 1) IX.speechEnd(); end(); }; a.onerror = end; a.onpause = () => { if (a !== sp.player || gen !== sp.gen) end(); };
         a.play().catch(end);
       });
     }
@@ -311,7 +373,7 @@
     if (e.type === "ear") { onEar(e); return; }
     if (e.type === "prep") { if (S) S.prep = e.prep; paintPrep(e.prep); if (e.prep.open && S && !e.prep.running) refresh(); return; }
     if (e.type === "note") { if (shown) { const k = "note"; const el = steps.get(k) || add("sh-step run", ""); steps.set(k, el); el.textContent = e.text; scroll(); } return; }
-    if (e.type === "delta") { if (!cl.on) avMode("talk"); }
+    if (e.type === "delta") { if (!cl.on) avMode("talk"); if (IX) IX.replyStart(); }
     if (e.type === "delta") { const n = steps.get("note"); if (n) { n.remove(); steps.delete("note"); } return botText(e.text); }
     if (e.type === "team") { teamStep(e); return; }
     if (e.type === "tool") {
@@ -330,7 +392,7 @@
       if (e.ok && e.changed && deck && PPT_TOOL.test(e.name)) { const r = e.result || {}; deck.refresh(e.name === "make_ppt" ? 1 : r.no || r.to || (r.pages && r.pages[0]) || (e.args && e.args.slide) || null).then(() => showDeck(true)); }
       return;
     }
-    if (e.type === "done") { if (!cl.on) avMode(""); endBot(); said = ""; if (e.note) add("sh-msg bot", esc(e.note)); if (e.stopped) add("sh-step", "停下了"); return; }
+    if (e.type === "done") { if (!cl.on) avMode(""); if (IX) IX.thinking(false); endBot(); said = ""; if (e.note) add("sh-msg bot", esc(e.note)); if (e.stopped) add("sh-step", "停下了"); return; }
     if (e.type === "error") { endBot(); said = ""; add("sh-msg bot err", esc(e.message)); }
   });
   // 自己发的一句：文字 + 带的文件（一排小卡片）
@@ -345,7 +407,7 @@
     if (S && S.prep && !S.prep.open) { toast("组件还在准备：上面的「必需」两样下好了就能用", true); return; }
     $("#shText").value = "";
     if (typed) { pend = []; paintAtts(); }
-    if (!cl.on) { avMode("think"); act("think", 1.5); }
+    if (!cl.on) { avMode("think"); if (IX) IX.userSent(text); else act("think", 1.5); }
     const h = document.querySelector(".sh-hello"); if (h) h.remove();
     spReset(); said = "";
     add("sh-msg me", meHtml(text, ups.map((a) => a.name).concat($("#shScreen") && $("#shScreen").checked ? ["屏幕截图.jpg"] : [])));
@@ -559,7 +621,7 @@
   $("#shVoiceInstall").onclick = guard(async () => { const b = $("#shVoiceInstall"); b.disabled = true; b.textContent = "正在装（几个 G，可以先接着用）…"; try { S = await call("showInstallVoice"); paint(); toast("声音组件装好了"); } finally { b.disabled = false; b.textContent = "装上声音组件"; } });
   $("#shCheck").onclick = guard(async () => { const b = $("#shCheck"); b.disabled = true; b.textContent = "正在看…"; try { const n = S ? S.product.build : 0; S = await call("showCheck"); paint(); toast(S.product.build > n ? `有新版：成品现在是第 ${S.product.build} 版` : "没有新版：现在用的就是最新的"); } finally { b.disabled = false; b.textContent = "看有没有新版"; } });
   $("#shPptOpen").onclick = guard(() => call("showOpenPpt", false));
-  if ($("#shSpeaker")) $("#shSpeaker").onchange = guard(async () => { S.voice = await call("showSpeaker", $("#shSpeaker").value); spReset(); paint(); const x = (S.voice.speakers || []).find((y) => y.key === S.voice.speaker); toast(x && !x.ready ? `演说人换成「${x.label}」：正在下载他的声音，下好之前先用捞捞的` : "演说人换成：" + (x ? x.label : S.voice.speaker)); });
+  if ($("#shSpeaker")) $("#shSpeaker").onchange = guard(async () => { S.voice = await call("showSpeaker", $("#shSpeaker").value); spReset(); paint(); const x = (S.voice.speakers || []).find((y) => y.key === S.voice.speaker); toast(x && !x.ready ? `演说人换成「${x.label}」：正在下载这个声音，下好之前先用捞捞的` : "演说人换成：" + (x ? x.label : S.voice.speaker)); });
   if ($("#shVoicePick")) $("#shVoicePick").onchange = guard(async () => { S.voice = await call("showVoicePref", $("#shVoicePick").value); spReset(); paint(); toast("声音换成：" + S.voice.label); });
   if ($("#shDeckClose")) $("#shDeckClose").onclick = () => showDeck(false);
   if ($("#shKb")) $("#shKb").onclick = guard(async () => {

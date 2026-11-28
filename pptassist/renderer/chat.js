@@ -85,7 +85,7 @@
   $("#laoWho").onchange = guard(async () => {
     const st = await call("setSpeaker", $("#laoWho").value); paintWho(st);
     const x = (st.speakers || []).find((y) => y.key === st.speaker);
-    toast(st.using !== st.speaker ? `演说人换成「${x ? x.label : st.speaker}」：正在下载他的声音，下好之前先用${st.label}的` : `演说人换成「${st.label}」`);
+    toast(st.using !== st.speaker ? `演说人换成「${x ? x.label : st.speaker}」：正在下载这个声音，下好之前先用${st.label}的` : `演说人换成「${st.label}」`);
   });
   $("#laoSpeak").onchange = guard(async () => { const st = await call("setLaoSpeak", $("#laoSpeak").checked); if (st.on && !st.model) toast("捞捞的声音还没下载好：训练好后会自动下载"); else if (st.on && !st.gsv) toast("要先在「我的声音」里装好 GPT-SoVITS，捞捞才能说话"); });
   function endBot() { if (bot) { const tx = bot.querySelector(".t").textContent; if (tx.trim()) said = tx; const c = bot.querySelector(".cursor"); if (c) c.remove(); if (!bot.querySelector(".t").textContent.trim()) bot.remove(); else typeset(bot); } bot = null; }

@@ -108,7 +108,17 @@ for k in recs:
         lines.append((w, texts[k], d))
 lg.log("录的句子：%d 句能用" % len(lines))
 
-imps = sorted(k for k in files if k.startswith("imp"))
+def is_image(f):
+    """照片（做 3D 形象用的，和录音传在同一位老师名下）：看文件头，不看扩展名（下到本机的文件没有扩展名）"""
+    try:
+        with open(f, "rb") as fh:
+            h = fh.read(12)
+        return h[:3] == b"\xff\xd8\xff" or h[:8] == b"\x89PNG\r\n\x1a\n" or (h[:4] == b"RIFF" and h[8:12] == b"WEBP")
+    except Exception:
+        return False
+
+
+imps = sorted(k for k in files if k.startswith("imp") and not is_image(files[k]))
 SV_PY = r'''
 # 每一句算一个「是谁在说」的向量（GPT-SoVITS v2Pro 自带的 ERes2NetV2 说话人模型）
 import json, sys, os

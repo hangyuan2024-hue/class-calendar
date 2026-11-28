@@ -14,13 +14,14 @@ const Core = require("./core");
 const Store = require("./store");
 const Cycle = require("./cycle");
 const Gate = require("./dlgate");
+const TtsSrv = require("./tts");
 const Relay = require("./dlrelay");
 const AssistRelay = require("../shared/assist-relay");
 
 function arg(name, d) { const i = process.argv.indexOf("--" + name); return i > 0 ? process.argv[i + 1] : process.env["GRID_" + name.toUpperCase()] || d; }
 
 // 签名包要签的训练计划（以及它们用到的配方）
-const SIGN_PLANS = ["qa", "chat", "ground", "frontier", "base", "ppt", "vision", "laolao-voice", "speaker-zhao"];   // laolao-voice：捞捞的声音；speaker-zhao：赵老师的声音（演说人里能选）（pull 一次就把新配方签好、设好）
+const SIGN_PLANS = ["qa", "chat", "ground", "frontier", "base", "ppt", "vision", "laolao-voice", "speaker-zhao", "speaker-zhao-lite", "speaker-zhao-avatar"];   // laolao-voice：捞捞的声音；speaker-zhao：赵老师的声音（演说人里能选）；speaker-zhao-lite：赵老师的声音轻量版（CPU 实时念）；speaker-zhao-avatar：赵老师的 3D 形象（pull 一次就把新配方签好、设好）
 function signSrc(root = path.join(__dirname, "..")) {
   const out = [], seen = new Set();
   const put = (rel) => {
@@ -67,6 +68,15 @@ function create(opt = {}) {
   const gate = Gate.create({ env, dataDir, relay, ...(OPEN ? { noRefresh: true } : {}), ...(opt.gate || {}), log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); } });
   const tickTimer = opt.noTick ? null : setInterval(() => { try { cycle.tick(); } catch (e) {} try { core.dailyBrief(); } catch (e) {} }, opt.tickMs || 30000);
   // 老师端读的发布清单：每个文件给一个固定地址（/pub/<key>），真正下载时再转到临时链接
+  // 帮低配电脑念句子（捞捞声音轻量版，CPU）：见 tts.js
+  const tts = TtsSrv.create({ dataDir, log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); }, ...(opt.tts || {}),
+    release: (name) => { const m = /-lite$/.test(name) ? cycle.manifest().models[name] : null; return m ? { version: m.version, files: m.files } : null; },
+    fetchKey: async (key, dest) => {
+      if (store.kind !== "cos" && local.exists(key)) return fs.copyFileSync(local.file(key), dest);
+      const r = await fetch(store.url("GET", key, 600), { signal: AbortSignal.timeout(600e3) });
+      if (!r.ok) throw new Error("从存储拿模型文件失败 " + r.status);
+      fs.writeFileSync(dest + ".part", Buffer.from(await r.arrayBuffer())); fs.renameSync(dest + ".part", dest);
+    } });
   const pubManifest = () => { const m = cycle.manifest(); for (const v of Object.values(m.models)) v.files = v.files.map((f) => ({ ...f, url: `${publicBase}/pub/${f.key}` })); return m; };
 
   const dlManifest = (req) => {
@@ -329,6 +339,14 @@ function create(opt = {}) {
         if (store.kind === "local" || (store.kind === "hybrid" && local.exists(f.key))) return blob(Object.assign(req, { method: req.method === "HEAD" ? "HEAD" : "GET" }), res, new URL(store.url("GET", f.key, 600)));
         res.writeHead(302, { location: store.url("GET", f.key, 6 * 3600) }); return res.end();
       }
+      if ((u.pathname === "/pub/tts" || u.pathname === "/dl/tts") && req.method === "POST") {
+        try {
+          const b = await body(req, 8000);
+          const r = await tts.say(b.text, Gate.clientIp(req), b.voice);
+          res.writeHead(200, { "content-type": "audio/wav", "content-length": r.wav.length, "x-lite-version": String(r.version), "cache-control": "no-store", "access-control-allow-origin": "*" });
+          return res.end(r.wav);
+        } catch (e) { return json(res, e.status || 500, { error: e.message || String(e) }); }
+      }
       if (u.pathname.startsWith("/dl/") && OPEN) return json(res, 404, { error: "没有这个文件" });
       if (u.pathname.startsWith("/dl/")) { let key; try { key = decodeURIComponent(u.pathname.slice(4)); } catch (e) { key = ""; } return await gate.handle(req, res, key, Gate.clientIp(req)); }
       if (req.method === "PUT" && u.pathname === "/api/admin/upload") return upload(req, res, u);
@@ -396,7 +414,8 @@ function create(opt = {}) {
       const member = String(u.searchParams.get("member") || "");
       const orig = String(u.searchParams.get("name") || "").slice(0, 120);
       const name = orig.replace(/[^\w.\-]/g, "_").slice(-100);
-      if (!/\.(wav|m4a|mp3|aac|flac|ogg|opus|webm|mp4|mov|mkv|avi|flv|amr)$/i.test(name)) { req.resume(); return json(res, 400, { error: "只能传音频或视频文件" }); }
+      // 照片（jpg / png / webp）：做这位老师的 3D 形象用（「赵老师的 3D 形象」那种训练计划）；声音训练会跳过照片
+      if (!/\.(wav|m4a|mp3|aac|flac|ogg|opus|webm|mp4|mov|mkv|avi|flv|amr|jpe?g|png|webp)$/i.test(name)) { req.resume(); return json(res, 400, { error: "只能传音频、视频或照片" }); }
       if (!core.db.prepare("select 1 from members where name=?").get(member)) { req.resume(); return json(res, 400, { error: "先登记这位老师" }); }
       const len = +req.headers["content-length"] || 0;
       if (!len) { req.resume(); return json(res, 400, { error: "文件是空的" }); }
@@ -483,8 +502,8 @@ function create(opt = {}) {
     setPublic(u) { publicBase = u; },
     canary,
     assist,
-    close() { assist.close(); clearInterval(tickTimer); clearInterval(canaryTimer); gate.close(); relay.close(); if (store.close) store.close(); server.close(); core.close(); },
-    gate, relay,
+    close() { tts.stop(); assist.close(); clearInterval(tickTimer); clearInterval(canaryTimer); gate.close(); relay.close(); if (store.close) store.close(); server.close(); core.close(); },
+    gate, relay, tts,
     cycle,
   };
 }

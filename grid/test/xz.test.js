@@ -92,6 +92,8 @@ const { createXz, SOURCES, pickBase } = require("../xz/service");
   for (const bad of ["recipes", "plans", "server", "worker", "tools", "app/**", "py/**"]) assert.ok(!cfg.files.includes(bad + "/**") && !cfg.files.includes(bad), "打包里不该有 " + bad);
   assert.ok(!/app\/(service|assist|inject|lan|updater|env|ai|power)\.js/.test(files), "不带训练网客户端的代码");
   assert.ok(cfg.files.includes("xz/**") && cfg.files.includes("app/show.js"));
+  // show.js 用到的 app/ 下的文件都要打进去（漏了一个，捞小智一打开就报找不到模块）
+  for (const m of fs.readFileSync(path.join(R, "app", "show.js"), "utf8").matchAll(/require\("\.\/([\w-]+)"\)/g)) assert.ok(cfg.files.includes(`app/${m[1]}.js`), "打包里少了 app/" + m[1] + ".js");
   ok("打包配置只放捞小智用到的文件：没有配方、训练计划、调度中心、领任务和远程协助的代码");
 
   xz.shutdown(); srv.close();
