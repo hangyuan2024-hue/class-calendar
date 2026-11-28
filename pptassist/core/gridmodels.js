@@ -17,10 +17,11 @@ function create(o) {
   const dir = o.dir;
   fs.mkdirSync(dir, { recursive: true });
   const STATE = path.join(dir, "state.json");
-  let st = { current: {}, pending: {}, checked: 0 };
+  let st = { current: {}, pending: {}, checked: 0, extra: [], listed: {} };
   try { st = { ...st, ...JSON.parse(fs.readFileSync(STATE, "utf8")) }; } catch (e) {}
   const save = () => fs.writeFileSync(STATE, JSON.stringify(st, null, 1));
   const want = o.want || ["qversion-lora"];
+  st.extra = Array.isArray(st.extra) ? st.extra : []; st.listed = st.listed || {};
   const doFetch = o.fetch || fetch;
   let busy = false, timer = null;
   const log = (m) => { try { o.onEvent && o.onEvent(m); } catch (e) {} };
@@ -68,7 +69,11 @@ function create(o) {
       const m = await manifest();
       st.checked = Date.now();
       if (!m) { save(); return status(); }
-      for (const name of [...want, ...privateNames.filter((n) => !want.includes(n))]) {
+      // 公开的演说人（捞捞 + speaker-*）：记下清单里有哪些、叫什么，界面上列出来让人选；选了哪个才下哪个
+      st.listed = {};
+      for (const [n, v] of Object.entries(m.models)) if (isSpeaker(n) && !v.private) st.listed[n] = { version: v.version, label: (v.metrics && v.metrics.label) || LABELS[n] || n.replace(/^speaker-/, "") };
+      const all = [...want, ...st.extra.filter((n) => !want.includes(n))];
+      for (const name of [...all, ...privateNames.filter((n) => !all.includes(n))]) {
         const rel = m.models[name];
         const cur = st.current[name];
         if (!rel) continue;
@@ -131,6 +136,22 @@ function create(o) {
     const d = path.join(dir, name.replace(/[^\w.\-]/g, (ch) => "_" + ch.charCodeAt(0).toString(16)));
     for (const v of fs.existsSync(d) ? fs.readdirSync(d) : []) if (!keep.has(v)) fs.rmSync(path.join(d, v), { recursive: true, force: true });
   }
+  // 多下一个模型（选了别的演说人）：记住，以后每次看清单都管它的更新
+  function add(name) {
+    name = String(name || "");
+    if (!name || want.includes(name) || st.extra.includes(name)) return false;
+    st.extra.push(name); save();
+    check().catch(() => {});
+    return true;
+  }
+  // 能选的演说人：清单里公开的 + 本机已经有的（断网时也能列出来）
+  function speakers() {
+    const out = {};
+    for (const [k, v] of Object.entries(st.listed || {})) out[k] = { key: k, label: v.label, version: v.version };
+    for (const k of Object.keys({ ...st.current, ...st.pending })) if (isSpeaker(k) && !out[k]) out[k] = { key: k, label: (st.current[k] && st.current[k].metrics && st.current[k].metrics.label) || LABELS[k] || k.replace(/^speaker-/, ""), version: (st.current[k] || st.pending[k]).version };
+    if (!out["laolao-voice"]) out["laolao-voice"] = { key: "laolao-voice", label: LABELS["laolao-voice"], version: null };
+    return Object.values(out).map((x) => ({ ...x, ready: !!(st.current[x.key] || st.pending[x.key]) })).sort((a, b) => (a.key === "laolao-voice" ? -1 : b.key === "laolao-voice" ? 1 : a.label.localeCompare(b.label, "zh")));
+  }
   function status() { return { current: Object.fromEntries(Object.entries(st.current).map(([k, v]) => [k, { version: v.version, metrics: v.metrics }])), pending: Object.fromEntries(Object.entries(st.pending).map(([k, v]) => [k, v.version])), checked: st.checked }; }
   function start() {
     if (timer) return;
@@ -139,9 +160,12 @@ function create(o) {
     t0.unref && t0.unref(); timer.unref && timer.unref();   // 不拖住程序退出
   }
   function stop() { clearInterval(timer); timer = null; }
-  return { check, use, rollback, status, start, stop, tryCode, privateNames: () => privateNames.slice() };
+  return { check, use, rollback, status, start, stop, tryCode, add, speakers, privateNames: () => privateNames.slice() };
 }
+// 演说人：捞捞（laolao-voice）和公开发布的 speaker-*（比如 speaker-zhao：赵老师）
+const isSpeaker = (n) => n === "laolao-voice" || /^speaker-[\w\-]+$/.test(n);
+const LABELS = { "laolao-voice": "捞捞" };
 // 公开清单的地址 → 凭码的清单地址（同一台服务器）
 const privateUrl = (u, code) => u.replace(/\/pub\/models\/manifest\.json$/, "") + "/pub/private/" + encodeURIComponent(code) + "/manifest.json";
 
-module.exports = { create, SOURCES, privateUrl };
+module.exports = { create, SOURCES, privateUrl, isSpeaker, LABELS };

@@ -101,8 +101,9 @@ function create(o) {
   const tbase = () => (o.base ? o.base() : path.dirname(o.dir()));
   const kok = (o.kokoroFactory || require("./kokoro").create)({ base: tbase, log: (m) => log(m), ...(o.kokoroOpt || {}) });
   const real = (o.realFactory || require("./realvoice").create)({ base: tbase, log: (m) => log(m), ...(o.realOpt || {}) });
-  let voicePref = "kokoro";
-  try { const v = JSON.parse(fs.readFileSync(path.join(o.dir(), "voice-pref.json"), "utf8")).pref; voicePref = ["real", "teacher"].includes(v) ? v : "kokoro"; } catch (e) {}
+  let voicePref = "kokoro", speaker = "laolao-voice";   // speaker：演说人（捞捞 / 赵老师……，公开发布的声音模型）
+  try { const j = JSON.parse(fs.readFileSync(path.join(o.dir(), "voice-pref.json"), "utf8")); voicePref = ["real", "teacher"].includes(j.pref) ? j.pref : "kokoro"; if (GM.isSpeaker && GM.isSpeaker(j.speaker)) speaker = j.speaker; } catch (e) {}
+  const savePref = () => { try { fs.writeFileSync(path.join(o.dir(), "voice-pref.json"), JSON.stringify({ pref: voicePref, speaker })); } catch (e) {} };
   let sysSt = { ok: false, why: "" };
   const sysCheck = () => sys.available().then((st) => { sysSt = st; return st; }).catch(() => sysSt);
   const ear = (o.hearFactory || require("./hear").create)({ log: (m) => log("听写：" + m), ...(o.hearOpt || {}) });
@@ -160,7 +161,7 @@ function create(o) {
     if (cur) { try { cur.models.stop(); } catch (e) {} }
     fs.mkdirSync(dir, { recursive: true });
     const server = String(o.server() || "").replace(/\/+$/, "");
-    const models = (o.modelsFactory || GM.create)({ dir: path.join(dir, "models"), want: XZ.PARTS.map((p) => p.key), ...(server ? { sources: [server + "/pub/models/manifest.json"] } : {}),
+    const models = (o.modelsFactory || GM.create)({ dir: path.join(dir, "models"), want: [...XZ.PARTS.map((p) => p.key), ...(speaker !== "laolao-voice" ? [speaker] : [])], ...(server ? { sources: [server + "/pub/models/manifest.json"] } : {}),
       onEvent: (e) => { if (e.stage === "download") emit({ type: "note", text: `有新版：正在下载「${nameOf(e.name)}」第 ${e.version} 版…` }); }, ...(o.modelsOpt || {}) });
     let loraIds = { base: [], main: -1, ground: -1, ppt: -1, eyes: -1, chat: -1 };
     const local = {
@@ -283,12 +284,19 @@ function create(o) {
     return t;
   };
   // 现在用哪种声音：训练好的捞捞声音（要声音组件）＞ 真人感（声音组件 + 公开录音，用户选了才用）＞ Kokoro 中文女声 ＞ 电脑自带朗读
+  // 选的演说人的模型；还没下好就先用捞捞的（下好了下一句自动换上）
+  function speakerModel() {
+    const ok = (x) => !!(x && x.files && x.files.gpt && x.files.sovits && x.files.ref);
+    if (speaker !== "laolao-voice") { const x = S().models.use(speaker); if (ok(x)) return { m: x, key: speaker }; }
+    return { m: S().models.use("laolao-voice"), key: "laolao-voice", fallback: speaker !== "laolao-voice" };
+  }
+  const speakerLabel = (k) => { const x = (S().models.speakers ? S().models.speakers() : []).find((y) => y.key === k); return (x && x.label) || (k === "laolao-voice" ? "捞捞" : k.replace(/^speaker-/, "")); };
   function engineNow() {
-    const m = S().models.use("laolao-voice");
+    const sp = speakerModel(), m = sp.m;
     const ok = !!(m && m.files && m.files.gpt && m.files.sovits && m.files.ref);
     const gsv = o.gsvDir ? o.gsvDir() : null;
     if (voicePref === "teacher" && gsv && tv.ready()) return { eng: "teacher", m, gsv, ok };   // 选了老师的声音：比捞捞的声音优先
-    if (ok && gsv) return { eng: "trained", m, gsv };
+    if (ok && gsv) return { eng: "trained", m, gsv, key: sp.key, fallback: sp.fallback };
     if (voicePref === "real" && gsv && real.ready()) return { eng: "real", m, gsv, ok };
     if (kok.ready()) return { eng: "kokoro", m, gsv, ok };
     if (sysSt.ok) return { eng: "sys", m, gsv, ok };
@@ -298,13 +306,14 @@ function create(o) {
     const e = engineNow(), m = e.m, ok = e.eng === "trained" || !!e.ok;
     const after = ok ? `（捞捞的声音第 ${m.version} 版已下好，这台电脑装上声音组件就换上）` : "（捞捞的声音训练、考试通过后自动换上）";
     const label = e.eng === "teacher" ? "老师的声音（照着上传的录音说）"
-      : e.eng === "trained" ? `捞捞的声音（第 ${m.version} 版）`
+      : e.eng === "trained" ? `${speakerLabel(e.key)}的声音（第 ${m.version} 版）` + (e.fallback ? `（${speakerLabel(speaker)}的声音还在下载，下好了自动换）` : "")
       : e.eng === "real" ? "真人感声音（声音组件照着公开录音说）" + after
       : e.eng === "kokoro" ? "好听的临时声音（Kokoro 中文女声）" + after
       : e.eng === "sys" ? "临时用电脑自带的朗读" + after
       : ok ? `捞捞的声音第 ${m.version} 版（这台电脑还没装声音组件）` : `捞捞的声音还没训练好${sysSt.why ? "，" + sysSt.why : ""}：回答先只出字（训练、考试通过后自动下载）`;
     return { on: speakOn, model: ok, version: ok ? m.version : null, gsv: !!e.gsv, engine: voice.state.state, can: !!e.eng, temp: !["trained", "teacher"].includes(e.eng) && !!e.eng, kind: e.eng, pref: voicePref,
-      choices: { kokoro: kok.ready(), real: !!(e.gsv && real.ready()), teacher: !!(e.gsv && tv.ready()) }, teacher: tv.info(), label };
+      choices: { kokoro: kok.ready(), real: !!(e.gsv && real.ready()), teacher: !!(e.gsv && tv.ready()) }, teacher: tv.info(), label,
+      speaker, speakers: S().models.speakers ? S().models.speakers() : [] };
   }
   const cacheWav = (t, tag) => path.join(S().dir, "say", crypto.createHash("sha1").update(t + "|" + tag).digest("hex").slice(0, 20) + ".wav");
   function pack(buf, t, extra) { const w = MEDIA.readWav(buf); return { wav: buf.toString("base64"), text: t, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipLevels(w.samples, w.rate, 25), ...extra }; }
@@ -346,7 +355,7 @@ function create(o) {
           // 训练时定好的念法（语速、采样）：跟着模型一起发布的 voice-params.json，老版本没有就用默认
           let vp = {}; try { if (m.files.params) vp = JSON.parse(fs.readFileSync(m.files.params, "utf8")) || {}; } catch (x) {}
           const extra = {}; for (const k of ["temperature", "top_p", "top_k"]) if (typeof vp[k] === "number") extra[k] = vp[k];
-          return pack(await cached(t, "v" + m.version, () => voice.tts({ text: t, refWav: m.files.ref, promptText: prompt, gpt: m.files.gpt, sovits: m.files.sovits, speed: typeof vp.speed === "number" ? vp.speed : 1.0, extra })), t, { version: m.version, kind: "trained" });
+          return pack(await cached(t, (e.key && e.key !== "laolao-voice" ? e.key + "|v" : "v") + m.version, () => voice.tts({ text: t, refWav: m.files.ref, promptText: prompt, gpt: m.files.gpt, sovits: m.files.sovits, speed: typeof vp.speed === "number" ? vp.speed : 1.0, extra })), t, { version: m.version, kind: "trained" });
         }
         const r = real.ref();
         return pack(await cached(t, "real|" + r.wav, () => voice.tts({ text: t, refWav: r.wav, promptText: r.text })), t, { version: 0, temp: true, kind: "real" });
@@ -392,7 +401,14 @@ function create(o) {
     log(`声音考试（${e.eng}）：错字率 ${Math.round(r.cer * 100)}%，数字念对 ${r.numOk == null ? "—" : Math.round(r.numOk * 100) + "%"}`);
     return out;
   }
-  function setVoicePref(v) { voicePref = ["real", "teacher"].includes(v) ? v : "kokoro"; try { fs.writeFileSync(path.join(o.dir(), "voice-pref.json"), JSON.stringify({ pref: voicePref })); } catch (e) {} return voiceInfo(); }
+  function setVoicePref(v) { voicePref = ["real", "teacher"].includes(v) ? v : "kokoro"; savePref(); return voiceInfo(); }
+  // 换演说人：记住；这台电脑还没有这个声音就开始下（下好之前先用捞捞的）
+  function setSpeaker(k) {
+    if (!GM.isSpeaker(k)) throw new Error("没有这个演说人");
+    speaker = k; savePref();
+    if (k !== "laolao-voice" && S().models.add) S().models.add(k);
+    return voiceInfo();
+  }
   // 说过的话留 200 段，再多删旧的
   function tidy() { try { const d = path.join(S().dir, "say"); const fsx = fs.readdirSync(d).map((f) => ({ f: path.join(d, f), t: fs.statSync(path.join(d, f)).mtimeMs })).sort((a, b) => b.t - a.t); for (const x of fsx.slice(200)) fs.rmSync(x.f, { force: true }); } catch (e) {} }
 
@@ -618,7 +634,7 @@ function create(o) {
   const mm = () => S().xz.mindmap;
   return {
     apiInfo: () => api.info(), apiConnect: async () => { if (!mm()) throw new Error("没有带思维导图的接入"); return api.connect(mm()); }, apiDisconnect: async () => api.disconnect(mm()),
-    state, send, speak, fuse, product, setActive, hear, setCall, prepStatus, prepRun, setVoicePref, voiceTest, voiceExam,
+    state, send, speak, fuse, product, setActive, hear, setCall, prepStatus, prepRun, setVoicePref, setSpeaker, voiceTest, voiceExam,
     // 知识库：捞小智「先核对再回答」查的本机资料（一个文件夹，放 .txt / .md）
     kb: async () => { const x = S().xz, k = x.kb; fs.mkdirSync(k.dir, { recursive: true }); let maps = null; try { maps = x.mindmap ? (await x.mindmap.list()).maps.map((m) => m.title) : null; } catch (e) {}
       let r = null; try { r = await k.refresh({}); } catch (e) {}

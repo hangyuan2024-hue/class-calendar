@@ -73,7 +73,20 @@
       player = new Audio(r.url); player.play().catch(() => {});
     } catch (e) { toast("捞捞说不出来：" + e.message); }
   }
-  (async () => { try { const st = await call("laoVoiceState"); $("#laoSpeak").checked = st.on; $("#laoSpeakWrap").title = st.model ? `捞捞的专属声音（第 ${st.version} 版）：把回复念出来` : "捞捞的声音还没训练好 / 还没下载（捞捞算力训好后自动下载）"; } catch (e) {} })();
+  // 演说人下拉框：清单里公开的声音不止一个时才显示
+  function paintWho(st) {
+    const sps = st.speakers || [], sel = $("#laoWho");
+    $("#laoWhoWrap").hidden = sps.length < 2;
+    sel.innerHTML = sps.map((x) => `<option value="${x.key.replace(/"/g, "")}">${x.label.replace(/[<>&]/g, "")}${x.ready ? "" : "（要下载）"}</option>`).join("");
+    sel.value = st.speaker || "laolao-voice";
+    $("#laoSpeakWrap").title = st.model ? `${st.label}的声音（第 ${st.version} 版）：把回复念出来` : "捞捞的声音还没训练好 / 还没下载（捞捞算力训好后自动下载）";
+  }
+  (async () => { try { const st = await call("laoVoiceState"); $("#laoSpeak").checked = st.on; paintWho(st); } catch (e) {} })();
+  $("#laoWho").onchange = guard(async () => {
+    const st = await call("setSpeaker", $("#laoWho").value); paintWho(st);
+    const x = (st.speakers || []).find((y) => y.key === st.speaker);
+    toast(st.using !== st.speaker ? `演说人换成「${x ? x.label : st.speaker}」：正在下载他的声音，下好之前先用${st.label}的` : `演说人换成「${st.label}」`);
+  });
   $("#laoSpeak").onchange = guard(async () => { const st = await call("setLaoSpeak", $("#laoSpeak").checked); if (st.on && !st.model) toast("捞捞的声音还没下载好：训练好后会自动下载"); else if (st.on && !st.gsv) toast("要先在「我的声音」里装好 GPT-SoVITS，捞捞才能说话"); });
   function endBot() { if (bot) { const tx = bot.querySelector(".t").textContent; if (tx.trim()) said = tx; const c = bot.querySelector(".cursor"); if (c) c.remove(); if (!bot.querySelector(".t").textContent.trim()) bot.remove(); else typeset(bot); } bot = null; }
   window.cc.on("agent", (e) => {

@@ -130,6 +130,24 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
   assert.equal(show.setSpeak(false).on, false); assert.equal(await show.speak("你好"), null); show.setSpeak(true);
   ok("开口说话：用最新发布的捞捞声音，一句一段，带口型响度；去掉公式和 markdown；能关");
 
+  // 5b. 演说人：发布了赵老师的声音 → 列出来；选了才下载，下好之前先用捞捞的；下好了用赵老师的说
+  {
+    publish("speaker-zhao", 1, { gpt: ["g.ckpt", "gptZ"], sovits: ["s.pth", "sovZ"], ref: ["ref.wav", "RIFF"], reftext: ["ref.txt", "同学们好。"] }, { label: "赵老师" });
+    await show.state(); await show.fuse("看演说人");
+    let vi = (await show.state()).voice;
+    assert.deepEqual(vi.speakers.map((x) => [x.key, x.label, x.ready]), [["laolao-voice", "捞捞", true], ["speaker-zhao", "赵老师", false]], JSON.stringify(vi.speakers));
+    vi = show.setSpeaker("speaker-zhao");
+    assert.equal(vi.speaker, "speaker-zhao"); assert.match(vi.label, /捞捞的声音（第 1 版）.*赵老师的声音还在下载/);
+    let z = null;
+    for (let i = 0; i < 100; i++) { z = await show.speak("我们来看第" + i + "题。"); if (z && z.kind === "trained" && /赵老师/.test((await show.state()).voice.label)) break; await sleep(100); }
+    assert.match((await show.state()).voice.label, /赵老师的声音（第 1 版）/);
+    assert.ok(z && z.wav && z.version === 1);
+    assert.throws(() => show.setSpeaker("qa-lora"), /没有这个演说人/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "work", "show", "voice-pref.json"), "utf8")).speaker, "speaker-zhao", "记住选的演说人");
+    show.setSpeaker("laolao-voice"); assert.match((await show.state()).voice.label, /捞捞的声音（第 1 版）/);
+    ok("演说人：发布了赵老师的声音就能选；选了才下载，下好前先用捞捞的；记住选择；能换回捞捞");
+  }
+
   // 6. 这台电脑正在算任务：不抢显卡
   task = "训练答题大脑";
   await assert.rejects(() => show.send("你好"), /正在算「训练答题大脑」.*暂停计算/);

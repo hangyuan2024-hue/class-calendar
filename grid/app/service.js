@@ -735,6 +735,7 @@ function createService(o) {
     showPrep: async () => show.prepStatus(),
     showPrepRun: async (opt) => show.prepRun(opt || {}),
     async showVoicePref(v) { return show.setVoicePref(v); },
+    async showSpeaker(k) { return show.setSpeaker(k); },
     showVoiceTest: async () => show.voiceTest(),
     showApi: async () => show.apiInfo(),
     // 捞小智的大脑：本机模型 / 云端（DeepSeek）；Key 只存在这台电脑上，界面上只拿得到后四位

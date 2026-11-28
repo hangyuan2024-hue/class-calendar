@@ -239,7 +239,7 @@ def align_script(got, script):
         cuts.append(sorted(c))
     bi = [set(a[k:k + 2] for k in range(len(a) - 1)) for a, _ in N]
     max_cer, snap = float(p.get("alignMaxCer", 0.3)), int(p.get("alignSnap", 2))
-    keep, bad = [], 0
+    keep, bad, asr_keep = [], 0, []
     for wp, txt, d in got:
         q, _ = _anorm(txt)
         if len(q) < 2:
@@ -259,6 +259,8 @@ def align_script(got, script):
                 best = (e, mp[s_], mp[t_ - 1])
         if not best or best[0] / float(len(q)) > max_cer:
             bad += 1
+            if p.get("alignKeepAsr"):   # 录音不全是照稿子念的（讲课录音）：对不上稿子的用识别出来的字
+                asr_keep.append((wp, txt, d))
             continue
         (k0, i0), (k1, i1) = best[1], best[2]
         near = lambda k, i: min(cuts[k], key=lambda c: abs(c - i))
@@ -311,7 +313,9 @@ def align_script(got, script):
     lg.output(af_)
     lg.log("对照录音稿：%d 段对上了稿子（文字换成稿子原文，平均识别错字 %.0f%%），%d 段对不上扔掉，%d 段是重读的（留了后念的那遍）；稿子 %d 句里念到了 %d 句"
            % (len(out), 100 * sum(x[4] for x in out) / max(len(out), 1), bad, dup, len(lines_), len(hit)))
-    return [(x[0], x[1], x[2]) for x in out]
+    if asr_keep:
+        lg.log("对不上稿子的 %d 段用识别出来的字（不是照稿子念的部分）" % len(asr_keep))
+    return [(x[0], x[1], x[2]) for x in out] + asr_keep
 
 
 if imps:
@@ -1035,9 +1039,35 @@ finally:
 
 # ---------------- 6. 把关：试听句识别回文字，错字太多 = 念得乱，不发布 ----------------
 #   （以前不考就发布：第 2 版念出来全是乱的，也直接发给了老师端）
+_CN_NUM = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_UNIT = {"十": 10, "百": 100, "千": 1000, "万": 10000}
+
+
+def _cn2num(m):
+    """「二百七十三」→ 273，「二零二六」→ 2026（一个一个念的），「十二」→ 12"""
+    w = m.group(0)
+    if len(w) == 1 and w not in _CN_UNIT:
+        return w   # 单个「一」「二」多半不是数（一步一步、二话不说）：不换
+    if not any(c in _CN_UNIT for c in w):
+        return "".join(str(_CN_NUM[c]) for c in w)
+    total, sec, num = 0, 0, 0
+    for c in w:
+        if c in _CN_NUM:
+            num = _CN_NUM[c]
+        elif c == "万":
+            total += (sec + num) * 10000
+            sec, num = 0, 0
+        else:
+            sec += (num or 1) * _CN_UNIT[c]
+            num = 0
+    return str(total + sec + num)
+
+
 def _norm(t):
+    """把关比对用：去标点；汉字写的数字换成阿拉伯数字（识别出来常写成 2026、273，念得其实是对的）"""
     import re as _r
-    return _r.sub(r"[^\u4e00-\u9fffA-Za-z0-9]", "", str(t)).lower()
+    t = _r.sub(r"[零〇一二两三四五六七八九十百千万]+", _cn2num, str(t))
+    return _r.sub(r"[^\u4e00-\u9fffA-Za-z0-9]", "", t).lower()
 
 
 def _cer(a, b):

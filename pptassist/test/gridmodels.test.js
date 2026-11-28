@@ -78,6 +78,25 @@ const ok = (m) => console.log("✓", m);
     assert.deepEqual(g2.privateNames(), ["voice-王老师"]);
     ok("老师自己的声音：填了声音码才下载（码不对会提示）；下好后念课件时用它");
   }
+  // 演说人：清单里公开的声音（捞捞 + speaker-*）都列出来，名字用发布时写的 label；选了谁才下谁；记住了下次照样管它的更新
+  {
+    const vf = (v) => ({ version: v, metrics: v === 1 ? { label: "赵老师" } : {}, files: ["gpt", "sovits", "ref"].map((n) => ({ name: n, url: `${base}/pub/v1/${n}.bin`, size: blobs.v1.length, sha256: crypto.createHash("sha256").update(blobs.v1).digest("hex") })) });
+    man = { models: { "laolao-voice": vf(2), "speaker-zhao": vf(1), "qa-lora": ent("v1") } };
+    const g3 = G.create({ dir: path.join(tmp, "gm3"), sources: [base + "/pub/models/manifest.json"], want: ["laolao-voice"] });
+    await g3.check();
+    const sp = g3.speakers();
+    assert.deepEqual(sp.map((x) => [x.key, x.label, x.ready]), [["laolao-voice", "捞捞", true], ["speaker-zhao", "赵老师", false]], JSON.stringify(sp));
+    assert.equal(g3.use("speaker-zhao"), null, "没选不下载");
+    assert.ok(g3.add("speaker-zhao")); assert.ok(!g3.add("speaker-zhao"), "加过一次就不再加");
+    for (let i = 0; i < 50 && !g3.use("speaker-zhao"); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(g3.use("speaker-zhao") && g3.use("speaker-zhao").files.gpt, "选了赵老师就下载");
+    const g4 = G.create({ dir: path.join(tmp, "gm3"), sources: [base + "/pub/models/manifest.json"], want: ["laolao-voice"] });
+    man.models["speaker-zhao"] = { ...vf(2), metrics: { label: "赵老师" } };
+    await g4.check();
+    assert.equal(g4.use("speaker-zhao").version, 2, "重开以后也管赵老师的声音更新");
+    assert.ok(G.isSpeaker("speaker-zhao") && G.isSpeaker("laolao-voice") && !G.isSpeaker("qa-lora") && !G.isSpeaker("voice-王老师"));
+    ok("演说人：列出公开的声音（捞捞、赵老师），选了谁才下谁，以后照样自动更新");
+  }
   srv.close(); fs.rmSync(tmp, { recursive: true, force: true });
   console.log("捞捞自己的模型（老师端）：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

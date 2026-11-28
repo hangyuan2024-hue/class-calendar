@@ -32,6 +32,14 @@
     $("#shMe").textContent = `现在是 ${me.role} ${me.name}${me.class ? " · " + me.class : me.dept ? " · " + me.dept : ""}`;
     $("#shVoice").textContent = "声音：" + S.voice.label;
     $("#shVoiceInstall").hidden = !(S.voice.model && !S.voice.gsv);
+    // 演说人：清单里公开的声音（捞捞、赵老师……）；只有一个的时候不显示
+    const sw = $("#shSpeakerWrap"), sp = $("#shSpeaker"), sps = S.voice.speakers || [];
+    if (sw && sp) {
+      sw.hidden = sps.length < 2;
+      const html = sps.map((x) => `<option value="${esc(x.key)}">${esc(x.label)}${x.ready ? "" : "（要下载）"}</option>`).join("");
+      if (sp.dataset.html !== html) { sp.innerHTML = html; sp.dataset.html = html; }
+      if (S.voice.speaker) sp.value = S.voice.speaker;
+    }
     const vp = $("#shVoicePick");
     if (vp) {
       const ch = S.voice.choices || {}, tOpt = vp.querySelector('[value="teacher"]');
@@ -551,6 +559,7 @@
   $("#shVoiceInstall").onclick = guard(async () => { const b = $("#shVoiceInstall"); b.disabled = true; b.textContent = "正在装（几个 G，可以先接着用）…"; try { S = await call("showInstallVoice"); paint(); toast("声音组件装好了"); } finally { b.disabled = false; b.textContent = "装上声音组件"; } });
   $("#shCheck").onclick = guard(async () => { const b = $("#shCheck"); b.disabled = true; b.textContent = "正在看…"; try { const n = S ? S.product.build : 0; S = await call("showCheck"); paint(); toast(S.product.build > n ? `有新版：成品现在是第 ${S.product.build} 版` : "没有新版：现在用的就是最新的"); } finally { b.disabled = false; b.textContent = "看有没有新版"; } });
   $("#shPptOpen").onclick = guard(() => call("showOpenPpt", false));
+  if ($("#shSpeaker")) $("#shSpeaker").onchange = guard(async () => { S.voice = await call("showSpeaker", $("#shSpeaker").value); spReset(); paint(); const x = (S.voice.speakers || []).find((y) => y.key === S.voice.speaker); toast(x && !x.ready ? `演说人换成「${x.label}」：正在下载他的声音，下好之前先用捞捞的` : "演说人换成：" + (x ? x.label : S.voice.speaker)); });
   if ($("#shVoicePick")) $("#shVoicePick").onchange = guard(async () => { S.voice = await call("showVoicePref", $("#shVoicePick").value); spReset(); paint(); toast("声音换成：" + S.voice.label); });
   if ($("#shDeckClose")) $("#shDeckClose").onclick = () => showDeck(false);
   if ($("#shKb")) $("#shKb").onclick = guard(async () => {

@@ -61,6 +61,16 @@ function createService(env) {
   // 捞捞自己训练的模型（捞捞算力每天训练、评测通过才发布）：后台自动下载，下次生成时才换上
   const grid = GridModels.create({ dir: path.join(USER, "grid-models"), want: ["qversion-lora", "qa-lora", "ppt-lora", "laolao-voice", "voice-base"], codes: () => [profile && profile.voiceCode], onEvent: (e) => send("aiav", { stage: "gridmodel", ...e }), ...(env.gridOpt || {}) });
   if (env.gridModels !== false) grid.start();
+  // 演说人（捞捞 / 赵老师……）：选了别的就把他的声音也下好；没下好之前先用捞捞的
+  const speakerKey = () => (profile && GridModels.isSpeaker(profile.speaker) ? profile.speaker : "laolao-voice");
+  if (env.gridModels !== false && speakerKey() !== "laolao-voice") grid.add(speakerKey());
+  const okVoice = (x) => !!(x && x.files && x.files.gpt && x.files.sovits && x.files.ref);
+  function speakerModel() {
+    const k = speakerKey();
+    if (k !== "laolao-voice") { const x = grid.use(k); if (okVoice(x)) return { m: x, key: k }; }
+    return { m: grid.use("laolao-voice"), key: "laolao-voice", fallback: k !== "laolao-voice" };
+  }
+  const speakerLabel = (k) => { const x = grid.speakers().find((y) => y.key === k); return (x && x.label) || "捞捞"; };
   const llm = LLM.create({ dir: P("llm", "x").slice(0, -2), store: STORE, exe: env.llamaExe, exeCpu: env.llamaCpuExe, mirror,
     // 捞捞算力训练、考试通过的答题 LoRA：下次启动 AI 助手时换上；带上起不来就退回上一版
     // PPT 助手主要是改 PPT：有考过试的「改 PPT」LoRA 就用它（它训练时混着答题的数据，讲题不会变差），没有再用答题 LoRA
@@ -87,8 +97,8 @@ function createService(env) {
     if (tm) return { who: "own", label: "老师自己的声音（捞捞算力训练的）", ref: tm.files.ref, prompt: tm.prompt, gpt: tm.files.gpt, sovits: tm.files.sovits, tag: "t" + tm.version };
     const v = profile.voice;
     if (v && fs.existsSync(P(v.ref))) { const vb = grid.use("voice-base"); return { who: "own", label: "老师自己的声音（照着上传的录音学的）", ref: P(v.ref), prompt: v.prompt || "", gpt: vb && vb.files.gpt, sovits: vb && vb.files.sovits, tag: "r" + v.seconds + (vb ? vb.version : 0) }; }
-    const m = grid.use("laolao-voice");
-    if (m && m.files.gpt && m.files.sovits && m.files.ref) { let prompt = ""; try { prompt = fs.readFileSync(m.files.reftext, "utf8").trim(); } catch (e) {} return { who: "laolao", label: `默认的捞捞声音（第 ${m.version} 版）`, ref: m.files.ref, prompt, gpt: m.files.gpt, sovits: m.files.sovits, tag: "l" + m.version }; }
+    const sp = speakerModel(), m = sp.m;
+    if (okVoice(m)) { let prompt = ""; try { prompt = fs.readFileSync(m.files.reftext, "utf8").trim(); } catch (e) {} return { who: "laolao", label: sp.key === "laolao-voice" ? `默认的捞捞声音（第 ${m.version} 版）${sp.fallback ? "（选的演说人还在下载）" : ""}` : `${speakerLabel(sp.key)}的声音（第 ${m.version} 版）`, ref: m.files.ref, prompt, gpt: m.files.gpt, sovits: m.files.sovits, tag: (sp.key === "laolao-voice" ? "l" : sp.key + "|l") + m.version }; }
     return null;
   }
   async function ensureDeck() {
@@ -539,12 +549,14 @@ function createService(env) {
       return { url: dataUrl(wav, "audio/wav"), text: t, who: v.who, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipLevels(w.samples, w.rate, 25) };
     },
     // 捞捞说话：用捞捞智能体的专属声音（捞捞算力训的 laolao-voice）把回复念出来；要这台电脑开着 GPT-SoVITS（「我的声音」里启动）
-    laoVoiceState() { const m = grid.use("laolao-voice"); return { on: !!profile.laoSpeak, model: !!(m && m.files.gpt && m.files.sovits && m.files.ref), version: m ? m.version : null, engine: voice.state.state, gsv: !!profile.gsvDir }; },
+    laoVoiceState() { const sp = speakerModel(), m = sp.m; return { on: !!profile.laoSpeak, model: okVoice(m), version: m ? m.version : null, engine: voice.state.state, gsv: !!profile.gsvDir, speaker: speakerKey(), using: sp.key, label: speakerLabel(sp.key), speakers: grid.speakers() }; },
+    // 换演说人：捞小智和「捞捞说话」都用这一个
+    setSpeaker(k) { if (!GridModels.isSpeaker(k)) throw new Error("没有这个演说人"); profile.speaker = k; saveProfile(); if (k !== "laolao-voice") grid.add(k); return H.laoVoiceState(); },
     setLaoSpeak(on) { profile.laoSpeak = !!on; saveProfile(); return H.laoVoiceState(); },
     async laoSpeak(text) {
       if (!profile.laoSpeak) return null;
-      const m = grid.use("laolao-voice");
-      if (!m || !m.files.gpt || !m.files.sovits || !m.files.ref) return { skip: "捞捞的声音还没下载好（捞捞算力训练好后自动下载）" };
+      const sp = speakerModel(), m = sp.m;
+      if (!okVoice(m)) return { skip: "捞捞的声音还没下载好（捞捞算力训练好后自动下载）" };
       if (voice.state.state !== "ready") {
         if (!profile.gsvDir) return { skip: "要先在「我的声音」里装好 GPT-SoVITS，捞捞才能说话" };
         await voice.start(profile.gsvDir, env.voiceOpt || {});
@@ -555,7 +567,7 @@ function createService(env) {
       if (t.length > 160) { const cut = t.slice(0, 160); const k = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？")); t = k > 20 ? cut.slice(0, k + 1) : cut + "……"; }
       let prompt = ""; try { prompt = fs.readFileSync(m.files.reftext, "utf8").trim(); } catch (e) {}
       fs.mkdirSync(P("cache"), { recursive: true });
-      const wav = P("cache", `lao-${hash(t + "|" + m.version)}.wav`);
+      const wav = P("cache", `lao-${hash(t + "|" + (sp.key === "laolao-voice" ? "" : sp.key + "|") + m.version)}.wav`);
       if (!fs.existsSync(wav)) fs.writeFileSync(wav, await voice.tts({ text: t, refWav: m.files.ref, promptText: prompt, gpt: m.files.gpt, sovits: m.files.sovits }));
       return { url: dataUrl(wav, "audio/wav"), text: t };
     },

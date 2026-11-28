@@ -73,6 +73,25 @@ const ok = (m) => console.log("✓ " + m);
     assert.equal((await sv4.H.setShowSpeak(false)).on, false); assert.equal(await sv4.H.showSpeak("你好"), null);
     assert.equal((await sv4.H.showRole("staff")).who.me.role, "教务员");
     await assert.rejects(async () => sv4.H.showOpenPpt(), /还没有做好的 PPT/);
+    // 演说人：本机有赵老师的声音 → 列出来；选了以后成品展示和「捞捞说话」都用他的；没有的演说人不收
+    {
+      const zv = path.join(user2, "grid-models", "speaker-zhao", "1");
+      fs.mkdirSync(zv, { recursive: true });
+      for (const [k, b] of [["gpt", "gz"], ["sovits", "sz"], ["reftext", "同学们好"]]) fs.writeFileSync(path.join(zv, k), b);
+      fs.copyFileSync(ref, path.join(zv, "ref"));
+      const stf = path.join(user2, "grid-models", "state.json"), sj = JSON.parse(fs.readFileSync(stf, "utf8"));
+      sj.current["speaker-zhao"] = { version: 1, metrics: { label: "赵老师" }, files: Object.fromEntries(["gpt", "sovits", "ref", "reftext"].map((k) => [k, path.join(zv, k)])) };
+      fs.writeFileSync(stf, JSON.stringify(sj));
+      const sv5 = createService({ sysTtsFactory, user: user2, documents: user2, version: "t", send() {}, pickFile: async () => null, pickDir: async () => gsv, openPath() {}, reveal() {}, openExternal() {}, gridModels: false,
+        voiceOpt: { cmd: process.execPath, args: (p) => [path.join(__dirname, "fake-gsv.js"), String(p)], waitMs: 15000 } });
+      let ls = sv5.H.laoVoiceState();
+      assert.deepEqual(ls.speakers.map((x) => [x.key, x.label]), [["laolao-voice", "捞捞"], ["speaker-zhao", "赵老师"]]); assert.equal(ls.speaker, "laolao-voice");
+      ls = sv5.H.setSpeaker("speaker-zhao"); assert.equal(ls.using, "speaker-zhao"); assert.equal(ls.label, "赵老师");
+      assert.match((await sv5.H.showState()).voice.label, /赵老师的声音（第 1 版）/);
+      assert.throws(() => sv5.H.setSpeaker("qa-lora"), /没有这个演说人/);
+      sv5.H.setSpeaker("laolao-voice"); assert.match((await sv5.H.showState()).voice.label, /默认的捞捞声音/);
+      sv5.H.voiceStop();
+    }
     sv4.H.voiceStop();
     ok("成品展示：上传过声音的老师用自己的声音；什么都没上传的用默认的捞捞声音开口说话（带口型响度）；能关掉；状态里有成品第几版、身份、模拟教务的数据");
     sv3.H.voiceStop();

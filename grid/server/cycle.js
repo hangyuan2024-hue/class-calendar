@@ -250,6 +250,7 @@ function attach(core, opt = {}) {
       const cur = released(pub.model);
       const v = (one("select max(version) as v from models where name=?", pub.model) || {}).v || 0;
       const g = files.length === (pub.files || []).length ? better(pub, cur, metrics) : { ok: false, why: "评测没交出模型文件" };
+      if (pub.label) metrics.label = String(pub.label).slice(0, 20);   // 演说人的名字（老师端「演说人」里显示的，比如「赵老师」）
       const state = g.ok && !pub.manual ? "released" : g.ok ? "candidate" : "rejected";
       run("insert into models(name,version,files,metrics,state,run_id,created,note,private) values(?,?,?,?,?,?,?,?,?)", pub.model, v + 1, S(files.map((f) => ({ ...f, size: res[f.name + "_size"] || 0, sha256: res[f.name + "_sha256"] || "" }))), S(metrics), state, r.id, clock(), g.why, pub.private ? 1 : 0);
       if (pub.private) codeOf(pub.model);
