@@ -112,6 +112,8 @@ pin = os.path.join(CACHE, "pin.txt")
 frz = subprocess.run([VPY, "-m", "pip", "freeze"], capture_output=True, text=True, env=ENV).stdout.splitlines()
 with open(pin, "w") as fh:
     fh.write("\n".join(x for x in frz if re.match(r"^(torch|torchvision|torchaudio)==", x)) + "\n")
+    # transformers 5 去掉了 HybridCache，新版 diffusers 画立绘还要用它：钉在 4.x
+    fh.write("transformers>=4.49,<5\n")
 ENV["PIP_CONSTRAINT"] = pin
 
 HY = os.path.join(CACHE, "Hunyuan3D-2")
@@ -138,8 +140,8 @@ if not os.path.exists(mark):
     lg.progress(0.05, "装 Hunyuan3D-2 要的包")
     req = os.path.join(HY, "requirements.txt")
     if os.path.exists(req):
-        # 不装 gradio 这些界面用的（用不上，还容易和别的包打架）
-        lines = [x for x in open(req, encoding="utf-8").read().splitlines() if x.strip() and not re.match(r"^\s*(gradio|fastapi|uvicorn|bpy|deepspeed)", x, re.I)]
+        # 不装 gradio 这些界面用的（用不上，还容易和别的包打架）；transformers / diffusers 由工坊自己装新版
+        lines = [x for x in open(req, encoding="utf-8").read().splitlines() if x.strip() and not re.match(r"^\s*(gradio|fastapi|uvicorn|bpy|deepspeed|transformers|diffusers)\b", x, re.I)]
         rq = os.path.join(CACHE, "req-hy.txt")
         open(rq, "w").write("\n".join(lines) + "\n")
         sh([VPY, "-m", "pip", "install", "-r", rq, "pybind11", "ninja"], "装包")

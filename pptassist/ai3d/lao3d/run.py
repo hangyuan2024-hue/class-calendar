@@ -64,11 +64,20 @@ def _pip(args, index):
         raise RuntimeError("安装失败：" + " ".join(args))
 
 
+def _edit_plus_ok():
+    # diffusers 是懒加载：版本对不上（比如 transformers 太新 / 太旧）时这里会直接报错，当成「没装好」重装
+    try:
+        return _has("diffusers") and hasattr(__import__("diffusers"), "QwenImageEditPlusPipeline")
+    except Exception as e:
+        log("画立绘的组件不能用，重装：%s" % str(e).splitlines()[-1][:200])
+        return False
+
+
 def setup(hy):
     index = None if reachable("https://pypi.org/simple/") else "https://pypi.tuna.tsinghua.edu.cn/simple"
     use_mirror()
     steps = [("基础组件", ["numpy", "scipy", "opencv-python", "pillow"], lambda: all(_has(m) for m in ("numpy", "scipy", "cv2", "PIL"))),
-             ("diffusers 新版（画立绘用）", ["diffusers>=0.36", "accelerate", "huggingface_hub", "transformers>=4.49"], lambda: _has("diffusers") and hasattr(__import__("diffusers"), "QwenImageEditPlusPipeline")),
+             ("diffusers 新版（画立绘用）", ["diffusers>=0.36", "accelerate", "huggingface_hub", "transformers>=4.49,<5"], _edit_plus_ok),
              ("4bit 读图（内存小时用）", ["bitsandbytes"], lambda: _has("bitsandbytes")),
              ("省显存组件 mmgp", ["mmgp==3.2.7"], lambda: _has("mmgp"))]
     for i, (name, pkgs, ok) in enumerate(steps):
