@@ -129,9 +129,10 @@ let rnd = seed; const rand = () => ((rnd = (rnd * 1103515245 + 12345) % 21474836
   const bad = Agent.create({ server: url, token: machines[0].cred.token, pubkey: Tools.keypair().pub, workDir: path.join(tmp, "bad"), python: PY });
   const jid = await Tools.plan(admin, (fs.writeFileSync(planFile, JSON.stringify({ jobs: [{ name: "签名测试", kind: "map", recipe: path.join(ROOT, "recipes/demo_avatar.py"), params: { count: 1 } }] })), planFile));
   const L = await bad.api("/api/lease", { caps: {} });
-  let err = null; bad.on("log", (l) => { if (l.level === "error") err = l.msg; });
-  // 等它真的领到、核对完签名（Windows 上第一次查硬盘空间要调 PowerShell，比 1.5 秒慢）：最多等 20 秒
-  bad.start(); for (let i = 0; i < 200 && !err; i++) await sleep(100); await bad.stop();
+  let err = null; const blog = []; bad.on("log", (l) => { blog.push(l.msg); if (l.level === "error" || /签名不对/.test(l.msg)) err = l.msg; });
+  // 等它真的领到、核对完签名（Windows 上第一次查硬盘空间、显卡要调 PowerShell，CI 的机器上偶尔要半分钟以上）：最多等 90 秒
+  bad.start(); for (let i = 0; i < 900 && !err; i++) await sleep(100); await bad.stop();
+  if (!err) console.log("没等到签名核对，它的日志：\n" + blog.slice(-20).join("\n"));
   ok("签名核对：拿错的公钥（相当于别人冒充管理员发的配方）→ 不跑：" + (err || "").slice(0, 40));
   assert.match(err || "", /签名不对/);
 
