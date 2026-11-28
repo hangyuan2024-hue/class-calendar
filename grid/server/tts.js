@@ -7,7 +7,9 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const LITE = require("../app/litevoice");
+// 本机念的那套在 app/ 里；通用版调度中心不带客户端，用到时再加载
+let LITE = null;
+const lite = () => LITE || (LITE = require("../app/litevoice"));
 
 function create(o) {
   const dir = path.join(o.dataDir, "tts-lite");
@@ -52,7 +54,7 @@ function create(o) {
     const x = lites[name];
     if (!x || x.version !== m.version) {
       if (x) x.lite.stop();
-      lites[name] = { lite: (o.liteFactory || LITE.create)({ model: () => m, sherpa, node: process.execPath, threads: o.threads || 2, log, ...(o.liteOpt || {}) }), version: m.version };
+      lites[name] = { lite: (o.liteFactory || lite().create)({ model: () => m, sherpa, node: process.execPath, threads: o.threads || 2, log, ...(o.liteOpt || {}) }), version: m.version };
     }
     return lites[name].lite;
   }
