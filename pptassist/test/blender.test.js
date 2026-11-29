@@ -51,6 +51,26 @@ const fake = http.createServer((q, r) => {
   await assert.rejects(b.open({ exe: null, waitMs: 1 }).catch((e) => { if (e.code === "NOEXE" || /没连上/.test(e.message)) throw e; }), /Blender/);
   ok("没连上：告诉老师点「打开 Blender」或者装插件；插件文件放在数据文件夹里（想一直用就在 Blender 里从磁盘安装）");
 
+  // ---------- 多开 Blender 抢端口（「口令不对」）：很快说清楚，不干等两分钟；正在启动的不再开第二个；装过的旧插件先换新 ----------
+  {
+    const other = http.createServer((q, r) => { r.writeHead(401); r.end(JSON.stringify({ ok: false, error: "口令不对" })); });
+    await new Promise((r) => other.listen(0, "127.0.0.1", r));
+    fs.writeFileSync(process.env.LAOLAO_BLENDER_LINK, JSON.stringify({ port: other.address().port, token: "tok" }));
+    const cfgRoot = path.join(tmp, "bcfg"); const ad = path.join(cfgRoot, "5.2", "scripts", "addons"); fs.mkdirSync(ad, { recursive: true });
+    fs.writeFileSync(path.join(ad, "laolao_blender.py"), "# old");
+    let spawns = 0;
+    const b2 = B.create({ dir: path.join(tmp, "d2"), blenderConfigRoots: [cfgRoot], spawn: () => (spawns++, { pid: process.pid, unref() {} }) });
+    const s2 = await b2.status(); assert.equal(s2.code, "TOKEN"); assert.match(s2.error, /全部关掉/);
+    const t0 = Date.now();
+    await assert.rejects(b2.open({ exe: process.execPath, pollMs: 20, tokenGiveUpMs: 150 }), (e) => e.code === "TOKEN");
+    assert.ok(Date.now() - t0 < 3000, "不干等两分钟");
+    assert.ok(fs.readFileSync(path.join(ad, "laolao_blender.py"), "utf8").includes("捞小智连接"), "Blender 里装过的旧插件换成新的");
+    await assert.rejects(b2.open({ exe: process.execPath, pollMs: 20, tokenGiveUpMs: 150 }), (e) => e.code === "TOKEN");
+    assert.equal(spawns, 1, "刚打开的还在启动：不再开第二个 Blender");
+    other.close();
+  }
+  ok("多开 Blender 抢了端口：20 秒内说清楚「把 Blender 全关掉再开」；正在启动的不重复打开；Blender 里装过的旧插件先换成新的");
+
   // ---------- 连上：插件写的连接信息（端口 + 口令） ----------
   await new Promise((r) => fake.listen(0, "127.0.0.1", r));
   fs.writeFileSync(process.env.LAOLAO_BLENDER_LINK, JSON.stringify({ port: fake.address().port, token: "tok" }));

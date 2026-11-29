@@ -73,6 +73,7 @@ function create(o = {}) {
         let s = ""; res.setEncoding("utf8"); res.on("data", (c) => (s += c));
         res.on("end", () => {
           let j = null; try { j = JSON.parse(s); } catch (e) {}
+          if (res.statusCode === 401) return reject(Object.assign(new Error("连到的不是刚打开的那个 Blender（多开了几个 Blender，或者旧的还在后台）：把 Blender 全部关掉（任务管理器里也结束 blender.exe），再让我打开"), { code: "TOKEN" }));
           if (!j) return reject(new Error("Blender 回的不是 JSON（" + res.statusCode + "）"));
           if (!j.ok) return reject(Object.assign(new Error(j.error || "Blender 出错了"), { trace: j.trace }));
           resolve(j.data);
@@ -86,7 +87,7 @@ function create(o = {}) {
 
   async function status() {
     try { const p = await call("ping", {}, 4000); persist(); return { connected: true, ...p, exe: cfg.exe || null }; }
-    catch (e) { return { connected: false, error: e.message, exe: cfg.exe || findExe() || null, addon: addonFile() }; }
+    catch (e) { return { connected: false, error: e.message, code: e.code || null, exe: cfg.exe || findExe() || null, addon: addonFile() }; }
   }
 
   // 插件文件放到数据文件夹里（安装包里的文件 Blender 读不到）：老师想一直用就在 Blender 里「从磁盘安装」这个文件
@@ -97,6 +98,24 @@ function create(o = {}) {
     let same = false; try { same = fs.readFileSync(f).equals(src); } catch (e) {}
     if (!same) fs.writeFileSync(f, src);
     return f;
+  }
+
+  // Blender 里装过的旧插件（以前「装进 Blender」留下的）先换成新的：Blender 一启动先跑的是装好的那份
+  function addonDirs() {
+    const h = os.homedir();
+    const roots = process.platform === "win32" ? [path.join(process.env.APPDATA || path.join(h, "AppData", "Roaming"), "Blender Foundation", "Blender")]
+      : process.platform === "darwin" ? [path.join(h, "Library", "Application Support", "Blender")] : [path.join(h, ".config", "blender")];
+    const out = [];
+    for (const r of (o.blenderConfigRoots || roots)) { try { for (const v of fs.readdirSync(r)) { const d = path.join(r, v, "scripts", "addons"); if (fs.existsSync(path.join(d, "laolao_blender.py"))) out.push(d); } } catch (e) {} }
+    return out;
+  }
+  function syncInstalled() {
+    const src = fs.readFileSync(o.addonSrc || ADDON_SRC); let n = 0;
+    for (const d of addonDirs()) {
+      const f = path.join(d, "laolao_blender.py");
+      try { if (!fs.readFileSync(f).equals(src)) { fs.writeFileSync(f, src); n++; } } catch (e) {}
+    }
+    return n;
   }
 
   // 找 Blender：记住的 → 常见安装位置（挑版本号最大的）→ PATH 里的
@@ -124,22 +143,34 @@ function create(o = {}) {
   }
 
   // 打开 Blender 并连上（不用装插件：--python 带上连接插件）；已经连着就直接用
+  let spawnedAt = 0;
+  const childAlive = () => { if (!child || !child.pid) return false; try { process.kill(child.pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
   async function open(opt = {}) {
     const s = await status();
     if (s.connected) return s;
-    const exe = opt.exe || findExe();
-    if (!exe) throw Object.assign(new Error("这台电脑上没找到 Blender：去 blender.org 下载安装（免费），或者告诉我 blender.exe 在哪"), { code: "NOEXE" });
-    const args = [...(opt.file ? [opt.file] : []), "--python", addonFile()];
-    log("打开 " + exe);
-    const sp = o.spawn || require("child_process").spawn;
-    child = sp(exe, args, { detached: true, stdio: "ignore", windowsHide: false });
-    try { child.unref && child.unref(); } catch (e) {}
-    if (!cfg.exe) { cfg.exe = exe; saveCfg(); }
-    const t0 = Date.now();
-    while (Date.now() - t0 < (opt.waitMs || 120000)) {
-      await new Promise((r) => setTimeout(r, 700));
+    const waitMs = opt.waitMs || 120000;
+    // 刚打开的 Blender 还在启动：接着等它，别再开一个（多开会抢端口）
+    const starting = childAlive() && Date.now() - spawnedAt < waitMs;
+    if (!starting) {
+      const exe = opt.exe || findExe();
+      if (!exe) throw Object.assign(new Error("这台电脑上没找到 Blender：去 blender.org 下载安装（免费），或者告诉我 blender.exe 在哪"), { code: "NOEXE" });
+      try { if (syncInstalled()) log("Blender 里装的旧插件换成新的了"); } catch (e) {}
+      const args = [...(opt.file ? [opt.file] : []), "--python", addonFile()];
+      log("打开 " + exe);
+      const sp = o.spawn || require("child_process").spawn;
+      child = sp(exe, args, { detached: true, stdio: "ignore", windowsHide: false });
+      try { child.unref && child.unref(); } catch (e) {}
+      spawnedAt = Date.now();
+      if (!cfg.exe) { cfg.exe = exe; saveCfg(); }
+    }
+    const t0 = Date.now(); let tokSince = 0;
+    while (Date.now() - t0 < waitMs) {
+      await new Promise((r) => setTimeout(r, opt.pollMs || 700));
       const x = await status();
       if (x.connected) { log("连上了（Blender " + x.blender + "）"); return x; }
+      // 一直「口令不对」= 有别的 Blender 占着端口：不用干等两分钟
+      if (x.code === "TOKEN") { tokSince = tokSince || Date.now(); if (Date.now() - tokSince > (opt.tokenGiveUpMs || 20000)) throw Object.assign(new Error(x.error), { code: "TOKEN" }); }
+      else tokSince = 0;
     }
     throw new Error("Blender 打开了，但等了两分钟还没连上：看看 Blender 有没有弹出错误；也可以在 Blender 里装上插件（" + addonFile() + "）再试");
   }
@@ -270,7 +301,7 @@ function create(o = {}) {
     return { content, isError: !!(r && r.ok === false) };
   }
 
-  return { status, open, call, findExe, setExe, addonFile, tools, mcpTools, mcpCall, RULES, link, live, preview };
+  return { status, open, call, syncInstalled, addonDirs, findExe, setExe, addonFile, tools, mcpTools, mcpCall, RULES, link, live, preview };
 }
 
 module.exports = { create, RULES, BAD, LINK, ADDON_SRC };

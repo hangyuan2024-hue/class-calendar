@@ -24,6 +24,7 @@ import os
 import queue
 import re
 import secrets
+import socket
 import tempfile
 import threading
 import time
@@ -971,7 +972,23 @@ class _H(BaseHTTPRequestHandler):
         self._send(200, call(body.get("cmd"), body.get("args") or {}, float(body.get("timeout") or 600)))
 
     def do_GET(self):
-        self._send(200, {"ok": True, "laolao": True})
+        self._send(200, {"ok": True, "laolao": True, "pid": os.getpid(), "port": _port})
+
+
+class _Srv(ThreadingHTTPServer):
+    # Windows 上默认的「地址可重用」会让两个 Blender 同时占住同一个端口，请求被旧的那个接走 →「口令不对」
+    # 这里改成独占：端口有人用就换下一个
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        ex = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if ex is not None:
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET, ex, 1)
+            except Exception:
+                pass
+        ThreadingHTTPServer.server_bind(self)
 
 
 def _write_link():
@@ -987,13 +1004,15 @@ def start():
     if _server:
         return _port
     # 同一个 Blender 里已经有一份在跑（比如捞小智用 --python 打开的，又装成了插件）：不再开第二个
-    live = bpy.app.driver_namespace.get("laolao_link") if hasattr(bpy.app, "driver_namespace") else None
-    if live and live.get("pid") == os.getpid():
+    #   记在 sys 上（Blender 读文件时会清空 driver_namespace，靠它判断不住，结果一个 Blender 里开了两个服务、口令对不上）
+    import sys
+    live = getattr(sys, "_laolao_link", None)
+    if live and live.get("pid") == os.getpid() and live.get("alive", lambda: True)():
         return live.get("port")
     _token = secrets.token_hex(16)
     for p in range(PORT0, PORT0 + 10):
         try:
-            _server = ThreadingHTTPServer(("127.0.0.1", p), _H)
+            _server = _Srv(("127.0.0.1", p), _H)
             _port = p
             break
         except OSError:
@@ -1005,8 +1024,10 @@ def start():
     if not bpy.app.timers.is_registered(_pump):
         bpy.app.timers.register(_pump, persistent=True)
     _write_link()
+    srv = _server
     try:
-        bpy.app.driver_namespace["laolao_link"] = {"pid": os.getpid(), "port": _port}
+        import sys
+        sys._laolao_link = {"pid": os.getpid(), "port": _port, "alive": lambda: _server is srv}
     except Exception:
         pass
     try:   # Windows 控制台可能打不出中文：打不出就算了，别让插件因为这一句起不来

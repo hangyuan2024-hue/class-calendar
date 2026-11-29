@@ -78,6 +78,29 @@ assert j["data"]["result"] == 42, j
 code, j = post({"cmd": "nope"})
 assert not j["ok"] and "没有这个命令" in j["error"]
 ok("连接服务：只听本机、要口令、不接网页的请求；命令排队到主线程执行完才回")
+
+# 同一个 Blender 里第二份插件（装好的那份 + 捞小智 --python 带的那份）：不再开第二个服务，连接信息不变
+import importlib.util  # noqa: E402
+_spec = importlib.util.spec_from_file_location("laolao_blender_copy", A.__file__)
+A2 = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(A2)
+assert A2.start() == port and A2._server is None
+assert json.load(open(os.environ["LAOLAO_BLENDER_LINK"], encoding="utf-8"))["token"] == link["token"]
+code, j = post({"cmd": "ping"})
+assert code == 200, j
+ok("同一个 Blender 里装了两份插件：只开一个服务，口令不会对不上")
+
+# 端口独占：别的程序（或者别的 Blender）占着端口，就换下一个，不和它挤同一个端口
+B = A2._Srv(("127.0.0.1", 0), A2._H)
+try:
+    try:
+        A2._Srv(("127.0.0.1", B.server_address[1]), A2._H).server_close()
+        raise AssertionError("同一个端口不该开两次")
+    except OSError:
+        pass
+finally:
+    B.server_close()
+ok("端口独占：有人占着就换下一个（Windows 上不再两个 Blender 挤一个端口）")
 stop = True
 A.stop()
 assert not os.path.exists(os.environ["LAOLAO_BLENDER_LINK"])
