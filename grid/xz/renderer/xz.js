@@ -58,7 +58,15 @@
     $("#stAuto").checked = !!v.autostart; $("#stTray").checked = !!v.tray;
     $("#stVer").textContent = "捞小智 " + (v.version || "");
   }
-  const load = () => call("settingsGet").then(paint).catch(() => {});
+  // 安全：每一类「每次问我 / 始终允许 / 不允许」
+  const POL = [["ask", "每次问我"], ["always", "始终允许"], ["never", "不允许"]];
+  function paintSafe(list) {
+    $("#stSafeList").innerHTML = (list || []).map((k) => `<div class="st-row"><span>${k.label}<small class="muted">${k.desc}${k.session ? " · 这 30 分钟里都允许" : ""}</small></span>
+      <select data-perm="${k.kind}" aria-label="${k.label}">${POL.map(([v, t]) => `<option value="${v}"${k.policy === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`).join("");
+  }
+  $("#stSafeList").addEventListener("change", (e) => { const s = e.target.closest("select[data-perm]"); if (s) call("permitSet", s.dataset.perm, s.value).then(paintSafe).then(() => toast("改好了")).catch((x) => toast(msg(x), true)); });
+  $("#stSafeReset").onclick = () => call("permitReset").then(paintSafe).then(() => toast("都改回「每次问我」了")).catch((x) => toast(msg(x), true));
+  const load = () => { call("settingsGet").then(paint).catch(() => {}); call("permitList").then(paintSafe).catch(() => {}); };
   window.addEventListener("lg-page", (e) => { if (e.detail === "settings") load(); });
   $("#stAuto").onchange = () => call("settingsSet", { autostart: $("#stAuto").checked }).then((v) => { paint(v); toast(v.autostart ? "开机会自动启动（缩在托盘里）" : "开机不自动启动了"); }).catch((e) => toast(msg(e), true));
   $("#stTray").onchange = () => call("settingsSet", { tray: $("#stTray").checked }).then((v) => { paint(v); toast(v.tray ? "关掉窗口时会留在后台，定时任务照常做" : "关掉窗口就退出（定时任务也停）"); }).catch((e) => toast(msg(e), true));

@@ -72,6 +72,8 @@ const xz = createXz({
   pickDir: async (title) => { const r = await dialog.showOpenDialog(win, { title, properties: ["openDirectory", "createDirectory"] }); return r.canceled ? null : r.filePaths[0]; },
   // 定时任务做完 / 到点提醒：系统通知，点一下打开捞小智
   notify: (title, body) => { if (!Notification.isSupported()) return; const n = new Notification({ title, body, icon: ICON }); n.on("click", showWin); n.show(); },
+  // 捞小智要问老师「能不能操作电脑」：窗口拿到前面（缩在托盘里就弹通知）
+  attention: (title) => { if (!win) return; if (!win.isVisible()) { try { new Notification({ title: "捞小智想操作你的电脑", body: String(title || "") + "（点这里确认）", icon: ICON }).on("click", showWin).show(); } catch (e) {} } else { try { if (win.isMinimized()) win.restore(); win.flashFrame(true); win.focus(); } catch (e) {} } },
   setAutostart: (on) => { try { app.setLoginItemSettings({ openAtLogin: !!on, args: ["--hidden"] }); } catch (e) {} },
   relaunch: () => { quitting = true; app.relaunch(); app.quit(); },
   pptLayout: (r) => pptLayout(r),

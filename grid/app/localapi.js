@@ -88,7 +88,7 @@ function create(o) {
         switch (m.method) {
           case "initialize": {
             const want = m.params && m.params.protocolVersion;
-            mcpSeen = Date.now(); log("外面的 AI 接进来了：" + ((m.params && m.params.clientInfo && m.params.clientInfo.name) || "未知"));
+            mcpSeen = Date.now(); mcpWho = (m.params && m.params.clientInfo && (m.params.clientInfo.title || m.params.clientInfo.name)) || null; log("外面的 AI 接进来了：" + (mcpWho || "未知"));
             return ok({ protocolVersion: MCP_VERS.includes(want) ? want : MCP_VERS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: "laolao-xiaozhi", title: "捞小智", version: o.version || "1" },
               instructions: o.mcp.instructions || "捞小智把你的请求转给老师电脑上的 Blender。先 blender_scene 看场景，再一步一步 blender_run；出错看 hints 改。" });
           }
@@ -97,7 +97,7 @@ function create(o) {
           case "tools/call": {
             const p = m.params || {};
             mcpCalls++; try { o.touch && o.touch(); } catch (e) {}
-            try { return ok(await o.mcp.call(p.name, p.arguments || {})); }
+            try { return ok(await o.mcp.call(p.name, p.arguments || {}, mcpWho)); }
             catch (e) { return ok({ content: [{ type: "text", text: "出错了：" + e.message }], isError: true }); }
           }
           default: return bad(-32601, "没有这个方法：" + m.method);
@@ -108,7 +108,7 @@ function create(o) {
     if (!out || (Array.isArray(out) && !out.length)) { res.writeHead(202); return res.end(); }
     return json(res, 200, out);
   }
-  let mcpSeen = null, mcpCalls = 0;
+  let mcpSeen = null, mcpCalls = 0, mcpWho = null;
 
   function start() {
     if (server) return Promise.resolve(port);

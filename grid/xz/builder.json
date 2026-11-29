@@ -70,6 +70,7 @@
     "app/renderer/fonts/**",
     "app/renderer/show.js",
     "app/renderer/lightbox.js",
+    "app/renderer/permit.js",
     "app/renderer/personas.js",
     "app/renderer/interact.js",
     "app/renderer/md.js",
