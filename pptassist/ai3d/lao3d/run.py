@@ -104,9 +104,15 @@ def setup(hy):
     return check(hy)
 
 
+def _feat(v):
+    if v and v.startswith("@") and os.path.exists(v[1:]):
+        return open(v[1:], encoding="utf-8").read()
+    return v or ""
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="lao3d")
-    ap.add_argument("cmd", choices=["check", "setup", "stylize", "backs", "pick", "to3d", "build", "face", "talk-check", "talk-setup", "talk"])
+    ap.add_argument("cmd", choices=["check", "setup", "stylize", "backs", "pick", "features", "judge", "refine", "to3d", "build", "face", "talk-check", "talk-setup", "talk"])
     ap.add_argument("--hy")
     ap.add_argument("--photo")
     ap.add_argument("--extra", help="老师的侧面 / 背面（视频里挑出来的），逗号隔开，画立绘时一起参考发型")
@@ -116,7 +122,10 @@ def main(argv=None):
     ap.add_argument("--image")
     ap.add_argument("--src")
     ap.add_argument("--back", help="to3d：同一个公仔的背面立绘（有就用 Hunyuan3D-2mv，正面 + 背面一起长造型）")
-    ap.add_argument("--images", help="backs / pick：几张立绘，逗号隔开")
+    ap.add_argument("--images", help="backs / pick / judge / refine：几张立绘，逗号隔开")
+    ap.add_argument("--features", help="stylize / refine：这位老师的特点（一段话；@文件 = 从文件读）")
+    ap.add_argument("--more", help="stylize：同一位老师的另一张照片（一起看长相）")
+    ap.add_argument("--fixes", help="refine：每张立绘最不像的地方（JSON 数组，和 --images 一一对应）")
     ap.add_argument("--out")
     ap.add_argument("--n", type=int, default=3)
     ap.add_argument("--quality", default="best", choices=["best", "fast"])
@@ -153,6 +162,40 @@ def main(argv=None):
                 ranked = rank(raws)
                 shutil.copy(ranked[0][0], a.out)
                 say(stage="to3d", p=1.0, msg="做了 %d 个，留了最好的那个（测试）" % len(raws), done=True, file=a.out, qc=[{"file": os.path.basename(f), **r} for f, r in ranked])
+        elif a.cmd in ("features", "judge", "refine") and os.environ.get("LAO3D_TEST_CANDS"):   # 测试用：不用显卡
+            import hashlib
+            import shutil
+            ims = [x for x in (a.images or "").split(",") if x]
+            if a.cmd == "features":
+                say(stage="likeness", p=1.0, msg="特点抓好了（测试）", done=True, features="发型：齐肩直发、空气刘海；眼镜：细黑框圆眼镜。最突出的三个特点：圆眼镜、空气刘海、笑起来眯眼")
+            elif a.cmd == "judge":
+                rs = []
+                for f in ims:
+                    h = int(hashlib.md5(open(f, "rb").read()).hexdigest()[:4], 16) % 7
+                    tot = 3.0 + h + (1.5 if os.path.basename(f).startswith("fix_") else 0)
+                    rs.append({"file": f, "total": min(10.0, tot), "hair": tot, "fix": "刘海改成空气刘海", "like": round(min(10.0, tot) / 10, 4)})
+                say(stage="likeness", p=1.0, msg="评好了（测试）", done=True, judged=rs)
+            else:
+                os.makedirs(a.out, exist_ok=True)
+                fx = json.loads(a.fixes or "[]")
+                outs = []
+                for i, f in enumerate(ims):
+                    o = os.path.join(a.out, "fix_" + os.path.basename(f))
+                    shutil.copy(f, o)
+                    outs.append({"from": f, "file": o, "fix": fx[i] if i < len(fx) else ""})
+                say(stage="refine", p=1.0, msg="改好了（测试）", done=True, refined=outs)
+        elif a.cmd == "features":
+            from .likeness import features
+            say(stage="likeness", p=1.0, msg="特点抓好了", done=True, features=features([x for x in (a.photo or "").split(",") if x]))
+        elif a.cmd == "judge":
+            from .likeness import judge
+            say(stage="likeness", p=1.0, msg="评好了", done=True, judged=judge(a.photo, [x for x in (a.images or "").split(",") if x]))
+        elif a.cmd == "refine":
+            from .stylize import refine
+            ims = [x for x in (a.images or "").split(",") if x]
+            fx = json.loads(a.fixes or "[]")
+            outs = refine(a.photo, [(f, fx[i] if i < len(fx) else "") for i, f in enumerate(ims)], a.out, quality=a.quality, features=_feat(a.features))
+            say(stage="refine", p=1.0, msg="改好了", done=True, refined=outs)
         elif a.cmd == "pick":
             from .pick import rank
             ranked = rank([f for f in (a.images or "").split(",") if f])
@@ -173,7 +216,7 @@ def main(argv=None):
         elif a.cmd == "stylize":
             from .stylize import run
             extra = [f for f in (a.extra or "").split(",") if f and os.path.exists(f)]
-            outs = run(a.photo, a.style, a.out, n=a.n, quality=a.quality, clothes=a.clothes, seed=a.seed, extra=extra)
+            outs = run(a.photo, a.style, a.out, n=a.n, quality=a.quality, clothes=a.clothes, seed=a.seed, extra=extra, features=_feat(a.features), more=a.more)
             say(stage="stylize", p=1.0, msg="立绘画好了，挑一张", done=True, cands=outs)
         elif a.cmd == "to3d":
             from .to3d import run

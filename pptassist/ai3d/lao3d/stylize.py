@@ -42,6 +42,11 @@ NEGATIVE = ("写实比例，大长腿，八头身，小头，瘦长身材，衣�
 BACK = ("图1是一个3D Q版公仔手办的正面。画出同一个公仔的正背面：公仔原地转身 180 度，背对镜头站直，看到的是后脑勺和后背。"
         "造型、比例、大小、头身比、发型（后面的样子要和正面对得上）、衣服的颜色和款式都和图1完全一样，只是转到背面；"
         "两条胳膊自然下垂、稍微离开身体，两脚稍微分开。和图1一样明亮均匀的柔光、纯白色背景，全身都在画面里，大小和位置和图1一样。")
+# 改得更像：照片 + 画好的立绘 → 只改不像的地方，Q版的样子不动
+REFINE = ("图1是一位老师的真实照片，图2是照着她/他画的3D Q版公仔手办。在图2的基础上修改：Q版的比例（大头小身子）、姿势、衣服、颜色、材质、灯光、白色背景、大小和位置都保持和图2一样，"
+          "只把不像图1的地方改得更像图1，让认识这位老师的人一眼认出来。这次重点改：{fix}。{feat}"
+          "脸要像图1：脸型、发型、刘海、眉毛、眼睛、嘴、眼镜都对照图1，在 Q版的可爱化里保留并适度夸张这些特点。" + "{for3d}")
+MORE = "最后一张图也是这位老师（另一张照片），两张照片一起看，把这个人的长相特点抓准。"
 BACK_NEG = "正面，看得到脸，侧身，换了衣服，换了发型，换了颜色，多个人，文字，底座，画面被裁切，阴影，暗光"
 
 
@@ -173,7 +178,7 @@ def _paint(pipe, imgs, emb, steps, fast, sd, cb):
                 generator=torch.Generator("cpu").manual_seed(sd), callback_on_step_end=cb).images[0]
 
 
-def run(photo, style, out_dir, n=3, quality="best", clothes="guochao", seed=None, rank=None, extra=None):
+def run(photo, style, out_dir, n=3, quality="best", clothes="guochao", seed=None, rank=None, extra=None, features="", more=None):
     import random
     from PIL import Image
     use_mirror()
@@ -184,6 +189,12 @@ def run(photo, style, out_dir, n=3, quality="best", clothes="guochao", seed=None
     log("显卡", g, "内存", ram, "G")
     imgs = [_fit(Image.open(photo))] + ([_fit(Image.open(style))] if style else []) + ([_fit(panel(extra))] if extra else [])
     prompt = prompt_for(bool(style), clothes, bool(extra))
+    if more and os.path.exists(more):   # 同一位老师的另一张照片：放最后，一起看长相
+        imgs.append(_fit(Image.open(more)))
+        prompt += MORE
+    if features:   # 先看照片抓出来的特点（lao3d/likeness.py）：写进要求，Q版要抓住、适度夸张
+        from .likeness import feature_prompt
+        prompt += feature_prompt(features)
     fast = quality == "fast"
     steps = 8 if fast else 40
     rank = rank or (128 if ram >= 24 else 32)
@@ -248,4 +259,37 @@ def backs(fronts, out_dir, quality="best", seed=1234, rank=None):
         o = os.path.join(out_dir, "back_" + os.path.basename(f))
         img.save(o)
         outs.append({"front": f, "back": o})
+    return outs
+
+
+def refine(photo, items, out_dir, quality="best", seed=777, rank=None, features=""):
+    """改得更像：items = [(立绘, 最不像的地方)] → 每张改一版：fix_<立绘的名字>.png"""
+    from PIL import Image
+    use_mirror()
+    os.makedirs(out_dir, exist_ok=True)
+    g, ram = gpu_info(), ram_gb()
+    if not g.get("cuda"):
+        raise RuntimeError("没找到 NVIDIA 显卡（或者装的 PyTorch 不带 CUDA），这一步要显卡")
+    fast = quality == "fast"
+    steps = 8 if fast else 40
+    rank = rank or (128 if ram >= 24 else 32)
+    ph = _fit(Image.open(photo))
+    feat = ("这位老师的特点：" + features.strip()[:300] + "。") if features else ""
+    jobs = [([ph, _fit(Image.open(f))], REFINE.format(fix=fix or "整体更像图1", feat=feat, for3d=FOR3D), NEGATIVE) for f, fix in items]
+    say(stage="refine", p=0.02, msg="读照片和要改的地方")
+    pipe = _open(ram)
+    embs = _encode(pipe, [(j[0], j[1], j[2]) for j in jobs])
+    say(stage="refine", p=0.1, msg="准备画图的模型")
+    _painter(pipe, g, fast, rank)
+    outs = []
+    for i, ((f, fix), job, emb) in enumerate(zip(items, jobs, embs)):
+        base = 0.12 + 0.86 * i / len(items)
+
+        def cb(p_, step, t, kw_, base=base, i=i):
+            say(stage="refine", p=round(base + 0.86 / len(items) * (step + 1) / steps, 3), msg=f"改第 {i + 1}/{len(items)} 张，让它更像：{step + 1}/{steps} 步")
+            return kw_
+        img = _paint(pipe, job[0], emb, steps, fast, int(seed) + i, cb)
+        o = os.path.join(out_dir, "fix_" + os.path.basename(f))
+        img.save(o)
+        outs.append({"from": f, "file": o, "fix": fix})
     return outs

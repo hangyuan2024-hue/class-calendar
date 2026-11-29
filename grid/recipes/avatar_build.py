@@ -3,8 +3,10 @@
   1. 照片：控制中心「老师的声音」里传到这位老师名下的 jpg / png（params.voiceOf 是谁；录音和照片可以混在一起传）
   2. 准备：单独的 Python 环境（带着系统里的 PyTorch，不动 GPT-SoVITS 那一套）+ 捞捞形象工坊（pptassist/ai3d/lao3d）要的包、
      Hunyuan3D-2 的代码（GitHub）和它的两个显卡小程序（编译一次）；模型从 hf-mirror 下，都留在缓存里，下次不用再下
-  3. 立绘：Qwen-Image-Edit-2509（4bit）把每张照片画成 Q版公仔，衣服照着照片里穿的；多画一倍（默认 8 张），
-     自己先挑一遍（lao3d/pick.py：太黑、头发挡住下巴、被裁掉、头不够大的淘汰），留最好的 4 张；每张再画一张背面
+  3. 立绘（又像又 Q）：先用看图模型抓这位老师一眼能认出来的特点（发型、刘海、眼镜、眉眼、脸型），写进要求、让 Q版适度夸张；
+     Qwen-Image-Edit-2509（4bit）两张照片一起看着画，多画一倍（默认 8 张）；每张对着照片评「像不像」（lao3d/likeness.py）
+     + 查「适不适合做 3D」（lao3d/pick.py：太黑、头发挡下巴、被裁、头不够大），留最好的 4 张；
+     最不像的地方写成修改要求再改一版，改完更像就换上；每张再画一张背面
   4. 3D：Hunyuan3D-2mv 用正面 + 背面一起长造型（头发多厚、后脑勺都有依据），每张做 2 个候选、自己查硬伤留好的
      → 上色 → 磨皮、绑骨骼、抠出眼睛和嘴（会眨眼、会说话）
   上一版的教训：黑衣服 + 黑长发垂在胸前 → 3D 里一团黑，挡住下巴的头发长成了「胡子」。现在画立绘时就要求头发拢到后面、不用纯黑、正面柔光
@@ -165,36 +167,101 @@ if not os.path.exists(mark):
         raise RuntimeError("做 3D 的环境还不对：%s" % "、".join(info.get("need") or []))
     open(mark, "w").write(time.strftime("%Y-%m-%d %H:%M"))
 
-# ---------------- 2. 立绘：每张照片画几张 Q版公仔 ----------------
+# ---------------- 2. 立绘：先抓特点，再画，再按「像不像 + 适不适合做 3D」挑，最不像的地方再改一遍 ----------------
+PH = photos[:2]
+Q = p.get("quality", "best")
+# 2.1 看照片抓特点（发型、刘海、眼镜、脸型、眉眼……这个人才有的），写进画立绘的要求，Q版要抓住、适度夸张
+feat_file = os.path.join(work, "features.txt")
+feat = ""
+if p.get("likeness", True):
+    lg.progress(0.11, "看照片，抓这位老师一眼能认出来的特点")
+    try:
+        feat = (sh([VPY, "-m", "lao3d.run", "features", "--photo", ",".join(PH)], "抓特点", cwd=AI3D).get("features") or "").strip()
+        if feat and len(re.findall(r"[发眼脸眉嘴镜]", feat)) < 3:   # 看图模型没正常说话（乱码、答非所问）：不往要求里加，免得带偏
+            lg.log("抓出来的特点不像样，不用：%s" % feat[:120])
+            feat = ""
+        if feat:
+            open(feat_file, "w", encoding="utf-8").write(feat)
+            lg.output(feat_file)
+            lg.log("这位老师的特点：%s" % feat.replace("\n", "；")[:300])
+    except Exception as e:
+        lg.log("特点没抓成，照常画：%s" % str(e)[-200:])
 figs = []
 WANT = max(N, int(p.get("cands2d", N * 2)))   # 多画一倍，挑好的
-per = max(1, -(-WANT // len(photos[:2])))   # 两张照片各画几张
-for i, ph in enumerate(photos[:2]):
+per = max(1, -(-WANT // len(PH)))   # 两张照片各画几张
+for i, ph in enumerate(PH):
     od = os.path.join(work, "cands%d" % i)
     os.makedirs(od, exist_ok=True)
-    base_p = 0.12 + 0.25 * i / max(1, len(photos[:2]))
+    base_p = 0.12 + 0.16 * i / max(1, len(PH))
     lg.progress(base_p, "画 Q版立绘：第 %d 张照片（第一次要下约 30G 的画图模型）" % (i + 1))
-    sh([VPY, "-m", "lao3d.run", "stylize", "--photo", ph, "--out", od, "--n", str(per), "--quality", p.get("quality", "best"), "--clothes", p.get("clothes", "photo")],
-       "画立绘", cwd=AI3D, prog=lambda x, m, b=base_p: lg.progress(b + 0.25 / max(1, len(photos[:2])) * x, m))
+    other = [x for x in PH if x != ph]
+    sh([VPY, "-m", "lao3d.run", "stylize", "--photo", ph, "--out", od, "--n", str(per), "--quality", Q, "--clothes", p.get("clothes", "photo")]
+       + (["--features", "@" + feat_file] if feat else []) + (["--more", other[0]] if other else []),
+       "画立绘", cwd=AI3D, prog=lambda x, m, b=base_p: lg.progress(b + 0.16 / max(1, len(PH)) * x, m))
     got = sorted(glob.glob(os.path.join(od, "cand_*.png")))
     figs += got[:per]
 if not figs:
     raise RuntimeError("一张立绘都没画出来")
-# 自己先挑一遍：太黑、头发挡住下巴、被裁掉、头不够大的排到后面
-try:
-    r = sh([VPY, "-m", "lao3d.run", "pick", "--images", ",".join(figs)], "挑立绘", cwd=AI3D)
-    ranked = r.get("ranked") or []
-    for x in ranked:
-        lg.log("立绘 %s：%s 分%s" % (os.path.relpath(x["file"], work), x.get("score"), "，" + "；".join(x["problems"]) if x.get("problems") else "，没毛病"))
-    good = [x["file"] for x in ranked]
-    if good:
-        figs = good
-    bad = sum(1 for x in ranked if not x.get("ok"))
-    if bad:
-        lg.log("%d 张立绘有毛病，排到后面了" % bad)
-except Exception as e:
-    lg.log("立绘没自动挑（照原来的顺序）：%s" % str(e)[-200:])
+
+
+def quality_of(files):
+    """适不适合做 3D（lao3d/pick.py）：{文件: (分数, 毛病)}"""
+    try:
+        r = sh([VPY, "-m", "lao3d.run", "pick", "--images", ",".join(files)], "挑立绘", cwd=AI3D)
+        return {x["file"]: (float(x.get("score") or 0), x.get("problems") or []) for x in r.get("ranked") or []}
+    except Exception as e:
+        lg.log("立绘没自动查（当作都没毛病）：%s" % str(e)[-200:])
+        return {f: (0.8, []) for f in files}
+
+
+def like_of(files):
+    """像不像（对着第一张照片看）：{文件: (0～1, 最不像的地方, 总分 0～10)}"""
+    if not p.get("likeness", True):
+        return {}
+    try:
+        r = sh([VPY, "-m", "lao3d.run", "judge", "--photo", PH[0], "--images", ",".join(files)], "评像不像", cwd=AI3D)
+        return {x["file"]: (float(x.get("like") or 0), x.get("fix") or "", float(x.get("total") or 0)) for x in r.get("judged") or []}
+    except Exception as e:
+        lg.log("像不像没评成（只按适不适合做 3D 挑）：%s" % str(e)[-200:])
+        return {}
+
+
+def total(f, QS, LS):
+    q, probs = QS.get(f, (0.0, ["没查"]))
+    l = LS.get(f, (None, "", 0))[0]
+    s = q if l is None else 0.6 * l + 0.4 * q   # 像不像为主
+    return s - (0.25 if probs else 0.0)
+
+
+lg.progress(0.29, "挑立绘：像不像、适不适合做 3D")
+QS, LS = quality_of(figs), like_of(figs)
+figs.sort(key=lambda f: -total(f, QS, LS))
+for f in figs:
+    l = LS.get(f)
+    lg.log("立绘 %s：像 %s/10，做 3D %.2f%s" % (os.path.relpath(f, work), ("%.1f" % l[2]) if l else "?", QS.get(f, (0, []))[0],
+                                        "，" + "；".join(QS[f][1]) if QS.get(f, (0, []))[1] else "") + ("；最不像的：" + l[1] if l and l[1] else ""))
 figs = figs[:N]
+# 2.2 最不像的地方再改一版（照片 + 立绘 → 只改不像的地方），改完再评，哪版好留哪版
+if p.get("refine", True) and LS:
+    lg.progress(0.31, "照着照片把不像的地方改一遍")
+    try:
+        r = sh([VPY, "-m", "lao3d.run", "refine", "--photo", PH[0], "--images", ",".join(figs), "--fixes", json.dumps([LS.get(f, (0, "", 0))[1] for f in figs], ensure_ascii=False),
+                "--out", os.path.join(work, "refined"), "--quality", Q] + (["--features", "@" + feat_file] if feat else []),
+               "改得更像", cwd=AI3D, prog=lambda x, m: lg.progress(0.31 + 0.04 * x, m))
+        ref = [x for x in r.get("refined") or [] if os.path.exists(x["file"])]
+        if ref:
+            nf = [x["file"] for x in ref]
+            QS.update(quality_of(nf))
+            LS.update(like_of(nf))
+            better = 0
+            for x in ref:
+                if x["from"] in figs and total(x["file"], QS, LS) > total(x["from"], QS, LS):
+                    figs[figs.index(x["from"])] = x["file"]
+                    better += 1
+            lg.log("改了 %d 张，%d 张改完更像，换上了" % (len(ref), better))
+            figs.sort(key=lambda f: -total(f, QS, LS))
+    except Exception as e:
+        lg.log("没改成，用原来的：%s" % str(e)[-300:])
 for k, f in enumerate(figs):
     dst = os.path.join(work, "figure-%d.png" % (k + 1))
     shutil.copyfile(f, dst)

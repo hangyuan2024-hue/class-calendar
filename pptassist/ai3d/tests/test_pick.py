@@ -67,5 +67,25 @@ class PickTest(unittest.TestCase):
         self.assertIn("背对镜头", BACK)
 
 
+    def test_likeness(self):
+        from lao3d.likeness import parse_judge, likeness, feature_prompt
+        j = parse_judge('好的。```json\n{"hair":8,"face":7,"brows":6,"eyes":6,"mouth":7,"glasses":10,"vibe":7,"cute":9,"total":7.5,"fix":"刘海改成空气刘海"}\n```')
+        self.assertEqual(j["total"], 7.5)
+        self.assertEqual(j["fix"], "刘海改成空气刘海")
+        self.assertGreater(likeness(j), likeness(parse_judge('{"hair":2,"face":3,"total":3,"fix":"x"}')))
+        self.assertIsNone(parse_judge("看不出来"))
+        self.assertEqual(parse_judge("{'hair': 5, 'total': 6,}")["total"], 6.0)
+        p = feature_prompt("眼镜：细黑框圆眼镜")
+        self.assertIn("适度夸张", p)
+        self.assertIn("圆眼镜", p)
+        self.assertEqual(feature_prompt(""), "")
+
+    def test_refine_prompt(self):
+        from lao3d.stylize import REFINE, FOR3D
+        t = REFINE.format(fix="眼镜换成细金属圆框", feat="", for3d=FOR3D)
+        self.assertIn("只把不像图1的地方改得更像图1", t)
+        self.assertIn("眼镜换成细金属圆框", t)
+
+
 if __name__ == "__main__":
     unittest.main()
