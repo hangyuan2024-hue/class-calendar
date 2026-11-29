@@ -1081,3 +1081,14 @@ body.clean .side { display: flex; flex-direction: column; }
 .av-blmsg { margin-top: 8px; white-space: pre-line; line-height: 1.5; }
 .av-blmsg.ok { color: #1f7a3d; }
 .av-blmsg.err { color: #b3261e; }
+
+/* 形象库：每个形象一行；导入后起名字 */
+.av-name { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.av-name input { flex: 1; min-width: 140px; padding: 5px 8px; border: 1px solid rgba(0,0,0,.18); border-radius: 8px; font: inherit; }
+.av-lib { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.av-li { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 10px; background: rgba(0,0,0,.03); flex-wrap: wrap; }
+.av-li.cur { background: rgba(31,122,61,.09); }
+.av-li-n b { margin-right: 6px; }
+.av-li .grow { flex: 1; }
+.av-bind { font: inherit; font-size: 12px; padding: 3px 4px; border-radius: 7px; border: 1px solid rgba(0,0,0,.18); background: transparent; }
+.av-li-tip { padding: 2px 4px; }

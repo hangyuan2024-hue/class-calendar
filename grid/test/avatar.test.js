@@ -53,10 +53,15 @@ const ok = (m) => console.log("✓", m);
   pick = glb; st = await H.showAvatarImport(); assert.equal(st.use, "3d");
   ok("换回机器人；导入做好的 avatar.glb（不是 glb 的不收）");
 
+  // 形象库：做的、导入的各一个，都有名字
+  st = await H.showAvatar();
+  assert.deepEqual(st.lib.map((x) => [x.name, x.from]), [["照片做的 3D 小人", "build"], ["a", "import"]]);
+  assert.equal(st.current, st.lib[1].id, "导入的自动换上");
   st = await H.showAvatarWipe();
-  assert.equal(st.use, "robot"); assert.equal(st.photo, false); assert.equal(st.has3d, false); assert.equal(st.consent, null);
+  assert.equal(st.photo, false); assert.equal(st.consent, null);
+  assert.deepEqual(st.lib.map((x) => x.from), ["import"], "照片做的删了，导入的留着");
   assert.ok(!fs.existsSync(path.join(base, "avatar", "cands")));
-  ok("一键删除：照片、立绘、3D 模型都删掉，授权撤回，换回机器人");
+  ok("一键删除：照片、立绘、照片做的 3D 小人都删掉，授权撤回（导入的形象不是照片做的，留在库里）");
   // 装了 AI 引擎（ComfyUI，模型在国内存储）：画 Q版立绘用它，不走 3D 工坊自己的画法（那条要从 Hugging Face 下模型，国内常连不上）
   {
     const base2 = path.join(tmp, "data2"); fs.mkdirSync(base2);
@@ -78,6 +83,55 @@ const ok = (m) => console.log("✓", m);
     assert.equal(u2.length, 3); assert.deepEqual(calls, ["info", "upload", "run"]); assert.ok(!runs2.includes("stylize"), "没走 3D 工坊的画法");
     assert.ok(!fs.existsSync(path.join(base2, "avatar", "comfy")), "临时文件夹删掉了");
     ok("装了 AI 引擎：Q版立绘用 ComfyUI 画（模型在国内存储），不用 3D 工坊从 Hugging Face 下模型");
+  }
+  // ---- 形象库：导入时起名字、多个随时换、改名、删除；加入了捞捞的能把形象给演说人用（捞捞的不行）
+  {
+    const base3 = fs.mkdtempSync(path.join(os.tmpdir(), "lg-av3-"));
+    let keyed = false;
+    const big = (t) => { const f = path.join(base3, t + ".glb"); fs.writeFileSync(f, Buffer.concat([Buffer.from("glTF"), Buffer.alloc(3000, t.length)])); return f; };
+    // 以前只有一个 out/avatar.glb（用着的）：打开时搬进库里
+    fs.mkdirSync(path.join(base3, "avatar", "out"), { recursive: true });
+    fs.copyFileSync(big("old"), path.join(base3, "avatar", "out", "avatar.glb"));
+    fs.writeFileSync(path.join(base3, "avatar", "avatar.json"), JSON.stringify({ use: "3d", src: { from: "blender" } }));
+    const a3 = AV.create({ base: () => base3, keyed: () => keyed, pickFile: async () => pick, ai3dMod, ai3dFactory, install });
+    const H3 = AV.handlers(a3, () => {});
+    let s3 = await H3.showAvatar();
+    assert.deepEqual(s3.lib.map((x) => x.name), ["从 Blender 导入的形象"]); assert.equal(s3.use, "3d"); assert.equal(s3.current, s3.lib[0].id);
+    ok("以前用着的那一个：自动搬进形象库，还用着");
+    // 从 Blender 导入：物体名字像人名的拿来当名字；同名的自动加编号
+    s3 = a3.importFile(big("zhao"), { objects: ["赵老师", "左臂", "头发"] });
+    assert.equal(s3.added.name, "赵老师"); assert.equal(s3.current, s3.added.id);
+    s3 = a3.importFile(big("zhao2"), { objects: ["dacf2052-19b9-4239-a783"] });
+    assert.equal(s3.added.name, "Blender 形象");
+    s3 = a3.importFile(big("zhao3"), { objects: ["赵老师"] });
+    assert.equal(s3.added.name, "赵老师 2");
+    const [, zhao, bl, zhao2] = s3.lib;
+    s3 = await H3.showAvatarRename(bl.id, "王老师");
+    assert.equal(s3.lib.find((x) => x.id === bl.id).name, "王老师");
+    await assert.rejects(() => H3.showAvatarRename(bl.id, "赵老师"), /已经有一个/);
+    await assert.rejects(() => H3.showAvatarRename(bl.id, "  "), /不能是空/);
+    s3 = await H3.showAvatarUse(zhao.id); assert.equal(s3.current, zhao.id); assert.equal(s3.currentName, "赵老师");
+    assert.equal(Buffer.from(await H3.showAvatarModel(), "base64").length, 3004);
+    s3 = await H3.showAvatarUse("robot"); assert.equal(s3.use, "robot"); assert.equal(await H3.showAvatarModel(), null);
+    s3 = await H3.showAvatarUse("3d"); assert.equal(s3.current, zhao.id, "「3D」= 最近用的那个");
+    s3 = await H3.showAvatarRemove(zhao2.id); assert.equal(s3.lib.length, 3);
+    s3 = await H3.showAvatarRemove(zhao.id); assert.equal(s3.use, "robot", "删了正在用的：换回机器人");
+    ok("形象库：导入时起名字（Blender 里像人名的物体名拿来用）、多个随时换、改名、删除；名字不能重、不能空");
+    // 给演说人用：没加入捞捞的不行；加入了的可以，捞捞的不行
+    await assert.rejects(() => H3.showAvatarBind("zhao", bl.id), /加入捞捞/);
+    assert.equal(await H3.showAvatarModelFor("zhao"), null);
+    keyed = true;
+    s3 = await H3.showAvatarBind("zhao", bl.id);
+    assert.deepEqual(s3.bind, { zhao: bl.id }); assert.equal(s3.keyed, true);
+    assert.equal(Buffer.from(await H3.showAvatarModelFor("zhao"), "base64").length, 3004);
+    for (const k of ["zhi", "laolao", "laolao-voice"]) await assert.rejects(() => H3.showAvatarBind(k, bl.id), /捞捞的形象不能换/);
+    assert.equal(await H3.showAvatarModelFor("zhi"), null);
+    keyed = false;
+    assert.equal(await H3.showAvatarModelFor("zhao"), null, "退出捞捞了就不用了"); assert.deepEqual((await H3.showAvatar()).bind, {});
+    keyed = true;
+    s3 = await H3.showAvatarRemove(bl.id); assert.deepEqual(s3.bind, {}, "删了的形象，给谁用的也取消");
+    s3 = await H3.showAvatarBind("zhao", s3.lib[0].id); s3 = await H3.showAvatarBind("zhao", null); assert.deepEqual(s3.bind, {});
+    ok("加入了捞捞的：库里的形象能给演说人用（赵老师换成导入的），捞捞的不让换；没加入的不行");
   }
   console.log("捞小智的形象：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -3,6 +3,8 @@
 //   用的是和捞捞PPT助手同一套「捞捞形象工坊」（app/ai3d/lao3d，Python，打包时从 pptassist/ai3d 拷过来）和 Hunyuan3D-2 整合包（约 10G，要 NVIDIA 显卡），
 //   全部在这台电脑上跑，照片不上传。也可以直接导入做好的 avatar.glb（比如捞捞PPT助手里做的）。
 //   随时可以一键删掉照片、立绘和模型。
+//   形象库：做好的、导入的（avatar.glb、从 Blender 导入的）都放进库里，各起一个名字，随时换；捞小智用哪个（或者机器人）记在 avatar.json。
+//   加入了捞捞（有邀请码登录过）的：还能把库里的形象给某个演说人用（比如赵老师换成导入的写实形象）；捞捞（机器人捞小智）的形象不让换。
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -30,9 +32,52 @@ function create(o) {
     for (const d of tries) { const r = AI3D.inspect(d); if (r.ok && r.hy) return r; }
     return null;
   }
+  // ---- 形象库：avatar/lib/<id>.glb；名字、哪来的记在 avatar.json 的 lib
+  const LOCKED = new Set(["zhi", "laolao", "laolao-voice"]);   // 捞捞的形象不让换
+  const keyed = () => { try { return !!(o.keyed && o.keyed()); } catch (e) { return false; } };
+  const libF = (id) => F("lib", id + ".glb");
+  function lib() {
+    const c = load();
+    if (!Array.isArray(c.lib)) {
+      c.lib = [];
+      // 以前只有一个（out/avatar.glb）：搬进库里
+      if (fs.existsSync(glb())) {
+        const it = { id: "a" + Date.now().toString(36), name: c.src && c.src.from === "blender" ? "从 Blender 导入的形象" : "我的 3D 小人", from: (c.src && c.src.from) || "build", at: Date.now() };
+        fs.mkdirSync(F("lib"), { recursive: true }); fs.copyFileSync(glb(), libF(it.id));
+        c.lib.push(it); if (c.use === "3d") c.current = it.id;
+      }
+      save();
+    }
+    c.lib = c.lib.filter((x) => fs.existsSync(libF(x.id)));
+    if (c.current && !c.lib.some((x) => x.id === c.current)) { c.current = null; c.use = "robot"; }
+    for (const k of Object.keys(c.bind || {})) if (!c.lib.some((x) => x.id === c.bind[k])) delete c.bind[k];
+    return c.lib;
+  }
+  const cleanName = (n) => String(n || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 24);
+  // 物体名字里像人名的（有中文、不是一串乱码）拿来当默认名字
+  const guessName = (meta = {}) => {
+    const ns = (meta.objects || []).map(String).filter((n) => /[\u4e00-\u9fff]/.test(n) && !/^[0-9a-f-]{8,}/i.test(n));
+    const top = ns.find((n) => !/头|发|眼|嘴|手|臂|腿|脚|鞋|身|裙|衣|脖/.test(n));
+    return cleanName(top || meta.name || "");
+  };
+  function add(b, meta = {}) {
+    need(b.length > 12 && b.toString("ascii", 0, 4) === "glTF", "这不是 .glb 的 3D 模型文件");
+    need(b.length < 200e6, "模型太大了（超过 200MB）");
+    const L = lib(), c = load();
+    const base = cleanName(meta.name) || { blender: "Blender 形象", import: "导入的形象", build: "照片做的 3D 小人" }[meta.from] || "形象";
+    let name = base, k = 2;
+    while (L.some((x) => x.name === name)) name = base + " " + k++;
+    const it = { id: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, from: meta.from || "import", at: Date.now() };
+    fs.mkdirSync(F("lib"), { recursive: true }); fs.writeFileSync(libF(it.id), b);
+    L.push(it); c.current = it.id; c.use = "3d"; save();
+    return it;
+  }
   function state() {
-    const c = load(), e = engine();
-    return { use: c.use === "3d" && fs.existsSync(glb()) ? "3d" : "robot", has3d: fs.existsSync(glb()), engine: !!e, ready: !!(e && c.setupOk), consent: c.consent || null,
+    const c = load(), e = engine(), L = lib();
+    const cur = c.use === "3d" ? L.find((x) => x.id === c.current) : null;
+    return { use: cur ? "3d" : "robot", current: cur ? cur.id : null, currentName: cur ? cur.name : null, has3d: L.length > 0,
+      lib: L.map((x) => ({ id: x.id, name: x.name, from: x.from, at: x.at })), keyed: keyed(), bind: keyed() ? { ...(c.bind || {}) } : {}, locked: [...LOCKED],
+      engine: !!e, ready: !!(e && c.setupOk), consent: c.consent || null,
       photo: !!photo(), cands: cands().length, figure: !!figure(), busy: ai.state().busy, step: ai.state().cmd || null };
   }
   const need = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -104,40 +149,75 @@ function create(o) {
     await ai.run(e, ["to3d", "--image", figure(), "--out", raw, "--quality", opt.quality === "fast" ? "fast" : "best"], (m) => say(m.msg || "", m));
     const r = await ai.run(e, ["build", "--src", raw, "--out", F("out")], (m) => say(m.msg || "", m));
     need(fs.existsSync(glb()), "3D 小人没做出来");
-    load().use = "3d"; save();
-    return { ...state(), warn: r.warn || [], notes: r.notes || [] };
+    const it = add(fs.readFileSync(glb()), { from: "build" });
+    return { ...state(), added: it, warn: r.warn || [], notes: r.notes || [] };
   }
   // 导入做好的 avatar.glb（捞捞PPT助手「AI 3D 形象」做出来的那个）
   async function importGlb() {
     const f = o.pickFile ? await o.pickFile(["glb"], "选一个做好的 3D 形象（avatar.glb）", "3D 形象") : null;
     if (!f) return null;
-    const b = fs.readFileSync(f);
-    need(b.length > 1000 && b.toString("ascii", 0, 4) === "glTF", "这不是 .glb 的 3D 模型文件");
-    need(b.length < 200e6, "模型太大了（超过 200MB）");
-    fs.mkdirSync(F("out"), { recursive: true }); fs.writeFileSync(glb(), b);
-    load().use = "3d"; save();
-    return state();
+    const b0 = fs.readFileSync(f);
+    need(b0.length > 1000 && b0.toString("ascii", 0, 4) === "glTF", "这不是 .glb 的 3D 模型文件");
+    const nm = path.basename(f).replace(/\.glb$/i, "");
+    const it = add(fs.readFileSync(f), { from: "import", name: /^avatar$/i.test(nm) ? "" : nm });
+    return { ...state(), added: it };
   }
   // 从 Blender 导入的人物（core/blender_avatar.py 做好的 avatar.glb）：换上
   function importFile(f, meta = {}) {
     const b = fs.readFileSync(f);
     need(b.length > 1000 && b.toString("ascii", 0, 4) === "glTF", "做出来的不是 .glb 文件");
-    fs.mkdirSync(F("out"), { recursive: true }); fs.writeFileSync(glb(), b);
-    const c = load(); c.use = "3d"; c.src = { from: "blender", at: Date.now(), objects: (meta.objects || []).length || undefined }; save();
-    return state();
+    const it = add(b, { from: "blender", name: meta.name || guessName(meta) });
+    return { ...state(), added: it };
   }
-  function use(kind) { load().use = kind === "3d" && fs.existsSync(glb()) ? "3d" : "robot"; save(); return state(); }
-  // 现在用 3D 小人的话，给界面 avatar.glb 的内容（base64）
-  function model() { const s = state(); return s.use === "3d" ? fs.readFileSync(glb()).toString("base64") : null; }
+  // 用哪个：库里的 id；"3d" = 最近用的那个（老的叫法）；别的 = 机器人
+  function use(kind) {
+    const L = lib(), c = load();
+    if (kind && kind !== "robot" && kind !== "3d") { need(L.some((x) => x.id === kind), "库里没有这个形象"); c.current = kind; c.use = "3d"; }
+    else if (kind === "3d" && L.length) { if (!L.some((x) => x.id === c.current)) c.current = L[L.length - 1].id; c.use = "3d"; }
+    else c.use = "robot";
+    save(); return state();
+  }
+  function rename(id, name) {
+    const it = lib().find((x) => x.id === id); need(it, "库里没有这个形象");
+    const n = cleanName(name); need(n, "名字不能是空的");
+    need(!lib().some((x) => x.id !== id && x.name === n), "已经有一个叫「" + n + "」的了");
+    it.name = n; save(); return state();
+  }
+  function remove(id) {
+    const L = lib(), c = load(), i = L.findIndex((x) => x.id === id); need(i >= 0, "库里没有这个形象");
+    L.splice(i, 1); fs.rmSync(libF(id), { force: true });
+    if (c.current === id) { c.current = null; c.use = "robot"; }
+    for (const k of Object.keys(c.bind || {})) if (c.bind[k] === id) delete c.bind[k];
+    save(); return state();
+  }
+  // 给演说人用（只有加入了捞捞的能用；捞捞自己的不让换）：id 为空 = 换回演说人原来的样子
+  function bind(persona, id) {
+    need(keyed(), "加入捞捞（用邀请码登录）以后才能把形象给演说人用");
+    const k = String(persona || ""); need(k && !LOCKED.has(k), "捞捞的形象不能换");
+    const c = load(); c.bind = c.bind || {};
+    if (id) { need(lib().some((x) => x.id === id), "库里没有这个形象"); c.bind[k] = id; } else delete c.bind[k];
+    save(); return state();
+  }
+  // 现在用 3D 小人的话，给界面 glb 的内容（base64）
+  function model() { const s = state(); return s.use === "3d" ? fs.readFileSync(libF(s.current)).toString("base64") : null; }
+  // 某个演说人换成了库里的形象：给界面它的 glb（没换、没加入捞捞、是捞捞：null）
+  function modelFor(persona) {
+    if (!keyed() || LOCKED.has(String(persona))) return null;
+    const id = (load().bind || {})[persona]; lib();
+    return id && fs.existsSync(libF(id)) ? fs.readFileSync(libF(id)).toString("base64") : null;
+  }
   // 一键删除：照片、立绘、3D 模型都删掉，授权记录也撤回
   function wipe() {
     for (const d of ["cands", "gen", "out"]) fs.rmSync(F(d), { recursive: true, force: true });
     for (const e of IMG) fs.rmSync(F("photo." + e), { force: true });
     fs.rmSync(F("figure.png"), { force: true });
-    const c = load(); delete c.consent; c.use = "robot"; c.wiped = Date.now(); save();
+    const c = load(); delete c.consent; c.wiped = Date.now();
+    // 用照片做的那些也删（导入的、从 Blender 来的不是照片做的，留着）
+    for (const it of lib().filter((x) => x.from === "build")) { fs.rmSync(libF(it.id), { force: true }); }
+    lib(); if (c.use !== "3d" || !c.current) c.use = "robot"; save();
     return state();
   }
-  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, model, wipe, cancel: () => ai.cancel(), cands: () => cands().map(dataUrl) };
+  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, wipe, cancel: () => ai.cancel(), cands: () => cands().map(dataUrl) };
 }
 
 // 界面用的几个功能（算力客户端、捞小智电脑版共用）：进度用 send({ type: "avatar", text, p }) 报给界面
@@ -154,6 +234,10 @@ function handlers(av, send) {
     showAvatarImport: async () => av.importGlb(),
     showAvatarUse: async (k) => av.use(k),
     showAvatarModel: async () => av.model(),
+    showAvatarModelFor: async (persona) => av.modelFor(persona),
+    showAvatarRename: async (id, name) => av.rename(id, name),
+    showAvatarRemove: async (id) => av.remove(id),
+    showAvatarBind: async (persona, id) => av.bind(persona, id),
     showAvatarWipe: async () => av.wipe(),
     showAvatarCancel: async () => av.cancel(),
   };

@@ -12,7 +12,8 @@
   const changed = () => window.dispatchEvent(new CustomEvent("lg-avatar"));
   function paint() {
     if (!A) return;
-    $("#avNow").textContent = A.use === "3d" ? "老师的 3D 小人" : "机器人捞小智";
+    $("#avNow").textContent = A.use === "3d" ? (A.currentName || "老师的 3D 小人") : "机器人捞小智";
+    paintLib();
     $("#avRobot").hidden = A.use !== "3d";
     const on = (s, ok, can) => { const el = document.querySelector(`.av-st[data-s="${s}"]`); el.classList.toggle("done", !!ok); el.classList.toggle("off", !can); };
     on("engine", A.ready, true); on("photo", A.photo, A.ready); on("draw", A.figure, A.ready && A.photo); on("build", A.has3d && A.use === "3d", A.ready && A.figure);
@@ -21,6 +22,75 @@
     for (const id of ["avPhoto", "avDraw", "avBuild", "avWipe", "avVoice"]) $("#" + id).disabled = busy;
     paintVoice();
     $("#avStop").hidden = !busy;
+  }
+  // 形象库：每个一行（名字、用这个、改名、删除）；加入了捞捞的多一个「给谁用」（演说人，捞捞的不能换）
+  const FROM = { blender: "从 Blender 导入", import: "导入的", build: "照片做的" };
+  let naming = null, delArm = null;
+  function personasFree() {
+    const lk = A.locked || [];
+    return (window.LaoPersonas ? window.LaoPersonas.LIST : []).filter((p) => !lk.includes(p.key) && !lk.includes(p.speaker));
+  }
+  function paintLib() {
+    const box = $("#avLib"); if (!box) return;
+    const L = A.lib || [];
+    if (!L.length) { box.innerHTML = ""; box.hidden = true; return; }
+    box.hidden = false;
+    const ps = A.keyed ? personasFree() : [], bind = A.bind || {};
+    const who = (id) => ps.filter((p) => bind[p.key] === id);
+    const row = (id, name, sub, cur, extra) => `<div class="av-li${cur ? " cur" : ""}" data-id="${esc(id)}"><span class="av-li-n">${cur ? "✓ " : ""}<b>${esc(name)}</b><span class="muted small">${esc(sub)}</span></span><span class="grow"></span>${extra}</div>`;
+    let h = row("robot", "机器人捞小智", "默认", A.use !== "3d", A.use !== "3d" ? "" : `<button class="btn small" data-act="use">用这个</button>`);
+    for (const it of L) {
+      const cur = A.use === "3d" && A.current === it.id, w = who(it.id);
+      let extra = (cur ? "" : `<button class="btn small" data-act="use">用这个</button>`) + `<button class="btn small" data-act="ren">改名</button><button class="btn small" data-act="del">${delArm === it.id ? "确定删除？" : "删除"}</button>`;
+      if (ps.length) extra += `<select class="av-bind" data-act="bind" title="给演说人用：选了谁，换成那个人时就是这个形象（捞捞的不能换）"><option value="">给谁用…</option>${ps.map((p) => `<option value="${esc(p.key)}"${bind[p.key] === it.id ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`;
+      h += row(it.id, it.name, (FROM[it.from] || "") + (w.length ? " · " + w.map((p) => p.name).join("、") + "在用" : ""), cur, extra);
+    }
+    if (A.keyed && ps.length) h += `<div class="muted small av-li-tip">你加入了捞捞：形象能给演说人用（选「给谁用」），换成那个人时就是这个形象。捞捞的形象不能换。</div>`;
+    box.innerHTML = h;
+  }
+  // 导入以后：问一下名字（默认名字先填好，直接点「好」也行）
+  function askName(it, q) {
+    if (!it) return;
+    naming = it.id;
+    $("#avNameQ").textContent = q || "给这个形象起个名字（以后在列表里点它就能换）：";
+    $("#avNameIn").value = it.name || ""; $("#avName").hidden = false;
+    setTimeout(() => { $("#avNameIn").focus(); $("#avNameIn").select(); }, 50);
+  }
+  const nameDone = async (keep) => {
+    const id = naming; naming = null; $("#avName").hidden = true;
+    if (keep || !id) return;
+    try { A = await call("showAvatarRename", id, $("#avNameIn").value); paint(); changed(); toast("名字改好了"); } catch (e) { toast(msgOf(e), true); askName({ id, name: $("#avNameIn").value }); }
+  };
+  if ($("#avNameOk")) {
+    $("#avNameOk").onclick = () => nameDone(false); $("#avNameNo").onclick = () => nameDone(true);
+    $("#avNameIn").onkeydown = (e) => { if (e.key === "Enter") nameDone(false); if (e.key === "Escape") nameDone(true); };
+  }
+  if ($("#avLib")) {
+    $("#avLib").onclick = async (e) => {
+      const b = e.target.closest("button[data-act]"); if (!b || busy) return;
+      const id = b.closest(".av-li").dataset.id, act = b.dataset.act;
+      try {
+        if (act === "use") { A = await call("showAvatarUse", id === "robot" ? "robot" : id); toast(id === "robot" ? "换回机器人了" : "换成「" + A.currentName + "」了"); changed(); }
+        else if (act === "ren") { const it = (A.lib || []).find((x) => x.id === id); askName(it, "改个名字："); return; }
+        else if (act === "del") {
+          if (delArm !== id) { delArm = id; paintLib(); setTimeout(() => { if (delArm === id) { delArm = null; paintLib(); } }, 4000); return; }
+          delArm = null; A = await call("showAvatarRemove", id); toast("删掉了"); changed();
+        }
+        paint();
+      } catch (x) { toast(msgOf(x), true); }
+    };
+    $("#avLib").onchange = async (e) => {
+      const sel = e.target.closest("select[data-act=bind]"); if (!sel) return;
+      const id = sel.closest(".av-li").dataset.id, p = sel.value;
+      try {
+        // 这个形象原来给谁用的先取消，再给新选的人
+        for (const [k, v] of Object.entries(A.bind || {})) if (v === id && k !== p) A = await call("showAvatarBind", k, null);
+        if (p) A = await call("showAvatarBind", p, id);
+        const pn = personasFree().find((x) => x.key === p);
+        toast(p ? `「${(A.lib.find((x) => x.id === id) || {}).name}」给${pn ? pn.name : p}用了：换成${pn ? pn.name : p}时就是这个形象` : "不给演说人用了");
+        paint(); changed();
+      } catch (x) { toast(msgOf(x), true); refresh(); }
+    };
   }
   // 老师的声音（第 ⑤ 步）：有录音就显示截出来的那段说的话（能改）、能试听、能删
   function paintVoice() {
@@ -48,8 +118,8 @@
   $("#avInstall").onclick = run(() => call("showAvatarInstall"), () => toast("3D 引擎装好了"));
   $("#avPhoto").onclick = run(async () => { if (!$("#avConsent").checked) throw new Error("要先勾选上面的授权"); return call("showAvatarPhoto", { ok: true }); });
   $("#avDraw").onclick = run(() => call("showAvatarStylize", { n: 3 }), (urls) => showCands(urls || []));
-  $("#avBuild").onclick = run(() => call("showAvatarBuild", {}), (r) => { toast("3D 小人做好了，已经换上"); if (r && r.notes && r.notes.length) $("#avMsg").textContent = r.notes.join("；"); changed(); });
-  $("#avImport").onclick = run(() => call("showAvatarImport"), (r) => { if (r) { toast("换上了导入的 3D 形象"); changed(); } });
+  $("#avBuild").onclick = run(() => call("showAvatarBuild", {}), (r) => { toast("3D 小人做好了，已经换上"); if (r && r.notes && r.notes.length) $("#avMsg").textContent = r.notes.join("；"); changed(); if (r) askName(r.added); });
+  $("#avImport").onclick = run(() => call("showAvatarImport"), (r) => { if (r) { toast("换上了导入的 3D 形象"); changed(); askName(r.added); } });
   // Blender 里做好的人物一键导入：认部位、绑骨骼、换上（Blender 要开着、连着；先在 Blender 里选中人物）
   //   要算几十秒（Blender 那边会卡住一会儿）：按钮上显示在导、过了几秒；结果和出的错写在卡片上（不是一闪就没）
   if ($("#avBlender")) $("#avBlender").onclick = async () => {
@@ -67,6 +137,8 @@
       m.textContent = ((r.fixed || []).length ? "✓ " + r.fixed.join("；") + "。\n" : "") + `✓ 换上了：用了 Blender 里 ${(r.objects || []).length} 个物体` + (names.length ? `，认出 ${names.join("、")}` : "") + (morph ? `，${morph}` : "") + "。右边那张检查图：每种颜色跟一根骨头动，红点是关节。" + ((r.warn || []).length ? "\n注意：" + r.warn.join("；") : "");
       toast("换上了 Blender 里的人物");
       changed();
+      A = await call("showAvatar").catch(() => A); paint();
+      askName(r.added);
     } catch (e) {
       m.className = "small av-blmsg err"; m.textContent = "没导成：" + msgOf(e);
       toast("没导成：" + msgOf(e), true);

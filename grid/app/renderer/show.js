@@ -201,10 +201,17 @@
       setMode: (m) => { if (m === mode) return; mode = m; if (m === "think") a.mood("think", 20); else if (m === "listen") a.mood("nod", 1.2); else a.mood("idle", 0.5); },
       setManual: (v) => a.setManual(v), dispose: () => a.dispose() };
   }
+  // 形象库的情况（谁给了哪个演说人）：换演说人、换形象时看一眼
+  let AVS = null, bindLoading = null;
+  const boundOf = (p) => (p && AVS && AVS.keyed && AVS.bind && AVS.bind[p.key]) || null;
   async function loadAvatar() {
+    try { AVS = await call("showAvatar"); } catch (e) {}
+    // 加入了捞捞、这个演说人换成了库里的形象：用那个（不用自己选的形象）
+    const pb = personaNow();
+    if (boundOf(pb)) { if (av && av.own) { try { av.dispose(); } catch (e) {} av = null; $("#shStage").innerHTML = ""; } personaKey = null; mountPersona(true); paintPersona(); return; }
     let b64 = null; try { b64 = await call("showAvatarModel"); } catch (e) { return; }
     const host = $("#shStage");
-    if (!b64) { if (av && av.own) { try { av.dispose(); } catch (e) {} av = null; host.innerHTML = ""; personaKey = null; mountPersona(); } return; }
+    if (!b64) { if ((av && av.own) || (av && av.bound)) { try { av.dispose(); } catch (e) {} av = null; host.innerHTML = ""; personaKey = null; mountPersona(); } paintPersona(); return; }
     if (!window.LaoAvatar || !window.THREE || !window.THREE.GLTFLoader) return;
     try {
       const u8 = new Uint8Array(await (await fetch("data:application/octet-stream;base64," + b64)).arrayBuffer());   // 浏览器自己解（快；一个字一个字转，几十 MB 的模型会卡住界面）
@@ -225,11 +232,30 @@
   const glbOf = (p) => (S && S.voice && S.voice.avatar && S.voice.avatar.key === p.speaker && S.voice.avatar.n > 0 ? S.voice.avatar : null);
   const glbIdx = (p, n) => { let i = 0; try { i = +localStorage.getItem("lg-look-" + p.key + "-glb") || 0; } catch (e) {} return Math.min(Math.max(0, i), n - 1); };
   function mountPersona(force) {
-    if (av && av.own) return;
     const p = personaNow(); if (!p) return;
+    const bid = boundOf(p);
+    if (av && av.own && !bid) return;
     const g = glbOf(p), gi = g ? glbIdx(p, g.n) : -1;
-    const lk = window.LaoPersonas.lookOf(p), key = p.key + (g ? `:g${g.version}:${gi}` : lk ? ":" + lk.key : "");
-    if (!force && key === personaKey && av) return;
+    const lk = window.LaoPersonas.lookOf(p), key = p.key + (bid ? ":b" + bid : g ? `:g${g.version}:${gi}` : lk ? ":" + lk.key : "");
+    if (!force && key === personaKey && (av || bindLoading === key)) return;
+    // 这个演说人换成了库里的形象（加入了捞捞才有）
+    if (bid && window.LaoAvatar && window.THREE && window.THREE.GLTFLoader) {
+      personaKey = key;
+      const host = $("#shStage");
+      if (av) try { av.dispose(); } catch (e) {}
+      av = null; host.innerHTML = "";
+      bindLoading = key;
+      call("showAvatarModelFor", p.key).then(async (b64) => {
+        if (!b64 || personaKey !== key) return;
+        const u8 = new Uint8Array(await (await fetch("data:application/octet-stream;base64," + b64)).arrayBuffer());
+        const a = window.LaoAvatar.create(host, window.LaoAvatar.sanitize({}), { transparent: true });
+        try { await a.setAi(u8.buffer, window.LaoAvatar.sanitize({ faceStyle: "ai3d" })); } catch (e) { try { a.dispose(); } catch (x) {} throw e; }
+        if (personaKey !== key) { try { a.dispose(); } catch (e) {} return; }
+        av = wrap3d(a); av.is3d = true; av.persona = p.key; av.bound = true;
+        window.dispatchEvent(new Event("resize")); setTimeout(() => act("wave", 2), 300);
+      }).catch((e) => { toast(p.name + "换的形象读不出来：" + msgOf(e), true); personaKey = null; }).finally(() => { if (bindLoading === key) bindLoading = null; });
+      return;
+    }
     if (p.kind !== "doll" && av && !av.persona && personaKey == null) { personaKey = key; return; }   // 机器人已经在了
     personaKey = key;
     const host = $("#shStage");
@@ -254,7 +280,9 @@
     const bar = $("#shPersonaBar"); if (!bar || !S || !window.LaoPersonas) return;
     const sps = (S.voice.speakers || []).map((x) => x.key), cur = personaNow();
     const others = window.LaoPersonas.LIST.filter((p) => p.key !== cur.key && sps.includes(p.speaker));
-    bar.hidden = !others.length || !!(av && av.own);
+    // 自己选了 3D 形象时不显示换人（换了也还是这个形象）；加入了捞捞、给演说人换过形象的照样能换人
+    const anyBound = !!(AVS && AVS.keyed && AVS.bind && Object.keys(AVS.bind).length);
+    bar.hidden = !others.length || (!!(av && av.own) && !anyBound);
     const nx = others[0];
     if (nx) { $("#shPersona").textContent = "换成" + nx.name; $("#shPersona").dataset.to = nx.speaker; $("#shPersona").title = `换成${nx.name}：声音和形象一起换`; }
     const g = glbOf(cur);
@@ -263,7 +291,8 @@
   }
   if ($("#shPersona")) $("#shPersona").onclick = guard(async () => {
     const to = $("#shPersona").dataset.to; if (!to) return;
-    S.voice = await call("showSpeaker", to); spReset(); paint(); mountPersona(true);
+    S.voice = await call("showSpeaker", to); spReset(); paint();
+    if (av && av.own) await loadAvatar(); else { const p0 = personaNow(); if (!boundOf(p0) && AVS && AVS.use === "3d") await loadAvatar(); else mountPersona(true); }
     const p = personaNow(); toast(`换成${p.name}了：声音和形象一起换` + (/还在下载/.test(S.voice.label) ? "（声音还在下载，下好了自动换上）" : ""));
   });
   if ($("#shLook")) $("#shLook").onclick = () => {
