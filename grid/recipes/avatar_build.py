@@ -3,8 +3,11 @@
   1. 照片：控制中心「老师的声音」里传到这位老师名下的 jpg / png（params.voiceOf 是谁；录音和照片可以混在一起传）
   2. 准备：单独的 Python 环境（带着系统里的 PyTorch，不动 GPT-SoVITS 那一套）+ 捞捞形象工坊（pptassist/ai3d/lao3d）要的包、
      Hunyuan3D-2 的代码（GitHub）和它的两个显卡小程序（编译一次）；模型从 hf-mirror 下，都留在缓存里，下次不用再下
-  3. 立绘：Qwen-Image-Edit-2509（4bit）把每张照片画成 Q版公仔，衣服照着照片里穿的；一共画 4 张（2 张照片各 2 张）
-  4. 3D：Hunyuan3D-2 把每张立绘做成带贴图的 3D 模型 → 磨皮、绑骨骼、抠出眼睛和嘴（会眨眼、会说话）
+  3. 立绘：Qwen-Image-Edit-2509（4bit）把每张照片画成 Q版公仔，衣服照着照片里穿的；多画一倍（默认 8 张），
+     自己先挑一遍（lao3d/pick.py：太黑、头发挡住下巴、被裁掉、头不够大的淘汰），留最好的 4 张；每张再画一张背面
+  4. 3D：Hunyuan3D-2mv 用正面 + 背面一起长造型（头发多厚、后脑勺都有依据），每张做 2 个候选、自己查硬伤留好的
+     → 上色 → 磨皮、绑骨骼、抠出眼睛和嘴（会眨眼、会说话）
+  上一版的教训：黑衣服 + 黑长发垂在胸前 → 3D 里一团黑，挡住下巴的头发长成了「胡子」。现在画立绘时就要求头发拢到后面、不用纯黑、正面柔光
   5. 交：4 个 avatar.glb + 4 张立绘（控制中心能看）；发布以后老师端「换造型」就在这 4 个里换，挑最像的那个
 """
 import glob
@@ -164,7 +167,8 @@ if not os.path.exists(mark):
 
 # ---------------- 2. 立绘：每张照片画几张 Q版公仔 ----------------
 figs = []
-per = max(1, -(-N // len(photos[:2])))   # 两张照片各画几张，凑够 N 张
+WANT = max(N, int(p.get("cands2d", N * 2)))   # 多画一倍，挑好的
+per = max(1, -(-WANT // len(photos[:2])))   # 两张照片各画几张
 for i, ph in enumerate(photos[:2]):
     od = os.path.join(work, "cands%d" % i)
     os.makedirs(od, exist_ok=True)
@@ -172,16 +176,48 @@ for i, ph in enumerate(photos[:2]):
     lg.progress(base_p, "画 Q版立绘：第 %d 张照片（第一次要下约 30G 的画图模型）" % (i + 1))
     sh([VPY, "-m", "lao3d.run", "stylize", "--photo", ph, "--out", od, "--n", str(per), "--quality", p.get("quality", "best"), "--clothes", p.get("clothes", "photo")],
        "画立绘", cwd=AI3D, prog=lambda x, m, b=base_p: lg.progress(b + 0.25 / max(1, len(photos[:2])) * x, m))
-    got = sorted(glob.glob(os.path.join(od, "*.png")))
+    got = sorted(glob.glob(os.path.join(od, "cand_*.png")))
     figs += got[:per]
-figs = figs[:N]
 if not figs:
     raise RuntimeError("一张立绘都没画出来")
+# 自己先挑一遍：太黑、头发挡住下巴、被裁掉、头不够大的排到后面
+try:
+    r = sh([VPY, "-m", "lao3d.run", "pick", "--images", ",".join(figs)], "挑立绘", cwd=AI3D)
+    ranked = r.get("ranked") or []
+    for x in ranked:
+        lg.log("立绘 %s：%s 分%s" % (os.path.relpath(x["file"], work), x.get("score"), "，" + "；".join(x["problems"]) if x.get("problems") else "，没毛病"))
+    good = [x["file"] for x in ranked]
+    if good:
+        figs = good
+    bad = sum(1 for x in ranked if not x.get("ok"))
+    if bad:
+        lg.log("%d 张立绘有毛病，排到后面了" % bad)
+except Exception as e:
+    lg.log("立绘没自动挑（照原来的顺序）：%s" % str(e)[-200:])
+figs = figs[:N]
 for k, f in enumerate(figs):
     dst = os.path.join(work, "figure-%d.png" % (k + 1))
     shutil.copyfile(f, dst)
     lg.output(dst)
 lg.log("立绘画好了：%d 张（控制中心能看）" % len(figs))
+
+# 每张立绘画一张背面：Hunyuan3D-2mv 用正面 + 背面一起长造型
+backs = {}
+if p.get("views", True):
+    lg.progress(0.36, "画背面（同一个公仔转过去）")
+    try:
+        fr = [os.path.join(work, "figure-%d.png" % (k + 1)) for k in range(len(figs))]
+        r = sh([VPY, "-m", "lao3d.run", "backs", "--images", ",".join(fr), "--out", os.path.join(work, "backs"), "--quality", p.get("quality", "best")],
+               "画背面", cwd=AI3D, prog=lambda x, m: lg.progress(0.36 + 0.04 * x, m))
+        for x in r.get("backs") or []:
+            if os.path.exists(x["back"]):
+                backs[x["front"]] = x["back"]
+                dst = os.path.join(work, "back-" + os.path.basename(x["front"]))
+                shutil.copyfile(x["back"], dst)
+                lg.output(dst)
+        lg.log("背面画好了：%d 张" % len(backs))
+    except Exception as e:
+        lg.log("背面没画成，只用正面做 3D：%s" % str(e)[-300:])
 
 # ---------------- 3. 3D：每张立绘做成会动的 3D 公仔 ----------------
 glbs = []
@@ -192,7 +228,9 @@ for k, f in enumerate(figs):
     b = 0.4 + 0.55 * k / len(figs)
     lg.progress(b, "做第 %d/%d 个 3D 公仔（第一次要下约 12G 的 3D 模型）" % (k + 1, len(figs)))
     try:
-        sh([VPY, "-m", "lao3d.run", "to3d", "--image", os.path.join(work, "figure-%d.png" % (k + 1)), "--out", os.path.join(gd, "raw.glb"), "--hy", HY, "--quality", p.get("quality", "best")],
+        front = os.path.join(work, "figure-%d.png" % (k + 1))
+        sh([VPY, "-m", "lao3d.run", "to3d", "--image", front, "--out", os.path.join(gd, "raw.glb"), "--hy", HY, "--quality", p.get("quality", "best"),
+            "--cands", str(int(p.get("cands3d", 2)))] + (["--back", backs[front]] if front in backs else []),
            "做 3D", cwd=AI3D, prog=lambda x, m, b=b: lg.progress(b + 0.45 / len(figs) * x, m))
         r = sh([VPY, "-m", "lao3d.run", "build", "--src", os.path.join(gd, "raw.glb"), "--out", od], "绑骨骼、做脸", cwd=AI3D)
         g = os.path.join(od, "avatar.glb")

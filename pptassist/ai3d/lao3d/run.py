@@ -2,7 +2,9 @@
 #   python -m lao3d.run check  [--hy 整合包]                         看环境：显卡、内存、装了哪些
 #   python -m lao3d.run setup  [--hy 整合包]                         装缺的组件（国内自动用清华 pip 源、hf-mirror）
 #   python -m lao3d.run stylize --photo 照片 [--style 参考图] --out 文件夹 [--n 3] [--quality best|fast] [--clothes guochao|photo|style]
-#   python -m lao3d.run to3d   --image 立绘 --out raw.glb --hy 整合包 [--quality best|fast] [--seed 1234]
+#   python -m lao3d.run pick   --images 立绘1,立绘2,…                     立绘自己先挑一遍（太黑、头发挡下巴、被裁掉、头不够大的排后面）
+#   python -m lao3d.run backs  --images 正面1,正面2 --out 文件夹           每张正面画一张背面（给 Hunyuan3D-2mv 用）
+#   python -m lao3d.run to3d   --image 立绘 --out raw.glb --hy 整合包 [--back 背面] [--cands 2] [--quality best|fast] [--seed 1234]
 #   python -m lao3d.run build  --src raw.glb --out 文件夹 [--smooth 1]    磨皮 + 绑骨骼 + 做脸（不用显卡）
 #   python -m lao3d.run face   --out 文件夹 --hints '{"e1":[x,y],"e2":[x,y],"mouth":[x,y]}'   重新做脸
 #   python -m lao3d.run talk-check / talk-setup --hy 整合包                  真人数字人（口型同步）的组件
@@ -104,7 +106,7 @@ def setup(hy):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="lao3d")
-    ap.add_argument("cmd", choices=["check", "setup", "stylize", "to3d", "build", "face", "talk-check", "talk-setup", "talk"])
+    ap.add_argument("cmd", choices=["check", "setup", "stylize", "backs", "pick", "to3d", "build", "face", "talk-check", "talk-setup", "talk"])
     ap.add_argument("--hy")
     ap.add_argument("--photo")
     ap.add_argument("--extra", help="老师的侧面 / 背面（视频里挑出来的），逗号隔开，画立绘时一起参考发型")
@@ -113,6 +115,8 @@ def main(argv=None):
     ap.add_argument("--style")
     ap.add_argument("--image")
     ap.add_argument("--src")
+    ap.add_argument("--back", help="to3d：同一个公仔的背面立绘（有就用 Hunyuan3D-2mv，正面 + 背面一起长造型）")
+    ap.add_argument("--images", help="backs / pick：几张立绘，逗号隔开")
     ap.add_argument("--out")
     ap.add_argument("--n", type=int, default=3)
     ap.add_argument("--quality", default="best", choices=["best", "fast"])
@@ -149,6 +153,23 @@ def main(argv=None):
                 ranked = rank(raws)
                 shutil.copy(ranked[0][0], a.out)
                 say(stage="to3d", p=1.0, msg="做了 %d 个，留了最好的那个（测试）" % len(raws), done=True, file=a.out, qc=[{"file": os.path.basename(f), **r} for f, r in ranked])
+        elif a.cmd == "pick":
+            from .pick import rank
+            ranked = rank([f for f in (a.images or "").split(",") if f])
+            say(stage="pick", p=1.0, msg="立绘挑好了", done=True, ranked=[{"file": f, **r} for f, r in ranked])
+        elif a.cmd == "backs" and os.environ.get("LAO3D_TEST_CANDS"):   # 测试用：正面直接复制一份当背面
+            import shutil
+            os.makedirs(a.out, exist_ok=True)
+            outs = []
+            for f in [x for x in (a.images or "").split(",") if x]:
+                o = os.path.join(a.out, "back_" + os.path.basename(f))
+                shutil.copy(f, o)
+                outs.append({"front": f, "back": o})
+            say(stage="views", p=1.0, msg="背面画好了（测试）", done=True, backs=outs)
+        elif a.cmd == "backs":
+            from .stylize import backs
+            outs = backs([f for f in (a.images or "").split(",") if f], a.out, quality=a.quality, seed=1234 if a.seed is None else a.seed)
+            say(stage="views", p=1.0, msg="背面画好了", done=True, backs=outs)
         elif a.cmd == "stylize":
             from .stylize import run
             extra = [f for f in (a.extra or "").split(",") if f and os.path.exists(f)]
@@ -156,7 +177,7 @@ def main(argv=None):
             say(stage="stylize", p=1.0, msg="立绘画好了，挑一张", done=True, cands=outs)
         elif a.cmd == "to3d":
             from .to3d import run
-            f = run(a.image, a.out, a.hy, quality=a.quality, seed=1234 if a.seed is None else a.seed, cands=a.cands)
+            f = run(a.image, a.out, a.hy, quality=a.quality, seed=1234 if a.seed is None else a.seed, cands=a.cands, back=a.back)
             say(stage="to3d", p=1.0, msg="3D 模型做好了", done=True, file=f)
         elif a.cmd == "build":
             from .build import build

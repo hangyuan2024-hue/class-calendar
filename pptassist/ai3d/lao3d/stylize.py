@@ -15,12 +15,16 @@ SIZE = (832, 1216)   # 竖的全身图（宽、高），约 100 万像素，16 �
 QBAN = ("Q版（chibi）比例：大约 2～2.5 头身，头特别大、圆圆的，约占身高的四成；身子短小、肉乎乎的，胳膊腿短短的、圆圆的，小手小脚；"
         "大眼睛、小鼻子、小嘴，脸蛋圆润，表情可爱。表面光滑干净，像软胶或哑光树脂做的手办，没有褶皱和颗粒。")
 SMOOTH = "整体造型简洁圆润，大块面，衣服少褶皱，头发是成束的大块造型、表面光滑。"
+# 做 3D 要的（上一版的教训：黑衣服 + 黑长发垂在胸前 → 3D 里一团黑，挡住下巴的头发长成了「胡子」）
+FOR3D = ("头发要和脸、脖子分得清清楚楚：长头发拢到耳朵后面、披在背后，不要垂在胸前，不要挡住脸颊、下巴和脖子，下巴和脖子露出来；"
+         "刘海不遮眼睛。脸要占头部正面的一大半，皮肤干净明亮。"
+         "明亮均匀的正面柔光，几乎没有阴影，颜色清楚；不要用纯黑：黑色的衣服、头发画成深棕、深灰或藏青这类能看出明暗的深色，衣服颜色整体偏明快。")
 POSE = ("全身，从头到脚都在画面里，正对镜头站直，两条胳膊自然下垂、稍微离开身体，手不碰到身体、手里不拿东西，两脚稍微分开。"
         "纯白色背景，没有底座、没有文字、没有别的东西。")
 LIKE = "脸一定要像图1的老师：脸型、发型、发色、刘海、眉毛、眼睛、鼻子、嘴的样子和比例、眼镜（如果有），都照着图1，在 Q版的可爱化里保留这些特点。"
 PROMPT_STYLE = (
     "图1是一位老师的照片，图2是一个3D公仔手办。把图1里的这位老师做成图2那种风格的3D Q版公仔手办："
-    "和图2一样的材质和做工、一样柔和的摄影棚灯光。" + QBAN + SMOOTH + LIKE + "{clothes}" + POSE
+    "和图2一样的材质和做工、一样柔和的摄影棚灯光。" + QBAN + SMOOTH + FOR3D + LIKE + "{clothes}" + POSE
 )
 # 没有参考图时用我们自己的风格「国潮手办」（和不用显卡的公仔风是一个样子）：大众喜欢的盲盒潮玩 + 中国风
 GUO = ("国潮盲盒手办风格（像潮玩店里卖的那种中国风盲盒公仔）：哑光软胶质感，皮肤白里透粉、干净光滑；大大的深色眼睛，眼珠里两点白色高光，"
@@ -28,11 +32,17 @@ GUO = ("国潮盲盒手办风格（像潮玩店里卖的那种中国风盲盒公
 GUO_CLOTHES = ("衣服是新中式：立领、对襟、三对盘扣，袖口和下摆有一道金色（浅色衣服用朱红）的镶边，下摆绣一圈浅浅的祥云纹；"
                "颜色用中国传统色（黛蓝、朱红、月白、松绿、杏黄、藕荷这一类），尽量和图1里老师衣服的颜色接近；下面是同色系的阔腿裤（老师穿裙子就是马面裙）；黑色鞋面、白色厚底的布鞋。")
 PROMPT_PHOTO_ONLY = (
-    "把图1里的这位老师做成一个3D Q版公仔手办：精致的手办做工，柔和的摄影棚灯光。" + GUO + QBAN + SMOOTH + LIKE +
+    "把图1里的这位老师做成一个3D Q版公仔手办：精致的手办做工，柔和的摄影棚灯光。" + GUO + QBAN + SMOOTH + FOR3D + LIKE +
     "{clothes}" + POSE
 )
-CLOTHES = {"photo": "衣服照着图1里老师穿的。", "style": "衣服、鞋子、配饰照着图2的公仔。", "guochao": GUO_CLOTHES}
-NEGATIVE = "写实比例，大长腿，八头身，小头，瘦长身材，衣服褶皱多，表面粗糙，颗粒感，多个人，文字，水印，底座，侧身，背影，手放在胸前，手拿东西，手贴着身体，画面被裁切，只有半身，模糊，变形，多余的手指"
+CLOTHES = {"photo": "衣服的款式照着图1里老师穿的（颜色太深的换成同色系明快一些的颜色）。", "style": "衣服、鞋子、配饰照着图2的公仔。", "guochao": GUO_CLOTHES}
+NEGATIVE = ("写实比例，大长腿，八头身，小头，瘦长身材，衣服褶皱多，表面粗糙，颗粒感，多个人，文字，水印，底座，侧身，背影，手放在胸前，手拿东西，手贴着身体，画面被裁切，只有半身，模糊，变形，多余的手指，"
+            "头发挡住脸，头发垂在胸前，头发挡住下巴，胡子，全身黑色，纯黑衣服，大面积阴影，暗光，逆光")
+# 背面：同一个公仔转过去（Hunyuan3D-2mv 用正面 + 背面一起长造型，头发多厚、后脑勺什么样就有数了，不会瞎猜）
+BACK = ("图1是一个3D Q版公仔手办的正面。画出同一个公仔的正背面：公仔原地转身 180 度，背对镜头站直，看到的是后脑勺和后背。"
+        "造型、比例、大小、头身比、发型（后面的样子要和正面对得上）、衣服的颜色和款式都和图1完全一样，只是转到背面；"
+        "两条胳膊自然下垂、稍微离开身体，两脚稍微分开。和图1一样明亮均匀的柔光、纯白色背景，全身都在画面里，大小和位置和图1一样。")
+BACK_NEG = "正面，看得到脸，侧身，换了衣服，换了发型，换了颜色，多个人，文字，底座，画面被裁切，阴影，暗光"
 
 
 # 视频里挑出来的侧面 / 背面拼成一张，放在最后一张图：发型后面的样子（马尾、发髻、多长）照着它
@@ -72,31 +82,12 @@ def _fit(img, max_side=1280):
     return img
 
 
-def run(photo, style, out_dir, n=3, quality="best", clothes="guochao", seed=None, rank=None, extra=None):
-    import random
+def _open(ram, use_text_4bit=True):
+    """画立绘的流水线（先不带画图的那部分）；内存小时读图写字的 Qwen2.5-VL 用 4bit"""
     import torch
-    from PIL import Image
     from diffusers import QwenImageEditPlusPipeline
-    use_mirror()
-    os.makedirs(out_dir, exist_ok=True)
-    g, ram = gpu_info(), ram_gb()
-    if not g.get("cuda"):
-        raise RuntimeError("没找到 NVIDIA 显卡（或者装的 PyTorch 不带 CUDA），这一步要显卡")
-    log("显卡", g, "内存", ram, "G")
-    imgs = [_fit(Image.open(photo))] + ([_fit(Image.open(style))] if style else []) + ([_fit(panel(extra))] if extra else [])
-    prompt = prompt_for(bool(style), clothes, bool(extra))
-    fast = quality == "fast"
-    steps = 8 if fast else 40
-    rank = rank or (128 if ram >= 24 else 32)
-    from nunchaku.utils import get_precision
-    prec = get_precision()   # 30 系显卡是 int4
-    tname = (f"lightning-251115/svdq-{prec}_r{rank}-qwen-image-edit-2509-lightning-8steps-251115.safetensors" if fast
-             else f"svdq-{prec}_r{rank}-qwen-image-edit-2509.safetensors")
-
-    # ---- 1) 先把文字和参考图读懂（Qwen2.5-VL 7B），算完就放掉，给画图腾地方
-    say(stage="stylize", p=0.02, msg="读照片和要求（第一次要下载约 17G 模型，比较慢）")
     te = None
-    if ram < 32:
+    if ram < 32 and use_text_4bit:
         try:
             from transformers import BitsAndBytesConfig, Qwen2_5_VLForConditionalGeneration
             te = Qwen2_5_VLForConditionalGeneration.from_pretrained(
@@ -111,6 +102,12 @@ def run(photo, style, out_dir, n=3, quality="best", clothes="guochao", seed=None
     pipe = QwenImageEditPlusPipeline.from_pretrained(PIPE_REPO, **kw)
     if te is None:
         pipe.enable_model_cpu_offload()
+    return pipe
+
+
+def _encode(pipe, jobs):
+    """jobs：[(几张图, 要求, 不要的)] → 每一项的文字向量（放在内存里）"""
+    import torch
     try:
         from diffusers.pipelines.qwenimage.pipeline_qwenimage_edit_plus import calculate_dimensions, CONDITION_IMAGE_SIZE
     except Exception:
@@ -120,24 +117,31 @@ def run(photo, style, out_dir, n=3, quality="best", clothes="guochao", seed=None
         def calculate_dimensions(area, ratio):
             w = math.sqrt(area * ratio)
             return round(w / 32) * 32, round(w / ratio / 32) * 32
-    cond = []
-    for im in imgs:
-        w, h = calculate_dimensions(CONDITION_IMAGE_SIZE, im.size[0] / im.size[1])
-        cond.append(pipe.image_processor.resize(im, h, w))
-    dev = "cuda"
-    with torch.no_grad():
-        pe, pm = pipe.encode_prompt(image=cond, prompt=prompt, device=dev)
-        ne, nm = pipe.encode_prompt(image=cond, prompt=NEGATIVE, device=dev)
-    pe, ne = pe.to("cpu"), ne.to("cpu")
-    pm = pm.to("cpu") if pm is not None else None
-    nm = nm.to("cpu") if nm is not None else None
-    pipe.text_encoder = None
-    del te
-    free_gpu()
+    out = []
+    for imgs, prompt, neg in jobs:
+        cond = []
+        for im in imgs:
+            w, h = calculate_dimensions(CONDITION_IMAGE_SIZE, im.size[0] / im.size[1])
+            cond.append(pipe.image_processor.resize(im, h, w))
+        with torch.no_grad():
+            pe, pm = pipe.encode_prompt(image=cond, prompt=prompt, device="cuda")
+            ne, nm = pipe.encode_prompt(image=cond, prompt=neg, device="cuda")
+        cpu = lambda x: x.to("cpu") if x is not None else None
+        out.append((cpu(pe), cpu(pm), cpu(ne), cpu(nm)))
+    return out
 
-    # ---- 2) 画图：4bit 的 Qwen-Image-Edit，按层放显卡
-    say(stage="stylize", p=0.1, msg="准备画图的模型（第一次要下载约 12G）")
+
+def _painter(pipe, g, fast, rank):
+    """放掉读图模型，装上 4bit 的画图模型（按层放显卡）"""
+    pipe.text_encoder = None
+    import gc
+    gc.collect()
+    free_gpu()
+    from nunchaku.utils import get_precision
     from nunchaku import NunchakuQwenImageTransformer2DModel
+    prec = get_precision()   # 30 系显卡是 int4
+    tname = (f"lightning-251115/svdq-{prec}_r{rank}-qwen-image-edit-2509-lightning-8steps-251115.safetensors" if fast
+             else f"svdq-{prec}_r{rank}-qwen-image-edit-2509.safetensors")
     tr = NunchakuQwenImageTransformer2DModel.from_pretrained(f"{NUNCHAKU_REPO}/{tname}")
     pipe.register_modules(transformer=tr)
     vram = g.get("vram", 8)
@@ -157,20 +161,91 @@ def run(photo, style, out_dir, n=3, quality="best", clothes="guochao", seed=None
                 "use_beta_sigmas": False, "use_dynamic_shifting": True, "use_exponential_sigmas": False, "use_karras_sigmas": False})
         except Exception as e:
             log("lightning 调度器没设上：", e)
+
+
+def _paint(pipe, imgs, emb, steps, fast, sd, cb):
+    import torch
+    pe, pm, ne, nm = emb
+    dev = "cuda"
+    return pipe(image=imgs, prompt_embeds=pe.to(dev), prompt_embeds_mask=None if pm is None else pm.to(dev),
+                negative_prompt_embeds=ne.to(dev), negative_prompt_embeds_mask=None if nm is None else nm.to(dev),
+                true_cfg_scale=1.0 if fast else 4.0, num_inference_steps=steps, width=SIZE[0], height=SIZE[1],
+                generator=torch.Generator("cpu").manual_seed(sd), callback_on_step_end=cb).images[0]
+
+
+def run(photo, style, out_dir, n=3, quality="best", clothes="guochao", seed=None, rank=None, extra=None):
+    import random
+    from PIL import Image
+    use_mirror()
+    os.makedirs(out_dir, exist_ok=True)
+    g, ram = gpu_info(), ram_gb()
+    if not g.get("cuda"):
+        raise RuntimeError("没找到 NVIDIA 显卡（或者装的 PyTorch 不带 CUDA），这一步要显卡")
+    log("显卡", g, "内存", ram, "G")
+    imgs = [_fit(Image.open(photo))] + ([_fit(Image.open(style))] if style else []) + ([_fit(panel(extra))] if extra else [])
+    prompt = prompt_for(bool(style), clothes, bool(extra))
+    fast = quality == "fast"
+    steps = 8 if fast else 40
+    rank = rank or (128 if ram >= 24 else 32)
+    say(stage="stylize", p=0.02, msg="读照片和要求（第一次要下载约 17G 模型，比较慢）")
+    pipe = _open(ram)
+    emb = _encode(pipe, [(imgs, prompt, NEGATIVE)])[0]
+    say(stage="stylize", p=0.1, msg="准备画图的模型（第一次要下载约 12G）")
+    _painter(pipe, g, fast, rank)
     seeds = [seed + i for i in range(n)] if seed is not None else [random.randint(0, 2 ** 31 - 1) for _ in range(n)]
     outs = []
     for i, sd in enumerate(seeds):
         base = 0.12 + 0.86 * i / n
 
-        def cb(p_, step, t, kw_, base=base):
+        def cb(p_, step, t, kw_, base=base, i=i):
             say(stage="stylize", p=round(base + 0.86 / n * (step + 1) / steps, 3), msg=f"画第 {i + 1}/{n} 张：{step + 1}/{steps} 步")
             return kw_
-        img = pipe(image=imgs, prompt_embeds=pe.to(dev), prompt_embeds_mask=None if pm is None else pm.to(dev),
-                   negative_prompt_embeds=ne.to(dev), negative_prompt_embeds_mask=None if nm is None else nm.to(dev),
-                   true_cfg_scale=1.0 if fast else 4.0, num_inference_steps=steps, width=SIZE[0], height=SIZE[1],
-                   generator=torch.Generator("cpu").manual_seed(sd), callback_on_step_end=cb).images[0]
+        img = _paint(pipe, imgs, emb, steps, fast, sd, cb)
         f = os.path.join(out_dir, f"cand_{i + 1}.png")
         img.save(f)
         outs.append({"file": f, "seed": sd})
         say(stage="stylize", p=round(base + 0.86 / n, 3), msg=f"第 {i + 1} 张画好了", cand=f)
+    # 自己先挑一遍：太黑、头发挡住下巴、被裁掉、头不够大的排到后面（lao3d/pick.py）
+    try:
+        from .pick import rank as pick_rank
+        ranked = pick_rank([o["file"] for o in outs])
+        order = {f: k for k, (f, _) in enumerate(ranked)}
+        for o in outs:
+            o["qc"] = dict(ranked[order[o["file"]]][1])
+        outs.sort(key=lambda o: order[o["file"]])
+        for o in outs:
+            log("立绘", os.path.basename(o["file"]), "分数", o["qc"]["score"], "；".join(o["qc"]["problems"]) or "没毛病")
+    except Exception as e:
+        log("立绘没自动挑：", e)
+    return outs
+
+
+def backs(fronts, out_dir, quality="best", seed=1234, rank=None):
+    """几张正面立绘 → 各画一张背面（同一个公仔转过去）：back_<正面的名字>.png"""
+    from PIL import Image
+    use_mirror()
+    os.makedirs(out_dir, exist_ok=True)
+    g, ram = gpu_info(), ram_gb()
+    if not g.get("cuda"):
+        raise RuntimeError("没找到 NVIDIA 显卡（或者装的 PyTorch 不带 CUDA），这一步要显卡")
+    fast = quality == "fast"
+    steps = 8 if fast else 40
+    rank = rank or (128 if ram >= 24 else 32)
+    ims = [[_fit(Image.open(f))] for f in fronts]
+    say(stage="views", p=0.02, msg="读正面立绘")
+    pipe = _open(ram)
+    embs = _encode(pipe, [(im, BACK, BACK_NEG) for im in ims])
+    say(stage="views", p=0.1, msg="准备画图的模型")
+    _painter(pipe, g, fast, rank)
+    outs = []
+    for i, (f, im, emb) in enumerate(zip(fronts, ims, embs)):
+        base = 0.12 + 0.86 * i / len(fronts)
+
+        def cb(p_, step, t, kw_, base=base, i=i):
+            say(stage="views", p=round(base + 0.86 / len(fronts) * (step + 1) / steps, 3), msg=f"画第 {i + 1}/{len(fronts)} 张背面：{step + 1}/{steps} 步")
+            return kw_
+        img = _paint(pipe, im, emb, steps, fast, int(seed) + i, cb)
+        o = os.path.join(out_dir, "back_" + os.path.basename(f))
+        img.save(o)
+        outs.append({"front": f, "back": o})
     return outs

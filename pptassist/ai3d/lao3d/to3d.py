@@ -32,7 +32,7 @@ def find_hy3dgen(root):
     return None
 
 
-def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=1):
+def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=1, back=None):
     """cands > 1：用不同的随机种子做几个，每个都自己查一遍硬伤（lao3d/qc.py：断成几块、破洞、左右歪、比例），留最好的那个"""
     use_mirror()
     root = find_hy3dgen(hy_root)
@@ -57,10 +57,21 @@ def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=
     if img.mode != "RGBA" or img.getextrema()[3][0] == 255:
         img = BackgroundRemover()(img.convert("RGB"))
     img.save(os.path.join(os.path.dirname(out_glb) or ".", "input_rgba.png"))
+    # 有背面图：用 Hunyuan3D-2mv（正面 + 背面一起长造型：头发多厚、后脑勺、后背都有依据，不会把头发长到下巴上）；上色还是照正面
+    view = img
+    if back and os.path.exists(back):
+        b = Image.open(back)
+        if b.mode != "RGBA" or b.getextrema()[3][0] == 255:
+            b = BackgroundRemover()(b.convert("RGB"))
+        b.save(os.path.join(os.path.dirname(out_glb) or ".", "input_back_rgba.png"))
+        view = {"front": img, "back": b}
 
     say(stage="to3d", p=0.05, msg="准备造型模型（第一次要下载约 5G）")
-    sub = "hunyuan3d-dit-v2-0" if best else "hunyuan3d-dit-v2-0-turbo"
-    shape = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained("tencent/Hunyuan3D-2", subfolder=sub, use_safetensors=True, device="cuda")
+    if isinstance(view, dict):
+        repo, sub = "tencent/Hunyuan3D-2mv", ("hunyuan3d-dit-v2-mv" if best else "hunyuan3d-dit-v2-mv-turbo")
+    else:
+        repo, sub = "tencent/Hunyuan3D-2", ("hunyuan3d-dit-v2-0" if best else "hunyuan3d-dit-v2-0-turbo")
+    shape = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(repo, subfolder=sub, use_safetensors=True, device="cuda")
     if not best:
         shape.enable_flashvdm(mc_algo="mc")
     say(stage="to3d", p=0.1, msg="准备上色模型（第一次要下载约 7G）")
@@ -90,7 +101,7 @@ def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=
         one = out_glb if cands == 1 else out_glb[:-4] + "-c%d.glb" % c
         lo, hi = c / float(cands), (c + 1) / float(cands)
         P = lambda x: round(lo + (hi - lo) * x, 3)
-        _one(shape, tex, img, one, int(seed) + c * 7919, best, P, torch, export_to_trimesh, FloaterRemover, DegenerateFaceRemover, FaceReducer, free_gpu, "（第 %d/%d 个）" % (c + 1, cands) if cands > 1 else "")
+        _one(shape, tex, view, img, one, int(seed) + c * 7919, best, P, torch, export_to_trimesh, FloaterRemover, DegenerateFaceRemover, FaceReducer, free_gpu, "（第 %d/%d 个）" % (c + 1, cands) if cands > 1 else "")
         outs.append(one)
     if cands == 1:
         say(stage="to3d", p=1.0, msg="3D 模型做好了")
@@ -106,7 +117,7 @@ def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=
     return out_glb
 
 
-def _one(shape, tex, img, out_glb, seed, best, P, torch, export_to_trimesh, FloaterRemover, DegenerateFaceRemover, FaceReducer, free_gpu, tag=""):
+def _one(shape, tex, view, img, out_glb, seed, best, P, torch, export_to_trimesh, FloaterRemover, DegenerateFaceRemover, FaceReducer, free_gpu, tag=""):
     """用一个随机种子做一个：长出造型 → 整理网格 → 上色"""
     say(stage="to3d", p=P(0.15), msg="长出造型" + tag + ("（50 步，细节最多）" if best else ""))
     steps = 50 if best else 5
@@ -118,7 +129,7 @@ def _one(shape, tex, img, out_glb, seed, best, P, torch, export_to_trimesh, Floa
             say(stage="to3d", p=P(round(0.15 + 0.35 * (step + 1) / steps, 3)), msg=f"长出造型{tag}：{step + 1}/{steps} 步")
         except Exception:
             pass
-    kw = dict(image=img, num_inference_steps=steps, guidance_scale=7.5 if best else 5.0, generator=gen, octree_resolution=384 if best else 256, num_chunks=100000, output_type="mesh")
+    kw = dict(image=view, num_inference_steps=steps, guidance_scale=7.5 if best else 5.0, generator=gen, octree_resolution=384 if best else 256, num_chunks=100000, output_type="mesh")
     try:
         out = shape(callback=cb, callback_steps=1, **kw)
     except TypeError:
