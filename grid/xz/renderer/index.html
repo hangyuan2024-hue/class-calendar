@@ -40,7 +40,7 @@
         <div class="sh-view" id="shView"><button class="btn small" id="shViewBtn" aria-expanded="false" title="右边显示哪些东西">右边显示<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button><div class="sh-view-pop" id="shViewPop" hidden>
           <label class="sw"><input type="checkbox" data-v="avatar"><i></i><span>捞小智形象</span></label>
           <label class="sw"><input type="checkbox" data-v="ppt"><i></i><span>PPT 预览<small>做好、改好时自动打开</small></span></label>
-          <label class="sw"><input type="checkbox" data-v="blender"><i></i><span>Blender 实时预览<small>捞小智操作 Blender 时自动打开</small></span></label>
+          <label class="sw"><input type="checkbox" data-v="blender"><i></i><span>Blender / 浏览器实时预览<small>捞小智操作 Blender、上网查东西时自动打开</small></span></label>
           <label class="sw"><input type="checkbox" data-v="info"><i></i><span>身份和声音说明</span></label>
           <div class="muted small">全关掉就只留对话，占满整个宽度。</div>
         </div></div>
@@ -87,9 +87,9 @@
           <button class="btn small sh-deck-x" id="shDeckClose" hidden title="关掉 PPT，回到捞小智">✕ 关闭 PPT</button>
           <div class="sh-deck" id="shDeck" hidden></div>
           <div class="sh-blpv" id="shBlpv" hidden>
-            <div class="bp-bar"><b>Blender 实时预览</b><span class="bp-dot" id="shBlpvDot" title="每改一步自动截一张"></span><span class="grow"></span>
+            <div class="bp-bar"><b id="shBlpvTitle">Blender 实时预览</b><span class="bp-dot" id="shBlpvDot" title="每改一步自动截一张"></span><span class="grow"></span>
               <select id="shBlpvView" aria-label="看哪个角度"><option value="viewport">跟 Blender 窗口一样</option><option value="camera">镜头里</option><option value="iso">斜上方</option><option value="front">正面</option><option value="top">俯视</option></select>
-              <button class="btn small" id="shBlpvRefresh" title="现在截一张">刷新</button><button class="btn small ghost" id="shBlpvClose" title="关掉预览，回到形象">✕</button></div>
+              <button class="btn small" id="shBlpvOpen" hidden title="把浏览器窗口拿出来：要登录、扫码，或者你想自己点">打开窗口</button><button class="btn small" id="shBlpvRefresh" title="现在截一张">刷新</button><button class="btn small ghost" id="shBlpvClose" title="关掉预览，回到形象">✕</button></div>
             <div class="bp-img"><img class="zoom" id="shBlpvImg" alt="Blender 现在的样子"><div class="muted small bp-empty" id="shBlpvEmpty">捞小智在 Blender 里每改一步，这里就更新一张；Blender 窗口里也照样看得到。</div></div>
             <div class="bp-cap muted small" id="shBlpvCap"></div>
           </div>

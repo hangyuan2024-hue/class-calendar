@@ -63,6 +63,7 @@ function createXz(o) {
     captureScreen: o.captureScreen,
     notify: o.notify, attention: o.attention,
     renderPage: o.renderPage,
+    browserAdapter: o.browserAdapter,
     modelsOpt: { sources: o.sources || SOURCES, ...(o.modelsOpt || {}) },
     busy: () => null, used: () => true,
     gsvDir: () => { const r = gsv.inspect((cfg.gsv || {}).dir) || gsv.find(path.join(base(), "ai", "LaolaoAI-GPT-SoVITS")) || (store && store.pack("gsv") ? gsv.inspect(store.pack("gsv")) : null); return r ? r.dir : null; },
@@ -133,6 +134,10 @@ function createXz(o) {
     showBlender: async () => show.blenderStatus(),
     showBlenderOpen: async () => show.blenderOpen(),
     showBlenderPreview: async (view) => show.blenderPreview(view),
+    // 内置浏览器：现在截一张、把窗口拿出来给老师（登录、扫码、自己点）、清掉登录记录
+    showBrowserPreview: async () => show.browserPreview(),
+    showBrowserOpen: async () => show.browserShow(),
+    showBrowserClear: async () => show.browserClear(),
     async showBlenderPickExe() { const f = o.pickFile ? await o.pickFile(process.platform === "win32" ? ["exe"] : ["*"], "找到 blender.exe（一般在 C:\\Program Files\\Blender Foundation 里）", "Blender") : null; if (!f) return null; show.blenderSetExe(f); return show.blenderStatus(); },
     async showBlenderAddon() { const f = show.blenderAddon(); if (o.reveal) o.reveal(f); return f; },
     showBlenderMcp: async () => show.blenderMcp(),

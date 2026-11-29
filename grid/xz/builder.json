@@ -17,6 +17,7 @@
     "xz/**",
     "!xz/builder.json",
     "app/show.js",
+    "app/browser.js",
     "app/llmw.js",
     "app/gsvw.js",
     "app/hear.js",

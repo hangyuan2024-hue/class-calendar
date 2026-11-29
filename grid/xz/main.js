@@ -11,7 +11,10 @@ let win = null, tray = null, quitting = false, pptView = null, pptSvc = null, tr
 const ICON = path.join(__dirname, "..", "app", "renderer", "icon.png");
 const showWin = () => { if (!win) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } };
 
+// 捞小智的内置浏览器（app/browser.js）：单独的沙箱窗口，用到才建
+const sandboxBrowser = require("../app/browser").create({ icon: ICON, quitting: () => quitting, log: (m) => console.log(m) });
 const xz = createXz({
+  browserAdapter: sandboxBrowser,
   user: app.getPath("userData"),
   version: app.getVersion(),
   sharedStore: true,   // 和别的捞捞软件共用模型仓库（core/modelstore.js）
@@ -172,4 +175,4 @@ app.whenReady().then(() => {
 });
 app.on("second-instance", showWin);
 app.on("window-all-closed", () => { if (quitting || !xz.settings().tray) app.quit(); });
-app.on("before-quit", () => { quitting = true; try { xz.shutdown(); } catch (e) {} try { pptSvc && pptSvc.shutdown(); } catch (e) {} });
+app.on("before-quit", () => { quitting = true; try { sandboxBrowser.close(); } catch (e) {} try { xz.shutdown(); } catch (e) {} try { pptSvc && pptSvc.shutdown(); } catch (e) {} });
