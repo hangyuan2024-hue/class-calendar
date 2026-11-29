@@ -23,7 +23,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
     });
   });
   await new Promise((r) => ds.listen(0, "127.0.0.1", r));
-  const env = { LAOLAO_DEEPSEEK_KEY: "sk-server-secret-1234", LAOLAO_DEEPSEEK_BASE: `http://127.0.0.1:${ds.address().port}`, LAOLAO_LLM_DAILY_REQ: "5", LAOLAO_ZHIPU_KEY: "zp.vision-secret", LAOLAO_ZHIPU_BASE: `http://127.0.0.1:${ds.address().port}/zp` };
+  const env = { LAOLAO_DEEPSEEK_KEY: "sk-server-secret-1234", LAOLAO_DEEPSEEK_BASE: `http://127.0.0.1:${ds.address().port}`, LAOLAO_LLM_DAILY_REQ: "7", LAOLAO_ZHIPU_KEY: "zp.vision-secret", LAOLAO_ZHIPU_BASE: `http://127.0.0.1:${ds.address().port}/zp` };
   const app = Server.create({ data: path.join(tmp, "server"), env, noTick: true });
   const port = await app.listen(0, "127.0.0.1");
   const url = `http://127.0.0.1:${port}`;
@@ -67,6 +67,19 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
   const a = await cloud.chat([{ role: "user", content: "你好" }], { onDelta: (t) => (text += t), think: false });
   assert.equal(a.content, "你好"); assert.equal(text, "你好"); assert.equal(a.model, "laolao/deepseek-flash");
   assert.ok(got[got.length - 1].j.stream_options && got[got.length - 1].j.stream_options.include_usage);
+  // HTTPS 域名连不上（或者那边还没配转发、回 404）：自动换调度中心的地址，以后先用通了的那个
+  {
+    const dead = CLOUD.create({ file: path.join(tmp, "me2", "cloud.json"), laolao: () => ({ https: "http://127.0.0.1:1", server: url, token: me.token }) });
+    const r1 = await dead.chat([{ role: "user", content: "你好" }], { think: false });
+    assert.equal(r1.content, "你好", "第一个地址连不上，换第二个");
+    const n404 = http.createServer((q, r) => { q.resume(); r.writeHead(404, { "content-type": "text/plain" }); r.end("捞捞下载"); });
+    await new Promise((r) => n404.listen(0, "127.0.0.1", r));
+    const half = CLOUD.create({ file: path.join(tmp, "me3", "cloud.json"), laolao: () => ({ https: `http://127.0.0.1:${n404.address().port}`, server: url, token: me.token }) });
+    assert.equal((await half.chat([{ role: "user", content: "你好" }], { think: false })).content, "你好", "HTTPS 那边还没配转发（404）也换");
+    n404.close();
+  }
+  ok("捞捞内置有两个地址：HTTPS 域名不通 / 还没配转发，自动换调度中心的 IP 地址");
+
   // 看图：捞捞内置的看图模型（图片原样发过去，不像 DeepSeek 那样换成一句话）
   assert.deepEqual(cloud.eyesList(), ["laolao/glm-4.6v-flash"]);
   const seenTxt = await cloud.look(["data:image/png;base64,AAAA"], "屋顶盖住墙了吗");
@@ -75,7 +88,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
   ok("捞小智：加入了默认就用捞捞内置 DeepSeek（不用填 Key），流式经调度中心一段一段回来；界面上没有密钥");
 
   // ---------- 用量：记到人头上；到上限就停 ----------
-  r = await post("/api/llm/v1/chat/completions", msg, me.token);   // 第 3 次
+  r = await post("/api/llm/v1/chat/completions", msg, me.token);   // 用满
   assert.equal(r.status, 200); await r.text();
   r = await post("/api/llm/v1/chat/completions", msg, me.token);   // 第 4 次：超了
   assert.equal(r.status, 429); assert.match((await r.json()).error.message, /上限/);

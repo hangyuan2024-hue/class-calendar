@@ -87,7 +87,10 @@ function create(o = {}) {
   const ll = () => { try { return (typeof o.laolao === "function" ? o.laolao() : o.laolao) || {}; } catch (e) { return {}; } };
   const keyOf = (c, id) => { if (id === "laolao") return String(ll().token || ""); return keyOf0(c, id); };
   const keyOf0 = (c, id) => { const k = ((c.providers[id] || {}).key || "").trim(); return k || (id === "deepseek" && env.LAOLAO_DEEPSEEK_KEY ? String(env.LAOLAO_DEEPSEEK_KEY).trim() : ""); };
-  const baseOf = (c, id) => (id === "laolao" ? (ll().server ? String(ll().server).replace(/\/+$/, "") + "/api/llm/v1" : "") : PROVIDERS[id].custom ? ((c.providers[id] || {}).base || "") : PROVIDERS[id].base);
+  // 捞捞内置可以有几个地址（HTTPS 域名、调度中心的 IP:端口）：先用上次通了的，不通换下一个
+  let llGood = "";
+  const llBases = () => { const l = ll(), out = [l.https, l.server].filter(Boolean).map((b) => String(b).replace(/\/+$/, "") + "/api/llm/v1"); return llGood && out.includes(llGood) ? [llGood, ...out.filter((x) => x !== llGood)] : out; };
+  const baseOf = (c, id) => (id === "laolao" ? (llBases()[0] || "") : PROVIDERS[id].custom ? ((c.providers[id] || {}).base || "") : PROVIDERS[id].base);
   const modelsOf = (c, id) => {
     const P = PROVIDERS[id], extra = ((c.providers[id] || {}).models || []).filter((m) => MODEL_RE.test(m) && !P.models.some((x) => x.id === m));
     return [...P.models.map((m) => ({ id: m.id, name: m.name, ...(m.vision ? { vision: true } : {}) })), ...extra.map((m) => ({ id: m, name: m, ...(/vl|vision|4v|-v-|ocr/i.test(m) ? { vision: true } : {}) }))];
@@ -294,14 +297,26 @@ function create(o = {}) {
     let got = false, inner = null, stopped = false;
     const onDelta = opt.onDelta ? (x) => { got = true; opt.onDelta(x); } : null;
     const onThink2 = (x) => { got = true; onThink(x); };
-    const go = () => (inner = CHAT.chatAt(o.base || baseOf(c, t.pid), msgs, {
+    const bases = !o.base && t.pid === "laolao" ? llBases() : [o.base || baseOf(c, t.pid)];
+    let bi = 0;
+    const go = () => (inner = CHAT.chatAt(bases[bi], msgs, {
       ...rest, ...(onDelta ? { onDelta } : {}), model: t.mid, apiKey: keyOf(c, t.pid), onThink: onThink2, timeoutMs: o.timeoutMs || 180000,
       temperature: think ? null : opt.temperature,                      // 思考模式不认 temperature
       maxTokens: think ? Math.max(opt.maxTokens || 0, cap) : Math.max(opt.maxTokens || 0, 4096),   // 思考也算在输出里，给够，免得答到一半被截断
       extra,
     }));
     const first = go();
-    const p = first.catch((e) => { if (!e.cut || got || stopped) throw e; return go(); }).then((r) => { record(t.model, r.usage); if (style === "deepseek" && think && r.reasoning_content == null) r.reasoning_content = ""; if (style !== "deepseek") delete r.reasoning_content; r.model = `${t.pid}/${t.mid}`; return r; });
+    // 连不上这个地址（不是对方回了错，是根本没连上）、一个字都还没收到：换下一个地址
+    const netErr = (e) => e && !e.status && !e.laolao && /连不上 AI 服务|EHOSTUNREACH|ENETUNREACH|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|没有回音|certificate|SSL|TLS/i.test(e.message || "");
+    let cutTries = 0;
+    const retry = (e) => {
+      if (stopped || got) throw e;
+      if (e.cut && cutTries++ < 1) return go().catch(retry);
+      // 这个地址不通，或者那边还没配好转发（HTTPS 域名回 404 / 502）：换下一个地址
+      if ((netErr(e) || (bases.length > 1 && [404, 502].includes(e.status))) && bi + 1 < bases.length) { bi++; return go().catch(retry); }
+      throw e;
+    };
+    const p = first.catch(retry).then((r) => { if (t.pid === "laolao") llGood = bases[bi]; record(t.model, r.usage); if (style === "deepseek" && think && r.reasoning_content == null) r.reasoning_content = ""; if (style !== "deepseek") delete r.reasoning_content; r.model = `${t.pid}/${t.mid}`; return r; });
     p.abort = () => { stopped = true; if (inner && inner.abort) inner.abort(); };
     return p;
   }

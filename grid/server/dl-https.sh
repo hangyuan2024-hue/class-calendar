@@ -4,7 +4,7 @@
 #   2. 腾讯云控制台 → 这台服务器 → 防火墙：放行 80 和 443
 #   3. sudo bash /opt/laolao/grid/server/dl-https.sh            （默认域名 dl.laolaokechengbiao.cn）
 #      sudo DL_DOMAIN=别的域名 bash /opt/laolao/grid/server/dl-https.sh
-# 只把 https://域名/dl/… 转给调度中心，别的路径一律 404（控制中心、接口还是原来的 http://IP:8787，不受影响）。
+# 只把 https://域名/dl/…（下载）和 /api/llm/…（捞捞内置 DeepSeek）转给调度中心，别的路径一律 404（控制中心、接口还是原来的 http://IP:8787，不受影响）。
 set -euo pipefail
 DOMAIN="${DL_DOMAIN:-dl.laolaokechengbiao.cn}"
 PORT="${PORT:-8787}"
@@ -55,6 +55,12 @@ cat > /etc/caddy/laolao-dl.caddy <<EOT
 $DOMAIN {
 	handle /dl/* {
 		reverse_proxy 127.0.0.1:$PORT
+	}
+	# 捞捞内置 DeepSeek（加入了的电脑带着口令来，走 HTTPS 口令不会被看到；流式回答一段一段立刻转回去）
+	handle /api/llm/* {
+		reverse_proxy 127.0.0.1:$PORT {
+			flush_interval -1
+		}
 	}
 	handle {
 		respond "捞捞下载" 404

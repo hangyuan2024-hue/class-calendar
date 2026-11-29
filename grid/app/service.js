@@ -672,7 +672,9 @@ function createService(o) {
   // ---------- 专业模式：任务控制台、诊断 ----------
   // ---------- 成品展示「捞小智」（app/show.js）：就在算力客户端里试训练出来的成品；新版一发布自动换上 ----------
   const show = EDITION.open ? null : (o.showFactory || require("./show").create)({
-    dir: () => path.join(work(), "show"), server: () => cfg.server, token: () => cfg.token, llm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
+    dir: () => path.join(work(), "show"), server: () => cfg.server, token: () => cfg.token,
+      // 捞捞内置 DeepSeek 先走 HTTPS 域名（443 端口哪儿都通、口令加密）；不通再走调度中心的地址（http://IP:8787，有的网络连不上这个端口）
+      llmHttps: () => (EDITION.open ? "" : "https://dl.laolaokechengbiao.cn"), llm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
     captureScreen: o.captureScreen,
     notify: o.notify, attention: o.attention,
     renderPage: o.renderPage,

@@ -38,5 +38,10 @@ sed -i '/^LAOLAO_DEEPSEEK_KEY=/d' "$ENVF"
 echo "LAOLAO_DEEPSEEK_KEY=$KEY" >> "$ENVF"
 unset KEY
 systemctl restart laolao-grid
+# HTTPS 域名也转发 /api/llm/（有的网络连不上 IP:8787 这个端口；走 HTTPS 口令也加密）
+CF=/etc/caddy/laolao-dl.caddy
+if [ -f "$CF" ] && ! grep -q "/api/llm/" "$CF"; then
+  bash "$(dirname "$0")/dl-https.sh" </dev/null >/dev/null 2>&1 && echo "HTTPS 域名也能用捞捞内置 DeepSeek 了" || echo "!! HTTPS 域名没配上转发：再跑一次 sudo bash $(dirname "$0")/dl-https.sh 看看报什么"
+fi
 echo "好了：捞捞内置 DeepSeek 开通了。加入了捞捞的电脑在「设置 → 大脑」里选「捞捞内置 DeepSeek」就能用（新加入的电脑默认就用它）。"
 echo "用量在控制中心看（/api/admin/llm），也存在 /var/lib/laolao-grid/llm-usage.json"
