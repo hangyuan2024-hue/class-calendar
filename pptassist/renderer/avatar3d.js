@@ -998,6 +998,8 @@
         if (o.isSkinnedMesh) skinned.push(o);
       }
     });
+    // Blender 里导入的形象：眼睛、嘴是单独的形变（blink 眼睛压扁、talk 嘴张开），跟着眨眼和说话的音量走
+    const morphs = skinned.filter((m) => m.morphTargetDictionary && (m.morphTargetDictionary.blink != null || m.morphTargetDictionary.talk != null));
     const need = ["hips", "spine", "chest", "neck", "head", "shoulder_L", "elbow_L", "wrist_L", "shoulder_R", "elbow_R", "wrist_R"];
     const miss = need.filter((n) => !bones[n]);
     if (miss.length || !skinned.length) throw new Error("模型的骨骼不全：" + miss.join("、"));
@@ -1143,6 +1145,10 @@
       st.blink -= dt; let bl = 0;
       if (st.blink < 0.12) bl = 1 - Math.max(0, Math.abs(st.blink - 0.06) / 0.06);
       if (st.blink <= 0) st.blink = 2 + Math.random() * 3.5;
+      if (morphs.length) {
+        const happy = Math.max(W.wave, W.nod * 0.6, W.happy), shut = Math.max(bl, happy > 0.55 ? (happy - 0.55) / 0.45 * 0.6 : 0), open = clamp(st.talkS * 1.1 + happy * 0.08, 0, 1);
+        for (const m of morphs) { const d = m.morphTargetDictionary, inf = m.morphTargetInfluences; if (d.blink != null) inf[d.blink] = shut; if (d.talk != null) inf[d.talk] = open; }
+      }
       if (face) {
         const idle = [Math.sin(t * 0.37) * 0.25 * (1 - W.point) - W.point * 0.9, Math.sin(t * 0.29) * 0.15];
         const look = [lerp(idle[0], st.lookC[0], LW), lerp(idle[1], -st.lookC[1], LW)];

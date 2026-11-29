@@ -86,7 +86,7 @@ const fake = http.createServer((q, r) => {
   const opened = await b.open(); assert.equal(opened.connected, true, "已经连着就不再开一个");
   const shots = [], files = [];
   const T = Object.fromEntries(b.tools({ look: async (imgs, q) => { shots.push(imgs[0].slice(0, 22)); return "画面中间有一张课桌，没有穿插。" + (q.includes("课桌") ? "课桌在讲台前面。" : ""); }, onImage: (u) => (files.push(u.slice(0, 22)), files.length) }).map((t) => [t.name, t]));
-  assert.deepEqual(Object.keys(T), ["blender_open", "blender_scene", "blender_object", "blender_run", "blender_api", "blender_check", "blender_edit", "blender_delete", "blender_look", "blender_render", "blender_undo", "blender_file"]);
+  assert.deepEqual(Object.keys(T), ["blender_open", "blender_scene", "blender_object", "blender_run", "blender_api", "blender_check", "blender_edit", "blender_delete", "blender_look", "blender_render", "blender_avatar", "blender_undo", "blender_file"]);
   assert.equal(hot.length, 1, "Blender 里是旧版插件：连上时当场换成新版（不用关 Blender）"); assert.match(hot[0], /CMDS/);
   await b.status(); assert.equal(hot.length, 1, "换过了就不再换");
   fakeAddon = "old000000000";

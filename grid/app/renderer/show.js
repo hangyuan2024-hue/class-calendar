@@ -438,6 +438,7 @@
   }
   window.lg.on("show", (e) => {
     if (e && e.type === "blender-preview") { if (view.blender !== false) { pvSet("blender"); if (!blOn && !e.error) showBl(true); blPaint(e); } return; }
+    if (e && e.type === "avatar-changed") { window.dispatchEvent(new CustomEvent("lg-avatar")); return; }
     if (e && e.type === "browser-preview") { if (view.blender !== false) { pvSet("browser"); if (!blOn && !e.error) showBl(true); blPaint({ ...e, browser: true }); } return; }
     if (e.type === "product") {   // 训练出了新版，后台已经换上
       if (S) { S.product = e.product; paint(); }

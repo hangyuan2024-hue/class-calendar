@@ -14,6 +14,7 @@ const http = require("http");
 
 const LINK = () => process.env.LAOLAO_BLENDER_LINK || path.join(os.homedir(), ".laolao", "blender-link.json");
 const ADDON_SRC = path.join(__dirname, "blender_addon.py");
+const AVATAR_SRC = path.join(__dirname, "blender_avatar.py");   // 人物 → 捞小智的形象（在 Blender 里跑）
 // 写在模型代码里就拒绝（插件那边也查一遍）：只操作 Blender 里的东西，不碰电脑上的文件、不联网、不开程序
 const BAD = /\b(subprocess|os\.system|os\.popen|os\.remove|os\.unlink|os\.rmdir|shutil\.rmtree|shutil\.move|socket|urllib|requests|http\.client|ctypes|__import__|importlib|open_mainfile|quit_blender|sys\.exit)\b/;
 
@@ -49,6 +50,7 @@ const RULES = `用 Blender（老师电脑上开着的 Blender，通过 blender_ 
 7. 要图 / 视频：blender_render（still 一张图、animation 一段 mp4）；只是看看效果用 blender_look，别动不动就渲染（慢）。动画先 lx.frames 定好帧数。
 8. 坐标：Z 朝上，单位是米；角度一律写度数（lx 帮手自己换算）。
 9. 不要动老师没说的东西；要清空场景、删很多东西之前先问一句。不能碰电脑上的文件和网络：存文件、导入导出用 blender_file。
+11. 老师说把 Blender 里的人物（比如赵老师的形象）「导入成捞小智的形象 / 换成这个形象 / 让它动起来」：用 blender_avatar（先 blender_scene 看看人物是哪些物体；老师选中了就直接导）。看返回的 parts 和 warn：胳膊、手、眼睛、嘴认错或者没认出来，就按物体名字用 parts 指定再导一次。导好告诉老师认出了什么、会不会眨眼张嘴。
 10. 每做完一步用一句话说做了什么；全部做完总结一下，告诉老师在 Blender 里怎么看（按小键盘 0 看镜头、空格播放动画）。`;
 
 // 模型传代码的写法不一（code / script / python / source，还有整段带着 ```）：都认
@@ -147,6 +149,27 @@ function create(o = {}) {
     let same = false; try { same = fs.readFileSync(f).equals(src); } catch (e) {}
     if (!same) fs.writeFileSync(f, src);
     return f;
+  }
+
+  // 形象导入的程序：和插件放在一起（安装包里的文件 Blender 读不到，拷出来）
+  function avatarLib() {
+    const d = path.join(dir(), "blender"); fs.mkdirSync(d, { recursive: true });
+    const f = path.join(d, "laolao_avatar.py");
+    const src = fs.readFileSync(o.avatarSrc || AVATAR_SRC);
+    let same = false; try { same = fs.readFileSync(f).equals(src); } catch (e) {}
+    if (!same) fs.writeFileSync(f, src);
+    return f;
+  }
+  // 把 Blender 里的人物做成捞小智的形象（avatar.glb）：opt = { objects, collection, parts }；返回检查结果（check 是检查图）
+  async function avatar(opt = {}) {
+    const out = path.join(dir(), "blender", "avatar-from-blender.glb");
+    const args = { lib: avatarLib().replace(/\\/g, "/"), path: out.replace(/\\/g, "/") };
+    if (Array.isArray(opt.objects) && opt.objects.length) args.objects = opt.objects.map(String).slice(0, 300);
+    if (opt.collection) args.collection = String(opt.collection);
+    if (opt.parts && typeof opt.parts === "object") args.parts = opt.parts;
+    const r = await call("avatar", args, 300000);
+    if (!fs.existsSync(out)) throw new Error("Blender 没写出形象文件");
+    return { ...r, path: out };
   }
 
   // Blender 里装过的旧插件（以前「装进 Blender」留下的）先换成新的：Blender 一启动先跑的是装好的那份
@@ -333,6 +356,23 @@ function create(o = {}) {
           out.note = "做好了，界面上已经显示出来，老师点一下就能打开" + (out.image_no ? `；要放进 PPT 就 insert_image（image=${out.image_no}）` : "");
           return out;
         } },
+      { name: "blender_avatar", desc: "把 Blender 里做好的人物（比如赵老师的形象）一键导入成捞小智的形象：自动认出头、眼睛、嘴、身子、胳膊、手、腿，绑上捞小智动作引擎的骨骼——之后捞小智说话时它会挥手、指、点头、眨眼、张嘴。" +
+          "默认用老师在 Blender 里选中的物体（连带子物体）；没选就用场景里看得见的人物（地面、墙、桌椅、灯除外）。objects / collection 指定用哪些物体。" +
+          "认错了（看返回的 parts、warn）就用 parts 指定：{\"head\": [物体名], \"hair\": [...], \"eye\": [...], \"mouth\": [...], \"torso\": [...], \"arm\": [...], \"hand\": [...], \"leg\": [...], \"foot\": [...]}（左右按位置自动分）再导一次",
+        params: { objects: { type: "array", items: STR }, collection: STR, parts: { type: "object", description: "部位 → 物体名列表" } },
+        say: () => "把 Blender 里的人物导入成捞小智的形象",
+        run: async (a) => {
+          const r = await avatar(a || {});
+          const onPv = x.onPreview || o.onPreview;
+          if (onPv && r.check) try { onPv({ url: r.check, step: "形象检查图：每种颜色跟一根骨头动，红点是关节" }); } catch (e) {}
+          let used = null;
+          const onAv = x.onAvatar || o.onAvatar;
+          if (onAv) used = await onAv(r.path, r);
+          let seen = "";
+          if (look && r.check) { try { seen = String(await look([r.check], "这是把一个 3D 人物绑上骨骼后的检查图（正面）：每种颜色是跟着同一根骨头动的一块，黑线是骨骼，红点是关节。看看：两条胳膊、两只手是不是各自一种颜色、没有和身子混在一起；红点是不是在肩膀、手肘、手腕、脖子、胯、膝盖、脚踝的位置。只说看到的问题，没问题就说「没问题」。")).slice(0, 400); } catch (e) {} }
+          return { ok: true, used: !!used, objects: r.objects && r.objects.length, how: r.how, parts: (r.parts || []).map((p) => p.name + "→" + (p.part || "?") + (p.side || "")).slice(0, 40), warn: r.warn, morphs: r.morphs, ...(seen ? { check_seen: seen } : {}),
+            note: used ? "已经换上了：捞小智现在用这个形象（形象卡片里能换回机器人）" : "做好了：" + r.path };
+        } },
       { name: "blender_undo", perm: () => ({ kind: "blender", title: "撤销 Blender 里的上一步" }), desc: "撤销 Blender 里上一步改动（老师说「不对」「改回去」，或者一步做坏了想重来）", params: {}, changes: true, say: () => "撤销 Blender 里的上一步", run: () => call("undo", {}, 30000) },
       { name: "blender_file", perm: (a) => ({ kind: "blender", title: ({ save: "存 Blender 文件", open: "在 Blender 里打开文件（现在的场景会被换掉）", new: "Blender 新建空场景（现在的场景会被换掉）", import: "往 Blender 里导入模型", export: "从 Blender 导出模型" }[a.action] || "Blender 文件操作"), detail: a.path || "" }), desc: "Blender 文件：action=save 存盘（path 不写就存回原文件）/ open 打开 .blend / new 新建空场景 / import 导入模型（glb、fbx、obj、stl）/ export 导出（glb、fbx、obj、stl，objects 只导出这几个）。path 写完整路径；只写文件名就放在捞小智的 files 文件夹里", params: { action: { type: "string", enum: ["save", "open", "new", "import", "export"] }, path: STR, objects: { type: "array", items: STR } }, req: ["action"], changes: true,
         say: (a) => ({ save: "存 Blender 文件", open: "打开 Blender 文件", new: "新建 Blender 场景", import: "导入模型", export: "导出模型" }[a.action] || "Blender 文件"),
@@ -380,7 +420,7 @@ function create(o = {}) {
     return { content, isError: !!(r && r.ok === false) };
   }
 
-  return { status, open, call, syncInstalled, addonDirs, findExe, setExe, addonFile, tools, mcpTools, mcpCall, RULES, link, live, preview };
+  return { avatar, avatarLib, status, open, call, syncInstalled, addonDirs, findExe, setExe, addonFile, tools, mcpTools, mcpCall, RULES, link, live, preview };
 }
 
 module.exports = { create, RULES, BAD, LINK, ADDON_SRC };

@@ -58,12 +58,15 @@ function createXz(o) {
   if (store) { const t = setTimeout(() => { try { if (llm.running && llm.running()) return; store.sweep([path.join(base(), "llm")]); } catch (e) {} }, 20000); t.unref && t.unref(); }
   const gsv = (o.gsvFactory || GSVW.create)({ base, store, get: () => cfg.gsv, set: (v) => { cfg.gsv = { ...(cfg.gsv || {}), ...v }; save(); }, gpuName: () => gpu,
     mirrorOpt: { region: regionNow }, beforeStart: async () => { try { llm.stop(); } catch (e) {} }, ...(o.gsvOpt || {}) });
+  // 形象卡片（avatar.js）：照片做 3D、导入 glb、Blender 导入的人物都交给它
+  const avatarCard = require(path.join(APP, "avatar")).create({ base, pickFile: o.pickFile, gpuName: () => gpu, mirrorOpt: { region: regionNow }, log });
   const show = (o.showFactory || require(path.join(APP, "show")).create)({
     dir: () => path.join(base(), "show"), server: () => "", llm, log, send: (e) => send("show", e),
     captureScreen: o.captureScreen,
     notify: o.notify, attention: o.attention,
     renderPage: o.renderPage,
     browserAdapter: o.browserAdapter,
+    avatarImport: (f, r) => avatarCard.importFile(f, r),
     modelsOpt: { sources: o.sources || SOURCES, ...(o.modelsOpt || {}) },
     busy: () => null, used: () => true,
     gsvDir: () => { const r = gsv.inspect((cfg.gsv || {}).dir) || gsv.find(path.join(base(), "ai", "LaolaoAI-GPT-SoVITS")) || (store && store.pack("gsv") ? gsv.inspect(store.pack("gsv")) : null); return r ? r.dir : null; },
@@ -122,7 +125,7 @@ function createXz(o) {
     async showCheckupRemove(id) { show.checkupRemove(id); return show.checkupView(); },
     showCheckupPhoto: async (f) => show.checkupPhoto(f),
     async showFullscreen(on) { if (o.fullscreen) o.fullscreen(!!on); return !!on; },
-    ...require(path.join(APP, "avatar")).handlers(require(path.join(APP, "avatar")).create({ base, pickFile: o.pickFile, gpuName: () => gpu, mirrorOpt: { region: regionNow }, log }), (e) => send("show", e)),
+    ...require(path.join(APP, "avatar")).handlers(avatarCard, (e) => send("show", e)),
     showPrep: async () => show.prepStatus(),
     showPrepRun: async (opt) => show.prepRun(opt || {}),
     async showVoicePref(v) { return show.setVoicePref(v); },
@@ -136,6 +139,7 @@ function createXz(o) {
     showBlenderPreview: async (view) => show.blenderPreview(view),
     // 内置浏览器：现在截一张、把窗口拿出来给老师（登录、扫码、自己点）、清掉登录记录
     showBrowserPreview: async () => show.browserPreview(),
+    showAvatarBlender: async (opt) => show.avatarFromBlender(opt),
     showBrowserOpen: async () => show.browserShow(),
     showBrowserClear: async () => show.browserClear(),
     async showBlenderPickExe() { const f = o.pickFile ? await o.pickFile(process.platform === "win32" ? ["exe"] : ["*"], "找到 blender.exe（一般在 C:\\Program Files\\Blender Foundation 里）", "Blender") : null; if (!f) return null; show.blenderSetExe(f); return show.blenderStatus(); },

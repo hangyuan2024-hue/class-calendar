@@ -118,6 +118,14 @@ function create(o) {
     load().use = "3d"; save();
     return state();
   }
+  // 从 Blender 导入的人物（core/blender_avatar.py 做好的 avatar.glb）：换上
+  function importFile(f, meta = {}) {
+    const b = fs.readFileSync(f);
+    need(b.length > 1000 && b.toString("ascii", 0, 4) === "glTF", "做出来的不是 .glb 文件");
+    fs.mkdirSync(F("out"), { recursive: true }); fs.writeFileSync(glb(), b);
+    const c = load(); c.use = "3d"; c.src = { from: "blender", at: Date.now(), objects: (meta.objects || []).length || undefined }; save();
+    return state();
+  }
   function use(kind) { load().use = kind === "3d" && fs.existsSync(glb()) ? "3d" : "robot"; save(); return state(); }
   // 现在用 3D 小人的话，给界面 avatar.glb 的内容（base64）
   function model() { const s = state(); return s.use === "3d" ? fs.readFileSync(glb()).toString("base64") : null; }
@@ -129,7 +137,7 @@ function create(o) {
     const c = load(); delete c.consent; c.use = "robot"; c.wiped = Date.now(); save();
     return state();
   }
-  return { state, install, setPhoto, stylize, choose, build, importGlb, use, model, wipe, cancel: () => ai.cancel(), cands: () => cands().map(dataUrl) };
+  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, model, wipe, cancel: () => ai.cancel(), cands: () => cands().map(dataUrl) };
 }
 
 // 界面用的几个功能（算力客户端、捞小智电脑版共用）：进度用 send({ type: "avatar", text, p }) 报给界面

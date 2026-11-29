@@ -50,6 +50,14 @@
   $("#avDraw").onclick = run(() => call("showAvatarStylize", { n: 3 }), (urls) => showCands(urls || []));
   $("#avBuild").onclick = run(() => call("showAvatarBuild", {}), (r) => { toast("3D 小人做好了，已经换上"); if (r && r.notes && r.notes.length) $("#avMsg").textContent = r.notes.join("；"); changed(); });
   $("#avImport").onclick = run(() => call("showAvatarImport"), (r) => { if (r) { toast("换上了导入的 3D 形象"); changed(); } });
+  // Blender 里做好的人物一键导入：认部位、绑骨骼、换上（Blender 要开着、连着；先在 Blender 里选中人物）
+  if ($("#avBlender")) $("#avBlender").onclick = run(() => call("showAvatarBlender", {}), (r) => {
+    if (!r) return;
+    const parts = (r.parts || []).filter((p) => p.part).length, morph = (r.morphs || []).length ? "会眨眼、说话张嘴" : "";
+    toast("换上了 Blender 里的人物");
+    $("#avMsg").textContent = `从 Blender 导入了 ${(r.objects || []).length} 个物体，认出 ${parts} 个部位${morph ? "，" + morph : ""}。` + ((r.warn || []).length ? "注意：" + r.warn.join("；") : "");
+    changed();
+  });
   $("#avRobot").onclick = run(() => call("showAvatarUse", "robot"), () => changed());
   $("#avWipe").onclick = run(async () => { if (!confirm("照片、立绘、3D 模型全部删掉，授权也撤回？")) return null; const r = await call("showAvatarWipe"); $("#avCands").innerHTML = ""; changed(); toast("都删掉了"); return r; });
   $("#avVoice").onclick = run(async () => {

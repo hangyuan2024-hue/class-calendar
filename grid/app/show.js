@@ -97,6 +97,13 @@ function create(o) {
   let blenderInst = null;
   // Word / Excel / PowerPoint（WPS）：Windows 上接到老师开着的文件（core/office.js），大模型直接改
   // 内置浏览器（core/browse.js 的工具 + 电脑版给的窗口 grid/app/browser.js）：没有窗口（测试、命令行）就不带
+  // 换形象：交给算力客户端 / 捞小智电脑版的形象卡片（avatar.js）存好、换上，界面重新读
+  async function avatarInstall(f, rep) {
+    if (!o.avatarImport) throw new Error("这个版本换不了形象");
+    const r = await o.avatarImport(f, rep);
+    emit({ type: "avatar-changed" });
+    return r;
+  }
   let browserInst = null;
   const browser = () => browserInst || (browserInst = o.browserAdapter ? PPT("browse.js").create({ adapter: o.browserAdapter, onPreview: (p) => emit({ type: "browser-preview", ...p }) }) : null);
   let officeInst = null;
@@ -272,7 +279,7 @@ function create(o) {
     });
     // 本机文件夹：选了就让捞小智自己去里面找、读（文件留在原地）
     const folder = PPT("folder.js").create({ file: path.join(dir, "folder.json"), cacheDir: path.join(dir, "foldercache") });
-    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), office: office(), browser: browser(), schedule: sched(), permit: permit(), blenderPreview: (p) => emit({ type: "blender-preview", ...p }), blenderPreviewView: () => blPvView, ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
+    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), office: office(), browser: browser(), schedule: sched(), permit: permit(), onAvatar: (f, r) => avatarInstall(f, r), blenderPreview: (p) => emit({ type: "blender-preview", ...p }), blenderPreviewView: () => blPvView, ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
     cur = { dir, models, xz, llm, folder, local };
     lastBuild = xz.product().build;
     return cur;
@@ -784,6 +791,13 @@ function create(o) {
     // Blender：状态、打开、选 blender.exe、插件文件（想一直用就在 Blender 里从磁盘安装它）、给外面的 AI 的接入配置
     blenderStatus: () => blender().status(),
     // 实时预览：现在截一张（界面上点「刷新」或换角度）
+    // Blender 里的人物一键导入成捞小智的形象（认部位、绑骨骼、换上）
+    avatarFromBlender: async (opt) => {
+      const r = await blender().avatar(opt || {});
+      if (r.check) emit({ type: "blender-preview", url: r.check, step: "形象检查图：每种颜色跟一根骨头动，红点是关节", at: Date.now() });
+      const st = await avatarInstall(r.path, r);
+      return { ...(st || {}), warn: r.warn || [], how: r.how || {}, parts: r.parts || [], morphs: r.morphs || [], objects: r.objects || [] };
+    },
     browserPreview: async () => { const A = o.browserAdapter; if (!A) throw new Error("这个版本没有内置浏览器"); const [url, i] = await Promise.all([A.shot(), A.info()]); return { url, page: i.url, title: i.title, t: Date.now() }; },
     browserShow: async () => { if (!o.browserAdapter) throw new Error("这个版本没有内置浏览器"); await o.browserAdapter.show(); return { ok: true }; },
     browserClear: async () => (o.browserAdapter ? o.browserAdapter.clear() : { ok: true }),

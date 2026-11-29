@@ -439,7 +439,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const BROWSE = require("./browse");
   const browserTools = o.browser && o.browser.available && o.browser.available() ? o.browser.tools({ permit: o.permit, auto: !!o.permitAuto, look }) : [];
   const officeTools = o.office && o.office.available && o.office.available() ? o.office.tools({ permit: o.permit, auto: !!o.permitAuto, onFile: o.onFile }) : [];
-  const blenderTools = o.blender ? o.blender.tools({ look, onImage: (u) => agent.addImage(u), permit: o.permit, auto: !!o.permitAuto, onPreview: o.blenderPreview, previewView: o.blenderPreviewView }) : [];
+  const blenderTools = o.blender ? o.blender.tools({ look, onImage: (u) => agent.addImage(u), permit: o.permit, auto: !!o.permitAuto, onPreview: o.blenderPreview, previewView: o.blenderPreviewView, onAvatar: o.onAvatar }) : [];
   // 定时任务（core/schedule.js）：说「每天 7 点提醒我…」「每周五做一份本周小结」就建一个；后台到点跑（捞捞算力 / 捞小智的 show.js）
   const SCHED = require("./schedule");
   const scheduleTools = o.schedule ? o.schedule.tools() : [];

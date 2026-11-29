@@ -1612,7 +1612,21 @@ def cmd_persist(a):
     return {"installed": dst, "updated": not same, "enabled": "laolao_blender" in bpy.context.preferences.addons}
 
 
-CMDS = {"edit": cmd_edit, "delete": cmd_delete, "layout": lambda a: _layout(), "check": cmd_check, "persist": cmd_persist, "ping": cmd_ping, "scene": cmd_scene, "object": cmd_object, "run": cmd_run, "api": cmd_api, "shot": cmd_shot, "render": cmd_render, "undo": cmd_undo, "file": cmd_file}
+def cmd_avatar(a):
+    """把 Blender 里的人物导入成捞小智的形象：认部位、绑动作引擎的骨骼、写 avatar.glb（程序在 laolao_avatar.py，捞小智放在插件旁边）"""
+    import importlib.util
+    lib = a.get("lib") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "laolao_avatar.py")
+    if not os.path.isfile(lib):
+        raise ValueError("找不到形象导入的程序（laolao_avatar.py）：重新打开捞小智再试")
+    spec = importlib.util.spec_from_file_location("laolao_avatar", lib)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    args = dict(a)
+    args["path"] = a.get("path") or _out("形象", "glb")
+    return mod.run(bpy, args)
+
+
+CMDS = {"avatar": cmd_avatar, "edit": cmd_edit, "delete": cmd_delete, "layout": lambda a: _layout(), "check": cmd_check, "persist": cmd_persist, "ping": cmd_ping, "scene": cmd_scene, "object": cmd_object, "run": cmd_run, "api": cmd_api, "shot": cmd_shot, "render": cmd_render, "undo": cmd_undo, "file": cmd_file}
 
 
 # ---------------------------------------------------------------- 主线程执行（Blender 的数据只能在主线程里改）

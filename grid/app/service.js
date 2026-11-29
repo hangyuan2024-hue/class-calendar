@@ -671,6 +671,7 @@ function createService(o) {
 
   // ---------- 专业模式：任务控制台、诊断 ----------
   // ---------- 成品展示「捞小智」（app/show.js）：就在算力客户端里试训练出来的成品；新版一发布自动换上 ----------
+  let avRef = null;   // 形象卡片（avatar.js）：Blender 导入的人物交给它换上
   const show = EDITION.open ? null : (o.showFactory || require("./show").create)({
     dir: () => path.join(work(), "show"), server: () => cfg.server, token: () => cfg.token,
       // 捞捞内置 DeepSeek 先走 HTTPS 域名（443 端口哪儿都通、口令加密）；不通再走调度中心的地址（http://IP:8787，有的网络连不上这个端口）
@@ -679,6 +680,7 @@ function createService(o) {
     notify: o.notify, attention: o.attention,
     renderPage: o.renderPage,
     browserAdapter: o.browserAdapter,
+    avatarImport: (f, r) => { if (!avRef) throw new Error("形象卡片还没准备好"); return avRef.importFile(f, r); },
     // 正在算的任务名（c.job 是整个任务信息，要取 name；以前直接拿来显示成了 [object Object]）；已经在停的不算
     busy: () => { const c = agent && agent.current(); return c && !c.stopping ? (c.job && c.job.name) || "任务" : null; },
     gsvDir: () => { const r = gsv.inspect((cfg.gsv || {}).dir) || gsv.find(path.join(base(), "ai", "LaolaoAI-GPT-SoVITS")) || (store && store.pack("gsv") ? gsv.inspect(store.pack("gsv")) : null); return r ? r.dir : null; },
@@ -745,7 +747,7 @@ function createService(o) {
     async showCheckupRemove(id) { show.checkupRemove(id); return show.checkupView(); },
     showCheckupPhoto: async (f) => show.checkupPhoto(f),
     async showFullscreen(on) { if (o.fullscreen) o.fullscreen(!!on); return !!on; },
-    ...(() => { const AV = require("./avatar"); const av = AV.create({ base: () => base(), pickFile: o.pickFile, comfy: { ready: async () => (await ai.check()).ready, call: (op, x, ctx) => ai.call(op, x, ctx) } /* 画 Q版立绘优先用 AI 引擎（模型在国内存储） */, gpuName: () => (lastProbe && lastProbe.caps && lastProbe.caps.gpu) || "", mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "形象") }); return AV.handlers(av, (e) => send("show", e)); })(),
+    ...(() => { const AV = require("./avatar"); const av = avRef = AV.create({ base: () => base(), pickFile: o.pickFile, comfy: { ready: async () => (await ai.check()).ready, call: (op, x, ctx) => ai.call(op, x, ctx) } /* 画 Q版立绘优先用 AI 引擎（模型在国内存储） */, gpuName: () => (lastProbe && lastProbe.caps && lastProbe.caps.gpu) || "", mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "形象") }); return AV.handlers(av, (e) => send("show", e)); })(),
     showPrep: async () => show.prepStatus(),
     showPrepRun: async (opt) => show.prepRun(opt || {}),
     async showVoicePref(v) { return show.setVoicePref(v); },
@@ -759,6 +761,7 @@ function createService(o) {
     showBlenderPreview: async (view) => show.blenderPreview(view),
     // 内置浏览器：现在截一张、把窗口拿出来给老师（登录、扫码、自己点）、清掉登录记录
     showBrowserPreview: async () => show.browserPreview(),
+    showAvatarBlender: async (opt) => show.avatarFromBlender(opt),
     showBrowserOpen: async () => show.browserShow(),
     showBrowserClear: async () => show.browserClear(),
     async showBlenderPickExe() { const f = o.pickFile ? await o.pickFile(process.platform === "win32" ? ["exe"] : ["*"], "找到 blender.exe（一般在 C:\\Program Files\\Blender Foundation 里）", "Blender") : null; if (!f) return null; show.blenderSetExe(f); return show.blenderStatus(); },
