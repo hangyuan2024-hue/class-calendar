@@ -78,7 +78,7 @@ const fake = http.createServer((q, r) => {
   const opened = await b.open(); assert.equal(opened.connected, true, "已经连着就不再开一个");
   const shots = [], files = [];
   const T = Object.fromEntries(b.tools({ look: async (imgs, q) => { shots.push(imgs[0].slice(0, 22)); return "画面中间有一张课桌，没有穿插。" + (q.includes("课桌") ? "课桌在讲台前面。" : ""); }, onImage: (u) => (files.push(u.slice(0, 22)), files.length) }).map((t) => [t.name, t]));
-  assert.deepEqual(Object.keys(T), ["blender_open", "blender_scene", "blender_object", "blender_run", "blender_api", "blender_look", "blender_render", "blender_undo", "blender_file"]);
+  assert.deepEqual(Object.keys(T), ["blender_open", "blender_scene", "blender_object", "blender_run", "blender_api", "blender_check", "blender_edit", "blender_delete", "blender_look", "blender_render", "blender_undo", "blender_file"]);
   ok("连上了：读插件写的端口和口令；已经连着就不重复打开");
 
   // ---------- 跑代码：成功带回 result、改了什么；出错带回行号、改法提示、出错前的改动 ----------
@@ -130,6 +130,35 @@ const fake = http.createServer((q, r) => {
   assert.equal(ev[ev.length - 1].type, "done"); assert.ok(!ev[ev.length - 1].note, "没有被「步骤太多」打断");
   ok("智能体：Blender 的活一步一步做（看场景 → 出错 → 查接口 → 改好 → 看一眼 → 渲染），出错信息回给模型照着改；带 Blender 工具时回合数放宽到 30");
 
+  // ---------- 模型通用性：参数 JSON 坏了（字符串里直接换行、多逗号）自动修；修不好让它重发；把代码贴在回答里不调工具 → 提醒它去执行 ----------
+  {
+    const bad = { id: "b1", type: "function", function: { name: "blender_run", arguments: '{"goal": "加讲台", "code": "lx.add(\'cube\')\nresult = 1",}' } };
+    const broken = { id: "b2", type: "function", function: { name: "blender_scene", arguments: "{oops" } };
+    const steps = [{ content: "好的，代码如下：\n```python\nlx.box('讲台', (1.2, 0.6, 1.0))\n```", tool_calls: [] }, { content: "", tool_calls: [bad] }, { content: "", tool_calls: [broken] }, { content: "做好了", tool_calls: [] }];
+    let n = 0; const seenMsgs = [];
+    const ev2 = [];
+    const ag2 = AG.create({ llm: { start: async () => {}, chat: (ms) => { seenMsgs.push(ms); return P(steps[n++]); } }, deck: () => null, ppt: false, tools: Object.values(T), system: "s", onEvent: (e) => ev2.push(e), pick: () => new Set(Object.keys(T)) });
+    const before = seen.length;
+    await ag2.send("搭个讲台");
+    assert.ok(seenMsgs[1].some((m) => m.role === "user" && /调用 blender_run/.test(m.content)), "把代码贴在回答里 → 提醒它调用 blender_run");
+    const runs = seen.slice(before).filter((x) => x.cmd === "run");
+    assert.equal(runs.length, 1); assert.equal(runs[0].args.code, "lx.add('cube')\nresult = 1", "坏掉的 JSON 修好了照样执行");
+    const d2 = ev2.filter((e) => e.type === "tool" && e.stage === "done");
+    assert.equal(d2[1].ok, false); assert.match(d2[1].result.error, /不是合法的 JSON/);
+    assert.equal(AG.parseArgs("{\"x\": True, \"y\": None}").value.x, true);
+    // 编了不存在的工具名：意思对得上的换成真的；对不上的说清楚有哪些（不再报「老师还没打开 PPT」这种不相干的错）
+    const fake2 = [{ content: "", tool_calls: [call("blender_run_python", { code: "lx.add('text', text='捞小智')" }), call("blender_add_text", { text: "捞小智" }), call("blender_remove_object", { objects: ["Cube"] })] }, { content: "好了", tool_calls: [] }];
+    let m2 = 0; const ev3 = [];
+    const ag3 = AG.create({ llm: { start: async () => {}, chat: () => P(fake2[m2++]) }, deck: () => null, tools: Object.values(T), system: "s", onEvent: (e) => ev3.push(e), pick: () => new Set(Object.keys(T)) });
+    const b4 = seen.length;
+    await ag3.send("在地面上写上捞小智");
+    const d3 = ev3.filter((e) => e.type === "tool" && e.stage === "done");
+    assert.equal(d3[0].ok, true); assert.ok(seen.slice(b4).some((x) => x.cmd === "run" && /捞小智/.test(x.args.code)), "blender_run_python → blender_run");
+    assert.equal(d3[1].ok, false); assert.match(d3[1].result.error, /没有「blender_add_text」/); assert.match(d3[1].result.error, /lx\.add\('text'/); assert.doesNotMatch(d3[1].result.error, /PPT/);
+    assert.ok(seen.slice(b4).some((x) => x.cmd === "delete"), "blender_remove_object → blender_delete");
+  }
+  ok("模型通用性：工具参数的 JSON 坏了自动修（修不好让模型重发）；代码贴在回答里不调工具会被提醒去执行；编了不存在的工具名能对上的自动换、对不上的告诉它有哪些");
+
   // ---------- 捞小智：说到建模 / 渲染 / 动画才带 Blender 工具；提示词里带 Blender 的规矩 ----------
   const XZ = require("../core/xiaozhi");
   let sys = "";
@@ -140,6 +169,7 @@ const fake = http.createServer((q, r) => {
   assert.ok(b.live(), "连接信息在（插件写的）就算开着");
   assert.ok(x.pick("搭一间教室").has("blender_run"), "Blender 开着：没说别的事（教务、PPT…）就带 Blender 工具——「搭一间教室」直接动手做");
   assert.ok(x.pick("在blande里做一个木桶").has("blender_run"), "打错字（blande）也认");
+  assert.ok(x.pick("在地面上写上捞小智").has("blender_run") && x.pick("把屋顶删掉").has("blender_delete"), "「在地面上写上…」「把屋顶删掉」：Blender 开着就带 Blender 工具");
   assert.ok(seen.some((q) => q.cmd === "persist"), "连上以后自动把插件装进 Blender（以后直接打开 Blender 就能连上）");
   const p0 = x.pick("做一段转台动画");
   assert.ok(p0.has("blender_run") && !p0.has("get_timetable"), "说 Blender 的事不顺带教务工具（省上下文）");
@@ -161,7 +191,8 @@ const fake = http.createServer((q, r) => {
 
   // ---------- 插件本身（假 bpy） ----------
   const py = ["python3", "python"].find((p) => { try { execFileSync(p, ["--version"], { stdio: "ignore" }); return true; } catch (e) { return false; } });
-  if (py) { const out = execFileSync(py, [path.join(__dirname, "blender_addon_check.py")], { encoding: "utf8", env: { ...process.env, LAOLAO_BLENDER_LINK: "", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" } }); assert.match(out, /全部通过/); ok("Blender 连接插件（假 bpy）：" + out.trim().split("\n").filter((l) => l.startsWith("✓")).length + " 项通过"); }
+  if (py) { const out = execFileSync(py, [path.join(__dirname, "blender_addon_check.py")], { encoding: "utf8", env: { ...process.env, LAOLAO_BLENDER_LINK: "", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" } }); assert.match(out, /全部通过/); ok("Blender 连接插件（假 bpy）：" + out.trim().split("\n").filter((l) => l.startsWith("✓")).length + " 项通过"); 
+    const g = execFileSync(py, [path.join(__dirname, "blender_geo_check.py")], { encoding: "utf8", env: { ...process.env, LAOLAO_BLENDER_LINK: "", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" } }); assert.match(g, /全部通过/); ok("几何检查和精细修改（假 bpy）：" + g.trim().split("\n").filter((l) => l.startsWith("✓")).length + " 项通过"); }
   fake.close();
   console.log("Blender：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

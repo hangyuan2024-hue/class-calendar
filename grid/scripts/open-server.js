@@ -8,7 +8,7 @@ const path = require("path");
 const R = path.join(__dirname, "..");
 const { KEEP_RECIPES } = require("./open");
 
-const SERVER = ["index.js", "core.js", "cycle.js", "store.js", "dlgate.js", "dlrelay.js", "tts.js", "deploy.sh", "admin/**"];
+const SERVER = ["index.js", "core.js", "cycle.js", "store.js", "dlgate.js", "dlrelay.js", "tts.js", "llmproxy.js", "deploy.sh", "admin/**"];
 const PLANS = ["demo.json", "cycle-demo.json"];
 
 function list() {

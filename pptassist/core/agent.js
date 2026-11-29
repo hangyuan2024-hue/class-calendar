@@ -2,6 +2,32 @@
 //   send(文字, 图片) → 流式回复（事件：delta 一小段文字、tool 开始 / 做完一步、done、error）
 //   ocr(图片) → 照片里的数学公式 → LaTeX（给老师预览，确认了再插）
 "use strict";
+
+// 工具参数：先按 JSON 读；读不了就修一修再读（字符串里直接换行、最后多个逗号、``` 包着、Python 的 True / None）
+function parseArgs(raw) {
+  if (raw == null || raw === "") return { ok: true, value: {} };
+  if (typeof raw === "object") return { ok: true, value: raw };
+  let s = String(raw).trim(), first;
+  try { const v = JSON.parse(s); return { ok: true, value: v && typeof v === "object" ? v : {} }; } catch (e) { first = e.message; }
+  s = s.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  let out = "", inStr = false, esc = false;
+  for (const ch of s) {
+    if (inStr) {
+      if (esc) { out += ch; esc = false; continue; }
+      if (ch === "\\") { out += ch; esc = true; continue; }
+      if (ch === '"') { inStr = false; out += ch; continue; }
+      if (ch === "\n") { out += "\\n"; continue; }
+      if (ch === "\r") continue;
+      if (ch === "\t") { out += "\\t"; continue; }
+      out += ch;
+    } else {
+      if (ch === '"') inStr = true;
+      out += ch;
+    }
+  }
+  out = out.replace(/,\s*([}\]])/g, "$1").replace(/:\s*True\b/g, ": true").replace(/:\s*False\b/g, ": false").replace(/:\s*None\b/g, ": null");
+  try { const v = JSON.parse(out); return { ok: true, value: v && typeof v === "object" ? v : {}, repaired: true }; } catch (e) { return { ok: false, error: first }; }
+}
 const M = require("./latex2omml");
 
 const D = require("./deck");
@@ -151,8 +177,27 @@ function create(opt) {
     return SYSTEM + (deck() ? `\n\n现在打开的 PPT：${opt.fileName ? opt.fileName() : ""}，一共 ${(await deck().outline()).length} 页。` : "\n\n老师现在还没有打开 PPT。");
   };
 
+  // 模型编了一个不存在的工具名（blender_run_python、blender_add_text…）：意思对得上的就换成真的那个，对不上就告诉它有哪些能用
+  function aliasOf(name) {
+    const n = String(name || "").toLowerCase();
+    if (EXTRA.has(n)) return n;
+    const pre = n.split("_")[0], same = [...EXTRA.keys()].filter((k) => k.startsWith(pre + "_"));
+    for (const k of same) if (n.startsWith(k + "_") && /_(python|py|code|script|exec|execute|cmd|command|tool|v\d)$/.test(n)) return k;   // blender_run_python → blender_run
+    const words = { delete: /delete|remove|del\b|clear_obj/, run: /run|exec|python|script|code/, edit: /edit|move|modify|update|transform|rotate|scale|resize|set_(pos|loc|size)/, look: /look|view|screenshot|snapshot|capture|see/, scene: /scene|list|objects|info/, render: /render/, undo: /undo/, file: /save|export|import|load|file/, open: /open|launch|connect|start/ };
+    for (const [w, re] of Object.entries(words)) if (re.test(n.slice(pre.length + 1)) && EXTRA.has(pre + "_" + w)) return pre + "_" + w;   // 按 words 的先后：删除在挪动前面（remove 里有 move）
+    return null;
+  }
+  function unknown(name) {
+    const pre = String(name || "").split("_")[0], same = [...EXTRA.keys()].filter((k) => k.startsWith(pre + "_"));
+    return new Error(`没有「${name}」这个工具，别编工具名。` + (same.length ? `能用的是：${same.join("、")}。` : "") + (pre === "blender" ? "加文字、加形状这类没有专门工具的，都用 blender_run 写代码（比如 lx.add('text', name='地面文字', text='捞小智', size=1, loc=(0,0,0.01)) 再 lx.mat(...)）。" : ""));
+  }
   async function run(name, a) {
     if (EXTRA.has(name)) return EXTRA.get(name).run(a);
+    if (!PPT_NAMES.has(name)) {
+      const alt = aliasOf(name);
+      if (alt && !(alt === "blender_run" && !(a && (a.code || a.script || a.python || a.source)))) return EXTRA.get(alt).run(a);
+      throw unknown(name);
+    }
     if (opt.ppt === false) throw new Error("没有这个工具：" + name);
     const d = deck();
     if (!d) throw new Error("老师还没打开 PPT（在「选页和内容」里打开一个）");
@@ -177,6 +222,7 @@ function create(opt) {
       await llm.start();
       // 回合数：可以按这句带了哪些工具定（Blender 的活一步一步做、每步核对，要的回合多）
       const maxR = typeof opt.maxRounds === "function" ? opt.maxRounds(names) : (opt.maxRounds || 10);
+      let nudges = 0;
       for (let round = 0; round < maxR; round++) {
         const sys = { role: "system", content: await sysOf(names) };
         // 带着改 PPT 的工具：mode = ppt（成品展示里会打开训练出来的「改 PPT」LoRA）
@@ -187,10 +233,23 @@ function create(opt) {
         const rc = r.reasoning_content != null ? { reasoning_content: r.reasoning_content } : {};
         if (ac.aborted) { messages.push({ role: "assistant", content: (r.content || "") + "（老师让我停下了）", ...rc }); emit({ type: "done", stopped: true, changed }); return; }
         messages.push({ role: "assistant", content: r.content || "", ...(r.tool_calls.length ? { tool_calls: r.tool_calls } : {}), ...rc });
+        // 能力弱一些的模型：该调 blender_run 却把代码贴在回答里 → 提醒它去执行（最多两次）
+        if (!r.tool_calls.length && nudges < 2 && use.some((t) => t.name === "blender_run") && /```(?:python|py)?\s*\n[\s\S]*?(?:\blx\.|\bbpy\.)/.test(r.content || "")) {
+          nudges++;
+          messages.push({ role: "user", content: "（系统提醒：不要把代码贴给老师，直接调用 blender_run 工具把这段代码在 Blender 里执行，看结果再继续。）" });
+          continue;
+        }
         if (!r.tool_calls.length) { emit({ type: "done", changed }); return; }
         for (const c of r.tool_calls) {
-          let a = {}; try { a = JSON.parse(c.function.arguments || "{}"); } catch (e) {}
+          const pa = parseArgs(c.function.arguments);
+          const a = pa.ok ? pa.value : {};
           const name = c.function.name;
+          if (!pa.ok) {   // 参数不是合法的 JSON（弱一些的模型常见）：告诉它，让它重发，别拿空参数瞎跑
+            const res = { error: "工具参数不是合法的 JSON：" + pa.error + "。请重新调用，arguments 要是一个 JSON 对象（字符串里的换行写成 \\n）" };
+            emit({ type: "tool", stage: "done", name, args: {}, say: sayOf(name, {}), ok: false, result: res });
+            messages.push({ role: "tool", tool_call_id: c.id, name, content: JSON.stringify(res) });
+            continue;
+          }
           emit({ type: "tool", stage: "start", name, args: a, say: sayOf(name, a) });
           let res, ok = true;
           try { res = await run(name, a); if (changes(name)) { changed++; if (opt.onChanged) { const x = await opt.onChanged(name, res, a); if (x && res && typeof res === "object") res = { ...res, ...x }; } } }
@@ -274,4 +333,4 @@ function create(opt) {
   return { send, stop, reset, load, ocr, addImage, history: () => messages.slice(), busy: () => !!busy };
 }
 
-module.exports = { create, runPpt, READS, SYSTEM, PPT_RULES, TOOLS, PAGE, PAGE0, pageOf, toolSchema, say };
+module.exports = { parseArgs, create, runPpt, READS, SYSTEM, PPT_RULES, TOOLS, PAGE, PAGE0, pageOf, toolSchema, say };

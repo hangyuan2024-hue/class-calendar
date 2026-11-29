@@ -631,7 +631,7 @@ body.clean .sh-card-h b { font-size: 15.5px; color: var(--ink); font-weight: 650
 .md-f { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .md-f input { font-size: 12.5px; padding: 7px 9px; min-width: 0; }
 .md-p .btns { display: flex; gap: 6px; margin: 0; flex-wrap: wrap; }
 .md-ms { line-height: 1.7; } .md-add { cursor: pointer; color: var(--green2); margin-right: 8px; white-space: nowrap; text-decoration: underline; text-decoration-color: rgba(0, 0, 0, .35); }
-.md-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 6px; } .md-row label { display: grid; gap: 4px; font-size: 12px; color: var(--mut); } .md-row select { font-size: 13px; padding: 6px 8px; }
+.md-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 6px; } .md-row label { display: grid; gap: 4px; font-size: 12px; color: var(--mut); } .md-row select { font-size: 13px; padding: 6px 8px; }
 body.clean .sh-part { background: #fafafa; border-color: var(--line); } body.clean .sh-part .v { color: var(--green2); }
 body.clean .sh-req { background: #fafafa; border-color: var(--line); }
 body.clean .sh-req .st.ok { color: var(--green2); border-color: #d6d6d6; } body.clean .sh-req .st.bad { color: var(--red); }
@@ -1067,3 +1067,12 @@ body.clean .side { display: flex; flex-direction: column; }
 .tk-banner .x { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border: 0; background: none; font-size: 18px; cursor: pointer; color: var(--mut); border-radius: 6px; }
 .tk-banner .x:focus-visible { outline: 2px solid var(--ink); }
 .tk-banner + .tk-banner { bottom: 120px; }
+
+/* 多模型协同：角色表 */
+.crew-list { display: grid; gap: 6px; margin: 8px 0; }
+.crew-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; border-radius: 10px; background: rgba(127,127,127,.06); }
+.crew-row input[data-k="name"] { width: 7.5em; } .crew-row select { max-width: 15em; font-size: 12px; padding: 5px 6px; }
+.crew-row input[data-k="duty"] { flex: 1 1 14em; min-width: 10em; } .crew-row input { font-size: 13px; padding: 5px 8px; }
+.crew-row.ro b { min-width: 4.5em; } .crew-row .grow { flex: 1; }
+.crew-ck { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--mut); white-space: nowrap; }
+@media (max-width: 900px) { .md-row { grid-template-columns: 1fr; } }

@@ -41,6 +41,15 @@ except PermissionError as e:
     assert "subprocess" in str(e)
 ok("安全：代码里有 subprocess / 删文件 / 联网这些就不跑")
 
+# 代码自动适配版本：模型常写 Blender 3.x 的写法、或者整段带着 ``` 发过来
+c, f = A._compat("```python\nb.inputs['Specular'].default_value = 0.5\nb.inputs[\"Emission Strength\"].default_value = 2\n    me.use_auto_smooth = True\n```")
+assert "```" not in c and "inputs['Specular IOR Level']" in c and 'inputs["Emission Strength"]' in c, c
+assert "    pass  # Blender 4.1+" in c and len(f) == 3, f
+r = A.cmd_run({"code": "```python\nresult = 1 + 1\n```"})
+assert r["ok"] and r["result"] == 2 and r["auto_fixed"], r
+assert A._preset("wood")["tex"] == "wood" and A._preset("砖")["tex"] == "brick" and A._preset("木地板") is A.PRESETS["地板"] and A._preset("不存在") is None
+ok("代码自动适配版本（材质接口改名、4.1 没了 auto smooth、EEVEE 改名、去掉 ```），告诉模型改了什么；材质预设认中英文别名")
+
 # 连接服务：口令、拒绝网页、排队到主线程（后台模式自己转圈）
 port = A.start()
 link = json.load(open(os.environ["LAOLAO_BLENDER_LINK"], encoding="utf-8"))

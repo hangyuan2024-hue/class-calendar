@@ -150,7 +150,7 @@
               <div class="sh-tools">
                 <button class="btn icon ghost" id="shAttach" title="传文件：Word、PPT、PDF、Excel、图片、代码……（也可以直接拖进来、粘贴截图）" aria-label="传文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6"/></svg></button>
                 <span class="chip fold" id="shFolderBox" title="选一个本机文件夹给捞小智：文件留在原地，问到时它自己去里面找、去读，不用一个个传"><button type="button" id="shFolder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span id="shFolderName">文件夹</span></button><button type="button" id="shFolderX" class="fx" hidden aria-label="不用这个文件夹" title="不用这个文件夹">×</button></span>
-                <label class="chip" title="用哪个模型回答：本机模型免费、不联网；云端模型要在「插件 → 模型」里填自己的 Key"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 4.3v9.4L12 21l-7.5-4.3V7.3z"/><path d="M12 12l7.5-4.7M12 12v9M12 12L4.5 7.3"/></svg><select id="shModelPick" aria-label="模型"></select></label>
+                <label class="chip" title="用哪个模型回答：捞小智v1（本机）免费、不联网；加入了捞捞可以用捞捞内置 DeepSeek；别家的云端模型在「设置 → 大脑」里填自己的 Key"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 4.3v9.4L12 21l-7.5-4.3V7.3z"/><path d="M12 12l7.5-4.7M12 12v9M12 12L4.5 7.3"/></svg><select id="shModelPick" aria-label="模型"></select></label>
                 <label class="sw" title="大任务（对比、整理、一整套……）拆给几个助手同时做，更快、更省；助手用便宜的模型"><input type="checkbox" id="shTeam"><i></i><span>多个助手</span></label>
                 <label class="sw" title="回答念出来，形象的嘴跟着动"><input type="checkbox" id="shSpeak" checked><i></i><span>念出来</span></label>
                 <label class="sw" title="打开以后，每次发话（包括打电话时说的每一句）都会截一张屏幕给捞小智看：问「这道题怎么做」「这个报错什么意思」不用再复制。截图只给模型看、不保存"><input type="checkbox" id="shScreen"><i></i><span>看屏幕</span></label>
@@ -193,10 +193,16 @@
           <h3 class="st-sec">大脑</h3>
           <div class="glass sh-card wide" id="mdCard">
             <div class="sh-card-h"><b>用哪个模型</b><span class="grow"></span><span class="muted small" id="mdNow"></span></div>
-            <div class="muted small">接自己的模型：填上哪家的 Key，对话框下面就能选它。Key 只存在这台电脑上，问题会发到那一家。</div>
+            <div class="muted small">捞小智v1 是装在这台电脑上的本机模型。用邀请码加入了捞捞，直接能用「捞捞内置 DeepSeek」，不用填 Key。也能接自己的模型：填上哪家的 Key，对话框下面就能选它（Key 只存在这台电脑上，问题会发到那一家）。</div>
             <div id="mdList" class="md-list"></div>
-            <div class="md-row"><label>多个助手一起做时用<select id="mdWorker"></select></label><label>思考<select id="shThink"><option value="auto">自动</option><option value="on">总是先想再答</option><option value="off">不思考（更快、更省）</option></select></label></div>
+            <div class="md-row"><label>看图用（看 Blender 快照、照片）<select id="mdEyes"></select></label><label>多个助手一起做时用<select id="mdWorker"></select></label><label>思考<select id="shThink"><option value="auto">自动</option><option value="on">总是先想再答</option><option value="off">不思考（更快、更省）</option></select></label></div>
             <div class="muted small" id="shUsage"></div>
+          </div>
+          <div class="glass sh-card wide" id="crewCard">
+            <div class="sh-card-h"><b>多模型协同</b><span class="grow"></span><select id="crewMode" aria-label="协同方式"><option value="auto">自动分配角色</option><option value="custom">自己定角色</option><option value="off">关（助手都用同一个模型）</option></select></div>
+            <div class="muted small">大任务拆成几件，交给几个角色同时做，每个角色可以用不同的模型，最后由审稿人挑一遍错。对话框下面打开「多个助手」，每次都这样做；不打开的话，遇到大任务也会自动这样做。</div>
+            <div id="crewList" class="crew-list"></div>
+            <div class="btns" id="crewBtns" hidden><button class="btn small" id="crewAdd">＋ 加一个角色</button><span class="grow"></span><button class="btn small primary" id="crewSave">保存</button></div>
           </div>
           <h3 class="st-sec">本地模型和存储</h3>
           <div class="glass sh-card wide" id="lmCard">

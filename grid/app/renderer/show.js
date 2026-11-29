@@ -449,7 +449,7 @@
       if (window.LaoCheckup && /^checkup_/.test(e.name)) window.LaoCheckup.onTool(e, add);
       if (e.ok && /^(make_file|blender_render|blender_file)$/.test(e.name) && e.result && e.result.file) { if (e.name === "make_file") el.remove(); fileCard(e.result); }
       // Blender 快照：直接显示在对话里（模型那边只拿到文字描述）
-      if (e.ok && e.name === "blender_look" && e.result && e.result.preview) add("sh-shot", `<img class="zoom" src="${e.result.preview}" alt="Blender 快照"><small>${esc(e.result.seen ? "捞小智看到的：" + e.result.seen.slice(0, 160) : "Blender 现在的样子")}</small>`);
+      if (e.ok && e.name === "blender_look" && e.result && e.result.preview) add("sh-shot", `<img class="zoom" src="${e.result.preview}" alt="Blender 快照"><small>${esc((e.result.geometry && e.result.geometry.length ? "检查：" + e.result.geometry.slice(0, 3).join("；") + "。" : "") + (e.result.seen ? "看到的：" + e.result.seen.slice(0, 160) : e.result.geometry ? "" : "Blender 现在的样子"))}</small>`);
       if (e.ok && e.result && (e.result.news || e.result.videos || e.result.images || e.result.results || e.result.pages)) webCard(e.name, e.result);
       if (e.ok && e.result && e.result.research) researchCard(e.result.research);
       if (e.ok && e.name === "make_ppt") add("sh-hello", `<span>做好了，左边能看到每一页。接着说怎么改就行，比如：</span><div class="grp">${["把第 3 页改成两栏对比", "整份换成绿色的", "字再大一点", "最后加一页练习题", "给每一页写上讲稿", "检查一遍有没有问题"].map((x) => `<button class="ex">${esc(x)}</button>`).join("")}</div>`);
@@ -660,7 +660,7 @@
   function paintBrain() {
     const c = S && S.cloud; if (!c) return;
     const sel = $("#shModelPick"), want = (c.choices || []).map((x) => x.value + "|" + x.name).join(",");
-    if (sel.dataset.v !== want) { sel.innerHTML = (c.choices || [{ value: "local", name: "本机模型" }]).map((x) => `<option value="${esc(x.value)}">${esc(x.name)}</option>`).join("") + `<option value="__add">＋ 接自己的模型…</option>`; sel.dataset.v = want; }
+    if (sel.dataset.v !== want) { sel.innerHTML = (c.choices || [{ value: "local", name: "捞小智v1（本机）" }]).map((x) => `<option value="${esc(x.value)}">${esc(x.name)}</option>`).join("") + `<option value="__add">＋ 接自己的模型…</option>`; sel.dataset.v = want; }
     sel.value = c.current || "local";
     $("#shTeam").checked = !!S.team;
     const u = c.usage || { today: {} };
@@ -676,7 +676,7 @@
     paint();
     if (was !== S.cloud.current) { clear(); hello(); toast("换成「" + S.cloud.currentName + "」：开了一段新对话"); }
   });
-  $("#shTeam").onchange = guard(async () => { S = await call("showTeam", $("#shTeam").checked); paint(); toast(S.team ? "大任务会拆给几个助手同时做（用「" + (S.cloud.workerName || "本机模型") + "」）" : "不拆了：捞小智自己做"); });
+  $("#shTeam").onchange = guard(async () => { S = await call("showTeam", $("#shTeam").checked); paint(); toast(S.team ? "大任务会拆给几个助手同时做（用「" + (S.cloud.workerName || "捞小智v1") + "」）" : "不拆了：捞小智自己做"); });
   window.addEventListener("lg-models", async () => { try { const was = S && S.cloud ? S.cloud.current + "|" + S.cloud.think : ""; S = await call("showState"); paint(); if (was && was !== S.cloud.current + "|" + S.cloud.think) { clear(); hello(); chatCur = null; paintChats(); } } catch (e) {} });
   { const cq = document.querySelector("#shPrep .cloudq");
     if (cq) cq.querySelector("button").onclick = guard(async () => {

@@ -10,8 +10,10 @@ const endpoint = (base) => { const b = String(base).replace(/\/+$/, ""); return 
 
 // 云端常见的出错：说成老师看得懂的话
 function httpError(code, body, cloud) {
-  let msg = body; try { const j = JSON.parse(body); msg = (j.error && (j.error.message || j.error)) || j.message || body; } catch (e) {}
+  let msg = body, kind = ""; try { const j = JSON.parse(body); msg = (j.error && (j.error.message || j.error)) || j.message || body; kind = (j.error && j.error.type) || ""; } catch (e) {}
   msg = String(msg || "").slice(0, 300);
+  // 捞捞内置（调度中心转发）自己写好的说明：没加入、到上限、还没开通……照原话给老师看
+  if (/^(not_joined|quota|busy|not_configured|laolao_error)$/.test(kind)) return Object.assign(new Error(msg), { status: code, laolao: kind });
   if (cloud) {
     if (code === 401) return new Error("API Key 不对（401）：检查一下填的 Key 有没有复制全");
     if (code === 402) return new Error("账户余额不足（402）：去开放平台充值，或者先换回本机模型");

@@ -89,7 +89,9 @@ function create(o) {
   const XZ = PPT("xiaozhi.js"), GM = PPT("gridmodels.js"), VOICE = PPT("voice.js"), MEDIA = PPT("media.js"), CHAT = PPT("chat.js"), CLOUD = PPT("cloud.js");
   const emit = (e) => { try { o.send && o.send(e); } catch (x) {} };
   // 云端大脑（DeepSeek）：选了云端、填了 Key，讲题、做 PPT、办事就交给它（不占这台电脑的显卡）；看图照旧用本机模型。配置存在数据文件夹的 cloud.json
-  const cloud = (o.cloudFactory || CLOUD.create)({ file: () => path.join(o.dir(), "cloud.json"), onThinking: () => emit({ type: "note", text: "正在想（DeepSeek 思考中）…" }), ...(o.cloudOpt || {}) });
+  // 捞捞内置 DeepSeek：加入了捞捞（有设备口令）就能经调度中心用，不用填 Key（密钥只在服务器上）
+  const laolao = () => ({ server: o.server ? o.server() : "", token: o.token ? o.token() : "" });
+  const cloud = (o.cloudFactory || CLOUD.create)({ file: () => path.join(o.dir(), "cloud.json"), laolao, onThinking: () => emit({ type: "note", text: "正在想（DeepSeek 思考中）…" }), ...(o.cloudOpt || {}) });
   const cloudOn = () => { try { return cloud.active(); } catch (e) { return false; } };
   // Blender（core/blender.js）：捞小智当中转站——老师说的话、外面接进来的 AI（MCP）都经它变成 Blender 里的操作
   let blenderInst = null;

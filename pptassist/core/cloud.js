@@ -16,7 +16,17 @@ const https = require("https");
 const CHAT = require("./chat");
 
 // 价格：元 / 百万 tokens，[空闲, 高峰]；高峰 = 北京时间周一到周五 9:00–12:00、14:00–18:00（2026-11 DeepSeek 开放平台的刊例价，只用来估算）
+const LOCAL_NAME = "捞小智v1";   // 本机模型的名字
 const PROVIDERS = {
+  // 捞捞内置：用邀请码加入了捞捞的电脑，经调度中心转发用捞捞的 DeepSeek（密钥只在服务器上，见 grid/server/llmproxy.js）；不用填 Key
+  laolao: {
+    name: "捞捞内置 DeepSeek", base: "", site: "", style: "deepseek", cheap: "deepseek-flash", builtin: true,
+    models: [
+      { id: "deepseek-flash", name: "DeepSeek Flash（快，推荐）", price: { hit: [0.02, 0.04], miss: [1, 2], out: [4, 8] } },
+      { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro（更强）", price: { hit: [0.15, 0.3], miss: [4.5, 9], out: [13.5, 27] } },
+      { id: "glm-4.6v-flash", name: "GLM-4.6V-Flash（看图）", vision: true },   // 服务器上配了智谱的 Key 才有（看 Blender 快照、看照片）
+    ],
+  },
   deepseek: {
     name: "DeepSeek", base: "https://api.deepseek.com", site: "https://platform.deepseek.com", style: "deepseek", cheap: "deepseek-flash",
     models: [
@@ -25,9 +35,9 @@ const PROVIDERS = {
     ],
   },
   qwen: { name: "通义千问（阿里云百炼）", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", site: "https://bailian.console.aliyun.com", style: "qwen", cheap: "qwen-flash",
-    models: [{ id: "qwen-plus", name: "qwen-plus（均衡）" }, { id: "qwen-flash", name: "qwen-flash（快、便宜）" }, { id: "qwen-max", name: "qwen-max（最强）" }] },
+    models: [{ id: "qwen-plus", name: "qwen-plus（均衡）" }, { id: "qwen-flash", name: "qwen-flash（快、便宜）" }, { id: "qwen-max", name: "qwen-max（最强）" }, { id: "qwen3-vl-plus", name: "qwen3-vl-plus（看图）", vision: true }] },
   zhipu: { name: "智谱 GLM", base: "https://open.bigmodel.cn/api/paas/v4", site: "https://open.bigmodel.cn", style: "zhipu", cheap: "glm-4.7-flash",
-    models: [{ id: "glm-4.7-flash", name: "GLM-4.7-Flash（免费，一次只能问一句）" }] },
+    models: [{ id: "glm-4.7-flash", name: "GLM-4.7-Flash（免费，一次只能问一句）" }, { id: "glm-4.6v-flash", name: "GLM-4.6V-Flash（看图，免费）", vision: true }] },
   kimi: { name: "Kimi（月之暗面）", base: "https://api.moonshot.cn/v1", site: "https://platform.moonshot.cn", style: "plain", models: [] },
   siliconflow: { name: "硅基流动", base: "https://api.siliconflow.cn/v1", site: "https://cloud.siliconflow.cn", style: "plain", models: [] },
   custom: { name: "自定义（OpenAI 兼容接口）", base: "", site: "", style: "plain", models: [], custom: true },
@@ -61,7 +71,7 @@ function create(o = {}) {
   const write = (f, v) => { if (!f) return; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v, null, 1), { mode: 0o600 }); };
 
   // 读配置（旧版只有 DeepSeek：{ brain, key, model, think } → 换成新的样子）
-  function raw() {
+  let raw = function () {
     const r = read(fileOf(), {}) || {};
     if (!r.providers) {
       const p = {}; if (r.key) p.deepseek = { key: r.key };
@@ -70,11 +80,17 @@ function create(o = {}) {
     }
     return { current: "local", think: "auto", worker: "", ...r, providers: { ...r.providers } };
   }
-  const keyOf = (c, id) => { const k = ((c.providers[id] || {}).key || "").trim(); return k || (id === "deepseek" && env.LAOLAO_DEEPSEEK_KEY ? String(env.LAOLAO_DEEPSEEK_KEY).trim() : ""); };
-  const baseOf = (c, id) => (PROVIDERS[id].custom ? ((c.providers[id] || {}).base || "") : PROVIDERS[id].base);
+  // 没自己选过大脑、又加入了捞捞：默认用捞捞内置 DeepSeek
+  const raw0 = raw;
+  raw = function () { const r = read(fileOf(), {}) || {}, c = raw0(); if (!r.current && !r.brain && ll().token && ll().server) c.current = "laolao/deepseek-flash"; return c; };
+  // 捞捞内置：o.laolao() → { server, token }（加入了捞捞才有 token）
+  const ll = () => { try { return (typeof o.laolao === "function" ? o.laolao() : o.laolao) || {}; } catch (e) { return {}; } };
+  const keyOf = (c, id) => { if (id === "laolao") return String(ll().token || ""); return keyOf0(c, id); };
+  const keyOf0 = (c, id) => { const k = ((c.providers[id] || {}).key || "").trim(); return k || (id === "deepseek" && env.LAOLAO_DEEPSEEK_KEY ? String(env.LAOLAO_DEEPSEEK_KEY).trim() : ""); };
+  const baseOf = (c, id) => (id === "laolao" ? (ll().server ? String(ll().server).replace(/\/+$/, "") + "/api/llm/v1" : "") : PROVIDERS[id].custom ? ((c.providers[id] || {}).base || "") : PROVIDERS[id].base);
   const modelsOf = (c, id) => {
     const P = PROVIDERS[id], extra = ((c.providers[id] || {}).models || []).filter((m) => MODEL_RE.test(m) && !P.models.some((x) => x.id === m));
-    return [...P.models.map((m) => ({ id: m.id, name: m.name })), ...extra.map((m) => ({ id: m, name: m }))];
+    return [...P.models.map((m) => ({ id: m.id, name: m.name, ...(m.vision ? { vision: true } : {}) })), ...extra.map((m) => ({ id: m, name: m, ...(/vl|vision|4v|-v-|ocr/i.test(m) ? { vision: true } : {}) }))];
   };
   const usable = (c, id) => !!(PROVIDERS[id] && keyOf(c, id) && baseOf(c, id));
   // 现在用哪个：{ pid, mid } 或者 null（本机）
@@ -100,6 +116,7 @@ function create(o = {}) {
     // 新的写法：填某一家的 Key / 地址 / 自己加的模型名
     if (patch.provider) {
       const id = patch.provider.id || patch.provider; need(PROVIDERS[id], "还不支持这家：" + id);
+      need(!PROVIDERS[id].builtin, "捞捞内置的不用填 Key：用邀请码加入捞捞就能用");
       const q = typeof patch.provider === "object" ? patch.provider : {}, cur = { ...(prov[id] || {}) };
       if (q.key != null) cur.key = checkKey(q.key);
       if (q.base != null) { const b = String(q.base).trim().replace(/\/+$/, ""); need(!b || /^https?:\/\/[^\s]+$/.test(b), "接口地址要以 http:// 或 https:// 开头"); cur.base = b; }
@@ -120,15 +137,17 @@ function create(o = {}) {
       else {
         c.hybrid = false;
         const [pid, mid] = split(v); need(PROVIDERS[pid], "还不支持这家：" + pid); need(mid && MODEL_RE.test(mid), "模型名看着不对");
-        need(usable({ providers: prov }, pid) || (pid === "deepseek" && env.LAOLAO_DEEPSEEK_KEY), PROVIDERS[pid].custom && !(prov[pid] || {}).base ? "要先填接口地址和 Key" : `要先填 ${PROVIDERS[pid].name} 的 API Key（在 ${PROVIDERS[pid].site || "它的开放平台"} 申请）`);
+        need(usable({ providers: prov }, pid) || (pid === "deepseek" && env.LAOLAO_DEEPSEEK_KEY), pid === "laolao" ? "要先用邀请码加入捞捞（捞捞算力 → 加入），才能用捞捞内置的 DeepSeek" : PROVIDERS[pid].custom && !(prov[pid] || {}).base ? "要先填接口地址和 Key" : `要先填 ${PROVIDERS[pid].name} 的 API Key（在 ${PROVIDERS[pid].site || "它的开放平台"} 申请）`);
         c.current = v;
       }
     }
     if (patch.think != null) { need(THINK.includes(patch.think), "思考只能选 自动 / 总是 / 不思考"); c.think = patch.think; }
     if (patch.worker != null) { const w = String(patch.worker); need(!w || w === "local" || (PROVIDERS[split(w)[0]] && split(w)[1]), "干活模型看着不对"); c.worker = w; }
     // 选了云端却没 Key
-    if (split(c.current)[0] !== "local") { const pid = split(c.current)[0]; need(usable({ providers: prov }, pid), `要先填 ${PROVIDERS[pid].name} 的 API Key（在 ${PROVIDERS[pid].site || "它的开放平台"} 申请）`); }
-    write(fileOf(), { current: c.current, hybrid: !!c.hybrid, think: c.think, worker: c.worker || "", lastDeepseek: c.lastDeepseek, providers: prov });
+    if (split(c.current)[0] !== "local") { const pid = split(c.current)[0]; need(usable({ providers: prov }, pid), pid === "laolao" ? "要先用邀请码加入捞捞，才能用捞捞内置的 DeepSeek" : `要先填 ${PROVIDERS[pid].name} 的 API Key（在 ${PROVIDERS[pid].site || "它的开放平台"} 申请）`); }
+    if (patch.crew != null) c.crew = checkCrew(patch.crew, { ...c, providers: prov });
+    if (patch.eyes != null) { const e = String(patch.eyes); const t = e && e !== "local" ? target({ ...c, providers: prov }, e) : null; need(!e || e === "local" || (t && t.model.vision), "这个模型看不了图，或者还没接好它的 Key"); c.eyes = e; badEyes.clear(); }
+    write(fileOf(), { current: c.current, hybrid: !!c.hybrid, think: c.think, worker: c.worker || "", lastDeepseek: c.lastDeepseek, providers: prov, ...(c.crew ? { crew: c.crew } : {}), ...(c.eyes ? { eyes: c.eyes } : {}) });
     return info();
   }
 
@@ -151,7 +170,7 @@ function create(o = {}) {
     return { today: r(sum(days[today] ? [today] : [])), month: r(sum(Object.keys(days).filter((k) => k.startsWith(month)))) };
   }
 
-  const nameOf = (c, v) => { if (!v || v === "local") return "本机模型"; const t = target(c, v); return t ? `${t.P.custom && (c.providers.custom || {}).name ? c.providers.custom.name : t.P.name} · ${t.model.name}` : String(v); };
+  const nameOf = (c, v) => { if (!v || v === "local") return LOCAL_NAME + "（本机）"; const t = target(c, v); return t ? `${t.P.custom && (c.providers.custom || {}).name ? c.providers.custom.name : t.P.name} · ${t.model.name}` : String(v); };
   // 多个助手一起干活时用哪个：设了就用设的；没设 = 现在这家最便宜的那个（DeepSeek Flash、qwen-flash、GLM-4.7-Flash）；本机就是本机
   function workerModel() {
     const c = raw();
@@ -159,19 +178,86 @@ function create(o = {}) {
     const t = target(c); if (!t) return "local";
     return t.P.cheap && modelsOf(c, t.pid).some((m) => m.id === t.P.cheap) ? `${t.pid}/${t.P.cheap}` : c.current;
   }
+  // ---------- 看图（Blender 快照、照片）：本机模型看图弱，能用云端的看图模型就用（GLM-4.6V-Flash 免费） ----------
+  //   eyes：""（自动：捞捞内置 → 智谱 → 通义，哪家接上了用哪家）/ "local"（只用本机）/ "厂商/模型"
+  const badEyes = new Map();   // 这一阵用不了的（服务器没开通、Key 不对）：10 分钟内不再试
+  function eyesList() {
+    const c = raw(), want = c.eyes || "";
+    if (want === "local") return [];
+    const vis = (v) => { const t = target(c, v); return t && t.model.vision ? v : null; };
+    if (want) return vis(want) ? [want] : [];
+    const out = [];
+    for (const id of Object.keys(PROVIDERS)) if (usable(c, id)) for (const m of modelsOf(c, id)) if (m.vision) out.push(`${id}/${m.id}`);
+    return out.filter((v) => !(badEyes.get(v) > Date.now()));
+  }
+  async function look(imgs, prompt) {
+    const list = eyesList();
+    if (!list.length) throw Object.assign(new Error("没有能看图的云端模型"), { code: "NOEYES" });
+    let last;
+    for (const v of list) {
+      try {
+        const r = await chat([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { model: v, think: false, temperature: 0.1, maxTokens: 1200 });
+        if (r.content) return r.content;
+      } catch (e) { last = e; if (!e.cut) badEyes.set(v, Date.now() + 600000); }
+    }
+    throw last || new Error("看图没成功");
+  }
+
+  // ---------- 多模型协同：几个角色各用各的模型一起干活（team.js） ----------
+  //   mode：auto 自动分配（研究员用便宜的、写手用现在的大脑、审稿人用最强的）/ custom 自己定 / off 不分角色（都用干活模型）
+  const STRONG = { deepseek: "deepseek-v4-pro", laolao: "deepseek-v4-pro", qwen: "qwen-max" };
+  function strongest(c) {
+    const t = target(c); if (!t) return "local";
+    const sm = STRONG[t.pid]; return sm && modelsOf(c, t.pid).some((m) => m.id === sm) ? `${t.pid}/${sm}` : c.current;
+  }
+  const okModel = (c, v) => v === "local" || !!target(c, v);
+  function checkCrew(q, c) {
+    const need = (cond, m) => { if (!cond) throw new Error(m); };
+    const mode = String(q.mode || "auto"); need(["auto", "custom", "off"].includes(mode), "协同方式只能是 自动分配 / 自己定 / 关");
+    const out = { mode, roles: [] };
+    const roles = Array.isArray(q.roles) ? q.roles : ((c.crew || {}).roles || []);
+    need(roles.length <= 6, "最多 6 个角色");
+    const names = new Set(); let rv = 0;
+    for (const r of roles) {
+      const name = String((r && r.name) || "").trim().slice(0, 10); need(name, "每个角色要起个名字");
+      need(!names.has(name), "角色名字重复了：" + name); names.add(name);
+      const model = String((r && r.model) || ""); need(!model || model === "auto" || okModel(c, model), `「${name}」选的模型用不了：先在上面接好它的 Key`);
+      if (r.reviewer) rv++;
+      out.roles.push({ name, duty: String((r && r.duty) || "").trim().slice(0, 120), model: model === "auto" ? "" : model, tools: r && r.tools === "none" ? "none" : "read", reviewer: !!(r && r.reviewer) });
+    }
+    need(rv <= 1, "审稿人只能有一个");
+    if (mode === "custom") need(out.roles.some((r) => !r.reviewer), "至少要有一个干活的角色（不是审稿人）");
+    return out;
+  }
+  // 现在的角色（模型已经挑好）；off 或者只有本机模型时返回 null（team.js 就跟以前一样）
+  function crew() {
+    const c = raw(), cr = c.crew || { mode: "auto" };
+    if (cr.mode === "off") return null;
+    const main = target(c) ? c.current : "local";
+    const named = (r, m) => ({ ...r, model: m, modelName: nameOf(c, m) });
+    if (cr.mode === "custom" && (cr.roles || []).length) return cr.roles.map((r) => named(r, r.model && okModel(c, r.model) ? r.model : main));
+    if (!target(c)) return null;
+    return [named({ name: "研究员", duty: "查资料、找事实和数据，写清出处", tools: "read" }, workerModel()),
+      named({ name: "写手", duty: "按要求写出完整的内容（讲稿、方案、题目、总结、代码）", tools: "read" }, main),
+      named({ name: "审稿人", duty: "", tools: "none", reviewer: true }, strongest(c))];
+  }
+
   function info() {
     const c = raw(), t = target(c), pid = t ? t.pid : "deepseek", P = PROVIDERS[pid], key = keyOf(c, pid);
-    const providers = Object.entries(PROVIDERS).map(([id, Q]) => { const k = keyOf(c, id); return { id, name: Q.custom && (c.providers[id] || {}).name ? c.providers[id].name : Q.name, site: Q.site, custom: !!Q.custom, base: Q.custom ? baseOf(c, id) : "", keySet: !!k, keyTail: k ? k.slice(-4) : "", keyFromEnv: id === "deepseek" && !((c.providers.deepseek || {}).key) && !!k, models: modelsOf(c, id) }; });
-    const choices = [{ value: "local", name: "本机模型（免费、不联网，慢一些）" }];
-    if (t || providers.some((p) => usable(c, p.id))) choices.push({ value: "auto", name: "混合：本机优先，难题用云端" });
-    for (const p of providers) if (usable(c, p.id)) for (const m of p.models) choices.push({ value: `${p.id}/${m.id}`, name: `${p.name} · ${m.name}` });
+    const providers = Object.entries(PROVIDERS).map(([id, Q]) => { const k = keyOf(c, id); return { id, builtin: !!Q.builtin, ...(Q.builtin ? { ready: usable(c, id), why: usable(c, id) ? "" : "用邀请码加入捞捞以后就能用（不用填 Key）" } : {}), name: Q.custom && (c.providers[id] || {}).name ? c.providers[id].name : Q.name, site: Q.site, custom: !!Q.custom, base: Q.custom ? baseOf(c, id) : "", keySet: !!k, keyTail: k && !Q.builtin ? k.slice(-4) : "", keyFromEnv: id === "deepseek" && !((c.providers.deepseek || {}).key) && !!k, models: modelsOf(c, id) }; });
+    const choices = [{ value: "local", name: LOCAL_NAME + "（本机，免费、不联网，慢一些）" }];
+    if (t || providers.some((p) => usable(c, p.id))) choices.push({ value: "auto", name: "混合：" + LOCAL_NAME + " 优先，难题用云端" });
+    for (const p of providers) if (usable(c, p.id)) for (const m of p.models.filter((x) => !x.vision)) choices.push({ value: `${p.id}/${m.id}`, name: `${p.name} · ${m.name}` });
     if (c.current !== "local" && !choices.some((x) => x.value === c.current) && t) choices.push({ value: c.current, name: nameOf(c, c.current) });
     const wm = workerModel();
     const hy = !!(t && c.hybrid);
     return { on: !!t, hybrid: hy, current: hy ? "auto" : t ? c.current : "local", cloudModel: t ? c.current : "", currentName: hy ? `混合（难题用 ${nameOf(c, c.current)}）` : nameOf(c, t ? c.current : "local"), brain: t ? "cloud" : "local",
       provider: pid, providerName: P.name, site: P.site, keySet: !!key, keyTail: key ? key.slice(-4) : "", keyFromEnv: pid === "deepseek" && !((c.providers.deepseek || {}).key) && !!key,
       model: t ? t.mid : c.lastDeepseek || "deepseek-flash", models: modelsOf(c, "deepseek"), think: c.think, vision: false, peak: peak(now()), usage: usage(),
-      providers, choices, worker: c.worker || "", workerNow: wm, workerName: nameOf(c, wm) };
+      providers, choices, worker: c.worker || "", workerNow: wm, workerName: nameOf(c, wm),
+      eyes: c.eyes || "", eyesNow: (() => { const l = eyesList(); return l.length ? nameOf(c, l[0]) : LOCAL_NAME + "（本机）"; })(),
+      eyesChoices: providers.filter((p) => usable(c, p.id)).flatMap((p) => p.models.filter((m) => m.vision).map((m) => ({ value: `${p.id}/${m.id}`, name: `${p.name} · ${m.name}` }))),
+      crew: { mode: (c.crew || {}).mode || "auto", roles: (c.crew || {}).roles || [] }, crewNow: crew() };
   }
 
   // 这一句开不开思考：true / false / null（不传，用那家的默认）
@@ -191,7 +277,7 @@ function create(o = {}) {
     const style = t.P.style;
     // 云端看不了图：之前发过的图换成一句话（这一句本身带图的，wrap 会交给本机）；别家不认 reasoning_content：去掉
     const msgs = messages.map((m) => {
-      let x = hasImg(m) ? { ...m, content: m.content.filter((y) => y.type !== "image_url").concat([{ type: "text", text: "（之前发过一张图片）" }]) } : m;
+      let x = hasImg(m) && !t.model.vision ? { ...m, content: m.content.filter((y) => y.type !== "image_url").concat([{ type: "text", text: "（之前发过一张图片）" }]) } : m;
       if (style !== "deepseek" && "reasoning_content" in x) { x = { ...x }; delete x.reasoning_content; }
       return x;
     });
@@ -243,7 +329,7 @@ function create(o = {}) {
     });
   }
 
-  return { info, setConfig, active, hybrid, chat, test, usage, listModels, workerModel, start: async () => ({ status: "ready", msg: nameOf(raw(), raw().current) }) };
+  return { info, setConfig, active, hybrid, chat, test, usage, listModels, workerModel, crew, look, eyesList, start: async () => ({ status: "ready", msg: nameOf(raw(), raw().current) }) };
 }
 
 // 包一层：云端开着就走云端；看图（start({ eyes: true })、这一句带图）走本机；其它方法照旧用本机的
@@ -303,9 +389,15 @@ function wrap(local, cloud, env = {}) {
     // 这一句带图：本机模型（带视觉组件）来看；它的回答没有思考内容，下一句云端会先不开思考（见 thinkFor）
     return viaLocal(messages, opt, true);
   };
+  // 看图：先用云端的看图模型（接上了的话），不行再用本机模型
+  w.look = async (imgs, prompt) => {
+    if (cloud.eyesList && cloud.eyesList().length) { try { return await cloud.look(imgs, prompt); } catch (e) { if (env.onRoute) try { env.onRoute({ where: "local", why: "云端看图没成功，换本机看：" + e.message }); } catch (x) {} } }
+    const r = await viaLocal([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 900 }, true);
+    return r.content || "";
+  };
   w.cloud = cloud;
   w.isCloud = () => cloud.active();
   return w;
 }
 
-module.exports = { create, wrap, route, PROVIDERS, peak, cost, dayOf };
+module.exports = { create, wrap, route, LOCAL_NAME, PROVIDERS, peak, cost, dayOf };

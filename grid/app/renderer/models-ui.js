@@ -12,8 +12,15 @@
   const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(msgOf(e), true); } };
   const changed = () => window.dispatchEvent(new CustomEvent("lg-models"));
   let C = null;
+  const LOCAL = "捞小智v1";
 
   function row(p) {
+    // 捞捞内置：不用填 Key（密钥在捞捞的服务器上），加入了捞捞就能用
+    if (p.builtin) return `<div class="md-p${p.ready ? " on" : ""}" data-id="${esc(p.id)}">
+      <div class="t"><b>${esc(p.name)}</b><span class="st">${p.ready ? "已开通（加入了捞捞就能用，不用填 Key）" : esc(p.why || "加入捞捞以后就能用")}</span></div>
+      <div class="md-ms muted small">能选：${p.models.map((m) => esc(m.name)).join("、")}。每人每天有用量上限，用完了换${esc(LOCAL)}或者接自己的 Key。</div>
+      <div class="btns"><button class="btn small" data-a="test"${p.ready ? "" : " disabled"}>试一下</button></div>
+    </div>`;
     const extra = p.models.filter((m) => m.id === m.name).map((m) => m.id).join(", ");
     return `<div class="md-p${p.keySet ? " on" : ""}" data-id="${esc(p.id)}">
       <div class="t"><b>${esc(p.name)}</b><span class="st">${p.keySet ? `已接上（Key …${esc(p.keyTail)}${p.keyFromEnv ? "，来自环境变量" : ""}）` : "没接"}</span><span class="grow"></span>${p.site ? `<span class="muted small">在 ${esc(p.site.replace(/^https?:\/\//, ""))} 申请 Key</span>` : ""}</div>
@@ -32,9 +39,69 @@
     const w = $("#mdWorker");
     w.innerHTML = `<option value="">自动（${esc(C.workerName)}）</option>` + C.choices.map((x) => `<option value="${esc(x.value)}">${esc(x.name)}</option>`).join("");
     w.value = C.worker || "";
+    const ey = $("#mdEyes");
+    if (ey) { ey.innerHTML = `<option value="">自动（现在用 ${esc(C.eyesNow || LOCAL)}）</option><option value="local">只用${esc(LOCAL)}（本机）</option>` + (C.eyesChoices || []).map((x) => `<option value="${esc(x.value)}">${esc(x.name)}</option>`).join(""); ey.value = C.eyes || ""; }
     $("#shThink").value = C.think;
   }
-  const refresh = async () => { try { C = await call("showCloud"); paint(); } catch (e) {} };
+  const refresh = async () => { try { C = await call("showCloud"); paint(); paintCrew(); } catch (e) {} };
+
+  // ---------- 多模型协同：自动分配 / 自己定角色（名字、职责、用哪个模型、能不能查资料、是不是审稿人） ----------
+  let crewDraft = null;   // 自己定角色时正在改的
+  const DEF_ROLES = [{ name: "研究员", duty: "查资料、找事实和数据，写清出处", model: "", tools: "read" }, { name: "写手", duty: "按要求写出完整的内容", model: "", tools: "read" }, { name: "审稿人", duty: "", model: "", tools: "none", reviewer: true }];
+  function modelOpts(v) {
+    const ch = (C.choices || []).filter((x) => x.value !== "auto");
+    return `<option value=""${!v ? " selected" : ""}>跟大脑一样</option>` + ch.map((x) => `<option value="${esc(x.value)}"${x.value === v ? " selected" : ""}>${esc(x.name)}</option>`).join("");
+  }
+  function paintCrew() {
+    const box = $("#crewList"); if (!box || !C || !C.crew) return;
+    if (box.contains(document.activeElement)) return;   // 正在填的不重画
+    const mode = crewDraft ? "custom" : C.crew.mode;
+    $("#crewMode").value = mode;
+    $("#crewBtns").hidden = mode !== "custom";
+    if (mode === "custom") {
+      const roles = crewDraft || (crewDraft = (C.crew.roles && C.crew.roles.length ? C.crew.roles : DEF_ROLES).map((r) => ({ ...r })));
+      box.innerHTML = roles.map((r, i) => `<div class="crew-row" data-i="${i}">
+        <input data-k="name" value="${esc(r.name)}" placeholder="角色名" maxlength="10">
+        <select data-k="model" title="这个角色用哪个模型">${modelOpts(r.model)}</select>
+        <input data-k="duty" class="grow" value="${esc(r.duty)}" placeholder="${r.reviewer ? "审稿时特别注意什么（可不填）" : "负责什么（比如：设计 3D 场景的部件和尺寸）"}" maxlength="120">
+        <label class="crew-ck" title="能联网搜索、查资料"><input type="checkbox" data-k="tools"${r.tools !== "none" ? " checked" : ""}>查资料</label>
+        <label class="crew-ck" title="不分活，最后挑一遍所有结果的错"><input type="checkbox" data-k="reviewer"${r.reviewer ? " checked" : ""}>审稿人</label>
+        <button class="btn small ghost" data-a="del" title="删掉这个角色">✕</button></div>`).join("");
+      return;
+    }
+    const now = C.crewNow || [];
+    box.innerHTML = mode === "off" ? `<div class="muted small">现在助手们都用「${esc(C.workerName)}」，不审稿。</div>`
+      : !now.length ? `<div class="muted small">要先接一个云端模型（加入捞捞就有捞捞内置 DeepSeek），才能自动分配；只有${esc(LOCAL)}时助手们一件一件做。</div>`
+      : now.map((r) => `<div class="crew-row ro"><b>${esc(r.name)}</b><span class="muted small grow">${esc(r.reviewer ? "最后挑一遍错" : r.duty)}</span><span class="small">${esc(r.modelName)}</span></div>`).join("") + `<div class="muted small">想换人或换模型就选「自己定角色」。</div>`;
+  }
+  if ($("#mdEyes")) $("#mdEyes").onchange = guard(async () => { await call("showCloudSet", { eyes: $("#mdEyes").value }); await refresh(); toast("看图改成：" + C.eyesNow); });
+  if ($("#crewCard")) {
+    const rows = () => [...document.querySelectorAll("#crewList .crew-row[data-i]")].map((el) => ({
+      name: el.querySelector('[data-k="name"]').value.trim(), model: el.querySelector('[data-k="model"]').value, duty: el.querySelector('[data-k="duty"]').value.trim(),
+      tools: el.querySelector('[data-k="tools"]').checked ? "read" : "none", reviewer: el.querySelector('[data-k="reviewer"]').checked }));
+    $("#crewMode").onchange = guard(async () => {
+      const m = $("#crewMode").value;
+      if (m === "custom") { crewDraft = null; C.crew.mode = "custom"; document.activeElement.blur(); paintCrew(); return; }   // 改好按保存
+      crewDraft = null;
+      await call("showCloudSet", { crew: { mode: m, roles: C.crew.roles || [] } }); await refresh(); changed();
+      toast(m === "off" ? "关了：助手们都用同一个模型" : "自动分配：研究员用便宜的模型、写手用现在的大脑、审稿人用最强的");
+    });
+    $("#crewList").addEventListener("click", (e) => {
+      const b = e.target.closest('button[data-a="del"]'); if (!b) return;
+      crewDraft = rows(); crewDraft.splice(+b.closest(".crew-row").dataset.i, 1); b.blur(); paintCrew();
+    });
+    $("#crewList").addEventListener("change", (e) => {   // 审稿人只能有一个：勾了这个就取消别的
+      if (e.target.dataset.k !== "reviewer" || !e.target.checked) return;
+      document.querySelectorAll('#crewList [data-k="reviewer"]').forEach((x) => { if (x !== e.target) x.checked = false; });
+    });
+    $("#crewAdd").onclick = () => { crewDraft = rows(); if (crewDraft.length >= 6) return toast("最多 6 个角色", true); crewDraft.push({ name: "", duty: "", model: "", tools: "read" }); document.activeElement.blur(); paintCrew(); const ins = document.querySelectorAll('#crewList [data-k="name"]'); ins[ins.length - 1].focus(); };
+    $("#crewSave").onclick = guard(async () => {
+      const roles = rows().filter((r) => r.name || r.duty);
+      await call("showCloudSet", { crew: { mode: "custom", roles } });
+      crewDraft = null; document.activeElement.blur(); await refresh(); changed();
+      toast(`保存好了：${roles.length} 个角色一起干活`);
+    });
+  }
 
   $("#mdList").addEventListener("click", guard(async (e) => {
     const b = e.target.closest("button[data-a]"); if (!b) return;
@@ -94,6 +161,6 @@
     document.getElementById("lmPrune").onclick = async () => { try { const r = await call("showLocalPrune"); toast(r.removed.length ? `清掉 ${r.removed.length} 个，腾出 ${GB(r.freed)}` : "没有 60 天没用的模型"); localModels(); } catch (e) { toast(String(e.message || e), true); } };
     document.getElementById("lmOpen").onclick = () => call("showLocalOpen").catch(() => {});
   }
-  window.addEventListener("lg-page", (e) => { if (e.detail === "plugins") { refresh(); localModels(); } });
+  window.addEventListener("lg-page", (e) => { if (e.detail === "plugins" || e.detail === "xset") { refresh(); localModels(); } });
   refresh();
 })();

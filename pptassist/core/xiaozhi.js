@@ -187,7 +187,7 @@ function create(o) {
   const RE_MM = /导图|思维|脑图|mind\s*map|分支|节点/i;
   // 大任务（要查好几样、分几部分写、出一整套、整理一学期）：带上「多个助手一起干活」；界面上开了「多个助手」就一直带
   // 说的是 Blender / 三维 / 动画的事（接了 Blender 才算）：带 Blender 的工具
-  const RE_MAKE3D = /(搭|建|造|捏|摆|雕|做|加|放|改)(一|个|间|座|张|把|只|块|排|些|成)/;
+  const RE_MAKE3D = /(搭|建|造|捏|摆|雕|做|加|放|改)(一|个|间|座|张|把|只|块|排|些|成)|[在往把].{0,12}(上面?|下面?|里面?|旁边|前面|后面|左边|右边|中间|地面|地上|墙上|顶上).{0,4}(写|加|放|摆|贴|刻|挂|种|立)|(删掉|删了|删除|去掉|挪|移|转|放大|缩小|变大|变小|拉长|抬高|降低|对齐|贴到|放到)/;
   const RE_BLENDER = /bl[ae]nd|建模|三维|\b3d\b|渲染|关键帧|材质|灯光|打光|摄像机|转台|网格|多边形|物体|动画|(做|建|捏|搭)(一个|个|一座|一张)?.{0,8}(模型|场景)/i;
   const RE_BIG = /对比|比较一下|调研|方案|计划|规划|整理|汇总|一整套|整套|分别|各自|每一[个章节门课]|几个方面|全面|报告|综述|一学期|大任务/;
   let teamMode = false;
@@ -352,7 +352,8 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const TEAM = require("./team");
   const cloudOf = () => (o.llm && o.llm.cloud) || null;
   const team = o.team || TEAM.create({ llm: o.llm, tools: () => tools, onEvent: (e) => { if (o.onEvent) o.onEvent(e); },
-    worker: () => (cloudOf() ? cloudOf().workerModel() : null), workerName: () => (cloudOf() ? cloudOf().info().workerName : "本机模型"), concurrency: o.teamConcurrency || 3 });
+    worker: () => (cloudOf() ? cloudOf().workerModel() : null), workerName: () => (cloudOf() ? cloudOf().info().workerName : "捞小智v1"), concurrency: o.teamConcurrency || 3,
+    crew: () => { const c = cloudOf(); try { return c && c.crew ? c.crew() : null; } catch (e) { return null; } } });
   // 交文件：做成 Word / 表格 / 代码文件这些，存在 dir/files 里，界面上点开（core/files.js）
   // 本机文件夹（core/folder.js）：选了就带上找、看、读三个工具，文件留在原地，用到再读
   const folder = o.folder || null;

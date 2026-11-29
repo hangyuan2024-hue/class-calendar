@@ -38,6 +38,39 @@ const P = (v, ms = 20) => { const p = new Promise((r) => setTimeout(() => r(v), 
   await solo.run({ tasks: [{ title: "甲", todo: "做甲" }, { title: "乙", todo: "做乙" }] }); assert.equal(peak, 1, "本机模型一次只做一件");
   ok("干活模型是本机：一件一件做");
 
+  // ---------- 多模型协同：角色各用各的模型；按职责自动挑（也能指定）；审稿人最后挑错；本机的排队、云端的同时做 ----------
+  {
+    const seen2 = []; let liveL = 0, peakL = 0;
+    const llm2 = { chat: (msgs, opt) => {
+      seen2.push({ sys: msgs[0].content, user: msgs[msgs.length - 1].content, model: opt.model, tools: (opt.tools || []).map((t) => t.function.name) });
+      if (opt.model === "local") { liveL++; peakL = Math.max(peakL, liveL); }
+      const p = P(/审稿人/.test(msgs[0].content) ? { content: "第 2 份把 2026 写成了 2025，要改", tool_calls: [] } : { content: "结论：好", tool_calls: [] }, 25);
+      p.then(() => { if (opt.model === "local") liveL--; }); return p;
+    } };
+    const crew = [{ name: "研究员", duty: "查资料、找事实和数据", model: "ds/flash", modelName: "Flash", tools: "read" },
+      { name: "写手", duty: "写讲稿、方案、出题", model: "ds/pro", modelName: "Pro", tools: "read" },
+      { name: "本机助理", duty: "整理格式", model: "local", modelName: "捞小智v1", tools: "none" },
+      { name: "审稿人", duty: "", model: "ds/pro", modelName: "Pro", tools: "none", reviewer: true }];
+    const ev2 = [];
+    const t2 = TEAM.create({ llm: llm2, tools: () => tools, crew: () => crew, onEvent: (e) => ev2.push(e), concurrency: 4 });
+    assert.match(t2.tool.desc, /研究员/); assert.match(t2.tool.desc, /审稿人/);
+    const r = await t2.run({ goal: "做一份校运会方案", tasks: [{ title: "查往年数据", todo: "查往年校运会的项目和报名人数" }, { title: "写方案", todo: "写一份方案初稿" },
+      { title: "排版甲", todo: "把格式整理一下", role: "本机助理" }, { title: "排版乙", todo: "把表格整理一下", role: "本机助理" }] });
+    const by = (title) => seen2.find((x) => x.user.includes(title));
+    assert.equal(by("查往年数据").model, "ds/flash", "查资料的交给研究员（便宜的模型）");
+    assert.equal(by("写方案").model, "ds/pro", "写的交给写手");
+    assert.ok(by("查往年数据").tools.includes("web_search") && !by("排版甲").tools.length, "能不能查资料按角色来");
+    assert.match(by("写方案").sys, /你在团队里的角色：写手/);
+    assert.equal(peakL, 1, "本机模型的角色排队做");
+    assert.ok(r.review && /2026/.test(r.review.notes) && r.review.by === "审稿人", "审稿人最后挑错，意见交给捞小智汇总时改");
+    assert.equal(seen2.filter((x) => /审稿人/.test(x.sys)).length, 1); assert.equal(r.results[1].role, "写手");
+    assert.ok(ev2.find((e) => e.stage === "plan").tasks[0].startsWith("研究员："), "界面上看得到谁做哪件");
+    const r2 = await t2.run({ review: false, tasks: [{ title: "甲", todo: "查甲" }, { title: "乙", todo: "查乙" }] });
+    assert.ok(!r2.review, "这次不要审稿也行");
+    assert.equal(TEAM.pickRole({ title: "建模", todo: "设计一间教室的 3D 部件和尺寸" }, [{ name: "写手", duty: "写文章" }, { name: "3D 规划师", duty: "设计场景" }]).name, "3D 规划师", "自定义的角色也能按职责挑中");
+  }
+  ok("多模型协同：研究员 / 写手 / 审稿人各用各的模型；按职责自动挑（也能指定）；审稿人最后挑错；本机的排队，云端的同时做");
+
   // ---------- 省 token：上一句以前的长工具结果、长回答压短；超过预算从最早的丢 ----------
   const seen = [];
   const big = "课表".repeat(2000);

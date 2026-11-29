@@ -237,6 +237,29 @@ const ok = (m) => console.log("✓ " + m);
     ok("本机服务不认某个采样参数：去掉它重发一次、记住这个服务以后不再发，不会每句都报 400");
   }
 
+  // ---------- 多模型协同的角色 + 捞捞内置 + 本机叫捞小智v1 ----------
+  {
+    const d2 = path.join(dir, "crew");
+    const none = CLOUD.create({ file: path.join(d2, "a", "cloud.json"), env: {} });
+    assert.equal(none.crew(), null, "只有本机模型：不分角色（跟以前一样）");
+    assert.ok(none.info().choices[0].name.startsWith("捞小智v1") && none.info().currentName.startsWith("捞小智v1"), "本机模型叫捞小智v1");
+    assert.ok(!none.info().choices.some((c) => c.value.startsWith("laolao/")), "没加入捞捞：没有捞捞内置");
+    assert.match(none.info().providers.find((p) => p.id === "laolao").why, /加入捞捞/);
+    assert.throws(() => none.setConfig({ current: "laolao/deepseek-flash" }), /邀请码加入/);
+    const j = CLOUD.create({ file: path.join(d2, "b", "cloud.json"), env: {}, laolao: () => ({ server: "http://127.0.0.1:1", token: "tok-abc" }) });
+    const auto = j.crew();
+    assert.deepEqual(auto.map((r) => r.name), ["研究员", "写手", "审稿人"]);
+    assert.equal(auto[2].model, "laolao/deepseek-v4-pro", "审稿人自动用最强的");
+    assert.equal(auto[0].model, "laolao/deepseek-flash", "研究员用便宜的");
+    j.setConfig({ crew: { mode: "custom", roles: [{ name: "3D 规划师", duty: "设计部件和尺寸", model: "laolao/deepseek-v4-pro" }, { name: "把关", reviewer: true, tools: "none" }] } });
+    assert.deepEqual(j.crew().map((r) => [r.name, r.model]), [["3D 规划师", "laolao/deepseek-v4-pro"], ["把关", "laolao/deepseek-flash"]], "自己定的角色；没选模型的跟大脑一样");
+    assert.throws(() => j.setConfig({ crew: { mode: "custom", roles: [{ name: "甲", model: "qwen/qwen-max" }] } }), /用不了/);
+    assert.throws(() => j.setConfig({ crew: { mode: "custom", roles: [{ name: "甲", reviewer: true }] } }), /干活的角色/);
+    j.setConfig({ crew: { mode: "off" } }); assert.equal(j.crew(), null);
+    j.setConfig({ current: "local" }); assert.equal(j.info().current, "local", "自己选了本机就不再默认用捞捞内置");
+  }
+  ok("多模型协同：自动分配（研究员便宜、写手是大脑、审稿人最强）或自己定角色和模型；加入了捞捞默认用捞捞内置 DeepSeek；本机模型叫捞小智v1");
+
   srv.close();
   console.log("云端大脑：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

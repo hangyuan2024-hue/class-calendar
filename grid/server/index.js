@@ -17,6 +17,7 @@ const Gate = require("./dlgate");
 const TtsSrv = require("./tts");
 const Relay = require("./dlrelay");
 const AssistRelay = require("../shared/assist-relay");
+const LlmProxy = require("./llmproxy");
 
 function arg(name, d) { const i = process.argv.indexOf("--" + name); return i > 0 ? process.argv[i + 1] : process.env["GRID_" + name.toUpperCase()] || d; }
 
@@ -77,6 +78,8 @@ function create(opt = {}) {
       if (!r.ok) throw new Error("从存储拿模型文件失败 " + r.status);
       fs.writeFileSync(dest + ".part", Buffer.from(await r.arrayBuffer())); fs.renameSync(dest + ".part", dest);
     } });
+  // 捞捞内置 DeepSeek：密钥在服务器的环境变量里，加入了的电脑经这里转发（见 llmproxy.js）
+  const llm = LlmProxy.create({ env, dataDir, ...(opt.llm || {}), log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); } });
   const pubManifest = () => { const m = cycle.manifest(); for (const v of Object.values(m.models)) v.files = v.files.map((f) => ({ ...f, url: `${publicBase}/pub/${f.key}` })); return m; };
 
   const dlManifest = (req) => {
@@ -320,6 +323,7 @@ function create(opt = {}) {
     },
     "GET /api/admin/dl": (req, b, dev, u) => ({ ...gate.stats(+u.searchParams.get("days") || 7), relay: relay.status(), store: { kind: store.kind, ...(store.usage ? store.usage() : {}) } }),
     "POST /api/admin/dl/relay": (req, b, dev, u) => (u.searchParams.get("wait") === "0" ? relay.kick() : relay.run()),
+    "GET /api/admin/llm": (req, b, dev, u) => llm.stats(+u.searchParams.get("days") || 7),
     "POST /api/admin/geturl": (req, b) => { if (!Store.okKey(b.key)) throw new Error("文件名不对"); return { url: store.url("GET", b.key, 3600) }; },
   };
 
@@ -384,6 +388,11 @@ function create(opt = {}) {
         res.writeHead(200, { "content-type": "application/octet-stream", ...(r.headers.get("content-length") ? { "content-length": r.headers.get("content-length") } : {}) });
         for await (const ch of r.body) res.write(ch);
         return res.end();
+      }
+      if (u.pathname.startsWith("/api/llm/")) {
+        const d = core.auth(tokenOf(req));
+        if (!d) { req.resume(); return json(res, 401, { error: { message: "这台电脑还没用邀请码加入捞捞（或者被管理员移出了），用不了捞捞内置的 DeepSeek", type: "not_joined" } }); }
+        return await llm.handle(req, res, d, u);
       }
       const route = routes[`${req.method} ${u.pathname}`];
       if (!route) return json(res, 404, { error: "没有这个接口" });

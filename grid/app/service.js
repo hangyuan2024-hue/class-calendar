@@ -672,7 +672,7 @@ function createService(o) {
   // ---------- 专业模式：任务控制台、诊断 ----------
   // ---------- 成品展示「捞小智」（app/show.js）：就在算力客户端里试训练出来的成品；新版一发布自动换上 ----------
   const show = EDITION.open ? null : (o.showFactory || require("./show").create)({
-    dir: () => path.join(work(), "show"), server: () => cfg.server, llm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
+    dir: () => path.join(work(), "show"), server: () => cfg.server, token: () => cfg.token, llm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
     captureScreen: o.captureScreen,
     notify: o.notify, attention: o.attention,
     renderPage: o.renderPage,

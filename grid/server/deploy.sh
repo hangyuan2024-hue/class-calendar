@@ -48,6 +48,12 @@ if [ ! -f /etc/laolao-grid.env ]; then
 #DL_DAILY_GB=50
 #DL_IP_GB=40
 #DL_REPEAT=4
+# 捞捞内置 DeepSeek（加入了的电脑经调度中心用）：用 sudo bash llm-key.sh 填，屏幕上不显示
+#LAOLAO_DEEPSEEK_KEY=
+#LAOLAO_LLM_DAILY_REQ=3000
+#LAOLAO_LLM_DAILY_TOKENS=4000000
+# 看图模型（智谱 GLM-4.6V-Flash，免费）：sudo bash llm-key.sh --vision
+#LAOLAO_ZHIPU_KEY=
 EOF
   chmod 600 /etc/laolao-grid.env
 fi
