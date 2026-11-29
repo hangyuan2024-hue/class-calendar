@@ -7,6 +7,11 @@ import threading
 import time
 import urllib.request
 
+try:   # Windows 的控制台默认不是 UTF-8：打印 ✓ 和中文会报错
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "blender_stub"))
 sys.path.insert(0, os.path.join(HERE, "..", "core"))

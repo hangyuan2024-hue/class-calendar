@@ -34,6 +34,7 @@
     "app/ppt/agent.js",
     "app/ppt/blender.js",
     "app/ppt/blender_addon.py",
+    "app/ppt/schedule.js",
     "app/ppt/campus.js",
     "app/ppt/chat.js",
     "app/ppt/cloud.js",
@@ -68,6 +69,7 @@
     "app/renderer/fonts.css",
     "app/renderer/fonts/**",
     "app/renderer/show.js",
+    "app/renderer/lightbox.js",
     "app/renderer/personas.js",
     "app/renderer/interact.js",
     "app/renderer/md.js",
@@ -92,7 +94,10 @@
     "!node_modules/sherpa-onnx-win-arm64/**",
     "!node_modules/sherpa-onnx-linux-*/**",
     "!node_modules/sherpa-onnx-darwin-*/**",
-    "!app/ai3d/**/__pycache__/**"
+    "!app/ai3d/**/__pycache__/**",
+    "app/ppt/**",
+    "app/pptui/**",
+    "node_modules/ffmpeg-static/**"
   ],
   "asarUnpack": [
     "py/**",
@@ -103,7 +108,8 @@
     "node_modules/sherpa-onnx-win-x64/**",
     "app/ai3d/**",
     "node_modules/sherpa-onnx-node/**",
-    "app/tts-worker.js"
+    "app/tts-worker.js",
+    "node_modules/ffmpeg-static/**"
   ],
   "win": {
     "target": "nsis",

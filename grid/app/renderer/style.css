@@ -939,3 +939,33 @@ body.clean .sh-log > .sh-file { align-self: flex-start; }
 .sh-shot img { width: 100%; border-radius: 10px; border: 1px solid var(--line2); background: #111; }
 .sh-shot small { color: var(--mut); }
 .sh-code { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: rgba(0,0,0,.35); border: 1px solid var(--line2); border-radius: 8px; padding: 8px; margin: 6px 0; user-select: text; }
+
+/* 每段回答旁边的小喇叭：念 / 暂停 / 继续 */
+.sh-msg.bot { position: relative; }
+.sh-msg.bot > .spk { display: inline-grid; place-items: center; width: 26px; height: 26px; margin: 4px 0 0 -4px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--mut); cursor: pointer; opacity: 0; transition: opacity .15s, background .15s; vertical-align: middle; }
+.sh-msg.bot:hover > .spk, .sh-msg.bot > .spk:focus-visible, .sh-msg.bot > .spk[data-st="playing"], .sh-msg.bot > .spk[data-st="paused"] { opacity: 1; }
+.sh-msg.bot > .spk:hover { background: var(--bg-hover, rgba(255,255,255,.08)); color: var(--ink, #fff); }
+.sh-msg.bot > .spk:focus-visible { outline: 2px solid var(--ink, #fff); outline-offset: 1px; }
+.sh-msg.bot > .spk svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sh-msg.bot > .spk .sp-pause, .sh-msg.bot > .spk .sp-play { display: none; }
+.sh-msg.bot > .spk[data-st="playing"] { color: var(--ink, #fff); }
+.sh-msg.bot > .spk[data-st="playing"] .sp-on, .sh-msg.bot > .spk[data-st="paused"] .sp-on { display: none; }
+.sh-msg.bot > .spk[data-st="playing"] .sp-pause { display: inline; }
+.sh-msg.bot > .spk[data-st="paused"] .sp-play { display: inline; fill: currentColor; }
+.sh-msg.bot > .spk[data-st="paused"] { color: var(--amber, #ffbf47); }
+@media (hover: none) { .sh-msg.bot > .spk { opacity: 1; } }
+
+/* 照片预览：附件栏小图、发出去的消息里的小图、点开的大图 */
+.fchip.pic { padding-left: 3px; }
+.fchip.pic img { width: 30px; height: 30px; object-fit: cover; border-radius: 6px; cursor: zoom-in; display: block; }
+.me-pics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.me-pics img { width: 120px; height: 90px; object-fit: cover; border-radius: 10px; cursor: zoom-in; border: 1px solid var(--line2); }
+img.zoom, .sh-msg.bot .t img { cursor: zoom-in; }
+.lbx:not([hidden]) { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: rgba(10, 10, 10, .86); overflow: hidden; }
+.lbx img { max-width: 92vw; max-height: 88vh; object-fit: contain; border-radius: 6px; box-shadow: 0 10px 40px rgba(0,0,0,.5); cursor: grab; user-select: none; touch-action: none; }
+.lbx img:active { cursor: grabbing; }
+.lbx button { position: absolute; border: 0; background: rgba(255,255,255,.12); color: #fff; cursor: pointer; border-radius: 50%; width: 42px; height: 42px; font-size: 26px; line-height: 1; display: grid; place-items: center; }
+.lbx button:hover { background: rgba(255,255,255,.24); }
+.lbx button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.lbx-x { top: 16px; right: 18px; } .lbx-p { left: 18px; top: 50%; transform: translateY(-50%); } .lbx-n { right: 18px; top: 50%; transform: translateY(-50%); }
+.lbx-c { position: absolute; bottom: 16px; left: 0; right: 0; text-align: center; color: #ddd; font-size: 13px; }

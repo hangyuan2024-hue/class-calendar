@@ -126,7 +126,7 @@ const fake = http.createServer((q, r) => {
 
   // ---------- 插件本身（假 bpy） ----------
   const py = ["python3", "python"].find((p) => { try { execFileSync(p, ["--version"], { stdio: "ignore" }); return true; } catch (e) { return false; } });
-  if (py) { const out = execFileSync(py, [path.join(__dirname, "blender_addon_check.py")], { encoding: "utf8", env: { ...process.env, LAOLAO_BLENDER_LINK: "" } }); assert.match(out, /全部通过/); ok("Blender 连接插件（假 bpy）：" + out.trim().split("\n").filter((l) => l.startsWith("✓")).length + " 项通过"); }
+  if (py) { const out = execFileSync(py, [path.join(__dirname, "blender_addon_check.py")], { encoding: "utf8", env: { ...process.env, LAOLAO_BLENDER_LINK: "", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" } }); assert.match(out, /全部通过/); ok("Blender 连接插件（假 bpy）：" + out.trim().split("\n").filter((l) => l.startsWith("✓")).length + " 项通过"); }
   fake.close();
   console.log("Blender：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

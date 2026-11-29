@@ -949,7 +949,10 @@ def start():
     if not bpy.app.timers.is_registered(_pump):
         bpy.app.timers.register(_pump, persistent=True)
     _write_link()
-    print("[捞小智] 连接服务开在 127.0.0.1:%d" % _port)
+    try:   # Windows 控制台可能打不出中文：打不出就算了，别让插件因为这一句起不来
+        print("[Laolao] link server on 127.0.0.1:%d" % _port)
+    except Exception:
+        pass
     return _port
 
 

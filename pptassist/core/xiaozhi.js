@@ -207,6 +207,7 @@ function create(o) {
     if (has("check")) for (const t of checkTools) names.add(t.name);
     if (has("mindmap")) for (const t of mindmapTools) names.add(t.name);
     if (has("blender")) for (const t of blenderTools) names.add(t.name);
+    if (scheduleTools.length && SCHED.RE.test(text)) for (const t of scheduleTools) names.add(t.name);
     if (teamMode || RE_BIG.test(text) || text.length > 120) names.add("team_work");
     if (folder && folder.root()) for (const t of folderTools) names.add(t.name);
     return names;
@@ -251,7 +252,8 @@ ${hasCheck ? `四、${checkup.profile.name}报告（${checkup.profile.dims.map((
    · 结果里有 demo 就说明「这是演示数据」；有 fallback 就照实说这次用的是哪种分析；有 mixed 就提醒两次来源不同、仅供参考。
    · 这是护理参考，不是医学诊断：不要说得了什么病，不要推荐药品；有重度、疼痛或者掉发很多，建议去看皮肤科医生。
 ` : ""}
-${hasBlender ? `五、${BLENDER.RULES}
+${names && names.has("schedule_add") ? `定时任务：对方说「每天 / 每周 / 明天几点 / 到点 / 提醒我 / 定时」→ 用 schedule_add 建（提醒用 remind；到点要你去做事、查东西、做文件用 prompt，text 写成你到时候要做的事；Blender 的活用 blender）。时间说不清（没说几点）先问一句；建好告诉对方什么时候第一次做。改、删先 schedule_list 拿 id。
+` : ""}${hasBlender ? `五、${BLENDER.RULES}
    · Blender 的代码只写在 blender_run 里，回答里不要贴代码，用一句话说做了什么。
 ` : ""}回答用简体中文，口语化；不要输出 JSON 和代码（公式的 LaTeX、讲题时的代码除外）。
 回答要有内容：讲题、讲知识至少讲清楚一个完整的点——是什么、为什么、举一个具体的例子（五到八句话）。对方说了想学什么就直接讲下去，不要只说一两句就反问「你从哪一步开始」；讲完一个点，最后再问一句要不要接着讲下一步。办事、闲聊照常简短。${hasTeam ? `
@@ -355,6 +357,9 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   // Blender（core/blender.js）：接上了就带 Blender 的工具；渲染出的图放进对话（insert_image 能用），快照让本机能看图的模型说说画面
   const BLENDER = require("./blender");
   const blenderTools = o.blender ? o.blender.tools({ look, onImage: (u) => agent.addImage(u) }) : [];
+  // 定时任务（core/schedule.js）：说「每天 7 点提醒我…」「每周五做一份本周小结」就建一个；后台到点跑（捞捞算力 / 捞小智的 show.js）
+  const SCHED = require("./schedule");
+  const scheduleTools = o.schedule ? o.schedule.tools() : [];
   const tools = [
     { name: "make_ppt", desc: "按要求从头做一份新的 PPT（.pptx）。title 整份的标题，subtitle 副标题（课程、章节），theme 配色（" + Object.entries(DECK.THEMES).map(([k, v]) => `${k} ${v.name}`).join(" / ") + "，不写用 blue），slides 每一页（封面不用写，会自动加）",
       params: { title: { type: "string" }, subtitle: { type: "string" }, theme: { type: "string", enum: Object.keys(DECK.THEMES) }, slides: { type: "array", items: { type: "object", properties: AGENT.PAGE } } }, req: ["title", "slides"], changes: true,
@@ -380,6 +385,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
     fileTool,
     ...folderTools,
     ...blenderTools,
+    ...scheduleTools,
   ];
   const isPpt = new Set(PPT_NAMES);
   let tap = null;       // 考试的时候看它调了哪些工具

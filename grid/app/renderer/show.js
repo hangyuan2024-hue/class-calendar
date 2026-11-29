@@ -231,8 +231,8 @@
   window.addEventListener("lg-say", (e) => { if (!S) return; if (!S.voice.on) return toast("先勾上「开口说话」", true); spReset(); sayOne(String(e.detail || "")); });
 
   // ---------- 实时合成：回复一边出来，一句一句送去合成声音，按顺序念，公仔跟着张嘴 ----------
-  const sp = { gen: 0, sent: 0, text: "", synth: Promise.resolve(), play: Promise.resolve(), player: null, told: false, q: 0 };   // q：排着没念完的句数（打电话时判断它是不是还在说）
-  function spReset() { sp.gen++; sp.q = 0; sp.sent = 0; sp.text = ""; sp.synth = Promise.resolve(); sp.play = Promise.resolve(); if (sp.player) { try { sp.player.pause(); } catch (e) {} sp.player = null; } cancelAnimationFrame(lip.raf); if (av) try { av.talk(0); } catch (e) {} $("#shStage").classList.remove("talk"); $("#shSub").textContent = ""; }
+  const sp = { gen: 0, sent: 0, text: "", synth: Promise.resolve(), play: Promise.resolve(), player: null, told: false, q: 0, force: false, paused: false, owner: null };   // owner：在念哪一段回答（小喇叭用）；force：没开「念出来」也念（点了小喇叭）   // q：排着没念完的句数（打电话时判断它是不是还在说）
+  function spReset() { sp.force = false; sp.paused = false; sp.owner = null; sp.gen++; sp.q = 0; sp.sent = 0; sp.text = ""; sp.synth = Promise.resolve(); sp.play = Promise.resolve(); if (sp.player) { try { sp.player.pause(); } catch (e) {} sp.player = null; } cancelAnimationFrame(lip.raf); if (av) try { av.talk(0); } catch (e) {} $("#shStage").classList.remove("talk"); $("#shSub").textContent = ""; }
   function lip(levels, ms, player) {
     cancelAnimationFrame(lip.raf);
     const t0 = performance.now(), host = $("#shStage");
@@ -265,7 +265,7 @@
     onPoke: (line) => { if (S && S.voice.on && !sp.q && !busy) { spReset(); sayOne(line); } } }) : null;
   function sayOne(sentence) {
     if (window.LaoMd) sentence = window.LaoMd.speech(sentence).trim();   // 「**」「$x^2$」这些记号不念出来
-    if (!S || !S.voice.on || sentence.replace(/[\s，。！？、,.!?：:；;（）()]/g, "").length < 2) return;
+    if (!S || (!S.voice.on && !sp.force) || sentence.replace(/[\s，。！？、,.!?：:；;（）()]/g, "").length < 2) return;
     const gen = sp.gen;
     sp.q++;
     // 合成一句接一句排着做（声音引擎一次做一句）；念也按顺序
@@ -303,6 +303,40 @@
     }
   }
 
+  // ---------- 每段回答旁边的小喇叭：正在念 → 暂停 / 继续；没在念 → 从头念这一段（没开「念出来」也能念） ----------
+  let curTurn = "t0", turnNo = 0;
+  function spkBtn(el) {
+    if (!el || el.querySelector(":scope > .spk")) return;
+    if (!el.dataset.turn) el.dataset.turn = "h" + (++turnNo);
+    const b = document.createElement("button"); b.className = "spk"; b.type = "button"; b.title = "念这一段 / 暂停 / 继续"; b.setAttribute("aria-label", "念这一段");
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="sp-on" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="sp-on" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="sp-pause" d="M8.5 6.5v11M15.5 6.5v11"/><path class="sp-play" d="M8 6l10 6-10 6z"/></svg>';
+    el.appendChild(b);
+  }
+  const spActive = () => sp.q > 0 || !!(sp.player && !sp.player.ended && (sp.paused || !sp.player.paused));
+  function spkPaint() {
+    const on = spActive();
+    document.querySelectorAll("#shLog .sh-msg.bot").forEach((el) => {
+      const b = el.querySelector(":scope > .spk"); if (!b) return;
+      const mine = on && sp.owner === el.dataset.turn;
+      const st = mine ? (sp.paused ? "paused" : "playing") : "idle";
+      if (b.dataset.st !== st) { b.dataset.st = st; b.title = st === "playing" ? "暂停" : st === "paused" ? "继续念" : "念这一段"; }
+    });
+  }
+  setInterval(spkPaint, 350);
+  function spkClick(el) {
+    if (spActive() && sp.owner === el.dataset.turn) {
+      if (sp.paused) { sp.paused = false; if (sp.player) sp.player.play().catch(() => {}); }
+      else { sp.paused = true; if (sp.player) try { sp.player.pause(); } catch (e) {} if (av) try { av.talk(0); } catch (e) {} }
+    } else {
+      spReset(); sp.force = true; sp.owner = el.dataset.turn;
+      spFeed(el._plain || el.textContent || "", true);
+      if (!sp.q) toast("这一段没有能念的字");
+    }
+    spkPaint();
+  }
+  // 别的地方要念一句（定时任务的提醒）：不管开没开「念出来」
+  window.LaoSay = (text) => { spReset(); sp.force = true; sp.owner = "say"; spFeed(String(text || ""), true); };
+
   // ---------- 对话 ----------
   const log = () => $("#shLog");
   const scroll = () => { const l = log(); l.scrollTop = l.scrollHeight; };
@@ -316,7 +350,7 @@
   const fused = new Set();   // 已经在对话里提过的「××第 N 版换上了」，不重复提
   let said = "";   // 这一轮到现在为止说的话（几段回复接起来，给合成用）
   function botText(t) {
-    if (!bot) { bot = add("sh-msg bot", '<span class="t"></span><span class="cursor"></span>'); bot._t = ""; }
+    if (!bot) { bot = add("sh-msg bot", '<span class="t"></span><span class="cursor"></span>'); bot._t = ""; bot.dataset.turn = curTurn; }
     bot._t += t;
     paintBot(bot, bot._t);
     spFeed(said + bot._t, false);
@@ -326,7 +360,7 @@
     if (!bot) return;
     said += bot._t + "\n";
     const c = bot.querySelector(".cursor"); if (c) c.remove();
-    if (!(bot._plain || "").trim()) bot.remove();
+    if (!(bot._plain || "").trim()) bot.remove(); else spkBtn(bot);
     bot = null;
     spFeed(said, true);
   }
@@ -387,19 +421,21 @@
       if (window.LaoCheckup && /^checkup_/.test(e.name)) window.LaoCheckup.onTool(e, add);
       if (e.ok && /^(make_file|blender_render|blender_file)$/.test(e.name) && e.result && e.result.file) { if (e.name === "make_file") el.remove(); fileCard(e.result); }
       // Blender 快照：直接显示在对话里（模型那边只拿到文字描述）
-      if (e.ok && e.name === "blender_look" && e.result && e.result.preview) add("sh-shot", `<img src="${e.result.preview}" alt="Blender 快照"><small>${esc(e.result.seen ? "捞小智看到的：" + e.result.seen.slice(0, 160) : "Blender 现在的样子")}</small>`);
+      if (e.ok && e.name === "blender_look" && e.result && e.result.preview) add("sh-shot", `<img class="zoom" src="${e.result.preview}" alt="Blender 快照"><small>${esc(e.result.seen ? "捞小智看到的：" + e.result.seen.slice(0, 160) : "Blender 现在的样子")}</small>`);
       if (e.ok && e.result && (e.result.news || e.result.videos || e.result.images || e.result.results || e.result.pages)) webCard(e.name, e.result);
       if (e.ok && e.result && e.result.research) researchCard(e.result.research);
       if (e.ok && e.name === "make_ppt") add("sh-hello", `<span>做好了，左边能看到每一页。接着说怎么改就行，比如：</span><div class="grp">${["把第 3 页改成两栏对比", "整份换成绿色的", "字再大一点", "最后加一页练习题", "给每一页写上讲稿", "检查一遍有没有问题"].map((x) => `<button class="ex">${esc(x)}</button>`).join("")}</div>`);
       if (e.ok && e.changed && deck && PPT_TOOL.test(e.name)) { const r = e.result || {}; deck.refresh(e.name === "make_ppt" ? 1 : r.no || r.to || (r.pages && r.pages[0]) || (e.args && e.args.slide) || null).then(() => showDeck(true)); }
       return;
     }
-    if (e.type === "done") { if (!cl.on) avMode(""); if (IX) IX.thinking(false); endBot(); said = ""; if (e.note) add("sh-msg bot", esc(e.note)); if (e.stopped) add("sh-step", "停下了"); return; }
+    if (e.type === "done") { if (!cl.on) avMode(""); if (IX) IX.thinking(false); endBot(); said = ""; if (e.note) { const n = add("sh-msg bot", '<span class="t"></span>'); paintBot(n, e.note); } if (e.stopped) add("sh-step", "停下了"); return; }
     if (e.type === "error") { endBot(); said = ""; add("sh-msg bot err", esc(e.message)); }
   });
   // 自己发的一句：文字 + 带的文件（一排小卡片）
   const fileIco = (n) => { const x = (String(n).split(".").pop() || "").toLowerCase(); return /^(png|jpe?g|webp|gif|bmp)$/.test(x) ? "图" : /^docx?$/.test(x) ? "W" : /^pptx?$/.test(x) ? "P" : /^(xlsx?|csv|tsv)$/.test(x) ? "X" : x === "pdf" ? "PDF" : "</>"; };
-  const meHtml = (text, files) => (files && files.length ? `<div class="me-files">${files.map((n) => `<span class="fchip"><i>${esc(fileIco(n))}</i>${esc(n)}</span>`).join("")}</div>` : "") + esc(text || "");
+  //   带的是照片：直接显示小图，点开看大图（lightbox.js）
+  const meHtml = (text, files, pics) => (pics && pics.length ? `<div class="me-pics">${pics.map((p) => `<img class="zoom" src="${p.url}" alt="${esc(p.name)}">`).join("")}</div>` : "")
+    + (files && files.length ? `<div class="me-files">${files.filter((n) => !(pics || []).some((p) => p.name === n)).map((n) => `<span class="fchip"><i>${esc(fileIco(n))}</i>${esc(n)}</span>`).join("")}</div>` : "") + esc(text || "");
   async function send(text) {
     const typed = text == null;
     text = (typed ? $("#shText").value : text).trim();
@@ -411,8 +447,8 @@
     if (typed) { pend = []; paintAtts(); }
     if (!cl.on) { avMode("think"); if (IX) IX.userSent(text); else act("think", 1.5); }
     const h = document.querySelector(".sh-hello"); if (h) h.remove();
-    spReset(); said = "";
-    add("sh-msg me", meHtml(text, ups.map((a) => a.name).concat($("#shScreen") && $("#shScreen").checked ? ["屏幕截图.jpg"] : [])));
+    spReset(); said = ""; curTurn = "t" + (++turnNo); sp.owner = curTurn;
+    add("sh-msg me", meHtml(text, ups.map((a) => a.name).concat($("#shScreen") && $("#shScreen").checked ? ["屏幕截图.jpg"] : []), ups.filter((a) => a.url).map((a) => ({ url: a.url, name: a.name }))));
     busy = true; $("#shSend").hidden = true; $("#shStop").hidden = false;
     const scr = !!($("#shScreen") && $("#shScreen").checked);
     try { S = await call("showSend", text, ups.map((a) => a.id), { screen: scr }); paint(); }
@@ -426,12 +462,13 @@
   function paintAtts() {
     const box = $("#shAtts"); if (!box) return;
     box.hidden = !pend.length;
-    box.innerHTML = pend.map((a, i) => `<span class="fchip ${a.err ? "bad" : !a.id ? "up" : ""}" title="${esc(a.err || a.note || a.name)}"><i>${esc(fileIco(a.name))}</i><span class="fn">${esc(a.name)}</span><small>${a.err ? "读不了" : !a.id ? "在读…" : kb(a.size)}</small><button data-i="${i}" aria-label="去掉">×</button></span>`).join("");
+    box.innerHTML = pend.map((a, i) => `<span class="fchip ${a.err ? "bad" : !a.id ? "up" : ""}${a.url ? " pic" : ""}" title="${esc(a.err || a.note || a.name)}">${a.url ? `<img class="zoom" src="${a.url}" alt="${esc(a.name)}">` : `<i>${esc(fileIco(a.name))}</i>`}<span class="fn">${esc(a.name)}</span><small>${a.err ? "读不了" : !a.id ? "在读…" : kb(a.size)}</small><button data-i="${i}" aria-label="去掉">×</button></span>`).join("");
   }
   async function addFiles(list) {
     for (const f of [...(list || [])].slice(0, 8)) {
       if (pend.length >= 8) { toast("一次最多带 8 个文件", true); break; }
       const a = { name: f.name || "截图.png", size: f.size };
+      if (/^image\//.test(f.type || "") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(a.name)) { try { a.url = URL.createObjectURL(f); } catch (e) {} }   // 照片预览
       pend.push(a); paintAtts();
       try {
         if (f.size > 30 * 1048576) throw new Error("太大了：最多 30M");
@@ -509,7 +546,9 @@
   $("#shSend").onclick = () => send();
   $("#shStop").onclick = guard(async () => { spReset(); await call("showStop"); });
   $("#shText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
-  $("#shLog").addEventListener("click", (e) => { const b = e.target.closest(".ex"); if (b) send(b.textContent); });
+  $("#shLog").addEventListener("click", (e) => { const k = e.target.closest(".sh-msg.bot > .spk"); if (k) { spkClick(k.parentElement); return; } const b = e.target.closest(".ex"); if (b) send(b.textContent); });
+  // 定时任务页「看那段对话」
+  window.addEventListener("lg-open-chat", (e) => openChat(e.detail));
   const newChat = guard(async () => { if (busy) await call("showStop").catch(() => {}); await call("showReset"); clear(); hello(); chatCur = null; paintChats(); window.dispatchEvent(new CustomEvent("lg-go", { detail: "show" })); setTimeout(() => $("#shText").focus(), 50); });
   $("#shNew").onclick = newChat;
   if ($("#sideNew")) $("#sideNew").onclick = newChat;
@@ -544,7 +583,7 @@
     for (const v of r.view || []) {
       if (v.k === "me") add("sh-msg me", meHtml(v.t, v.files));
       else if (v.k === "file") fileCard(v);
-      else if (v.k === "bot") { const d = add("sh-msg bot", '<span class="t"></span>'); paintBot(d, v.t); }
+      else if (v.k === "bot") { const d = add("sh-msg bot", '<span class="t"></span>'); paintBot(d, v.t); spkBtn(d); }
       else add("sh-step ok", esc(v.t));
     }
     if (!(r.view || []).length) hello();

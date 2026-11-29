@@ -15,6 +15,17 @@
   let S = null, spec = { ...DEFAULT }, doc = null, cur = 0, qaSeq = 0;
   const plan = new Map();   // 页号 → { on, narration, qa: [{ id, q, a }] }
 
+  // ---------- 放在捞小智里（捞小智左边的「PPT 讲课」）：不要「成品展示」（那就是捞小智自己）、不要「更多」 ----------
+  const EMBED = /[?&]embed=1\b/.test(location.search);
+  if (EMBED) {
+    document.body.classList.add("embed");
+    const sb = $('#steps button[data-step="show"]'); if (sb) sb.remove();
+    const more = $(".side-more"); if (more) more.hidden = true;
+    const bb = $(".brand b"); if (bb) bb.textContent = "PPT 讲课";
+    const bs = $(".brand small"); if (bs) bs.textContent = "老师的公仔分身来讲课";
+    document.title = "PPT 讲课";
+  }
+
   // ---------- 切换步骤 ----------
   function go(step) {
     for (const b of $$("#steps button")) b.classList.toggle("on", b.dataset.step === step);

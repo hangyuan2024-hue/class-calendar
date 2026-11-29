@@ -61,6 +61,7 @@ function createXz(o) {
   const show = (o.showFactory || require(path.join(APP, "show")).create)({
     dir: () => path.join(base(), "show"), server: () => "", llm, log, send: (e) => send("show", e),
     captureScreen: o.captureScreen,
+    notify: o.notify,
     renderPage: o.renderPage,
     modelsOpt: { sources: o.sources || SOURCES, ...(o.modelsOpt || {}) },
     busy: () => null, used: () => true,
@@ -134,6 +135,13 @@ function createXz(o) {
     async showBlenderPickExe() { const f = o.pickFile ? await o.pickFile(process.platform === "win32" ? ["exe"] : ["*"], "找到 blender.exe（一般在 C:\\Program Files\\Blender Foundation 里）", "Blender") : null; if (!f) return null; show.blenderSetExe(f); return show.blenderStatus(); },
     async showBlenderAddon() { const f = show.blenderAddon(); if (o.reveal) o.reveal(f); return f; },
     showBlenderMcp: async () => show.blenderMcp(),
+    // 定时任务
+    showTasks: async () => show.scheduleList(),
+    showTaskAdd: async (a) => show.scheduleAdd(a),
+    showTaskUpdate: async (id, a) => show.scheduleUpdate(id, a),
+    showTaskRemove: async (id) => { show.scheduleRemove(id); return show.scheduleList(); },
+    showTaskRun: async (id) => show.scheduleRun(id),
+    async showTaskPickBlend() { return o.pickFile ? o.pickFile(["blend"], "选要打开的 Blender 文件（.blend）", "Blender 文件") : null; },
     // 捞小智的大脑：本机模型 / 云端（DeepSeek）
     showCloud: async () => show.cloudInfo(),
     async showCloudSet(patch) { show.cloudSet(patch || {}); return st(); },
@@ -152,9 +160,36 @@ function createXz(o) {
     showApiConnect: async () => show.apiConnect(),
     showApiDisconnect: async () => show.apiDisconnect(),
     showKb: async (open) => { const k = await show.kb(); if (open) o.openPath && o.openPath(k.dir); return k; },
+    // ---------- 设置（左下角）：大脑和本地模型的卡片挪过去了，这里是存储位置、开机启动、关窗口留在后台 ----------
+    settingsGet: async () => settingsView(),
+    async settingsSet(patch) {
+      patch = patch || {};
+      if (patch.autostart != null) { cfg.autostart = !!patch.autostart; try { o.setAutostart && o.setAutostart(cfg.autostart); } catch (e) {} }
+      if (patch.tray != null) cfg.tray = !!patch.tray;
+      save(); return settingsView();
+    },
+    async settingsOpen(what) { const v = settingsView(); const f = { data: v.dataDir, store: v.storeDir, log: logFile }[what]; if (!f) throw new Error("没有这个位置"); if (what === "log") o.reveal && o.reveal(f); else o.openPath && o.openPath(f); return true; },
+    // 数据换个地方放：对话、定时任务、知识库这些（show 文件夹）复制过去；声音组件这种大的不搬（用到时重新装）；重启后生效
+    async settingsMoveData() {
+      const d = o.pickDir ? await o.pickDir("选一个新的文件夹放捞小智的数据（路径里最好不要有中文和空格）") : null;
+      if (!d) return null;
+      const to = path.join(d, "LaolaoXiaozhi"), from = base();
+      if (path.resolve(to) === path.resolve(from)) throw new Error("就是现在这个位置");
+      if (!/^[\x20-\x7e]+$/.test(to) || /\s/.test(to)) throw new Error("路径里有中文或空格：声音组件在这种路径下会出错，换一个文件夹");
+      fs.mkdirSync(to, { recursive: true });
+      if (fs.existsSync(path.join(from, "show"))) fs.cpSync(path.join(from, "show"), path.join(to, "show"), { recursive: true });
+      cfg.dataDir = to; save();
+      return { dataDir: to, restart: true, note: "对话、定时任务、知识库都复制过去了；声音组件这类大的没搬，用到时会重新准备。重启捞小智后生效（旧文件夹确认没问题再自己删）" };
+    },
+    relaunch: async () => { if (o.relaunch) o.relaunch(); return true; },
+    // PPT 讲课（原 PPT助手）那一块在窗口里的位置：主进程放界面
+    pptLayout: async (r) => (o.pptLayout ? o.pptLayout(r) : false),
     openSite: async () => { o.openExternal && o.openExternal("https://www.laolaokechengbiao.cn/xiaozhi/"); return true; },
   };
-  return { H, show, llm, gsv, shutdown: () => { try { show.shutdown(); } catch (e) {} try { llm.stop(); } catch (e) {} } };
+  function settingsView() {
+    return { version: o.version || "", dataDir: base(), storeDir: store ? store.dir() : null, logFile, autostart: !!cfg.autostart, tray: cfg.tray !== false, platform: process.platform };
+  }
+  return { H, show, llm, gsv, settings: () => settingsView(), shutdown: () => { try { show.shutdown(); } catch (e) {} try { llm.stop(); } catch (e) {} } };
 }
 
 module.exports = { createXz, SOURCES, pickBase };

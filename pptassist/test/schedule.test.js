@@ -1,0 +1,20 @@
+// 定时任务的时间计算：每天 / 工作日 / 每周几 / 每月几号（小月落在月底）/ 只一次 / 每隔几分钟（只在某段时间里）
+"use strict";
+const assert = require("assert");
+const S = require("../core/schedule");
+const d = (s) => new Date(s), f = (x) => { const p = (n) => String(n).padStart(2, "0"); return x ? `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())} ${p(x.getHours())}:${p(x.getMinutes())}` : null; };
+const N = (w, from) => f(S.nextRun(S.normWhen(w), d(from)));
+assert.equal(N({ repeat: "daily", time: "7:30" }, "2026-11-30T07:29:00"), "2026-11-30 07:30");
+assert.equal(N({ repeat: "daily", time: "07:30" }, "2026-11-30T07:30:00"), "2026-12-01 07:30", "正好到点那一刻之后算下一次");
+assert.equal(N({ repeat: "weekdays", time: "08:00" }, "2026-12-04T09:00:00"), "2026-12-07 08:00", "周五过了 → 下周一");
+assert.equal(N({ repeat: "weekly", days: [3, 6], time: "20:00" }, "2026-12-03T21:00:00"), "2026-12-05 20:00");
+assert.equal(N({ repeat: "monthly", day: 31, time: "09:00" }, "2026-11-01T00:00:00"), "2026-11-30 09:00", "11 月没有 31 号：落在 30 号");
+assert.equal(N({ repeat: "once", date: "2026-12-01", time: "01:00" }, "2026-11-30T12:00:00"), "2026-12-01 01:00");
+assert.equal(N({ repeat: "once", date: "2026-12-01", time: "01:00" }, "2026-12-02T00:00:00"), null);
+assert.equal(N({ repeat: "interval", every: 30 }, "2026-11-30T10:10:00"), "2026-11-30 10:30");
+assert.equal(N({ repeat: "interval", every: 30, from: "08:00", to: "09:00" }, "2026-11-30T20:10:00"), "2026-12-01 08:00", "只在 8～9 点之间：晚上算到明早");
+assert.throws(() => S.normWhen({ repeat: "interval", every: 2 }), /5～1440/);
+assert.throws(() => S.normWhen({ repeat: "weekly", days: [], time: "08:00" }), /至少选一天/);
+assert.equal(S.describe(S.normWhen({ repeat: "weekly", days: [1, 3, 5], time: "08:00" })), "每周一、三、五 08:00");
+assert.ok(S.RE.test("每天早上 7 点提醒我") && S.RE.test("定时做一份小结") && !S.RE.test("这道题怎么做"));
+console.log("✓ 每天 / 工作日 / 每周几 / 每月几号（小月落在月底）/ 只一次 / 每隔几分钟（限时段）；说不清的报中文错\n定时任务的时间：全部通过");

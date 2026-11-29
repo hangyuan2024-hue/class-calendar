@@ -1,13 +1,15 @@
 // 捞小智电脑版 · Electron 主进程：一个窗口，就是捞小智（讲题、做 PPT、办教务的事、打电话、检测报告）
 "use strict";
-const { app, BrowserWindow, ipcMain, shell, dialog, session, Menu } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, dialog, session, Menu, Tray, Notification, WebContentsView, nativeImage } = require("electron");
 const path = require("path");
 const { createXz } = require("./service");
 
 app.setPath("userData", path.join(app.getPath("appData"), "LaolaoXiaozhi"));
 if (!app.requestSingleInstanceLock()) app.quit();
 app.setAppUserModelId("cn.laolao.xiaozhi");
-let win = null;
+let win = null, tray = null, quitting = false, pptView = null, pptSvc = null, trayTold = false;
+const ICON = path.join(__dirname, "..", "app", "renderer", "icon.png");
+const showWin = () => { if (!win) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } };
 
 const xz = createXz({
   user: app.getPath("userData"),
@@ -67,9 +69,57 @@ const xz = createXz({
   fullscreen: (v) => { if (win && !win.isDestroyed()) win.setFullScreen(!!v); },
   isFullscreen: () => !!(win && !win.isDestroyed() && win.isFullScreen()),
   pickFile: async (exts, title, kind) => { const r = await dialog.showOpenDialog(win, { title, properties: ["openFile"], filters: [{ name: kind || "文件", extensions: exts }] }); return r.canceled ? null : r.filePaths[0]; },
+  pickDir: async (title) => { const r = await dialog.showOpenDialog(win, { title, properties: ["openDirectory", "createDirectory"] }); return r.canceled ? null : r.filePaths[0]; },
+  // 定时任务做完 / 到点提醒：系统通知，点一下打开捞小智
+  notify: (title, body) => { if (!Notification.isSupported()) return; const n = new Notification({ title, body, icon: ICON }); n.on("click", showWin); n.show(); },
+  setAutostart: (on) => { try { app.setLoginItemSettings({ openAtLogin: !!on, args: ["--hidden"] }); } catch (e) {} },
+  relaunch: () => { quitting = true; app.relaunch(); app.quit(); },
+  pptLayout: (r) => pptLayout(r),
 });
 
+// ---------- PPT 讲课（原来的捞捞PPT助手，并进捞小智了）：PPT助手的界面放在窗口里的一块（WebContentsView），后台用它自己的 service ----------
+//   老师以前在 PPT助手里做的形象、声音、PPT 都在 LaolaoPPT 文件夹里，接着用
+function pptService() {
+  if (pptSvc) return pptSvc;
+  const { createService } = require(path.join(__dirname, "..", "app", "ppt", "service.js"));
+  const llama = app.isPackaged ? path.join(process.resourcesPath, "llama", "llama-server.exe") : process.env.LG_LLAMA || null;
+  pptSvc = createService({
+    user: path.join(app.getPath("appData"), "LaolaoPPT"), documents: app.getPath("documents"), version: app.getVersion(), sharedStore: true,
+    send: (ch, d) => { if (pptView && !pptView.webContents.isDestroyed()) pptView.webContents.send(ch, d); },
+    pickFile: async (exts, title, kind) => { const r = await dialog.showOpenDialog(win, { title, properties: ["openFile"], filters: [{ name: kind || "文件", extensions: exts }, { name: "所有文件", extensions: ["*"] }] }); return r.canceled ? null : r.filePaths[0]; },
+    pickDir: async (title) => { const r = await dialog.showOpenDialog(win, { title, properties: ["openDirectory"] }); return r.canceled ? null : r.filePaths[0]; },
+    openPath: (f) => shell.openPath(f), reveal: (f) => shell.showItemInFolder(f),
+    llamaExe: llama, llamaCpuExe: llama, embedded: true,
+    openExternal: (u) => { if (/^https:\/\/(github\.com|www\.laolaokechengbiao\.cn)\//.test(u)) shell.openExternal(u); },
+  });
+  return pptSvc;
+}
+// 界面告诉这里「PPT 讲课」那一块在哪、要不要显示：{ show, x, y, w, h }
+function pptLayout(r) {
+  if (!win || win.isDestroyed()) return false;
+  if (!r || !r.show) { if (pptView) pptView.setVisible(false); return true; }
+  if (!pptView) {
+    pptService();
+    pptView = new WebContentsView({ webPreferences: { preload: path.join(__dirname, "..", "app", "pptui", "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
+    pptView.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    pptView.webContents.on("will-navigate", (e) => e.preventDefault());
+    pptView.webContents.loadFile(path.join(__dirname, "..", "app", "pptui", "index.html"), { query: { embed: "1" } });
+    win.contentView.addChildView(pptView);
+  }
+  pptView.setBounds({ x: Math.round(r.x), y: Math.round(r.y), width: Math.max(1, Math.round(r.w)), height: Math.max(1, Math.round(r.h)) });
+  pptView.setVisible(true);
+  return true;
+}
+
 ipcMain.handle("call", async (_e, method, args) => {
+  // PPT 讲课那一块（原 PPT助手的界面）发来的：交给 PPT助手的 service
+  if (pptView && _e.sender === pptView.webContents) {
+    const S = pptService();
+    if (method === "goXiaozhi") { if (win) win.webContents.send("show", { type: "go", page: "show", text: args && args[0] }); return true; }
+    if (!Object.prototype.hasOwnProperty.call(S.H, method)) throw new Error("不支持的操作：" + method);
+    return S.H[method](...(Array.isArray(args) ? args : []));
+  }
+  if (win && _e.sender !== win.webContents) throw new Error("拒绝");
   const fn = xz.H[method];
   if (typeof fn !== "function") throw new Error("没有这个功能：" + method);
   return fn(...(Array.isArray(args) ? args : []));
@@ -85,23 +135,39 @@ function winCtl(ev, a) {
 }
 ipcMain.handle("win", (ev, a) => winCtl(ev, a));
 const winEvents = (w) => { const s = () => { if (!w.isDestroyed()) w.webContents.send("win", { max: w.isMaximized(), full: w.isFullScreen() }); }; for (const e of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen"]) w.on(e, s); };
-function createWindow() {
-  win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1100, minHeight: 700, title: "捞小智", backgroundColor: "#ffffff", autoHideMenuBar: true, frame: false,
+function createWindow(opt = {}) {
+  win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1100, minHeight: 700, title: "捞小智", backgroundColor: "#ffffff", autoHideMenuBar: true, frame: false, show: !opt.hidden,
     icon: path.join(__dirname, "..", "app", "renderer", "icon.png"),
     webPreferences: { preload: path.join(__dirname, "..", "app", "preload.js"), contextIsolation: true, sandbox: true } });
   win.__frameless = true; winEvents(win);
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, "renderer", "index.html"));
-  win.on("closed", () => { win = null; });
+  win.on("closed", () => { win = null; pptView = null; });
+  // 关窗口：设置里开着「关掉窗口时留在后台」就缩到托盘（定时任务照常做），真退出用托盘菜单
+  win.on("close", (e) => {
+    if (quitting || !xz.settings().tray) return;
+    e.preventDefault(); win.hide(); makeTray();
+    if (!trayTold) { trayTold = true; try { new Notification({ title: "捞小智还在后台", body: "定时任务照常做。要彻底退出：右下角托盘里的捞小智 → 退出", icon: ICON }).show(); } catch (x) {} }
+  });
 }
 
+function makeTray() {
+  if (tray) return;
+  try {
+    tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
+    tray.setToolTip("捞小智");
+    tray.setContextMenu(Menu.buildFromTemplate([{ label: "打开捞小智", click: showWin }, { type: "separator" }, { label: "退出", click: () => { quitting = true; app.quit(); } }]));
+    tray.on("click", showWin);
+  } catch (e) { tray = null; }
+}
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  if (xz.settings().tray) makeTray();
   // 打电话要用麦克风：只给自己的页面
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(perm === "media" && wc.getURL().startsWith("file://")));
-  createWindow();
+  createWindow({ hidden: process.argv.includes("--hidden") && xz.settings().tray });   // 开机自动启动：直接缩在托盘里
 });
-app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
-app.on("window-all-closed", () => app.quit());
-app.on("before-quit", () => { try { xz.shutdown(); } catch (e) {} });
+app.on("second-instance", showWin);
+app.on("window-all-closed", () => { if (quitting || !xz.settings().tray) app.quit(); });
+app.on("before-quit", () => { quitting = true; try { xz.shutdown(); } catch (e) {} try { pptSvc && pptSvc.shutdown(); } catch (e) {} });

@@ -11,7 +11,7 @@
     "start": "electron .",
     "server": "node server/index.js",
     "prepare-ui": "node scripts/prepare.js",
-    "test": "node test/core.test.js && node test/orphan.test.js && node test/onelease.test.js && node test/dl.test.js && node test/xfer.test.js && node test/store.test.js && node test/stopdl.test.js && node test/chat.test.js && node test/ground.test.js && node test/localapi.test.js && node test/evolve.test.js && node test/gate.test.js && node test/rollout.test.js && node test/pptgen.test.js && node test/visgen.test.js && node test/pull.test.js && node test/aging.test.js && node test/dnsfail.test.js && node test/lan.test.js && node test/missingdata.test.js && node test/ckptlost.test.js && node test/cnclean.test.js && node test/cosmove.test.js && node test/checkup.test.js && node test/chaos.test.js && node test/live.test.js && node test/update.test.js && node test/env.test.js && node test/cycle.test.js && node test/qv.test.js && node test/llm.test.js && node test/worker-cli.test.js && node test/voice.test.js && node test/ops.test.js && node test/offline.test.js && node test/mem.test.js && node test/hold.test.js && node test/thermal.test.js && node test/assist.test.js && node test/power.test.js && node test/gpuguard.test.js && node test/show.test.js && node test/md.test.js && node test/qatrain.test.js && node test/xz.test.js && node test/open.test.js && node test/hear.test.js && node test/kokoro.test.js && node test/litevoice.test.js && node test/interact.test.js && node test/mcp.test.js && node test/avatar.test.js && node test/web.test.js",
+    "test": "node test/core.test.js && node test/orphan.test.js && node test/onelease.test.js && node test/dl.test.js && node test/xfer.test.js && node test/store.test.js && node test/stopdl.test.js && node test/chat.test.js && node test/ground.test.js && node test/localapi.test.js && node test/evolve.test.js && node test/gate.test.js && node test/rollout.test.js && node test/pptgen.test.js && node test/visgen.test.js && node test/pull.test.js && node test/aging.test.js && node test/dnsfail.test.js && node test/lan.test.js && node test/missingdata.test.js && node test/ckptlost.test.js && node test/cnclean.test.js && node test/cosmove.test.js && node test/checkup.test.js && node test/chaos.test.js && node test/live.test.js && node test/update.test.js && node test/env.test.js && node test/cycle.test.js && node test/qv.test.js && node test/llm.test.js && node test/worker-cli.test.js && node test/voice.test.js && node test/ops.test.js && node test/offline.test.js && node test/mem.test.js && node test/hold.test.js && node test/thermal.test.js && node test/assist.test.js && node test/power.test.js && node test/gpuguard.test.js && node test/show.test.js && node test/md.test.js && node test/qatrain.test.js && node test/xz.test.js && node test/open.test.js && node test/hear.test.js && node test/kokoro.test.js && node test/litevoice.test.js && node test/interact.test.js && node test/mcp.test.js && node test/tasks.test.js && node test/avatar.test.js && node test/web.test.js",
     "dist": "node scripts/prepare.js && electron-builder --win nsis"
   },
   "dependencies": {
@@ -19,12 +19,15 @@
     "7zip-bin": "5.2.0",
     "jszip": "^3.10.1",
     "sherpa-onnx-node": "2.0.2",
-    "pdfjs-dist": "4.10.38"
+    "pdfjs-dist": "4.10.38",
+    "ffmpeg-static": "^5.2.0"
   },
   "devDependencies": {
     "electron": "^33.2.1",
     "electron-builder": "^25.1.8",
-    "three": "0.147.0"
+    "three": "0.147.0",
+    "mathjax": "3.2.2",
+    "@mediapipe/selfie_segmentation": "0.1.1675465747"
   },
   "build": {
     "appId": "cn.laolaokechengbiao.grid",
@@ -49,7 +52,9 @@
       "!node_modules/sherpa-onnx-win-ia32/**",
       "!node_modules/sherpa-onnx-win-arm64/**",
       "!node_modules/sherpa-onnx-linux-*/**",
-      "!node_modules/sherpa-onnx-darwin-*/**"
+      "!node_modules/sherpa-onnx-darwin-*/**",
+      "!app/pptui/**",
+      "!node_modules/ffmpeg-static/**"
     ],
     "asarUnpack": [
       "py/**",

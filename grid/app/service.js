@@ -745,6 +745,13 @@ function createService(o) {
     async showBlenderPickExe() { const f = o.pickFile ? await o.pickFile(process.platform === "win32" ? ["exe"] : ["*"], "找到 blender.exe（一般在 C:\\Program Files\\Blender Foundation 里）", "Blender") : null; if (!f) return null; show.blenderSetExe(f); return show.blenderStatus(); },
     async showBlenderAddon() { const f = show.blenderAddon(); if (o.reveal) o.reveal(f); return f; },
     showBlenderMcp: async () => show.blenderMcp(),
+    // 定时任务
+    showTasks: async () => show.scheduleList(),
+    showTaskAdd: async (a) => show.scheduleAdd(a),
+    showTaskUpdate: async (id, a) => show.scheduleUpdate(id, a),
+    showTaskRemove: async (id) => { show.scheduleRemove(id); return show.scheduleList(); },
+    showTaskRun: async (id) => show.scheduleRun(id),
+    async showTaskPickBlend() { return o.pickFile ? o.pickFile(["blend"], "选要打开的 Blender 文件（.blend）", "Blender 文件") : null; },
     // 捞小智的大脑：本机模型 / 云端（DeepSeek）；Key 只存在这台电脑上，界面上只拿得到后四位
     showCloud: async () => show.cloudInfo(),
     async showCloudSet(patch) { show.cloudSet(patch || {}); return showSt(); },

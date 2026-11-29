@@ -94,6 +94,9 @@ function create(o) {
   // Blender（core/blender.js）：捞小智当中转站——老师说的话、外面接进来的 AI（MCP）都经它变成 Blender 里的操作
   let blenderInst = null;
   const blender = () => blenderInst || (blenderInst = (o.blenderFactory || PPT("blender.js").create)({ dir: o.dir, log: (m) => log(m), ...(o.blenderOpt || {}) }));
+  // 定时任务（core/schedule.js）：到点提醒 / 让后台的捞小智做一件事 / 在 Blender 里做；做完存成一段对话（左边能点开看），弹系统通知
+  let schedInst = null;
+  const sched = () => schedInst || (schedInst = (o.scheduleFactory || PPT("schedule.js").create)({ file: () => path.join(o.dir(), "schedule.json"), now: o.now }));
   const log = o.log || (() => {});
   let cur = null;       // { dir, models, xz }：数据文件夹搬了就重新来
   let speakOn = true, active = false, timer = null, url = null, lastBuild = -1, checking = null, calling = false, eyes = false;
@@ -256,7 +259,7 @@ function create(o) {
     });
     // 本机文件夹：选了就让捞小智自己去里面找、读（文件留在原地）
     const folder = PPT("folder.js").create({ file: path.join(dir, "folder.json"), cacheDir: path.join(dir, "foldercache") });
-    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
+    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), schedule: sched(), ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
     cur = { dir, models, xz, llm, folder, local };
     lastBuild = xz.product().build;
     return cur;
@@ -566,6 +569,19 @@ function create(o) {
   const chatFile = (id) => { if (!/^c[0-9a-z]{6,24}$/.test(String(id))) throw new Error("没有这段对话"); return path.join(chatDir(), id + ".json"); };
   const textOf = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.filter((x) => x && x.type === "text").map((x) => x.text).join("\n") : "");
   const CHAT_MAX = 300;
+  // 存一段对话（定时任务在后台做完的也存成一段，左边列表里点开看）
+  function chatWrite(id, ms, title, role) {
+    const idx = chatIdx(), old = idx.find((x) => x.id === id);
+    const row = { id, title: (old && old.title) || title || "新对话", at: Date.now(), role, n: ms.filter((m) => m.role === "user").length };
+    fs.mkdirSync(chatDir(), { recursive: true });
+    fs.writeFileSync(chatFile(id), JSON.stringify({ ...row, messages: ms }));
+    const rest = idx.filter((x) => x.id !== id);
+    for (const x of rest.slice(CHAT_MAX - 1)) { try { fs.rmSync(chatFile(x.id), { force: true }); } catch (e) {} }
+    chatIdxSave([row, ...rest.slice(0, CHAT_MAX - 1)]);
+    emit({ type: "chats" });
+    return row;
+  }
+  const newChatId = () => "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   function chatSave() {
     const { xz } = S();
     const ms = xz.history().map((m) => { const { _c, ...r } = m; return r.role === "user" && Array.isArray(r.content) ? { ...r, content: textOf(r.content) || "（发过一张图片）" } : r; });
@@ -593,7 +609,7 @@ function create(o) {
         const i = t.indexOf(ATT_MARK), files = i < 0 ? [] : [...t.slice(i).matchAll(/【附件：([^】\n]+)】/g)].map((x) => x[1]);
         if (scr) files.push("屏幕截图.jpg");
         out.push({ k: "me", t: (i < 0 ? t : t.slice(0, i)).trim(), ...(files.length ? { files } : {}) });
-      } else if (m.role === "tool" && m.name === "make_file") { try { const r = JSON.parse(m.content); if (r.file) out.push({ k: "file", file: r.file, kind: r.kind, size: r.size }); } catch (e) {} }
+      } else if (m.role === "tool" && /^(make_file|blender_render|blender_file)$/.test(m.name || "")) { try { const r = JSON.parse(m.content); if (r.file) out.push({ k: "file", file: r.file, kind: r.kind, size: r.size }); } catch (e) {} }
       else if (m.role === "assistant") {
         const t = textOf(m.content).replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/g, "").trim();
         if (t) out.push({ k: "bot", t });
@@ -691,6 +707,58 @@ function create(o) {
 
   schedule();
   sysCheck();
+  // ---------- 定时任务的执行：一个后台的捞小智（自己的对话，不打扰界面上正在聊的），一次做一件，排队 ----------
+  let bgX = null, bgFor = null, bgEv = null, bgChain = Promise.resolve(), bgNow = null;
+  function bgXz() {
+    const s = S();
+    if (bgX && bgFor === s) return bgX;
+    bgFor = s;
+    bgX = XZ.create({ dir: path.join(o.dir(), "tasks-work"), llm: s.llm, grid: s.models, folder: s.folder, blender: blender(), schedule: sched(), kb: s.xz.kb, campus: s.xz.campus, mindmap: s.xz.mindmap || false,
+      ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), onEvent: (e) => { if (bgEv) try { bgEv(e); } catch (x) {} }, now: o.now, log: (m) => log("定时任务：" + m), ...(o.xzOpt || {}) });
+    return bgX;
+  }
+  const stamp = () => { const d = o.now ? o.now() : new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const notify = (title, body) => { try { o.notify && o.notify(title, String(body || "").slice(0, 200)); } catch (e) {} };
+  async function runTask(t, manual) {
+    if (t.kind === "remind") {
+      emit({ type: "task", stage: "remind", task: { id: t.id, name: t.name, text: t.text, speak: t.speak } });
+      notify("捞小智提醒：" + t.name, t.text);
+      sched().record(t.id, { ok: true, summary: t.text, manual });
+      return { ok: true, summary: t.text };
+    }
+    const busyT = o.busy ? o.busy() : null;
+    if (busyT && !cloudOn()) {
+      const error = `那时这台电脑在算「${busyT}」，显卡腾不出来（大脑换成云端就不受影响）`;
+      sched().record(t.id, { ok: false, error, manual }); emit({ type: "task", stage: "done", id: t.id, name: t.name, ok: false, error }); notify("定时任务没做成：" + t.name, error);
+      return { ok: false, error };
+    }
+    bgNow = { id: t.id, name: t.name, at: Date.now() };
+    emit({ type: "task", stage: "start", id: t.id, name: t.name });
+    const x = bgXz(); x.reset();
+    try { x.setRole(S().xz.who().role); } catch (e) {}
+    const head = `（这是定时任务「${t.name}」，现在是 ${stamp()}，到点自动做的，对方不在电脑前：不要反问，按最合理的理解把事做完；做完用两三句话说结果，做出了文件就说文件名）\n`;
+    const body = t.kind === "blender" ? `用 Blender 做：${t.blend ? `先 blender_open 打开「${t.blend}」，再` : ""}${t.text}` : t.text;
+    let error = null;
+    bgEv = (e) => { if (e.type === "tool" && e.stage === "done") emit({ type: "task", stage: "step", id: t.id, say: e.say, ok: e.ok }); };
+    try { await x.send(head + body); } catch (e) { error = e.message; }
+    finally { bgEv = null; bgNow = null; }
+    const ms = x.history().map((m) => { const { _c, ...r } = m; return r.role === "user" && Array.isArray(r.content) ? { ...r, content: textOf(r.content) } : r; });
+    const last = [...ms].reverse().find((m) => m.role === "assistant" && textOf(m.content).trim());
+    const summary = last ? textOf(last.content).replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/g, "").trim() : "";
+    let chat = null;
+    try { if (ms.length) chat = chatWrite(newChatId(), ms, `⏰ ${t.name} · ${stamp()}`, x.who().role).id; } catch (e) { log("定时任务的对话没存上：" + e.message); }
+    const ok = !error && !!summary;
+    sched().record(t.id, { ok, chat, summary, error: error || (summary ? null : "没有回答"), manual });
+    emit({ type: "task", stage: "done", id: t.id, name: t.name, ok, summary, error, chat, speak: t.speak });
+    notify((ok ? "定时任务做完了：" : "定时任务没做成：") + t.name, ok ? summary : error || "没有回答");
+    return { ok, summary, error, chat };
+  }
+  const queueTask = (t, manual) => (bgChain = bgChain.then(() => runTask(t, manual)).catch((e) => { log("定时任务出错：" + e.message); return { ok: false, error: e.message }; }));
+  const schedTick = () => { try { for (const t of sched().due()) queueTask(t, false); } catch (e) { log("定时任务检查出错：" + e.message); } };
+  const schedTimer = o.noSchedule ? null : setInterval(schedTick, o.scheduleTickMs || 20000);
+  if (schedTimer && schedTimer.unref) schedTimer.unref();
+  if (!o.noSchedule) { const t0 = setTimeout(schedTick, 3000); if (t0.unref) t0.unref(); }
+
   // 本机大模型接口（app/localapi.js）：给捞捞思维导图当「自定义接口」用，背后就是捞小智现在用的模型和 LoRA
   const api = (o.apiFactory || require("./localapi").create)({ dir: o.dir, log, busy: o.busy, port: o.apiPort, maxOut: o.apiMaxOut,
     // 外面的 AI（Cursor、Claude…）走 /mcp：拿到的是 Blender 那一套工具（看场景、跑代码、查接口、快照、渲染…）
@@ -702,6 +770,13 @@ function create(o) {
     apiInfo: () => api.info(),
     // Blender：状态、打开、选 blender.exe、插件文件（想一直用就在 Blender 里从磁盘安装它）、给外面的 AI 的接入配置
     blenderStatus: () => blender().status(),
+    // 定时任务：列表 / 建 / 改 / 删 / 现在跑一次（手动跑不动下一次的时间）
+    scheduleList: () => ({ tasks: sched().list(), running: bgNow }),
+    scheduleAdd: (a) => sched().add(a || {}),
+    scheduleUpdate: (id, a) => sched().update(id, a || {}),
+    scheduleRemove: (id) => sched().remove(id),
+    scheduleRun: async (id) => { const t = sched().get(id); return queueTask(t, true); },
+    scheduleTick: () => schedTick(),
     blenderOpen: (opt) => blender().open(opt || {}),
     blenderSetExe: (p) => blender().setExe(p),
     blenderAddon: () => blender().addonFile(),
@@ -774,7 +849,7 @@ function create(o) {
     pptExam: async () => { const t = o.busy ? o.busy() : null; if (t && !cloudOn()) throw new Error(`这台电脑正在算「${t}」，显卡腾不出来：先点「暂停计算」再考`); return S().xz.pptExam(); },
     slides: (rev) => S().xz.slides(rev), pptTheme: (k) => S().xz.pptTheme(k), pptUndo: () => S().xz.pptUndo(),
     openPpt: async (file) => { if (!/\.pptx$/i.test(String(file || ""))) throw new Error("只能打开 .pptx（老版本的 .ppt 先在 PowerPoint 里另存成 .pptx）"); await S().xz.openPpt(file); return state(); },
-    shutdown: () => { try { api.stop(false); } catch (e) {} clearInterval(timer); try { kok.stop(); } catch (e) {} try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} if (cur) { try { cur.models.stop(); } catch (e) {} for (const l of Object.values(cur.lites || {})) { try { l.stop(); } catch (e) {} } } tidy(); },
+    shutdown: () => { try { api.stop(false); } catch (e) {} clearInterval(timer); if (schedTimer) clearInterval(schedTimer); try { kok.stop(); } catch (e) {} try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} if (cur) { try { cur.models.stop(); } catch (e) {} for (const l of Object.values(cur.lites || {})) { try { l.stop(); } catch (e) {} } } tidy(); },
     LLM_SPEC, MMPROJ_SPEC,
   };
 }
