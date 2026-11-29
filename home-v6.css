@@ -228,6 +228,22 @@ html.authed .h6-show { padding-top: 60px; }
   .h6-prod-grid.h6-prod-3 { grid-template-columns: 1fr; }
 }
 
+/* ===== 四个板块：课程表 / 学习 / 编程 / 捞捞智能（两行两列） ===== */
+.h6-prod-grid.h6-prod-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.h6-prod-4 .h6-prod-code { grid-column: auto; }
+.h6-prod-ai { background: linear-gradient(160deg, #f6f2ff 0%, #fff 55%); }
+.h6-prod-ai .h6-prod-ic { background: #ebe2ff; color: #7a4bd8; }
+.h6-prod-ai .h6-prod-list li::before { background: #7a4bd8; }
+.h6-ai-preview { display: grid; gap: 8px; margin: 2px 0; padding: 12px; border-radius: 12px; background: #f3eefe; font-size: 12.5px; }
+.h6-ai-preview .me { justify-self: end; max-width: 85%; padding: 7px 12px; border-radius: 12px 12px 4px 12px; background: #7a4bd8; color: #fff; }
+.h6-ai-preview .bot { justify-self: start; max-width: 90%; display: grid; gap: 3px; padding: 8px 12px; border-radius: 12px 12px 12px 4px; background: #fff; border: 1px solid #e3d8fb; color: #3b3550; }
+.h6-ai-preview .bot i { font-style: normal; color: #6b6380; font-size: 12px; }
+.s-button.s-button-ai { background: #7a4bd8; color: #fff; }
+.s-button.s-button-ai:hover { background: #6639c0; }
+.h6-prod-ai .h6-prod-act { flex-wrap: wrap; gap: 10px 14px; }
+@media (max-width: 1080px) { .h6-prod-grid.h6-prod-4 { grid-template-columns: 1fr 1fr; } .h6-prod-4 .h6-prod-code { grid-column: auto; } }
+@media (max-width: 760px) { .h6-prod-grid.h6-prod-4 { grid-template-columns: 1fr; } }
+
 /* 6.8 微信小程序已上线：下载区加一张小程序码卡片（四张一排，窄屏两张、手机一张） */
 .s-download-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .s-mp-qr { display: flex; align-items: center; gap: 14px; }
