@@ -109,8 +109,26 @@
     document.querySelector(".sh-grid").classList.toggle("deck", blOn || deckOn);
     if (!quiet) { applyView(); setTimeout(() => window.dispatchEvent(new Event("resize")), 60); }
   }
+  // 同一块也给内置浏览器用（捞小智上网查东西：每打开 / 点一下截一张）
+  let pvMode = "blender";
+  function pvSet(m) {
+    if (m === pvMode || !$("#shBlpv")) return;
+    pvMode = m;
+    const br = m === "browser";
+    $("#shBlpvTitle").textContent = br ? "捞小智的浏览器" : "Blender 实时预览";
+    $("#shBlpvView").hidden = br; $("#shBlpvOpen").hidden = !br;
+    $("#shBlpvImg").alt = br ? "浏览器里现在的网页" : "Blender 现在的样子";
+    $("#shBlpvEmpty").textContent = br ? "捞小智上网查东西时，每打开、点一下网页，这里更新一张。" : "捞小智在 Blender 里每改一步，这里就更新一张；Blender 窗口里也照样看得到。";
+  }
   function blPaint(p) {
     const img = $("#shBlpvImg"); if (!img) return;
+    if (p.browser) {
+      if (p.url) { img.src = p.url; img.hidden = false; $("#shBlpvEmpty").hidden = true; }
+      const t = new Date(p.t || Date.now()), hm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+      $("#shBlpvCap").textContent = p.error ? "没截到：" + p.error : `${hm} · ${p.step || ""}${p.title ? " · " + p.title : ""}${p.page ? "（" + String(p.page).replace(/^https?:\/\//, "").slice(0, 60) + "）" : ""}`;
+      const d0 = $("#shBlpvDot"); if (d0) { d0.classList.remove("on"); void d0.offsetWidth; d0.classList.add("on"); }
+      return;
+    }
     const VN = { viewport: "Blender 窗口里看到的", camera: "镜头里", iso: "斜上方", front: "正面", top: "俯视", render: "渲染出来的" };
     if (p.url) { img.src = p.url; img.hidden = false; $("#shBlpvEmpty").hidden = true; }
     const t = new Date(p.at || Date.now()), hm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}:${String(t.getSeconds()).padStart(2, "0")}`;
@@ -119,7 +137,8 @@
   }
   if ($("#shBlpv")) {
     $("#shBlpvClose").onclick = () => showBl(false);
-    const refresh = guard(async () => { const b = $("#shBlpvRefresh"); b.disabled = true; try { blPaint({ ...(await call("showBlenderPreview", $("#shBlpvView").value)), step: "刷新" }); } finally { b.disabled = false; } });
+    const refresh = guard(async () => { const b = $("#shBlpvRefresh"); b.disabled = true; try { if (pvMode === "browser") blPaint({ ...(await call("showBrowserPreview")), browser: true, step: "刷新" }); else blPaint({ ...(await call("showBlenderPreview", $("#shBlpvView").value)), step: "刷新" }); } finally { b.disabled = false; } });
+    $("#shBlpvOpen").onclick = guard(async () => { await call("showBrowserOpen"); });
     $("#shBlpvRefresh").onclick = refresh;
     $("#shBlpvView").onchange = refresh;
   }
@@ -418,7 +437,8 @@
     scroll();
   }
   window.lg.on("show", (e) => {
-    if (e && e.type === "blender-preview") { if (view.blender !== false) { if (!blOn && !e.error) showBl(true); blPaint(e); } return; }
+    if (e && e.type === "blender-preview") { if (view.blender !== false) { pvSet("blender"); if (!blOn && !e.error) showBl(true); blPaint(e); } return; }
+    if (e && e.type === "browser-preview") { if (view.blender !== false) { pvSet("browser"); if (!blOn && !e.error) showBl(true); blPaint({ ...e, browser: true }); } return; }
     if (e.type === "product") {   // 训练出了新版，后台已经换上
       if (S) { S.product = e.product; paint(); }
       const n0 = steps.get("note"); if (n0) { n0.remove(); steps.delete("note"); }

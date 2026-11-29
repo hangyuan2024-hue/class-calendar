@@ -20,7 +20,10 @@ if (app.isPackaged) {
     app.exit(0);
   }
 }
+// 捞小智的内置浏览器（browser.js）：单独的沙箱窗口，用到才建
+const sandboxBrowser = require("./browser").create({ icon: path.join(__dirname, "renderer", "icon.png"), quitting: () => quitting, log: (m) => console.log(m) });
 const svc = createService({
+  browserAdapter: sandboxBrowser,
   user: app.getPath("userData"),
   autoDrive: true,
   version: app.getVersion(),
@@ -251,7 +254,7 @@ app.on("window-all-closed", () => {});
 // 退出：Electron 不会等 async 的 before-quit 做完——以前软件已经退出了，正在跑的配方还没停，Windows 上它就成了没人管的孤儿，
 //   一直在后台训练、占着显卡（重新打开软件显示「现在没有要算的」，显卡却在忙）。现在先拦下退出，停完（最多 15 秒）再真的退
 let quitReady = false, shutP = null;
-function shutdownOnce() { if (!shutP) { try { pptSvc && pptSvc.shutdown(); } catch (e) {} shutP = Promise.race([Promise.resolve().then(() => svc.shutdown()).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); } return shutP; }
+function shutdownOnce() { if (!shutP) { try { sandboxBrowser.close(); } catch (e) {} try { pptSvc && pptSvc.shutdown(); } catch (e) {} shutP = Promise.race([Promise.resolve().then(() => svc.shutdown()).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); } return shutP; }
 app.on("before-quit", (e) => {
   quitting = true;
   if (quitReady) return;

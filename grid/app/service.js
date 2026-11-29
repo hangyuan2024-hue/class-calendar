@@ -678,6 +678,7 @@ function createService(o) {
     captureScreen: o.captureScreen,
     notify: o.notify, attention: o.attention,
     renderPage: o.renderPage,
+    browserAdapter: o.browserAdapter,
     // 正在算的任务名（c.job 是整个任务信息，要取 name；以前直接拿来显示成了 [object Object]）；已经在停的不算
     busy: () => { const c = agent && agent.current(); return c && !c.stopping ? (c.job && c.job.name) || "任务" : null; },
     gsvDir: () => { const r = gsv.inspect((cfg.gsv || {}).dir) || gsv.find(path.join(base(), "ai", "LaolaoAI-GPT-SoVITS")) || (store && store.pack("gsv") ? gsv.inspect(store.pack("gsv")) : null); return r ? r.dir : null; },
@@ -756,6 +757,10 @@ function createService(o) {
     showBlender: async () => show.blenderStatus(),
     showBlenderOpen: async () => show.blenderOpen(),
     showBlenderPreview: async (view) => show.blenderPreview(view),
+    // 内置浏览器：现在截一张、把窗口拿出来给老师（登录、扫码、自己点）、清掉登录记录
+    showBrowserPreview: async () => show.browserPreview(),
+    showBrowserOpen: async () => show.browserShow(),
+    showBrowserClear: async () => show.browserClear(),
     async showBlenderPickExe() { const f = o.pickFile ? await o.pickFile(process.platform === "win32" ? ["exe"] : ["*"], "找到 blender.exe（一般在 C:\\Program Files\\Blender Foundation 里）", "Blender") : null; if (!f) return null; show.blenderSetExe(f); return show.blenderStatus(); },
     async showBlenderAddon() { const f = show.blenderAddon(); if (o.reveal) o.reveal(f); return f; },
     showBlenderMcp: async () => show.blenderMcp(),

@@ -195,27 +195,95 @@ function create(o) {
   //   手上没有 PPT：做 PPT + 教务；手上有：说的是 PPT 的事带改 PPT 的那一套，说的是教务的事带教务的，分不清就都带
   let lastKind = "";
   //   说的是检测报告（头皮、比上周有什么进步…）或者发来了照片说头发的事：带检测的工具
-  function pick(text, imgs) {
-    // 联网的工具：搜网页、读网页一直带；新闻、视频、图片这几个只在说到的时候带（少带几个工具，省 token）
-    const names = new Set(["make_ppt", "make_file", ...webTools.filter((t) => !t.when || t.when(text)).map((t) => t.name), ...groundTools.map((t) => t.name)]), ppt = RE_PPT.test(text), cam = RE_CAMPUS.test(text), chk = checkup.RE.test(text) || !!(imgs && imgs.length && /头|发/.test(text)), mm = RE_MM.test(text);
+  // 关键词猜这句话说的是哪几类事（没有云端模型、语义分类出错的时候用；测试也用它）
+  const RE_BROWSE = /查一下|查查|搜一下|搜搜|上网|网上|百度|必应|网站|网页|官网|链接|https?:\/\/|www\.|\.(com|cn|org|net|edu)\b/i;
+  function regexKinds(text, imgs) {
+    const ppt = RE_PPT.test(text), cam = RE_CAMPUS.test(text), chk = checkup.RE.test(text) || !!(imgs && imgs.length && /头|发/.test(text)), mm = RE_MM.test(text);
     // 都没提（「再简单一点」「好的」）：接着上一句说的那件事
     // Blender 开着、连着：没说教务 / PPT / 检测报告 / 导图这些，就带上 Blender 的工具（老师说「搭一间教室」就该直接动手做）
-    const blLive = !!(o.blender && o.blender.live && (() => { try { return o.blender.live(); } catch (e) { return false; } })());
+    const blLive = liveOf(o.blender);
     //   「搭一间教室」里的「教室」也像教务的事：说的是动手做东西（搭 / 建 / 做一个……）就两样都带，模型自己分
     const bl = blenderTools.length > 0 && (RE_BLENDER.test(text) || (blLive && (RE_MAKE3D.test(text) || (!ppt && !cam && !chk && !mm))));
-    const kind = [ppt && "ppt", cam && "campus", chk && "check", mm && "mindmap", bl && "blender"].filter(Boolean).join("+") || lastKind || (cur ? "ppt" : "campus");
-    lastKind = kind;
-    const has = (k) => kind.split("+").includes(k);
-    if (cur && (has("ppt") || (!has("campus") && !has("check") && !has("blender")))) { for (const n of PPT_NAMES) names.add(n); if (imgs && imgs.length) names.add("photo_to_slide"); }
-    if (has("campus") || (!cur && !has("check") && !has("blender"))) for (const t of campusTools) names.add(t.name);
+    // 说到 Word / Excel / 表格 / 文档 / WPS，或者电脑上开着 Office 又没说别的：带 office_ 工具
+    const offLive = liveOf(o.office);
+    //   上一句在改 Office 的文件、捞小智里又没开着 PPT：「再加粗一点」「标题改红」这种改格式的话接着算 Office 的
+    const off = officeTools.length > 0 && (OFFICE.RE.test(text) || (offLive && !cam && !chk && !mm && !bl && !cur) || (!cur && !cam && lastKind.split("+").includes("office") && ppt));
+    const br = browserTools.length > 0 && RE_BROWSE.test(text);
+    return [ppt && "ppt", cam && "campus", chk && "check", mm && "mindmap", bl && "blender", off && "office", br && "browse"].filter(Boolean).join("+") || lastKind || (cur ? "ppt" : "campus");
+  }
+  const liveOf = (x) => !!(x && x.live && (() => { try { return x.live(); } catch (e) { return false; } })());
+  // 按「哪几类事」挑工具
+  function namesFor(kind, text, imgs) {
+    // 联网的工具：搜网页、读网页一直带；新闻、视频、图片这几个只在说到的时候带（少带几个工具，省 token）
+    const names = new Set(["make_ppt", "make_file", ...webTools.filter((t) => !t.when || t.when(text)).map((t) => t.name), ...groundTools.map((t) => t.name)]);
+    const ks = kind.split("+"), has = (k) => ks.includes(k), only = (k) => kind === k;
+    const other = has("campus") || has("check") || has("blender") || has("office") || has("browse") || has("chat");
+    if (cur && (has("ppt") || !other)) { for (const n of PPT_NAMES) names.add(n); if (imgs && imgs.length) names.add("photo_to_slide"); }
+    if (has("campus") || (!cur && !other && !has("ppt") && !has("mindmap") && !has("schedule"))) for (const t of campusTools) names.add(t.name);
+    if (has("office")) for (const t of officeTools) names.add(t.name);
     if (has("check")) for (const t of checkTools) names.add(t.name);
     if (has("mindmap")) for (const t of mindmapTools) names.add(t.name);
     if (has("blender")) for (const t of blenderTools) names.add(t.name);
-    if (scheduleTools.length && SCHED.RE.test(text)) for (const t of scheduleTools) names.add(t.name);
-    if (teamMode || RE_BIG.test(text) || text.length > 120) names.add("team_work");
+    if (has("browse")) for (const t of browserTools) names.add(t.name);
+    if (scheduleTools.length && (has("schedule") || SCHED.RE.test(text))) for (const t of scheduleTools) names.add(t.name);
+    if (teamMode || has("big") || RE_BIG.test(text) || text.length > 120) names.add("team_work");
     if (folder && folder.root()) for (const t of folderTools) names.add(t.name);
+    void only;
     return names;
   }
+  let lastUser = "";
+  function pick(text, imgs) {
+    const kind = regexKinds(text, imgs);
+    lastKind = kind; lastUser = String(text || "").slice(0, 200);
+    return namesFor(kind, text, imgs);
+  }
+  // 按意思挑（不是看有没有某个词）：让云端的小模型读这句话 + 前一句 + 现在开着什么（捞小智里的 PPT、电脑上的 Word/Excel、Blender），
+  //   说出是哪几类事；没有云端模型、超时、说不清楚，就退回关键词
+  //   例：「把表格第二列标红」—— 捞小智里开着 PPT 就是改 PPT，电脑上只开着 Excel 就是改 Excel；「帮我查查下周天气」是上网查，不是教务
+  const ROUTE_KINDS = {
+    ppt: "做新 PPT，或者改捞小智里开着的那份 PPT",
+    office: "读、改老师电脑上用 Word / Excel / PowerPoint / WPS 开着（或要打开）的文件",
+    campus: "学校教务：课表、成绩、考试、请假、调课、审批、校历、学校规定",
+    check: "头发 / 头皮检测报告",
+    mindmap: "思维导图",
+    blender: "在 Blender 里建模、改模型、渲染、动画",
+    browse: "上网查资料、打开某个网站、在网页上找东西或操作（用浏览器）",
+    schedule: "定时、提醒、每天 / 每周到点做某件事",
+    big: "很大的任务：要分好几块、对比好几样、写整套方案报告",
+    chat: "闲聊、讲题、问常识、写一段文字，不用上面任何一样",
+  };
+  async function routeKinds(text, imgs, fallback) {
+    const model = o.router === false ? null : rcloud();
+    if (!model || !o.llm || !o.llm.chat) return null;
+    const avail = Object.keys(ROUTE_KINDS).filter((k) => ({ office: officeTools.length, blender: blenderTools.length, browse: browserTools.length, mindmap: mindmapTools.length, schedule: scheduleTools.length }[k] ?? 1));
+    let offNow = "";
+    if (officeTools.length && liveOf(o.office) && o.office.summary) offNow = await Promise.race([o.office.summary(1500).catch(() => ""), new Promise((r) => setTimeout(() => r(""), 1600))]);
+    const ctx = [
+      cur ? `捞小智里开着 PPT「${path.basename(cur.file)}」（${cur.pages} 页）` : "捞小智里没开 PPT",
+      officeTools.length ? (offNow ? "老师电脑上开着：" + String(offNow).replace(/\s+/g, " ").slice(0, 300) : "老师电脑上没开 Word / Excel / PowerPoint") : "",
+      blenderTools.length ? (liveOf(o.blender) ? "Blender 开着、接上了" : "Blender 没接上") : "",
+      imgs && imgs.length ? `这句话带了 ${imgs.length} 张图` : "",
+      lastUser ? `上一句：「${lastUser}」（当时判断是 ${lastKind || "?"}）` : "",
+    ].filter(Boolean).join("\n");
+    const sys = "你是分类器：判断老师这句话要做哪几类事，只输出 JSON，如 {\"kinds\":[\"office\"]}。可选：\n" + avail.map((k) => `${k}：${ROUTE_KINDS[k]}`).join("\n") +
+      "\n规则：按意思判断，不看有没有某个词（「表格」可能是 PPT 里的表格、Excel 表格、也可能只是闲聊）；同时开着几样东西时，看说的是哪一个；只是接着上一句（「再大一点」「好的」「继续」）就沿用上一句的类别；可以多选，最多 3 个。";
+    const ask = o.llm.chat([{ role: "system", content: sys }, { role: "user", content: ctx + "\n\n这一句：「" + String(text || "").slice(0, 400) + "」" }], { model, think: false, maxTokens: 40, temperature: 0 });
+    const r = await Promise.race([ask, new Promise((_, j) => setTimeout(() => j(new Error("分类超时")), o.routerTimeout || 3500))]);
+    const out = String((r && typeof r === "object" ? (r.content || r.text || "") : r) || "");
+    const m = out.match(/\[[^\]]*\]/);
+    const ks = [...new Set((m ? m[0] : out).match(/[a-z]+/g) || [])].filter((k) => avail.includes(k)).slice(0, 3);
+    if (!ks.length) return null;
+    return ks.join("+");
+  }
+  async function pickSmart(text, imgs) {
+    const fb = regexKinds(text, imgs);
+    let kind = fb;
+    try { const k = await routeKinds(text, imgs, fb); if (k) kind = k; } catch (e) {}
+    if (o.onRoute) try { o.onRoute({ text, kind, regex: fb }); } catch (e) {}
+    lastKind = kind; lastUser = String(text || "").slice(0, 200);
+    return namesFor(kind, text, imgs);
+  }
+  let officeNow = "";   // 电脑上开着哪些 Word / Excel / PPT 文件（每句话前问一下，写进提示词）
   const SYS = (names) => {
     const w = campus.who(actor());
     const t = now(), tm = new Date(t); tm.setDate(tm.getDate() + 1);
@@ -224,6 +292,8 @@ function create(o) {
     // 不变的规则放前面、这一句才有的情况（谁、今天几号、手上的 PPT）放最后：云端模型能缓存前面不变的那一大段，重复的部分便宜几十倍
     const hasTeam = !names || names.has("team_work");
     const hasBlender = names ? names.has("blender_run") : blenderTools.length > 0;
+    const hasOffice = names ? names.has("office_edit") : officeTools.length > 0;
+    const hasBrowser = names ? names.has("browser_open") : browserTools.length > 0;
     return `你是「捞小智」，捞捞课程表的校园智能体：会讲题、会做 PPT 和改 PPT、会帮师生办教务的事。
 
 你会${hasCheck ? "四" : "三"}类事，按对方说的挑：
@@ -259,6 +329,8 @@ ${hasCheck ? `四、${checkup.profile.name}报告（${checkup.profile.dims.map((
 ${names && names.has("schedule_add") ? `定时任务：对方说「每天 / 每周 / 明天几点 / 到点 / 提醒我 / 定时」→ 用 schedule_add 建（提醒用 remind；到点要你去做事、查东西、做文件用 prompt，text 写成你到时候要做的事；Blender 的活用 blender）。时间说不清（没说几点）先问一句；建好告诉对方什么时候第一次做。改、删先 schedule_list 拿 id。
 ` : ""}${hasBlender ? `五、${o.blender && o.blender.live && o.blender.live() ? "（现在 Blender 已经开着、连上了。）\n" : ""}${BLENDER.RULES}
    · Blender 的代码只写在 blender_run 里，回答里不要贴代码，用一句话说做了什么。
+` : ""}${hasOffice ? `六、${officeNow ? "（现在电脑上：" + officeNow + "。）\n" : ""}${OFFICE.RULES}
+` : ""}${hasBrowser ? `七、${BROWSE.RULES}
 ` : ""}回答用简体中文，口语化；不要输出 JSON 和代码（公式的 LaTeX、讲题时的代码除外）。
 回答要有内容：讲题、讲知识至少讲清楚一个完整的点——是什么、为什么、举一个具体的例子（五到八句话）。对方说了想学什么就直接讲下去，不要只说一两句就反问「你从哪一步开始」；讲完一个点，最后再问一句要不要接着讲下一步。办事、闲聊照常简短。${hasTeam ? `
 大任务（要分别查好几样再对比、分几部分写、出一整套题、整理一学期的安排…）→ 用 team_work 拆成几件互不依赖的小事，交给几个助手同时做，拿到结果再汇总成一个完整的回答；${teamMode ? "对方打开了「多个助手一起做」，能拆就拆。" : "一步就能答的、闲聊、讲一道题不要拆。"}办事（请假、调课、审批）你自己来，不要交给助手。` : ""}
@@ -361,6 +433,12 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const fileTool = require("./files").tool({ dir, folder });
   // Blender（core/blender.js）：接上了就带 Blender 的工具；渲染出的图放进对话（insert_image 能用），快照让本机能看图的模型说说画面
   const BLENDER = require("./blender");
+  // Word / Excel / PowerPoint（WPS）：Windows 上接到老师开着的文件（core/office.js）
+  const OFFICE = require("./office");
+  // 内置浏览器（core/browse.js，电脑版 grid/app/browser.js 是单独的沙箱窗口）：让它查东西、上网站看
+  const BROWSE = require("./browse");
+  const browserTools = o.browser && o.browser.available && o.browser.available() ? o.browser.tools({ permit: o.permit, auto: !!o.permitAuto, look }) : [];
+  const officeTools = o.office && o.office.available && o.office.available() ? o.office.tools({ permit: o.permit, auto: !!o.permitAuto, onFile: o.onFile }) : [];
   const blenderTools = o.blender ? o.blender.tools({ look, onImage: (u) => agent.addImage(u), permit: o.permit, auto: !!o.permitAuto, onPreview: o.blenderPreview, previewView: o.blenderPreviewView }) : [];
   // 定时任务（core/schedule.js）：说「每天 7 点提醒我…」「每周五做一份本周小结」就建一个；后台到点跑（捞捞算力 / 捞小智的 show.js）
   const SCHED = require("./schedule");
@@ -390,11 +468,13 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
     fileTool,
     ...folderTools,
     ...blenderTools,
+    ...officeTools,
+    ...browserTools,
     ...scheduleTools,
   ];
   const isPpt = new Set(PPT_NAMES);
   let tap = null;       // 考试的时候看它调了哪些工具
-  const agent = AGENT.create({ llm: o.llm, deck: () => (cur ? cur.d : null), tools, system: SYS, pick, onEvent: (e) => { if (tap) try { tap(e); } catch (x) {} if (o.onEvent) o.onEvent(e); }, maxRounds: (names) => (names && names.has("blender_run") ? o.blenderRounds || 60 : o.maxRounds || 10), maxResult: o.maxResult || 3500,
+  const agent = AGENT.create({ llm: o.llm, deck: () => (cur ? cur.d : null), tools, system: async (names) => { if (names && names.has("office_edit") && o.office && o.office.summary) officeNow = await o.office.summary(4000); return SYS(names); }, pick: pickSmart, onEvent: (e) => { if (tap) try { tap(e); } catch (x) {} if (o.onEvent) o.onEvent(e); }, maxRounds: (names) => (names && names.has("blender_run") ? o.blenderRounds || 60 : o.maxRounds || 10), maxResult: o.maxResult || 3500,
     // 改了手上这份 PPT：马上存盘（界面上的预览跟着变）
     onChanged: async (name) => (isPpt.has(name) && cur ? saveCur() : null) });
 
@@ -455,6 +535,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   }
 
   return {
+    pickSmart,
     send: async (text, images) => {
       await boot; lastImgs = Array.isArray(images) ? images.slice(0, 6) : [];
       if (rbusy || agent.busy()) throw new Error("上一句还没说完");

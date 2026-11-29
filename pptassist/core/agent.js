@@ -213,7 +213,7 @@ function create(opt) {
     if (!text && !imgs.length) throw new Error("说点什么吧");
     if (imgs.length) images = imgs.slice();
     // 这一句带哪些工具：opt.pick(这句话) 返回工具名的集合（工具多的时候按这句话在说什么挑，省模型的上下文）；不给就全带
-    const names = opt.pick ? opt.pick(text, imgs) : null, use = names ? ALL.filter((t) => names.has(t.name)) : ALL;
+    const names = opt.pick ? await opt.pick(text, imgs) : null, use = names ? ALL.filter((t) => names.has(t.name)) : ALL;
     const user = imgs.length ? { role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: text || "这是什么？" }] } : { role: "user", content: text };
     compact();
     messages.push(user);

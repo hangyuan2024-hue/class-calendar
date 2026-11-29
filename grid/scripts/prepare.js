@@ -16,7 +16,7 @@ console.log("pptassist/core 的 AI 引擎代码 → app/ppt");
 // 成品展示「捞小智」（讲题 + 做 PPT + 办教务的事 + 说话）：也是和捞捞PPT助手同一份代码
 for (const f of ["chat.js", "cloud.js", "team.js", "files.js", "folder.js", "modelstore.js", "agent.js", "xiaozhi.js", "campus.js", "checkup.js", "pptedit.js", "pptx.js", "deck.js", "pptview.js", "latex2omml.js", "gridmodels.js", "voice.js", "media.js", "systts.js", "ai3d.js", "websearch.js", "ground.js", "sources.js", "research.js", "mindmap.js", "kbfiles.js", "webexam.js", "voiceexam.js", "eyes.js", "pptlab.js", "blender.js", "blender_addon.py", "schedule.js"]) fs.copyFileSync(path.join(ppt, f), path.join(pout, f));
 // 捞捞PPT助手并进了捞小智（左边的「PPT 讲课」）：它的后台（core 里的全部代码）和界面（renderer）都拷过来
-for (const f of fs.readdirSync(ppt)) if (/\.(js|py)$/.test(f)) fs.copyFileSync(path.join(ppt, f), path.join(pout, f));
+for (const f of fs.readdirSync(ppt)) if (/\.(js|py|ps1)$/.test(f)) fs.copyFileSync(path.join(ppt, f), path.join(pout, f));
 {
   const src = path.join(R, "..", "pptassist", "renderer"), out = path.join(R, "app", "pptui");
   fs.rmSync(out, { recursive: true, force: true });

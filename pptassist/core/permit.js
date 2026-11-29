@@ -9,6 +9,8 @@ const path = require("path");
 
 const KINDS = {
   blender: { label: "在 Blender 里动手", desc: "执行代码建模、改场景、做动画，存盘 / 导入导出文件，渲染", def: "ask" },
+  office: { label: "改 Word / Excel / PPT（WPS）里的文件", desc: "在开着的文档、表格、演示文稿里改内容和格式，执行代码，存盘 / 另存 / 导出 PDF", def: "ask" },
+  browser: { label: "在网页上点「付款 / 删除 / 发送 / 提交」", desc: "捞小智用内置浏览器查东西时，点这类会花钱、删东西、替你发东西的按钮", def: "ask" },
   app: { label: "打开电脑上的程序", desc: "比如打开 Blender", def: "ask" },
   mcp: { label: "外面的 AI 经捞小智操作电脑", desc: "Cursor、Claude 这些通过捞小智的 MCP 接口操作 Blender", def: "ask" },
 };
