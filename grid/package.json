@@ -52,9 +52,7 @@
       "!node_modules/sherpa-onnx-win-ia32/**",
       "!node_modules/sherpa-onnx-win-arm64/**",
       "!node_modules/sherpa-onnx-linux-*/**",
-      "!node_modules/sherpa-onnx-darwin-*/**",
-      "!app/pptui/**",
-      "!node_modules/ffmpeg-static/**"
+      "!node_modules/sherpa-onnx-darwin-*/**"
     ],
     "asarUnpack": [
       "py/**",
@@ -66,7 +64,8 @@
       "node_modules/sherpa-onnx-win-x64/**",
       "app/ai3d/**",
       "node_modules/sherpa-onnx-node/**",
-      "app/tts-worker.js"
+      "app/tts-worker.js",
+      "node_modules/ffmpeg-static/**"
     ],
     "win": {
       "target": "nsis",

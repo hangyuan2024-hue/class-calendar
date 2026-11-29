@@ -37,6 +37,8 @@
     <div class="nav-chat" id="navChat">
       <button class="new-chat" id="sideNew"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新对话</button>
       <a data-p="plugins"><i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><path d="M16.5 13.5v6M13.5 16.5h6"/></svg></i><span>插件</span></a>
+      <a data-p="ppt"><i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M12 16.5V20M8.5 20h7M8 9h5M8 12h8"/></svg></i><span>PPT 讲课</span></a>
+      <a data-p="tasks"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4.2l2.8 1.8M9 3.5h6"/></svg></i><span>定时任务</span><em id="navTaskDot" hidden></em></a>
       <div class="nav-sec">最近的对话</div>
       <div class="chat-list" id="chatList"></div>
     </div>
@@ -51,6 +53,8 @@
       <a data-p="settings"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></i><span>设置</span></a>
       <a id="navAdmin" data-p="admin" hidden><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/></svg></i><span>控制中心</span></a>
     </div>
+    <!-- 左下角：设置（大脑、本地模型和存储、安全、身份和通用）；和「插件」分开 -->
+    <div class="side-bottom"><a data-p="xset" id="navSettings"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg></i><span>设置</span></a></div>
     <div class="ver" id="verLabel"></div>
     <div class="side-foot">
       <button class="btn small ghost nav-join" id="navJoin" title="捞捞算力：几台电脑一起训练捞捞的模型。拿到管理员给的密钥才需要登录"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2.5 2.5M14 9l2 2"/></svg>用密钥登录捞捞算力</button>
@@ -116,7 +120,6 @@
         <h2>捞小智</h2>
         <span class="sh-build" id="shBuild" title="捞捞自己训练的几样本事，每训练、考试通过一版加一">成品 第 0 版</span>
         <span class="grow"></span>
-        <select id="shRole" title="换一个身份试试：学生、教师（辅导员）、教务员能办的事不一样"></select>
         <div class="sh-view" id="shView"><button class="btn small" id="shViewBtn" aria-expanded="false" title="右边显示哪些东西">右边显示<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button><div class="sh-view-pop" id="shViewPop" hidden>
           <label class="sw"><input type="checkbox" data-v="avatar"><i></i><span>捞小智形象</span></label>
           <label class="sw"><input type="checkbox" data-v="ppt"><i></i><span>PPT 预览<small>做好、改好时自动打开</small></span></label>
@@ -183,23 +186,81 @@
       <div class="sh-ticker" id="shTicker"></div>
     </section>
 
-    <!-- 插件：模型、形象、声音、资料、PPT、教务、检测报告…… -->
-    <section class="page" id="p-plugins">
-      <h2>插件 <small class="muted">捞小智的扩展本事：用到哪个开哪个</small></h2>
+    <!-- 设置：左下角进来。大脑（云端 / 本机、Key、思考）、本地模型和存储、身份和通用 -->
+    <section class="page" id="p-xset">
+      <h2>设置 <small class="muted">捞小智怎么想、东西放在哪、开机和后台</small></h2>
       <div class="pl-grid">
+          <h3 class="st-sec">大脑</h3>
           <div class="glass sh-card wide" id="mdCard">
-            <div class="sh-card-h"><b>模型</b><span class="grow"></span><span class="muted small" id="mdNow"></span></div>
+            <div class="sh-card-h"><b>用哪个模型</b><span class="grow"></span><span class="muted small" id="mdNow"></span></div>
             <div class="muted small">接自己的模型：填上哪家的 Key，对话框下面就能选它。Key 只存在这台电脑上，问题会发到那一家。</div>
             <div id="mdList" class="md-list"></div>
             <div class="md-row"><label>多个助手一起做时用<select id="mdWorker"></select></label><label>思考<select id="shThink"><option value="auto">自动</option><option value="on">总是先想再答</option><option value="off">不思考（更快、更省）</option></select></label></div>
             <div class="muted small" id="shUsage"></div>
           </div>
-          <div class="glass sh-card" id="lmCard">
+          <h3 class="st-sec">本地模型和存储</h3>
+          <div class="glass sh-card wide" id="lmCard">
             <div class="sh-card-h"><b>本地模型</b><span class="grow"></span><span class="muted small" id="lmNow"></span></div>
             <div class="muted small">捞小智、捞小智电脑版、PPT 助手共用一个模型仓库：同一个模型只下一次；用到时自动启动，没人用自动关掉，腾出显存。</div>
             <div id="lmList" class="lm-list"></div>
             <div class="btns"><button class="btn small" id="lmPrune" title="60 天里哪个软件都没用过的模型删掉（用到时会自动重新下）">清掉 60 天没用的</button><button class="btn small ghost" id="lmOpen">打开仓库文件夹</button></div>
           </div>
+          <div class="glass sh-card" id="stStore">
+            <div class="sh-card-h"><b>存储位置</b></div>
+            <div class="st-row"><span>捞小智的数据<small class="muted" id="stDataDir">…</small></span><button class="btn small ghost" data-st-open="data">打开</button><button class="btn small" id="stMove" title="对话、定时任务、知识库复制到新位置（重启生效）">换个位置</button></div>
+            <div class="st-row"><span>模型仓库<small class="muted" id="stStoreDir">…</small></span><button class="btn small ghost" data-st-open="store">打开</button></div>
+            <div class="muted small">模型仓库和捞捞的别的软件共用：同一个模型只下一次。</div>
+          </div>
+          <h3 class="st-sec">安全</h3>
+          <div class="glass sh-card wide" id="stSafe">
+            <div class="sh-card-h"><b>操作电脑之前先问我</b><span class="grow"></span><button class="btn small ghost" id="stSafeReset">全部改回「每次问我」</button></div>
+            <div class="muted small">捞小智（还有经它接进来的外面的 AI）要动电脑上的东西时，先弹框问你。老师自己建的定时任务到点时不再问（除非设成「不允许」）。</div>
+            <div id="stSafeList"></div>
+          </div>
+          <h3 class="st-sec">身份和通用</h3>
+          <div class="glass sh-card" id="stWho">
+            <div class="sh-card-h"><b>身份</b></div>
+            <div class="st-row"><span>现在是谁在用<small class="muted">学生、教师（辅导员）、教务员能办的事不一样</small></span><select id="shRole"></select></div>
+          </div>
+          <div class="glass sh-card" id="stGen">
+            <div class="sh-card-h"><b>通用</b></div>
+            <label class="sw st-sw"><input type="checkbox" id="stAuto"><i></i><span>开机自动启动<small>开机后缩在右下角托盘里，定时任务到点就做</small></span></label>
+            <label class="sw st-sw"><input type="checkbox" id="stTray"><i></i><span>关掉窗口时留在后台<small>定时任务照常做；彻底退出用托盘里的「退出」</small></span></label>
+            <div class="st-row"><span>版本<small class="muted" id="stVer">…</small></span><button class="btn small ghost" id="stGrid" hidden>捞捞算力的设置</button><button class="btn small ghost" data-st-open="log">日志</button><button class="btn small ghost" id="stSite">官网</button></div>
+          </div>
+      </div>
+    </section>
+
+    <!-- PPT 讲课：原来的捞捞PPT助手（形象、声音、选页讲解、生成带讲课视频的 PPT），界面由主进程放在这一块里 -->
+    <section class="page" id="p-ppt"><div class="ppt-host" id="pptHost"><div class="muted">正在打开 PPT 讲课…</div></div></section>
+
+    <!-- 定时任务：到点提醒 / 让捞小智做一件事 / 在 Blender 里做 -->
+    <section class="page" id="p-tasks">
+      <h2>定时任务 <small class="muted">到点自动做，做完存成一段对话、弹通知；捞小智要开着（关窗口可以留在后台）</small></h2>
+      <div class="tk-wrap">
+        <div class="glass sh-card tk-form" id="tkForm">
+          <div class="sh-card-h"><b id="tkFormTitle">新建定时任务</b><span class="grow"></span><button class="btn small ghost" id="tkCancel" hidden>不改了</button></div>
+          <div class="tk-kinds" id="tkKind"><button data-k="prompt" class="on">让捞小智做一件事</button><button data-k="remind">提醒</button><button data-k="blender">在 Blender 里做</button></div>
+          <textarea id="tkText" rows="3" maxlength="2000" placeholder="就像在对话框里说的那样，比如：整理今天的课表和要交的作业，做成一份清单"></textarea>
+          <div class="tk-blend" id="tkBlendRow" hidden><button class="btn small" id="tkBlend">选 .blend 文件（可以不选）</button><span class="muted small" id="tkBlendName"></span></div>
+          <div class="tk-when">
+            <select id="tkRepeat"><option value="daily">每天</option><option value="weekdays">每个工作日</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="once">只一次</option><option value="interval">每隔一段时间</option></select>
+            <input type="date" id="tkDate" hidden><span class="tk-days" id="tkDays" hidden></span><label id="tkDayL" hidden>每月 <input type="number" id="tkDay" min="1" max="31" value="1"> 号</label>
+            <input type="time" id="tkTime" value="07:30"><label id="tkEveryL" hidden>每 <input type="number" id="tkEvery" min="5" max="1440" value="60"> 分钟</label>
+          </div>
+          <div class="tk-foot"><input id="tkName" maxlength="40" placeholder="名字（可以不填）"><label class="check small"><input type="checkbox" id="tkSpeak"> 到点念出来</label><span class="grow"></span><button class="btn small primary" id="tkSave">建好</button></div>
+          <div class="muted small">也可以直接在对话里说：「每个工作日早上 7 点半提醒我看课表」「每周五下午 5 点做一份本周小结 PPT」。</div>
+        </div>
+        <div class="tk-list" id="tkList"></div>
+      </div>
+    </section>
+
+    <!-- 插件：形象、声音、资料、PPT、教务、检测报告…… -->
+    <section class="page" id="p-plugins">
+      <h2>插件 <small class="muted">捞小智的扩展本事：用到哪个开哪个</small></h2>
+      <div class="pl-grid">
+          
+          
           <div class="glass sh-card">
             <div class="sh-card-h"><b>声音</b></div>
             <div class="muted small">对话框下面能选声音、开关「念出来」；老师自己的声音在「形象」里做。</div>
@@ -454,6 +515,9 @@
 <script src="show.js"></script>
 <script src="lightbox.js"></script>
 <script src="permit.js"></script>
+<script src="tasks.js"></script>
+<script src="xset.js"></script>
+<script src="pptpage.js"></script>
 <script src="avatar-ui.js"></script>
 <script src="models-ui.js"></script>
 </body>

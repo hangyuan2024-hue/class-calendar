@@ -23,7 +23,7 @@
       <div class="chat-list" id="chatList"></div>
     </div>
     <!-- 左下角：设置（大脑、本地模型和存储、身份和通用）；和「插件」分开 -->
-    <div class="side-bottom"><a data-p="settings" id="navSettings"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg></i><span>设置</span></a></div>
+    <div class="side-bottom"><a data-p="xset" id="navSettings"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg></i><span>设置</span></a></div>
   </nav>
   <main>
     <div class="xz-trial" id="xzTrial">
@@ -105,7 +105,7 @@
 
 
     <!-- 设置：左下角进来。大脑（云端 / 本机、Key、思考）、本地模型和存储、身份和通用 -->
-    <section class="page" id="p-settings">
+    <section class="page" id="p-xset">
       <h2>设置 <small class="muted">捞小智怎么想、东西放在哪、开机和后台</small></h2>
       <div class="pl-grid">
           <h3 class="st-sec">大脑</h3>
@@ -144,7 +144,7 @@
             <div class="sh-card-h"><b>通用</b></div>
             <label class="sw st-sw"><input type="checkbox" id="stAuto"><i></i><span>开机自动启动<small>开机后缩在右下角托盘里，定时任务到点就做</small></span></label>
             <label class="sw st-sw"><input type="checkbox" id="stTray"><i></i><span>关掉窗口时留在后台<small>定时任务照常做；彻底退出用托盘里的「退出」</small></span></label>
-            <div class="st-row"><span>版本<small class="muted" id="stVer">…</small></span><button class="btn small ghost" data-st-open="log">日志</button><button class="btn small ghost" id="stSite">官网</button></div>
+            <div class="st-row"><span>版本<small class="muted" id="stVer">…</small></span><button class="btn small ghost" id="stGrid" hidden>捞捞算力的设置</button><button class="btn small ghost" data-st-open="log">日志</button><button class="btn small ghost" id="stSite">官网</button></div>
           </div>
       </div>
     </section>
@@ -246,7 +246,9 @@
 <script src="../../app/renderer/models-ui.js"></script>
 <script src="../../app/renderer/lightbox.js"></script>
 <script src="../../app/renderer/permit.js"></script>
-<script src="tasks.js"></script>
+<script src="../../app/renderer/tasks.js"></script>
+<script src="../../app/renderer/xset.js"></script>
+<script src="../../app/renderer/pptpage.js"></script>
 <script src="xz.js"></script>
 </body>
 </html>

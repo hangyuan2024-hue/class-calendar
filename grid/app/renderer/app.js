@@ -19,7 +19,7 @@
   // ---------- 页面切换 ----------
   // 左上角「对话 / 捞捞算力」切换：对话那边左栏是历史对话，算力那边是星图、我的电脑这些（要用密钥登录过才有）
   let lastGrid = "home", isOpen = false;
-  const CHAT_PAGES = ["show", "plugins"];
+  const CHAT_PAGES = ["show", "plugins", "ppt", "tasks", "xset"];   // 捞小智这边：对话、插件、PPT 讲课、定时任务、左下角设置
   function paintMode(p) {
     const joined = !!(S && S.joined), grid = isOpen || !CHAT_PAGES.includes(p);
     if (!CHAT_PAGES.includes(p)) lastGrid = p;
@@ -467,7 +467,7 @@
   function edition() {
     document.title = "捞捞算力 通用版"; document.body.classList.remove("clean");
     isOpen = true;
-    document.querySelectorAll('#p-show, #p-plugins, #navJoin, #modeSw, #navChat').forEach((el) => el.remove());
+    document.querySelectorAll('#p-show, #p-plugins, #p-xset, #p-ppt, #p-tasks, .side-bottom, #navJoin, #modeSw, #navChat').forEach((el) => el.remove());
     document.title = "捞捞算力 通用版";
     const sub = $("#joinPage .sub"); if (sub) sub.textContent = "几台电脑一起训练模型：一台停了，下一台接着算。（通用版：加入你们自己搭的训练网）";
     const c = $("#jConsent"); if (c && c.parentNode) c.parentNode.lastChild.textContent = " 我同意：用这台电脑的空闲算力帮这个训练网训练模型；录表情时只上传表情参数和录音，不上传视频；随时可以暂停或退出。";

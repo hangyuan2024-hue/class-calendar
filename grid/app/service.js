@@ -501,6 +501,16 @@ function createService(o) {
   H.recording = async (v) => { recording = !!v; return recording; };
 
   // ---------- 设置 ----------
+  // ---------- 捞小智的设置（左下角，app/renderer/xset.js）：存储位置、开机启动、版本；关窗口一直缩到托盘（算力要接着算） ----------
+  H.settingsGet = async () => ({ version: o.version || "", dataDir: base(), storeDir: store ? store.dir() : null, autostart: !!cfg.autostart, tray: true, trayFixed: true, gridSettings: !!cfg.token, platform: process.platform });
+  H.settingsSet = async (p = {}) => { if (p.autostart != null) { cfg.autostart = !!p.autostart; try { o.setAutostart && o.setAutostart(cfg.autostart); } catch (e) {} save(); } return H.settingsGet(); };
+  H.settingsOpen = async (what) => { const f = { data: base(), store: store ? store.dir() : null, log: path.join(base(), "logs") }[what]; if (!f) throw new Error("没有这个位置"); if (o.openPath) o.openPath(fs.existsSync(f) ? f : base()); return true; };
+  // 换位置：整个数据文件夹（训练环境、模型、对话、定时任务……）一起搬，不用重下
+  H.settingsMoveData = async () => { const r = await H.moveDataDir(); if (!r) return null; return { dataDir: base(), restart: false, note: "搬好了：训练环境、本地模型、对话、定时任务都在新位置（" + base() + "）。" }; };
+  H.openSite = async () => { if (o.openExternal) o.openExternal("https://www.laolaokechengbiao.cn/xiaozhi/"); return true; };
+  H.relaunch = async () => { if (o.restart) o.restart(); return true; };
+  // PPT 讲课（原捞捞PPT助手）那一块在窗口里的位置：主进程放界面
+  H.pptLayout = async (r) => (o.pptLayout ? o.pptLayout(r) : false);
   H.settings = async () => ({ ...set(), autostart: !!cfg.autostart, region: set().region, regionInfo: region.info(), power: power.status(), onBattery: o.onBattery ? await o.onBattery() : false, version: o.version });
   H.setSettings = async (p = {}) => {
     const cur = set(), next = { ...cur };
@@ -664,6 +674,7 @@ function createService(o) {
   const show = EDITION.open ? null : (o.showFactory || require("./show").create)({
     dir: () => path.join(work(), "show"), server: () => cfg.server, llm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
     captureScreen: o.captureScreen,
+    notify: o.notify, attention: o.attention,
     renderPage: o.renderPage,
     // 正在算的任务名（c.job 是整个任务信息，要取 name；以前直接拿来显示成了 [object Object]）；已经在停的不算
     busy: () => { const c = agent && agent.current(); return c && !c.stopping ? (c.job && c.job.name) || "任务" : null; },
