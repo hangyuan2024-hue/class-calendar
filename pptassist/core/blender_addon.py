@@ -41,6 +41,14 @@ PORT0 = 18330
 LINK = os.environ.get("LAOLAO_BLENDER_LINK") or os.path.join(os.path.expanduser("~"), ".laolao", "blender-link.json")
 OUT = os.path.join(tempfile.gettempdir(), "laolao-blender")
 
+# 这份插件的指纹：捞小智对一下，Blender 里跑的是旧版就当场换成新版（不用关 Blender）
+try:
+    import hashlib
+    with open(__file__, "rb") as _fh:
+        ADDON_HASH = hashlib.sha1(_fh.read()).hexdigest()[:12]
+except Exception:
+    ADDON_HASH = ""
+
 _jobs = queue.Queue()
 _server = None
 _token = None
@@ -799,7 +807,7 @@ BAD = re.compile(r"\b(subprocess|os\.system|os\.popen|os\.remove|os\.unlink|os\.
 
 
 def cmd_ping(a):
-    return {"blender": bpy.app.version_string, "file": bpy.data.filepath or "", "objects": len(bpy.data.objects), "background": bool(bpy.app.background)}
+    return {"blender": bpy.app.version_string, "file": bpy.data.filepath or "", "objects": len(bpy.data.objects), "background": bool(bpy.app.background), "addon": ADDON_HASH}
 
 
 def cmd_scene(a):
@@ -857,6 +865,8 @@ def _hint(msg):
         h.append("参数名 / 个数不对：lx 帮手的参数看 RULES 里的写法；bpy.ops 的参数先 blender_api 查")
     if "KeyError" in msg and ("input" in msg or "bpy_prop_collection" in msg):
         h.append("节点接口在 Blender 4.x 改了名（比如 Emission → Emission Color、Specular → Specular IOR Level、Subsurface → Subsurface Weight）：材质用 lx.mat，或者先 blender_api 查一下")
+    if "'BlendData' object has no attribute 'collection'" in msg:
+        h.append("把物体放进场景要写 C.scene.collection.objects.link(o)（bpy.data 里是 collections，复数）；更省事用 lx.box / lx.add，会自动放进场景")
     if "has no attribute" in msg:
         h.append("这个版本没有这个属性 / 函数：用 blender_api 查正确的名字，不要猜")
     if "enum" in msg and "not found" in msg:
@@ -949,6 +959,10 @@ def _compat(code):
         if c2 != c:
             fixes.append("shade_smooth 去掉了 use_auto_smooth 参数")
             c = c2
+    c2 = re.sub(r"\b(D|bpy\.data)\.collection\.objects\.link\(", "C.scene.collection.objects.link(", c)
+    if c2 != c:
+        fixes.append("bpy.data 没有 collection：改成 C.scene.collection.objects.link（放进场景）")
+        c = c2
     try:
         items = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
         for a, b in (("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"), ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT")):

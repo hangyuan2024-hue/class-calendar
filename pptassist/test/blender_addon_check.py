@@ -50,6 +50,21 @@ assert r["ok"] and r["result"] == 2 and r["auto_fixed"], r
 assert A._preset("wood")["tex"] == "wood" and A._preset("砖")["tex"] == "brick" and A._preset("木地板") is A.PRESETS["地板"] and A._preset("不存在") is None
 ok("代码自动适配版本（材质接口改名、4.1 没了 auto smooth、EEVEE 改名、去掉 ```），告诉模型改了什么；材质预设认中英文别名")
 
+# 旧版插件当场换新版：捞小智发来的那段代码（和 core/blender.js 里的一样）把新版的命令换进正在跑的插件
+A.CMDS.pop("edit", None)
+hot = ("import importlib.util\n_spec = importlib.util.spec_from_file_location(\"laolao_blender_hot\", %r)\n_new = importlib.util.module_from_spec(_spec)\n_spec.loader.exec_module(_new)\n"
+       "_g = type(lx).obj.__globals__\n_g[\"CMDS\"].clear()\n_g[\"CMDS\"].update(_new.CMDS)\nresult = _new.ADDON_HASH") % A.__file__.replace("\\", "/")
+r = A.cmd_run({"code": hot, "trusted": True})
+assert r["ok"] and r["result"] == A.ADDON_HASH and len(A.ADDON_HASH) == 12, r
+assert "edit" in A.CMDS and A.CMDS["edit"].__module__ == "laolao_blender_hot", "新版的命令换进去了"
+assert A.cmd_ping({})["addon"] == A.ADDON_HASH
+try:
+    A.cmd_run({"code": hot})
+    raise AssertionError("不带 trusted 的不能 import")
+except PermissionError:
+    pass
+ok("Blender 里跑的是旧版插件：捞小智当场把新版的命令换进去（不用关 Blender）；模型自己写的代码照样不能 import")
+
 # 连接服务：口令、拒绝网页、排队到主线程（后台模式自己转圈）
 port = A.start()
 link = json.load(open(os.environ["LAOLAO_BLENDER_LINK"], encoding="utf-8"))

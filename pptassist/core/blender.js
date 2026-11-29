@@ -80,8 +80,17 @@ function create(o = {}) {
     try { const r = await call("persist", {}, 30000); if (r && r.updated) log("插件装进 Blender 了，以后直接打开 Blender 就能连上"); return r; } catch (e) { log("插件没装进 Blender：" + e.message); return null; }
   }
 
+  // 发一条命令给 Blender；Blender 里的插件是旧版、不认这个命令：先当场换新版再发一次
+  async function call(cmd, args = {}, timeoutMs = 120000) {
+    try { return await call0(cmd, args, timeoutMs); }
+    catch (e) {
+      if (!/没有这个命令/.test(e.message || "") || cmd === "ping" || cmd === "run") throw e;
+      await status(true);
+      return call0(cmd, args, timeoutMs);
+    }
+  }
   // 发一条命令给 Blender（插件在主线程里执行完才回）
-  function call(cmd, args = {}, timeoutMs = 120000) {
+  function call0(cmd, args = {}, timeoutMs = 120000) {
     const l = link();
     if (!l || !l.port) return Promise.reject(Object.assign(new Error("Blender 还没连上：在捞小智里点「打开 Blender」，或者在 Blender 里装上「捞小智连接」插件"), { code: "NOLINK" }));
     const body = Buffer.from(JSON.stringify({ cmd, args, timeout: Math.round(timeoutMs / 1000) }));
@@ -103,8 +112,30 @@ function create(o = {}) {
     });
   }
 
-  async function status() {
-    try { const p = await call("ping", {}, 4000); persist(); return { connected: true, ...p, exe: cfg.exe || null }; }
+  // Blender 里跑的插件是旧版（捞小智更新了，Blender 还开着没关）：当场把新版的命令换进去，不用关 Blender
+  const myHash = () => { try { return require("crypto").createHash("sha1").update(fs.readFileSync(addonFile())).digest("hex").slice(0, 12); } catch (e) { return ""; } };
+  const upgraded = new Set();
+  async function upgrade(p, force) {
+    const key = String((link() || {}).pid || "") + "|" + p.addon;
+    if (upgraded.has(key) && !force) return p;
+    upgraded.add(key);
+    const f = addonFile().replace(/\\/g, "/");
+    const code = `import importlib.util\n_spec = importlib.util.spec_from_file_location("laolao_blender_hot", ${JSON.stringify(f)})\n_new = importlib.util.module_from_spec(_spec)\n_spec.loader.exec_module(_new)\n` +
+      `_g = type(lx).obj.__globals__\n_g["CMDS"].clear()\n_g["CMDS"].update(_new.CMDS)\nresult = _new.ADDON_HASH`;
+    try {
+      const r = await call("run", { code, goal: "把 Blender 里的捞小智插件换成新版", trusted: true }, 30000);
+      if (r && r.ok) { log("Blender 里的插件换成新版了（不用关 Blender）"); persisted = false; const q = await call("ping", {}, 4000); return q; }
+      log("Blender 里的插件没换成：" + ((r && r.error) || ""));
+    } catch (e) { log("Blender 里的插件没换成：" + e.message); }
+    return { ...p, oldAddon: true, note: "Blender 里的捞小智插件是旧版，有的功能用不了：关掉 Blender 再让我打开" };
+  }
+  async function status(force) {
+    try {
+      let p = await call("ping", {}, 4000);
+      const h = myHash();
+      if (h && p.addon !== h) p = await upgrade(p, force === true);
+      persist(); return { connected: true, ...p, exe: cfg.exe || null };
+    }
     catch (e) { return { connected: false, error: e.message, code: e.code || null, exe: cfg.exe || findExe() || null, addon: addonFile() }; }
   }
 

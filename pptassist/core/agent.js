@@ -3,6 +3,8 @@
 //   ocr(图片) → 照片里的数学公式 → LaTeX（给老师预览，确认了再插）
 "use strict";
 
+// 模型那边说太长了（DeepSeek / 本机 llama-server / 别家的说法）
+const TOO_LONG = /context length|context_length|maximum context|exceeds? the (available )?context|too long|too many tokens|prompt is too long|input length|超出.*(长度|上下文)|太长/i;
 // 工具参数：先按 JSON 读；读不了就修一修再读（字符串里直接换行、最后多个逗号、``` 包着、Python 的 True / None）
 function parseArgs(raw) {
   if (raw == null || raw === "") return { ok: true, value: {} };
@@ -226,9 +228,11 @@ function create(opt) {
       for (let round = 0; round < maxR; round++) {
         const sys = { role: "system", content: await sysOf(names) };
         // 带着改 PPT 的工具：mode = ppt（成品展示里会打开训练出来的「改 PPT」LoRA）
-        const p = llm.chat([sys, ...trim(messages)], { tools: toolSchema(use), onDelta: (t) => emit({ type: "delta", text: t }), ...(use.some((t) => PPT_NAMES.has(t.name)) ? { mode: "ppt" } : {}) });
-        ac.abort = p.abort;
-        const r = await p;
+        // 一句话里步骤很多（Blender 一做几十步）：这一句里早先的工具结果压短，免得超出模型能看的长度；真超了就压得更狠再试一次
+        const ask = (hard) => { const q = llm.chat([sys, ...shrinkTurn(trim(messages), hard)], { tools: toolSchema(use), onDelta: (t) => emit({ type: "delta", text: t }), ...(use.some((t) => PPT_NAMES.has(t.name)) ? { mode: "ppt" } : {}) }); ac.abort = q.abort; return q; };
+        let r;
+        try { r = await ask(false); }
+        catch (e) { if (ac.aborted || !TOO_LONG.test(e.message || "")) throw e; emit({ type: "note", text: "对话有点长了，把前面查到的内容压短一些接着做…" }); r = await ask(true); }
         // 思考模式（DeepSeek）：带着工具的对话，之前每一轮的思考内容都要原样带回去，不然会报 400
         const rc = r.reasoning_content != null ? { reasoning_content: r.reasoning_content } : {};
         if (ac.aborted) { messages.push({ role: "assistant", content: (r.content || "") + "（老师让我停下了）", ...rc }); emit({ type: "done", stopped: true, changed }); return; }
@@ -260,7 +264,7 @@ function create(opt) {
         }
         if (ac.aborted) { emit({ type: "done", stopped: true, changed }); return; }
       }
-      emit({ type: "done", changed, note: "做的步骤太多了，先停在这里：看看改得对不对，再告诉我接下来做什么" });
+      emit({ type: "done", changed, note: `一口气做了 ${maxR} 步，先停一下：看看做得对不对，说「继续」我接着做` });
     } catch (e) {
       emit({ type: "error", message: e.message });
       throw e;
@@ -277,9 +281,29 @@ function create(opt) {
       return { ...m, _c: 1 };
     });
   }
+  // 这一句（最后一个老师的话之后）里的工具结果：最近几个留全的，更早的只留开头；思考内容也截短（DeepSeek 只要求带着，不看全不全）
+  function shrinkTurn(ms, hard) {
+    const last = ms.map((m) => m.role).lastIndexOf("user");
+    const keep = hard ? 2 : (opt.keepTurnTools || 6), cut = hard ? 160 : 500;
+    let seen = 0;
+    const out = ms.slice();
+    for (let i = out.length - 1; i > last; i--) {
+      const m = out[i];
+      if (m.role === "tool" && typeof m.content === "string") { if (++seen > keep && m.content.length > cut + 40) out[i] = { ...m, content: m.content.slice(0, cut) + "…（这一步的结果已经看过了，后面省了）" }; }
+      else if (m.role === "assistant" && m.reasoning_content && seen >= keep && m.reasoning_content.length > (hard ? 200 : 1500)) out[i] = { ...m, reasoning_content: m.reasoning_content.slice(0, hard ? 200 : 1500) };
+    }
+    if (hard) {   // 再压：更早的几轮对话只留最近两问两答
+      const users = out.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= 0);
+      if (users.length > 2) return out.slice(users[users.length - 2]);
+    }
+    return out;
+  }
   // 对话太长时只留最近的（图片只留最近一张，省内存、省时间）；总字数超过预算，从最早的一问一答开始丢
   function trim(ms) {
-    let out = ms.slice(-30).map(({ _c, ...m }) => m);
+    let out = ms.slice(-40).map(({ _c, ...m }) => m);
+    // 一句话里做了很多步（Blender）：老师这一句说的话被挤出去了 → 留着它（不然模型忘了要做什么）
+    const lu = ms.map((m) => m.role).lastIndexOf("user");
+    if (lu >= 0 && lu < ms.length - 40) { while (out.length && out[0].role === "tool") out = out.slice(1); const { _c, ...u } = ms[lu]; out = [u, ...out]; }
     const size = (x) => x.reduce((n, m) => n + (typeof m.content === "string" ? m.content.length : 600) + (m.reasoning_content ? m.reasoning_content.length : 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
     const budget = opt.maxChars || 24000;
     while (size(out) > budget) { const k = out.findIndex((m, i) => i > 0 && m.role === "user"); if (k <= 0 || k >= out.length - 1) break; out = out.slice(k); }

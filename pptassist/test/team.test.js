@@ -71,6 +71,27 @@ const P = (v, ms = 20) => { const p = new Promise((r) => setTimeout(() => r(v), 
   }
   ok("多模型协同：研究员 / 写手 / 审稿人各用各的模型；按职责自动挑（也能指定）；审稿人最后挑错；本机的排队，云端的同时做");
 
+  // ---------- 一句话里做很多步：早先的工具结果压短；老师的话不会被挤掉；模型说太长了就压得更狠再试一次 ----------
+  {
+    const sent = []; let k = 0, threw = false;
+    const tc = (i) => ({ id: "s" + i, type: "function", function: { name: "big", arguments: "{}" } });
+    const llm3 = { start: async () => {}, chat: (msgs) => {
+      sent.push(msgs);
+      if (k === 12 && !threw) { threw = true; const p = Promise.reject(new Error("AI 服务出错（400）：This model's maximum context length is 131072 tokens")); p.abort = () => {}; return p; }
+      return P(k++ < 30 ? { content: "", tool_calls: [tc(k)] } : { content: "做完了", tool_calls: [] }, 1);
+    } };
+    const ev4 = [];
+    const ag4 = AG.create({ llm: llm3, deck: () => null, ppt: false, tools: [{ name: "big", desc: "x", params: {}, run: async () => ({ text: "长".repeat(3000) }) }], system: "规则", onEvent: (e) => ev4.push(e), maxRounds: 40, maxResult: 6000 });
+    await ag4.send("搭一座悬索桥，三十步");
+    const lastSent = sent[sent.length - 1];
+    assert.ok(lastSent.some((m) => m.role === "user" && /悬索桥/.test(m.content)), "做到第 30 步，老师的话还在");
+    const tools4 = lastSent.filter((m) => m.role === "tool");
+    assert.ok(tools4.slice(-6).every((m) => m.content.length > 2900) && tools4.slice(0, -6).every((m) => m.content.length < 700), "最近 6 步的结果是全的，更早的压短了");
+    const retry = sent[13]; assert.ok(retry.filter((m) => m.role === "tool" && m.content.length > 2900).length <= 2, "模型说太长了：压得更狠再试");
+    assert.ok(ev4.some((e) => e.type === "note" && /压短/.test(e.text)) && ev4[ev4.length - 1].type === "done" && !ev4.some((e) => e.type === "error"), "没报错，接着做完了");
+  }
+  ok("一句话做很多步：早先的工具结果压短、老师的话不丢；模型说超长了就压得更狠自动再试，不报错");
+
   // ---------- 省 token：上一句以前的长工具结果、长回答压短；超过预算从最早的丢 ----------
   const seen = [];
   const big = "课表".repeat(2000);

@@ -16,13 +16,21 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 // 假的 Blender：和插件一样的协议（POST /cmd，X-Laolao-Token，回 {ok, data}）
 const seen = [];
+// Blender 里跑的插件版本：一开始是旧的（没有 edit 命令），捞小智当场换新版
+const newAddon = require("crypto").createHash("sha1").update(fs.readFileSync(path.join(__dirname, "..", "core", "blender_addon.py"))).digest("hex").slice(0, 12);
+let fakeAddon = "old000000000"; const hot = [];
 let objects = ["Cube", "Camera", "Light"];
 const fake = http.createServer((q, r) => {
   let s = ""; q.on("data", (c) => (s += c)); q.on("end", () => {
     if (q.headers["x-laolao-token"] !== "tok") { r.writeHead(401); return r.end(JSON.stringify({ ok: false, error: "口令不对" })); }
     const { cmd, args } = JSON.parse(s); seen.push({ cmd, args });
     const out = (data) => r.end(JSON.stringify({ ok: true, data }));
-    if (cmd === "ping") return out({ blender: "4.2.0", file: "", objects: objects.length });
+    if (cmd === "ping") return out({ blender: "4.2.0", file: "", objects: objects.length, addon: fakeAddon });
+    if (cmd === "run" && args.trusted) { if (/laolao_blender_hot/.test(args.code)) { hot.push(args.code); fakeAddon = newAddon; } return out({ ok: true, result: fakeAddon }); }
+    if (cmd === "edit" && fakeAddon !== newAddon) return r.end(JSON.stringify({ ok: false, error: "没有这个命令：edit" }));
+    if (cmd === "edit") return out({ changed: [{ name: "课桌" }], did: ["挪"] });
+    if (cmd === "delete") return out({ deleted: args.objects || ["Cube"] });
+    if (cmd === "layout") return out({ floating: [], loose_piles: [], far: [] });
     if (cmd === "scene") return out({ blender: "4.2.0", count: objects.length, objects: objects.map((n) => ({ name: n })) });
     if (cmd === "run") {
       if (/boom/.test(args.code)) return out({ ok: false, error: "AttributeError: 'NoneType' object has no attribute 'location'", line: 2, code_line: "x.location = (1,2,3)", hints: ["拿到的是 None：名字写错了"], printed: "", changes_before_error: { added: ["讲台"] } });
@@ -79,7 +87,12 @@ const fake = http.createServer((q, r) => {
   const shots = [], files = [];
   const T = Object.fromEntries(b.tools({ look: async (imgs, q) => { shots.push(imgs[0].slice(0, 22)); return "画面中间有一张课桌，没有穿插。" + (q.includes("课桌") ? "课桌在讲台前面。" : ""); }, onImage: (u) => (files.push(u.slice(0, 22)), files.length) }).map((t) => [t.name, t]));
   assert.deepEqual(Object.keys(T), ["blender_open", "blender_scene", "blender_object", "blender_run", "blender_api", "blender_check", "blender_edit", "blender_delete", "blender_look", "blender_render", "blender_undo", "blender_file"]);
-  ok("连上了：读插件写的端口和口令；已经连着就不重复打开");
+  assert.equal(hot.length, 1, "Blender 里是旧版插件：连上时当场换成新版（不用关 Blender）"); assert.match(hot[0], /CMDS/);
+  await b.status(); assert.equal(hot.length, 1, "换过了就不再换");
+  fakeAddon = "old000000000";
+  const ed = await b.call("edit", { objects: ["课桌"], move: [1, 0, 0] });
+  assert.ok(ed !== undefined && hot.length === 2, "用到新命令时发现插件又是旧的：先换新版再发");
+  ok("连上了：读插件写的端口和口令；已经连着就不重复打开；Blender 里的插件是旧版就当场换成新版");
 
   // ---------- 跑代码：成功带回 result、改了什么；出错带回行号、改法提示、出错前的改动 ----------
   const r1 = await T.blender_run.run({ goal: "加课桌", code: "lx.add('cube', name='课桌')" });
