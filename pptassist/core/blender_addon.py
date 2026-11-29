@@ -970,10 +970,11 @@ def stop():
             bpy.app.timers.unregister(_pump)
     except Exception:
         pass
-    try:
+    try:   # 先读完、关上文件再删（Windows 上文件开着删不掉）
         with open(LINK, encoding="utf-8") as fh:
-            if json.load(fh).get("pid") == os.getpid():
-                os.remove(LINK)
+            mine = json.load(fh).get("pid") == os.getpid()
+        if mine:
+            os.remove(LINK)
     except Exception:
         pass
 
