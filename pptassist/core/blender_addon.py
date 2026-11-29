@@ -671,11 +671,40 @@ def _set_png(ims):
     ims.file_format = "PNG"
 
 
+def _viewport_shot(f):
+    """Blender 窗口里 3D 视图现在的样子（和老师在 Blender 里看到的一样）；后台模式 / 找不到 3D 视图就返回 False"""
+    if bpy.app.background:
+        return False
+    for win in bpy.context.window_manager.windows:
+        for area in win.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            region = next((r for r in area.regions if r.type == "WINDOW"), None)
+            if not region:
+                continue
+            with bpy.context.temp_override(window=win, area=area, region=region):
+                area.tag_redraw()
+                try:   # 刚改完东西，3D 视图还没重画：先让它画一遍再截
+                    bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
+                except Exception:
+                    pass
+                bpy.ops.screen.screenshot_area(filepath=f)
+            return os.path.exists(f)
+    return False
+
+
 def cmd_shot(a):
-    """快照：用 Workbench 很快地渲一张小图（看看现在长什么样）"""
+    """快照：view=viewport 截 Blender 窗口里的 3D 视图；其他（camera / iso / front…）用 Workbench 很快地渲一张小图"""
     sc = bpy.context.scene
     view = a.get("view") or ("camera" if sc.camera else "iso")
     f = _out("快照", "png")
+    if view == "viewport":
+        try:
+            if _viewport_shot(f):
+                return {"image": f, "view": "viewport"}
+        except Exception:
+            pass
+        view = "camera" if sc.camera else "iso"   # 截不了窗口：退回渲一张
     tmp = None
     with _render_settings(sc) as r:
         r.engine = "BLENDER_WORKBENCH"
@@ -862,7 +891,30 @@ def cmd_file(a):
     raise ValueError("action 只能是 save / open / new / import / export")
 
 
-CMDS = {"ping": cmd_ping, "scene": cmd_scene, "object": cmd_object, "run": cmd_run, "api": cmd_api, "shot": cmd_shot, "render": cmd_render, "undo": cmd_undo, "file": cmd_file}
+def cmd_persist(a):
+    """装成 Blender 的插件并设成启用：以后老师直接打开 Blender，捞小智就能连上（不用再手动装）"""
+    import addon_utils
+    import shutil
+    src = os.path.abspath(__file__)
+    dst_dir = bpy.utils.user_resource("SCRIPTS", path="addons", create=True)
+    dst = os.path.join(dst_dir, "laolao_blender.py")
+    same = os.path.exists(dst) and open(dst, "rb").read() == open(src, "rb").read()
+    if not same and os.path.normcase(src) != os.path.normcase(dst):
+        shutil.copyfile(src, dst)
+    enabled = "laolao_blender" in bpy.context.preferences.addons
+    if not enabled:
+        try:
+            addon_utils.enable("laolao_blender", default_set=True, persistent=True)
+        except TypeError:
+            addon_utils.enable("laolao_blender", default_set=True)
+        try:
+            bpy.ops.wm.save_userpref()
+        except Exception:
+            pass
+    return {"installed": dst, "updated": not same, "enabled": "laolao_blender" in bpy.context.preferences.addons}
+
+
+CMDS = {"persist": cmd_persist, "ping": cmd_ping, "scene": cmd_scene, "object": cmd_object, "run": cmd_run, "api": cmd_api, "shot": cmd_shot, "render": cmd_render, "undo": cmd_undo, "file": cmd_file}
 
 
 # ---------------------------------------------------------------- 主线程执行（Blender 的数据只能在主线程里改）
@@ -934,6 +986,10 @@ def start():
     global _server, _token, _port
     if _server:
         return _port
+    # 同一个 Blender 里已经有一份在跑（比如捞小智用 --python 打开的，又装成了插件）：不再开第二个
+    live = bpy.app.driver_namespace.get("laolao_link") if hasattr(bpy.app, "driver_namespace") else None
+    if live and live.get("pid") == os.getpid():
+        return live.get("port")
     _token = secrets.token_hex(16)
     for p in range(PORT0, PORT0 + 10):
         try:
@@ -949,6 +1005,10 @@ def start():
     if not bpy.app.timers.is_registered(_pump):
         bpy.app.timers.register(_pump, persistent=True)
     _write_link()
+    try:
+        bpy.app.driver_namespace["laolao_link"] = {"pid": os.getpid(), "port": _port}
+    except Exception:
+        pass
     try:   # Windows 控制台可能打不出中文：打不出就算了，别让插件因为这一句起不来
         print("[Laolao] link server on 127.0.0.1:%d" % _port)
     except Exception:

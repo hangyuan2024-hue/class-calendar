@@ -35,6 +35,7 @@ const fake = http.createServer((q, r) => {
       return out(cmd === "shot" ? { image: f, view: args.view || "iso" } : args.kind === "animation" ? { video: f, frame_range: [1, 120], engine: "BLENDER_EEVEE_NEXT", secs: 3 } : { image: f, engine: "BLENDER_EEVEE_NEXT", secs: 1 });
     }
     if (cmd === "undo") return out({ ok: true });
+    if (cmd === "persist") return out({ installed: "addons/laolao_blender.py", updated: true, enabled: true });
     if (cmd === "file") return out({ saved: args.path || "x.blend" });
     r.end(JSON.stringify({ ok: false, error: "没有这个命令：" + cmd }));
   });
@@ -67,6 +68,16 @@ const fake = http.createServer((q, r) => {
   await assert.rejects(T.blender_run.run({ goal: "坏事", code: "import os\nos.remove('C:/a.txt')" }), /为了安全不能用「os\.remove」/);
   assert.ok(!seen.some((x) => x.cmd === "run" && /os\.remove/.test(x.args.code)), "危险的代码根本不发给 Blender");
   ok("blender_run：成功带回 result 和改动；出错抛出（界面标红），带出错的行、代码、改法提示、出错前已经改了的；删文件 / 开程序 / 联网的代码不发过去");
+
+  // ---------- 实时预览：改一步截一张给界面（看的不截、存盘不截） ----------
+  const pvs = [];
+  const TP = Object.fromEntries(b.tools({ onPreview: (p) => pvs.push(p) }).map((t) => [t.name, t]));
+  await TP.blender_run.run({ goal: "加黑板", code: "lx.add('plane', name='黑板')" });
+  for (let i = 0; i < 40 && !pvs.length; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(pvs[0].url.startsWith("data:image/png;base64,") && pvs[0].view === "viewport" && /加黑板/.test(pvs[0].step), "改了就截一张，标上是哪一步");
+  assert.equal(seen.filter((q) => q.cmd === "shot").pop().args.view, "viewport", "默认截 Blender 窗口里的 3D 视图");
+  await TP.blender_scene.run({}); await new Promise((r) => setTimeout(r, 80)); assert.equal(pvs.length, 1, "只是看场景：不截");
+  ok("实时预览：Blender 里每改一步截一张（默认截 Blender 窗口里的 3D 视图，Blender 那边照样看得到）给捞小智界面，标上是哪一步；只是看的不截");
 
   // ---------- 快照：存下来、界面能显示、本机看图模型说画面；渲染：图放进 files、能插 PPT ----------
   const lk = await T.blender_look.run({ view: "front", question: "课桌在讲台前面吗" });
@@ -106,10 +117,14 @@ const fake = http.createServer((q, r) => {
   await x.ready();
   assert.ok(x.pick("用 Blender 做一个太阳系模型").has("blender_run")); assert.ok(x.pick("渲染一张图").has("blender_render"));
   assert.ok(!x.pick("明天有什么课？").has("blender_run"), "说教务的事不带");
+  assert.ok(b.live(), "连接信息在（插件写的）就算开着");
+  assert.ok(x.pick("搭一间教室").has("blender_run"), "Blender 开着：没说别的事（教务、PPT…）就带 Blender 工具——「搭一间教室」直接动手做");
+  assert.ok(x.pick("在blande里做一个木桶").has("blender_run"), "打错字（blande）也认");
+  assert.ok(seen.some((q) => q.cmd === "persist"), "连上以后自动把插件装进 Blender（以后直接打开 Blender 就能连上）");
   const p0 = x.pick("做一段转台动画");
   assert.ok(p0.has("blender_run") && !p0.has("get_timetable"), "说 Blender 的事不顺带教务工具（省上下文）");
   await x.send("用 Blender 搭一间教室");
-  assert.match(sys, /lx\.add/); assert.match(sys, /blender_look/);
+  assert.match(sys, /lx\.add/); assert.match(sys, /blender_look/); assert.match(sys, /不要只讲/); assert.match(sys, /已经开着、连上了/);
   const x2 = XZ.create({ dir: path.join(tmp, "xz2"), llm: { start: async () => {}, chat: () => P({ content: "好", tool_calls: [] }) }, web: false, mindmap: false });
   await x2.ready(); assert.ok(!x2.pick("用 Blender 建模").has("blender_run"), "没接 Blender 就不带");
   ok("捞小智：说到 Blender / 建模 / 渲染 / 动画才带 Blender 工具，不顺带教务的；提示词里写着 lx 帮手和每步核对的规矩");

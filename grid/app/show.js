@@ -94,6 +94,11 @@ function create(o) {
   // Blender（core/blender.js）：捞小智当中转站——老师说的话、外面接进来的 AI（MCP）都经它变成 Blender 里的操作
   let blenderInst = null;
   const blender = () => blenderInst || (blenderInst = (o.blenderFactory || PPT("blender.js").create)({ dir: o.dir, log: (m) => log(m), ...(o.blenderOpt || {}) }));
+  // 操作电脑之前先问老师（core/permit.js）：弹确认框，可以「始终允许」，设置 → 安全里能改
+  let blPvView = "viewport";   // 实时预览看哪个角度（界面上选）
+  let permitInst = null;
+  const permit = () => permitInst || (permitInst = (o.permitFactory || PPT("permit.js").create)({ file: () => path.join(o.dir(), "permits.json"), timeoutMs: o.permitTimeoutMs,
+    ask: (req) => { emit({ type: "permit", ...req }); try { o.attention && o.attention(req.title); } catch (e) {} } }));
   // 定时任务（core/schedule.js）：到点提醒 / 让后台的捞小智做一件事 / 在 Blender 里做；做完存成一段对话（左边能点开看），弹系统通知
   let schedInst = null;
   const sched = () => schedInst || (schedInst = (o.scheduleFactory || PPT("schedule.js").create)({ file: () => path.join(o.dir(), "schedule.json"), now: o.now }));
@@ -259,7 +264,7 @@ function create(o) {
     });
     // 本机文件夹：选了就让捞小智自己去里面找、读（文件留在原地）
     const folder = PPT("folder.js").create({ file: path.join(dir, "folder.json"), cacheDir: path.join(dir, "foldercache") });
-    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), schedule: sched(), ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
+    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), schedule: sched(), permit: permit(), blenderPreview: (p) => emit({ type: "blender-preview", ...p }), blenderPreviewView: () => blPvView, ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
     cur = { dir, models, xz, llm, folder, local };
     lastBuild = xz.product().build;
     return cur;
@@ -713,7 +718,7 @@ function create(o) {
     const s = S();
     if (bgX && bgFor === s) return bgX;
     bgFor = s;
-    bgX = XZ.create({ dir: path.join(o.dir(), "tasks-work"), llm: s.llm, grid: s.models, folder: s.folder, blender: blender(), schedule: sched(), kb: s.xz.kb, campus: s.xz.campus, mindmap: s.xz.mindmap || false,
+    bgX = XZ.create({ dir: path.join(o.dir(), "tasks-work"), llm: s.llm, grid: s.models, folder: s.folder, blender: blender(), schedule: sched(), permit: permit(), permitAuto: true, kb: s.xz.kb, campus: s.xz.campus, mindmap: s.xz.mindmap || false,
       ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), onEvent: (e) => { if (bgEv) try { bgEv(e); } catch (x) {} }, now: o.now, log: (m) => log("定时任务：" + m), ...(o.xzOpt || {}) });
     return bgX;
   }
@@ -762,7 +767,7 @@ function create(o) {
   // 本机大模型接口（app/localapi.js）：给捞捞思维导图当「自定义接口」用，背后就是捞小智现在用的模型和 LoRA
   const api = (o.apiFactory || require("./localapi").create)({ dir: o.dir, log, busy: o.busy, port: o.apiPort, maxOut: o.apiMaxOut,
     // 外面的 AI（Cursor、Claude…）走 /mcp：拿到的是 Blender 那一套工具（看场景、跑代码、查接口、快照、渲染…）
-    mcp: { tools: () => blender().mcpTools(), call: (n, a) => blender().mcpCall(n, a), instructions: "这是捞小智（捞捞课程表的校园智能体）转接的老师电脑上的 Blender。\n" + PPT("blender.js").RULES },
+    mcp: { tools: () => blender().mcpTools(), call: (n, a, who) => blender().mcpCall(n, a, { permit: permit(), who: who || "外面的 AI" }), instructions: "这是捞小智（捞捞课程表的校园智能体）转接的老师电脑上的 Blender。\n" + PPT("blender.js").RULES },
     touch: () => { try { o.llm.touch && o.llm.touch(); } catch (e) {} },
     backend: async ({ eyes: e }) => { const s = S(); await s.llm.start(e ? { eyes: true } : {}); return { url, extra: bigNow ? { chat_template_kwargs: { enable_thinking: false } } : null }; } });
   const mm = () => S().xz.mindmap;
@@ -770,6 +775,13 @@ function create(o) {
     apiInfo: () => api.info(),
     // Blender：状态、打开、选 blender.exe、插件文件（想一直用就在 Blender 里从磁盘安装它）、给外面的 AI 的接入配置
     blenderStatus: () => blender().status(),
+    // 实时预览：现在截一张（界面上点「刷新」或换角度）
+    blenderPreview: async (view) => { if (view) blPvView = view; const p = await blender().preview(blPvView); return p; },
+    // 安全：确认框的回答、每一类「每次问 / 始终允许 / 不允许」
+    permitAnswer: (id, choice) => permit().answer(id, choice),
+    permitList: () => permit().list(),
+    permitSet: (k, p) => permit().set(k, p),
+    permitReset: () => permit().reset(),
     // 定时任务：列表 / 建 / 改 / 删 / 现在跑一次（手动跑不动下一次的时间）
     scheduleList: () => ({ tasks: sched().list(), running: bgNow }),
     scheduleAdd: (a) => sched().add(a || {}),
@@ -849,7 +861,7 @@ function create(o) {
     pptExam: async () => { const t = o.busy ? o.busy() : null; if (t && !cloudOn()) throw new Error(`这台电脑正在算「${t}」，显卡腾不出来：先点「暂停计算」再考`); return S().xz.pptExam(); },
     slides: (rev) => S().xz.slides(rev), pptTheme: (k) => S().xz.pptTheme(k), pptUndo: () => S().xz.pptUndo(),
     openPpt: async (file) => { if (!/\.pptx$/i.test(String(file || ""))) throw new Error("只能打开 .pptx（老版本的 .ppt 先在 PowerPoint 里另存成 .pptx）"); await S().xz.openPpt(file); return state(); },
-    shutdown: () => { try { api.stop(false); } catch (e) {} clearInterval(timer); if (schedTimer) clearInterval(schedTimer); try { kok.stop(); } catch (e) {} try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} if (cur) { try { cur.models.stop(); } catch (e) {} for (const l of Object.values(cur.lites || {})) { try { l.stop(); } catch (e) {} } } tidy(); },
+    shutdown: () => { try { permitInst && permitInst.close(); } catch (e) {} try { api.stop(false); } catch (e) {} clearInterval(timer); if (schedTimer) clearInterval(schedTimer); try { kok.stop(); } catch (e) {} try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} if (cur) { try { cur.models.stop(); } catch (e) {} for (const l of Object.values(cur.lites || {})) { try { l.stop(); } catch (e) {} } } tidy(); },
     LLM_SPEC, MMPROJ_SPEC,
   };
 }

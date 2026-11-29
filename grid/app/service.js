@@ -742,9 +742,15 @@ function createService(o) {
     // Blender：捞小智当中转站（状态 / 打开 / 选 blender.exe / 插件文件 / 给外面的 AI 的接入配置）
     showBlender: async () => show.blenderStatus(),
     showBlenderOpen: async () => show.blenderOpen(),
+    showBlenderPreview: async (view) => show.blenderPreview(view),
     async showBlenderPickExe() { const f = o.pickFile ? await o.pickFile(process.platform === "win32" ? ["exe"] : ["*"], "找到 blender.exe（一般在 C:\\Program Files\\Blender Foundation 里）", "Blender") : null; if (!f) return null; show.blenderSetExe(f); return show.blenderStatus(); },
     async showBlenderAddon() { const f = show.blenderAddon(); if (o.reveal) o.reveal(f); return f; },
     showBlenderMcp: async () => show.blenderMcp(),
+    // 安全：操作电脑前的确认框（回答）、设置里的「每次问 / 始终允许 / 不允许」
+    showPermit: async (id, choice) => show.permitAnswer(id, choice),
+    permitList: async () => show.permitList(),
+    permitSet: async (k, p) => show.permitSet(k, p),
+    permitReset: async () => show.permitReset(),
     // 定时任务
     showTasks: async () => show.scheduleList(),
     showTaskAdd: async (a) => show.scheduleAdd(a),

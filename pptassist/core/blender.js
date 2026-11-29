@@ -18,6 +18,7 @@ const ADDON_SRC = path.join(__dirname, "blender_addon.py");
 const BAD = /\b(subprocess|os\.system|os\.popen|os\.remove|os\.unlink|os\.rmdir|shutil\.rmtree|shutil\.move|socket|urllib|requests|http\.client|ctypes|__import__|importlib|open_mainfile|quit_blender|sys\.exit)\b/;
 
 const RULES = `用 Blender（老师电脑上开着的 Blender，通过 blender_ 开头的工具操作）：
+0. 最要紧的一条：对方要做 / 搭 / 建 / 改 / 摆任何 3D 的东西（一间教室、一个木桶、一座房子、给它上色、做个动画……），就直接用 blender_ 工具在 Blender 里动手做出来，不要只讲「按 Shift+A 再……」这种操作步骤（除非对方明确问「怎么操作」「教我」）。Blender 没连上就先 blender_open。
 1. 先看再动：不清楚场景里有什么就先 blender_scene；要改某个物体先 blender_object 看它的材质、修改器、关键帧。
 2. 复杂的活先在回答里列 3～6 步的计划（一句话一步），然后一步一个 blender_run 做：每段代码只做一件事、不超过 60 行，跑完看返回的 changes 和 printed 对不对，再做下一步。
 3. 写代码优先用 lx 帮手（代码里直接用 lx.xxx，不用 import）：
@@ -47,6 +48,19 @@ function create(o = {}) {
   let child = null;
 
   const link = () => { try { return JSON.parse(fs.readFileSync(o.linkFile || LINK(), "utf8")); } catch (e) { return null; } };
+  // 现在 Blender 是不是开着、连着（同步、很快：只看连接信息和那个进程还在不在）——捞小智挑工具用
+  function live() {
+    const l = link(); if (!l || !l.port) return false;
+    if (!l.pid) return true;
+    try { process.kill(l.pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+  }
+  // 连上以后顺手把插件装进 Blender、设成启用：以后老师直接打开 Blender 就连上了
+  let persisted = false;
+  async function persist() {
+    if (persisted) return null;
+    persisted = true;   // 一次打开只试一次（失败也不反复试）
+    try { const r = await call("persist", {}, 30000); if (r && r.updated) log("插件装进 Blender 了，以后直接打开 Blender 就能连上"); return r; } catch (e) { log("插件没装进 Blender：" + e.message); return null; }
+  }
 
   // 发一条命令给 Blender（插件在主线程里执行完才回）
   function call(cmd, args = {}, timeoutMs = 120000) {
@@ -71,7 +85,7 @@ function create(o = {}) {
   }
 
   async function status() {
-    try { const p = await call("ping", {}, 4000); return { connected: true, ...p, exe: cfg.exe || null }; }
+    try { const p = await call("ping", {}, 4000); persist(); return { connected: true, ...p, exe: cfg.exe || null }; }
     catch (e) { return { connected: false, error: e.message, exe: cfg.exe || findExe() || null, addon: addonFile() }; }
   }
 
@@ -122,12 +136,12 @@ function create(o = {}) {
     try { child.unref && child.unref(); } catch (e) {}
     if (!cfg.exe) { cfg.exe = exe; saveCfg(); }
     const t0 = Date.now();
-    while (Date.now() - t0 < (opt.waitMs || 90000)) {
+    while (Date.now() - t0 < (opt.waitMs || 120000)) {
       await new Promise((r) => setTimeout(r, 700));
       const x = await status();
       if (x.connected) { log("连上了（Blender " + x.blender + "）"); return x; }
     }
-    throw new Error("Blender 打开了，但等了一分半还没连上：看看 Blender 有没有弹出错误；也可以在 Blender 里装上插件（" + addonFile() + "）再试");
+    throw new Error("Blender 打开了，但等了两分钟还没连上：看看 Blender 有没有弹出错误；也可以在 Blender 里装上插件（" + addonFile() + "）再试");
   }
 
   // 做出来的图 / 视频：搬到数据文件夹的 files 里（界面上点开），快照另放
@@ -139,18 +153,36 @@ function create(o = {}) {
     return to;
   }
 
+  // ---------- 实时预览：Blender 里每改一步，截一张 3D 视图给捞小智界面（同时 Blender 窗口里照样看得到） ----------
+  //   view：viewport（Blender 窗口里看到的，默认）/ camera / iso / front / top；同时只截一张，截的时候又改了就再截最新的
+  let pvBusy = false, pvAgain = null;
+  async function preview(view) {
+    const r = await call("shot", { view: view || "viewport", w: 960, h: 600 }, 60000);
+    if (!r || !r.image || !fs.existsSync(r.image)) throw new Error("没截到 Blender 的画面");
+    const url = "data:image/png;base64," + fs.readFileSync(r.image).toString("base64");
+    try { fs.unlinkSync(r.image); } catch (e) {}
+    return { url, view: r.view, at: Date.now() };
+  }
+  function previewSoon(send, step, view) {
+    if (!send) return;
+    if (pvBusy) { pvAgain = { step, view }; return; }
+    pvBusy = true;
+    preview(view).then((p) => send({ ...p, step }), (e) => send({ error: e.message, step }))
+      .finally(() => { pvBusy = false; if (pvAgain) { const n = pvAgain; pvAgain = null; previewSoon(send, n.step, n.view); } });
+  }
+
   // ---------- 给智能体的工具 ----------
   // x.look：(图片 dataURL[], 问题) → 文字（本机能看图的模型）；x.onImage：渲染出的图交给智能体（insert_image 用），返回第几张；x.onFile：做出来的文件
   function tools(x = {}) {
     const look = x.look || o.look || null, onImage = x.onImage || o.onImage, onFile = x.onFile || o.onFile;
     const T = [
-      { name: "blender_open", desc: "打开 Blender 并连上（已经连着就直接返回现在的状态）。其他 blender_ 工具报「还没连上」时先调它；file 可以写要打开的 .blend 文件", params: { file: STR },
+      { name: "blender_open", perm: () => ({ kind: "app", title: "打开 Blender", detail: (findExe() || "Blender") }), desc: "打开 Blender 并连上（已经连着就直接返回现在的状态）。其他 blender_ 工具报「还没连上」时先调它；file 可以写要打开的 .blend 文件", params: { file: STR },
         say: () => "打开 Blender", run: (a) => open({ file: a.file && fs.existsSync(a.file) ? a.file : undefined }) },
       { name: "blender_scene", desc: "看 Blender 现在的场景：有哪些物体（名字、类型、位置、大小、材质、动画帧）、镜头、帧数、渲染引擎。动手之前先看", params: { limit: { ...INT, description: "最多列多少个物体（默认 80）" } },
         say: () => "看 Blender 里的场景", run: (a) => call("scene", a, 30000) },
       { name: "blender_object", desc: "看 Blender 里某一个物体的细节：网格面数、材质（颜色、金属度）、修改器、子物体、关键帧", params: { name: STR }, req: ["name"],
         say: (a) => `看「${a.name}」`, run: (a) => call("object", a, 30000) },
-      { name: "blender_run", desc: "在 Blender 里执行一段 Python（bpy）代码来建模、改场景、做动画。代码里可以直接用 bpy、C、D、math、Vector 和 lx 帮手（见规则），不用 import；把要带回来的东西赋给 result。goal 写一句这段代码要做什么。一次只做一件事", params: { goal: STR, code: { type: "string", description: "Python 代码" } }, req: ["goal", "code"], changes: true,
+      { name: "blender_run", perm: (a) => ({ kind: "blender", title: "在 Blender 里执行代码：" + (a.goal || ""), code: a.code }), desc: "在 Blender 里执行一段 Python（bpy）代码来建模、改场景、做动画。代码里可以直接用 bpy、C、D、math、Vector 和 lx 帮手（见规则），不用 import；把要带回来的东西赋给 result。goal 写一句这段代码要做什么。一次只做一件事", params: { goal: STR, code: { type: "string", description: "Python 代码" } }, req: ["goal", "code"], changes: true,
         say: (a) => "在 Blender 里" + (a.goal || "执行代码"),
         run: async (a) => {
           const m = BAD.exec(String(a.code || ""));
@@ -179,7 +211,7 @@ function create(o = {}) {
           out.forModel = JSON.stringify({ view: out.view, seen: out.seen, seen_error: out.seen_error, note: out.note });
           return out;
         } },
-      { name: "blender_render", desc: "正式渲染：kind=still 出一张 PNG 图（frame 渲第几帧）；kind=animation 出一段 mp4 视频（start / end 帧，不写用场景的帧数）。engine：eevee 快（默认）/ cycles 真实但慢 / workbench 最快的灰模；percent 分辨率百分比（试看用 50）；samples 采样数。没有镜头会自动加一个把东西都框进来。做出来的图会显示给老师，也能用 insert_image 放进 PPT", params: { kind: { type: "string", enum: ["still", "animation"] }, name: STR, engine: { type: "string", enum: ["eevee", "cycles", "workbench"] }, percent: INT, width: INT, height: INT, samples: INT, frame: INT, start: INT, end: INT }, changes: true,
+      { name: "blender_render", perm: (a) => ({ kind: "blender", title: a.kind === "animation" ? "在 Blender 里渲染动画（可能要几分钟，电脑会比较忙）" : "在 Blender 里渲染一张图" }), desc: "正式渲染：kind=still 出一张 PNG 图（frame 渲第几帧）；kind=animation 出一段 mp4 视频（start / end 帧，不写用场景的帧数）。engine：eevee 快（默认）/ cycles 真实但慢 / workbench 最快的灰模；percent 分辨率百分比（试看用 50）；samples 采样数。没有镜头会自动加一个把东西都框进来。做出来的图会显示给老师，也能用 insert_image 放进 PPT", params: { kind: { type: "string", enum: ["still", "animation"] }, name: STR, engine: { type: "string", enum: ["eevee", "cycles", "workbench"] }, percent: INT, width: INT, height: INT, samples: INT, frame: INT, start: INT, end: INT }, changes: true,
         say: (a) => (a.kind === "animation" ? "渲染动画" : "渲染一张图") + (a.name ? `「${a.name}」` : ""),
         run: async (a) => {
           const r = await call("render", a, a.kind === "animation" ? 3600000 : 900000);
@@ -191,8 +223,8 @@ function create(o = {}) {
           out.note = "做好了，界面上已经显示出来，老师点一下就能打开" + (out.image_no ? `；要放进 PPT 就 insert_image（image=${out.image_no}）` : "");
           return out;
         } },
-      { name: "blender_undo", desc: "撤销 Blender 里上一步改动（老师说「不对」「改回去」，或者一步做坏了想重来）", params: {}, changes: true, say: () => "撤销 Blender 里的上一步", run: () => call("undo", {}, 30000) },
-      { name: "blender_file", desc: "Blender 文件：action=save 存盘（path 不写就存回原文件）/ open 打开 .blend / new 新建空场景 / import 导入模型（glb、fbx、obj、stl）/ export 导出（glb、fbx、obj、stl，objects 只导出这几个）。path 写完整路径；只写文件名就放在捞小智的 files 文件夹里", params: { action: { type: "string", enum: ["save", "open", "new", "import", "export"] }, path: STR, objects: { type: "array", items: STR } }, req: ["action"], changes: true,
+      { name: "blender_undo", perm: () => ({ kind: "blender", title: "撤销 Blender 里的上一步" }), desc: "撤销 Blender 里上一步改动（老师说「不对」「改回去」，或者一步做坏了想重来）", params: {}, changes: true, say: () => "撤销 Blender 里的上一步", run: () => call("undo", {}, 30000) },
+      { name: "blender_file", perm: (a) => ({ kind: "blender", title: ({ save: "存 Blender 文件", open: "在 Blender 里打开文件（现在的场景会被换掉）", new: "Blender 新建空场景（现在的场景会被换掉）", import: "往 Blender 里导入模型", export: "从 Blender 导出模型" }[a.action] || "Blender 文件操作"), detail: a.path || "" }), desc: "Blender 文件：action=save 存盘（path 不写就存回原文件）/ open 打开 .blend / new 新建空场景 / import 导入模型（glb、fbx、obj、stl）/ export 导出（glb、fbx、obj、stl，objects 只导出这几个）。path 写完整路径；只写文件名就放在捞小智的 files 文件夹里", params: { action: { type: "string", enum: ["save", "open", "new", "import", "export"] }, path: STR, objects: { type: "array", items: STR } }, req: ["action"], changes: true,
         say: (a) => ({ save: "存 Blender 文件", open: "打开 Blender 文件", new: "新建 Blender 场景", import: "导入模型", export: "导出模型" }[a.action] || "Blender 文件"),
         run: async (a) => {
           let p = a.path ? String(a.path) : "";
@@ -203,6 +235,21 @@ function create(o = {}) {
           return r;
         } },
     ];
+    // 改了场景的（跑代码、导入、打开、撤销）：做完截一张给界面看（x.onPreview）；渲染出来的图直接当预览
+    const onPreview = x.onPreview || o.onPreview;
+    if (onPreview) for (const t of T) {
+      if (!/^blender_(run|undo|file|open)$/.test(t.name) && t.name !== "blender_render") continue;
+      const run = t.run;
+      t.run = async (a) => {
+        const r = await run(a);
+        if (t.name === "blender_render") { if (r && r.path && /\.png$/i.test(r.path)) try { onPreview({ url: "data:image/png;base64," + fs.readFileSync(r.path).toString("base64"), view: "render", at: Date.now(), step: "渲染好了" }); } catch (e) {} }
+        else if (!(t.name === "blender_file" && /^(save|export)$/.test(a && a.action))) previewSoon(onPreview, t.say ? t.say(a || {}) : t.name, x.previewView ? x.previewView() : "viewport");
+        return r;
+      };
+    }
+    // 要动电脑的（perm）：先问老师（core/permit.js）；x.permit 没给就不问（测试、旧调用）
+    const permit = x.permit || o.permit, auto = !!x.auto, who = x.who;
+    if (permit) for (const t of T) if (t.perm) { const run = t.run; t.run = async (a) => { await permit.check({ ...t.perm(a || {}), auto, who }); return run(a); }; }
     return T;
   }
 
@@ -210,8 +257,10 @@ function create(o = {}) {
   function mcpTools() {
     return tools().map((t) => ({ name: t.name, description: t.desc + (t.name === "blender_run" ? "\n\n" + RULES : ""), inputSchema: { type: "object", properties: t.params || {}, ...(t.req ? { required: t.req } : {}) } }));
   }
-  async function mcpCall(name, args) {
-    const t = tools().find((x) => x.name === name);
+  async function mcpCall(name, args, x = {}) {
+    const t = tools().find((y) => y.name === name);
+    // 外面的 AI 要动手：按「外面的 AI 经捞小智操作电脑」这一类问老师
+    if (t && t.perm && (x.permit || o.permit)) { const p = t.perm(args || {}); await (x.permit || o.permit).check({ ...p, kind: "mcp", title: (x.who || "外面的 AI") + "想" + p.title, who: x.who || "外面的 AI" }); }
     if (!t) throw new Error("没有这个工具：" + name);
     const r = await t.run(args || {});
     const { forModel, shot, preview, path: p, ...rest } = r || {};
@@ -221,7 +270,7 @@ function create(o = {}) {
     return { content, isError: !!(r && r.ok === false) };
   }
 
-  return { status, open, call, findExe, setExe, addonFile, tools, mcpTools, mcpCall, RULES, link };
+  return { status, open, call, findExe, setExe, addonFile, tools, mcpTools, mcpCall, RULES, link, live, preview };
 }
 
 module.exports = { create, RULES, BAD, LINK, ADDON_SRC };

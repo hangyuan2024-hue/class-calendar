@@ -96,17 +96,43 @@
 
   // ---------- PPT 预览：做好 / 改好的每一页直接画出来；有 PPT 的时候它占大块，公仔缩到左下角 ----------
   let deckOn = false;
-  const showDeck = (v) => { deckOn = !!v && deck && deck.has(); $("#shDeck").hidden = !deckOn; const dc = $("#shDeckClose"); if (dc) dc.hidden = !deckOn; document.querySelector(".sh-stagebox").classList.toggle("deck", deckOn); document.querySelector(".sh-grid").classList.toggle("deck", deckOn); $("#shPptShow").textContent = deckOn ? "看形象" : "看 PPT"; applyView(); setTimeout(() => window.dispatchEvent(new Event("resize")), 60); };
+  const showDeck = (v) => { deckOn = !!v && deck && deck.has(); if (deckOn && blOn) showBl(false, true); $("#shDeck").hidden = !deckOn; const dc = $("#shDeckClose"); if (dc) dc.hidden = !deckOn; document.querySelector(".sh-stagebox").classList.toggle("deck", deckOn); document.querySelector(".sh-grid").classList.toggle("deck", deckOn); $("#shPptShow").textContent = deckOn ? "看形象" : "看 PPT"; applyView(); setTimeout(() => window.dispatchEvent(new Event("resize")), 60); };
+
+  // ---------- Blender 实时预览：捞小智在 Blender 里每改一步截一张，放在右边（和 PPT 预览同一块，公仔缩到左下角） ----------
+  let blOn = false;
+  function showBl(v, quiet) {
+    const box = $("#shBlpv"); if (!box) return;
+    blOn = !!v;
+    if (blOn && deckOn) { deckOn = false; $("#shDeck").hidden = true; const dc = $("#shDeckClose"); if (dc) dc.hidden = true; $("#shPptShow").textContent = "看 PPT"; }
+    box.hidden = !blOn;
+    document.querySelector(".sh-stagebox").classList.toggle("deck", blOn || deckOn);
+    document.querySelector(".sh-grid").classList.toggle("deck", blOn || deckOn);
+    if (!quiet) { applyView(); setTimeout(() => window.dispatchEvent(new Event("resize")), 60); }
+  }
+  function blPaint(p) {
+    const img = $("#shBlpvImg"); if (!img) return;
+    const VN = { viewport: "Blender 窗口里看到的", camera: "镜头里", iso: "斜上方", front: "正面", top: "俯视", render: "渲染出来的" };
+    if (p.url) { img.src = p.url; img.hidden = false; $("#shBlpvEmpty").hidden = true; }
+    const t = new Date(p.at || Date.now()), hm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}:${String(t.getSeconds()).padStart(2, "0")}`;
+    $("#shBlpvCap").textContent = p.error ? "没截到：" + p.error : `${hm} · ${VN[p.view] || ""}${p.step ? " · " + p.step : ""}`;
+    const d = $("#shBlpvDot"); if (d) { d.classList.remove("on"); void d.offsetWidth; d.classList.add("on"); }
+  }
+  if ($("#shBlpv")) {
+    $("#shBlpvClose").onclick = () => showBl(false);
+    const refresh = guard(async () => { const b = $("#shBlpvRefresh"); b.disabled = true; try { blPaint({ ...(await call("showBlenderPreview", $("#shBlpvView").value)), step: "刷新" }); } finally { b.disabled = false; } });
+    $("#shBlpvRefresh").onclick = refresh;
+    $("#shBlpvView").onchange = refresh;
+  }
 
   // ---------- 右边显示什么：形象 / PPT 预览 / 说明文字，各自能关；全关掉就只留对话 ----------
   const VIEW_KEY = "lg-show-view";
-  let view = { avatar: true, ppt: true, info: true };
+  let view = { avatar: true, ppt: true, info: true, blender: true };
   try { view = { ...view, ...(JSON.parse(localStorage.getItem(VIEW_KEY)) || {}) }; } catch (e) {}
   function applyView() {
     const g = document.querySelector(".sh-grid"); if (!g) return;
     document.body.classList.toggle("v-noav", !view.avatar);
     document.body.classList.toggle("v-noinfo", !view.info);
-    const solo = !deckOn && !view.avatar;
+    const solo = !deckOn && !blOn && !view.avatar;
     if (g.classList.contains("solo") !== solo) { g.classList.toggle("solo", solo); setTimeout(() => window.dispatchEvent(new Event("resize")), 60); }
     document.querySelectorAll("#shViewPop [data-v]").forEach((x) => { x.checked = !!view[x.dataset.v]; });
   }
@@ -121,6 +147,7 @@
       view[k] = e.target.checked;
       try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch (x) {}
       if (k === "ppt") { if (!view.ppt && deckOn) showDeck(false); else if (view.ppt && deck && deck.has()) showDeck(true); }
+      if (k === "blender" && !view.blender && blOn) showBl(false);
       applyView();
     });
   })();
@@ -391,6 +418,7 @@
     scroll();
   }
   window.lg.on("show", (e) => {
+    if (e && e.type === "blender-preview") { if (view.blender !== false) { if (!blOn && !e.error) showBl(true); blPaint(e); } return; }
     if (e.type === "product") {   // 训练出了新版，后台已经换上
       if (S) { S.product = e.product; paint(); }
       const n0 = steps.get("note"); if (n0) { n0.remove(); steps.delete("note"); }
@@ -720,25 +748,34 @@
   });
   // 接入 Blender：连上以后直接在对话里说（「做一张讲台和三排课桌，渲一张图」），外面的 AI 也能经捞小智操作
   const BL_EX = ["做一个太阳系的模型：太阳和八大行星，做一段转一圈的动画", "搭一间教室：讲台、黑板、三排课桌，打好光渲一张图", "把场景里的东西都改成卡通配色", "做一段 5 秒的转台展示视频，放进课件用"];
+  // 点「接入 Blender」：先切回对话（进度、结果都在对话里看得到），没开就打开 Blender，一直显示等了几秒
   if ($("#shBlender")) $("#shBlender").onclick = guard(async () => {
-    const b = $("#shBlender"); b.disabled = true; const t0 = b.textContent;
+    const b = $("#shBlender"); if (b.disabled) return;
+    b.disabled = true; const t0 = b.textContent;
+    window.dispatchEvent(new CustomEvent("lg-go", { detail: "show" }));
+    const st = add("sh-step run", esc("正在看 Blender 开没开…"));
+    let tick = null;
     try {
       let s = await call("showBlender");
-      if (!s.connected) {
-        if (!s.exe) {
-          if (!confirm("这台电脑上没找到 Blender。\n已经装了：点「确定」去找到 blender.exe；\n还没装：去 blender.org 下载安装（免费），装好再点「接入 Blender」。")) return;
-          s = await call("showBlenderPickExe"); if (!s) return;
-        }
-        if (!s.connected) {
-          b.textContent = "正在打开 Blender…";
-          const st = add("sh-step run", esc("正在打开 Blender 并连接（第一次打开要十几秒）…"));
-          try { s = await call("showBlenderOpen"); st.className = "sh-step ok"; st.textContent = "Blender 打开了"; }
-          catch (x) { st.className = "sh-step bad"; st.textContent = "没连上 Blender"; throw x; }
-        }
+      if (!s.connected && !s.exe) {
+        st.className = "sh-step bad"; st.textContent = "这台电脑上没找到 Blender";
+        if (!confirm("这台电脑上没找到 Blender。\n已经装了：点「确定」去找到 blender.exe；\n还没装：去 blender.org 下载安装（免费），装好再点「接入 Blender」。")) return;
+        s = await call("showBlenderPickExe"); if (!s) return;
       }
-      add("sh-hello", `<span>${esc(`Blender ${s.blender} 连上了${s.file ? "（" + s.file.split(/[\\/]/).pop() + "）" : ""}，场景里有 ${s.objects} 个物体。直接说要做什么，捞小智一步一步在 Blender 里做、每步都核对（复杂的活建议大脑用云端）。比如：`)}</span><div class="grp">${BL_EX.map((x) => `<button class="ex">${esc(x)}</button>`).join("")}</div>`
-        + `<div class="grp"><button class="btn small ghost" data-bl="mcp">让外面的 AI 也能操作（Cursor / Claude）</button><button class="btn small ghost" data-bl="addon">一直用：插件文件</button></div>`);
-    } finally { b.disabled = false; b.textContent = t0; }
+      if (!s.connected) {
+        const t1 = Date.now(); b.textContent = "正在打开 Blender…";
+        const say = () => { st.textContent = `正在打开 Blender 并连上（${Math.round((Date.now() - t1) / 1000)} 秒，第一次打开一般要 10～30 秒；Blender 的窗口弹出来以后再等几秒）`; };
+        say(); tick = setInterval(say, 1000);
+        s = await call("showBlenderOpen");
+      }
+      st.className = "sh-step ok"; st.textContent = `Blender ${s.blender} 连上了${s.file ? "（" + s.file.split(/[\\/]/).pop() + "）" : ""}：插件已经装进 Blender，以后直接打开 Blender 就能连上`;
+      add("sh-hello", `<span>${esc("现在直接说要做什么，捞小智会在 Blender 里一步一步做出来（不是教你怎么点）。比如：")}</span><div class="grp">${BL_EX.map((x) => `<button class="ex">${esc(x)}</button>`).join("")}</div>`
+        + `<div class="grp small"><a data-bl="mcp" class="lnk">让 Cursor / Claude 这些外面的 AI 也能操作</a></div>`);
+      setTimeout(() => $("#shText") && $("#shText").focus(), 50);
+    } catch (e) {
+      st.className = "sh-step bad"; st.textContent = "没连上 Blender：" + String((e && e.message) || e).replace(/^Error invoking remote method 'call': (Error: )?/, "");
+      add("sh-hello", `<span>${esc("可以再点一次「接入 Blender」；还不行的话，在 Blender 里「编辑 → 偏好设置 → 插件 → 从磁盘安装」选捞小智给的插件文件：")}</span><div class="grp small"><a data-bl="addon" class="lnk">打开插件文件所在的文件夹</a></div>`);
+    } finally { if (tick) clearInterval(tick); b.disabled = false; b.textContent = t0; }
   });
   $("#shLog").addEventListener("click", guard(async (e) => {
     const x = e.target.closest("[data-bl]"); if (!x) return;

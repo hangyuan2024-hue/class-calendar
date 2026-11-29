@@ -187,7 +187,8 @@ function create(o) {
   const RE_MM = /导图|思维|脑图|mind\s*map|分支|节点/i;
   // 大任务（要查好几样、分几部分写、出一整套、整理一学期）：带上「多个助手一起干活」；界面上开了「多个助手」就一直带
   // 说的是 Blender / 三维 / 动画的事（接了 Blender 才算）：带 Blender 的工具
-  const RE_BLENDER = /blender|建模|三维|\b3d\b|渲染|关键帧|材质|灯光|打光|摄像机|转台|网格|多边形|物体|动画|(做|建|捏|搭)(一个|个|一座|一张)?.{0,8}(模型|场景)/i;
+  const RE_MAKE3D = /(搭|建|造|捏|摆|雕|做|加|放|改)(一|个|间|座|张|把|只|块|排|些|成)/;
+  const RE_BLENDER = /bl[ae]nd|建模|三维|\b3d\b|渲染|关键帧|材质|灯光|打光|摄像机|转台|网格|多边形|物体|动画|(做|建|捏|搭)(一个|个|一座|一张)?.{0,8}(模型|场景)/i;
   const RE_BIG = /对比|比较一下|调研|方案|计划|规划|整理|汇总|一整套|整套|分别|各自|每一[个章节门课]|几个方面|全面|报告|综述|一学期|大任务/;
   let teamMode = false;
   // 这一句带哪些工具（4B 的模型上下文有限，三十多个工具全带上它既慢又容易选错）：
@@ -198,7 +199,10 @@ function create(o) {
     // 联网的工具：搜网页、读网页一直带；新闻、视频、图片这几个只在说到的时候带（少带几个工具，省 token）
     const names = new Set(["make_ppt", "make_file", ...webTools.filter((t) => !t.when || t.when(text)).map((t) => t.name), ...groundTools.map((t) => t.name)]), ppt = RE_PPT.test(text), cam = RE_CAMPUS.test(text), chk = checkup.RE.test(text) || !!(imgs && imgs.length && /头|发/.test(text)), mm = RE_MM.test(text);
     // 都没提（「再简单一点」「好的」）：接着上一句说的那件事
-    const bl = blenderTools.length > 0 && RE_BLENDER.test(text);
+    // Blender 开着、连着：没说教务 / PPT / 检测报告 / 导图这些，就带上 Blender 的工具（老师说「搭一间教室」就该直接动手做）
+    const blLive = !!(o.blender && o.blender.live && (() => { try { return o.blender.live(); } catch (e) { return false; } })());
+    //   「搭一间教室」里的「教室」也像教务的事：说的是动手做东西（搭 / 建 / 做一个……）就两样都带，模型自己分
+    const bl = blenderTools.length > 0 && (RE_BLENDER.test(text) || (blLive && (RE_MAKE3D.test(text) || (!ppt && !cam && !chk && !mm))));
     const kind = [ppt && "ppt", cam && "campus", chk && "check", mm && "mindmap", bl && "blender"].filter(Boolean).join("+") || lastKind || (cur ? "ppt" : "campus");
     lastKind = kind;
     const has = (k) => kind.split("+").includes(k);
@@ -253,7 +257,7 @@ ${hasCheck ? `四、${checkup.profile.name}报告（${checkup.profile.dims.map((
    · 这是护理参考，不是医学诊断：不要说得了什么病，不要推荐药品；有重度、疼痛或者掉发很多，建议去看皮肤科医生。
 ` : ""}
 ${names && names.has("schedule_add") ? `定时任务：对方说「每天 / 每周 / 明天几点 / 到点 / 提醒我 / 定时」→ 用 schedule_add 建（提醒用 remind；到点要你去做事、查东西、做文件用 prompt，text 写成你到时候要做的事；Blender 的活用 blender）。时间说不清（没说几点）先问一句；建好告诉对方什么时候第一次做。改、删先 schedule_list 拿 id。
-` : ""}${hasBlender ? `五、${BLENDER.RULES}
+` : ""}${hasBlender ? `五、${o.blender && o.blender.live && o.blender.live() ? "（现在 Blender 已经开着、连上了。）\n" : ""}${BLENDER.RULES}
    · Blender 的代码只写在 blender_run 里，回答里不要贴代码，用一句话说做了什么。
 ` : ""}回答用简体中文，口语化；不要输出 JSON 和代码（公式的 LaTeX、讲题时的代码除外）。
 回答要有内容：讲题、讲知识至少讲清楚一个完整的点——是什么、为什么、举一个具体的例子（五到八句话）。对方说了想学什么就直接讲下去，不要只说一两句就反问「你从哪一步开始」；讲完一个点，最后再问一句要不要接着讲下一步。办事、闲聊照常简短。${hasTeam ? `
@@ -356,7 +360,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const fileTool = require("./files").tool({ dir, folder });
   // Blender（core/blender.js）：接上了就带 Blender 的工具；渲染出的图放进对话（insert_image 能用），快照让本机能看图的模型说说画面
   const BLENDER = require("./blender");
-  const blenderTools = o.blender ? o.blender.tools({ look, onImage: (u) => agent.addImage(u) }) : [];
+  const blenderTools = o.blender ? o.blender.tools({ look, onImage: (u) => agent.addImage(u), permit: o.permit, auto: !!o.permitAuto, onPreview: o.blenderPreview, previewView: o.blenderPreviewView }) : [];
   // 定时任务（core/schedule.js）：说「每天 7 点提醒我…」「每周五做一份本周小结」就建一个；后台到点跑（捞捞算力 / 捞小智的 show.js）
   const SCHED = require("./schedule");
   const scheduleTools = o.schedule ? o.schedule.tools() : [];
