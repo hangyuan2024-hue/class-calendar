@@ -1076,3 +1076,8 @@ body.clean .side { display: flex; flex-direction: column; }
 .crew-row.ro b { min-width: 4.5em; } .crew-row .grow { flex: 1; }
 .crew-ck { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--mut); white-space: nowrap; }
 @media (max-width: 900px) { .md-row { grid-template-columns: 1fr; } }
+
+/* 从 Blender 导入：进度、结果、出错写在形象卡片上 */
+.av-blmsg { margin-top: 8px; white-space: pre-line; line-height: 1.5; }
+.av-blmsg.ok { color: #1f7a3d; }
+.av-blmsg.err { color: #b3261e; }

@@ -796,7 +796,7 @@ function create(o) {
       const r = await blender().avatar(opt || {});
       if (r.check) emit({ type: "blender-preview", url: r.check, step: "形象检查图：每种颜色跟一根骨头动，红点是关节", at: Date.now() });
       const st = await avatarInstall(r.path, r);
-      return { ...(st || {}), warn: r.warn || [], how: r.how || {}, parts: r.parts || [], morphs: r.morphs || [], objects: r.objects || [] };
+      return { ...(st || {}), fixed: r.fixed || [], warn: r.warn || [], how: r.how || {}, parts: r.parts || [], morphs: r.morphs || [], objects: r.objects || [] };
     },
     browserPreview: async () => { const A = o.browserAdapter; if (!A) throw new Error("这个版本没有内置浏览器"); const [url, i] = await Promise.all([A.shot(), A.info()]); return { url, page: i.url, title: i.title, t: Date.now() }; },
     browserShow: async () => { if (!o.browserAdapter) throw new Error("这个版本没有内置浏览器"); await o.browserAdapter.show(); return { ok: true }; },

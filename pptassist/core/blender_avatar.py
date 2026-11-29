@@ -877,6 +877,131 @@ def preview(P, bone, J, size=420):
     return png(img)
 
 
+# ---------------------------------------------------------------- 自动摆正：站起来、脸朝前
+def _skin(col):
+    r, g, b = col[:, 0], col[:, 1], col[:, 2]
+    return (r > 0.3) & (r >= g) & (g >= b * 0.85) & (r - b > 0.05) & (r - b < 0.55)
+
+
+def _count_blobs(P2, n=48):
+    """二维点（已缩到 0..1）连成几块（数腿用）。格子按点的多少定粗细；太小的碎块不算"""
+    if len(P2) < 10:
+        return 0
+    n = int(np.clip(math.sqrt(len(P2)) / 2.5, 8, n))
+    g = np.zeros((n + 2, n + 2), bool)   # 四周留一圈空（roll 会从一边绕到另一边，把左右两只脚连成一块）
+    ij = np.clip((P2 * (n - 1)).astype(int), 0, n - 1) + 1
+    g[ij[:, 0], ij[:, 1]] = True
+    g = g | np.roll(g, 1, 0) | np.roll(g, 1, 1)
+    n = n + 2
+    seen = np.zeros_like(g)
+    sizes = []
+    for i, j in zip(*np.nonzero(g)):
+        if seen[i, j]:
+            continue
+        st = [(i, j)]
+        seen[i, j] = True
+        c = 0
+        while st:
+            a, b = st.pop()
+            c += 1
+            for da, db in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                x, y = a + da, b + db
+                if 0 <= x < n and 0 <= y < n and g[x, y] and not seen[x, y]:
+                    seen[x, y] = True
+                    st.append((x, y))
+        sizes.append(c)
+    tot = sum(sizes)
+    return sum(1 for c in sizes if c >= max(3, 0.08 * tot))
+
+
+def _rot_y(f):
+    """绕竖轴转，把水平方向 f 转到 +z"""
+    ang = math.atan2(f[0], f[2])
+    c, s_ = math.cos(-ang), math.sin(-ang)
+    return np.array([[c, 0, s_], [0, 1, 0], [-s_, 0, c]])
+
+
+def auto_orient(pos, col=None):
+    """人物躺着、侧着、背对着都摆正：返回 (3x3 旋转, 说明)。
+    · 哪边朝上：最长的方向是身高；两头里分成两块的（两条腿）是下面
+    · 哪边是左右：胸口到大腿这一段（带着胳膊）最宽的方向是左右
+    · 哪边是前面：头上前面是脸（皮肤色）、后面是头发；脚尖朝前"""
+    R = np.eye(3)
+    notes = []
+    P = pos - pos.mean(0)
+    ext = P.max(0) - P.min(0)
+    # ---- 站起来
+    if ext[1] < 0.75 * max(ext[0], ext[2]):
+        ax = 0 if ext[0] >= ext[2] else 2
+        lo_, hi_ = P[:, ax].min(), P[:, ax].max()
+        L = hi_ - lo_
+        other = [i for i in range(3) if i != ax]
+
+        def blobs(m):
+            Q = P[m][:, other]
+            Q = (Q - Q.min(0)) / max(float((Q.max(0) - Q.min(0)).max()), 1e-9)
+            return _count_blobs(Q)
+        low, high = blobs(P[:, ax] < lo_ + 0.08 * L), blobs(P[:, ax] > hi_ - 0.08 * L)
+        up = np.zeros(3)
+        up[ax] = -1.0 if low < high else 1.0      # 两块的那头是脚
+        v = np.cross(up, [0, 1, 0])
+        sn, cs = np.linalg.norm(v), float(up @ [0, 1, 0])
+        K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]]) / max(sn, 1e-9)
+        R0 = np.eye(3) + sn * K + (1 - cs) * K @ K
+        R = R0 @ R
+        P = P @ R0.T
+        notes.append("原来是躺着的，扶起来了")
+    # ---- 脸朝前
+    y0, H = P[:, 1].min(), P[:, 1].max() - P[:, 1].min()
+    band = (P[:, 1] > y0 + 0.45 * H) & (P[:, 1] < y0 + 0.85 * H)
+    X = P[band][:, [0, 2]]
+    if len(X) < 20:
+        return R, notes
+    X = X - X.mean(0)
+    w, V = np.linalg.eigh(np.cov(X.T))
+    lat = V[:, 1]   # 最宽的方向是左右
+    ratio = math.sqrt(max(w[1], 1e-12) / max(w[0], 1e-12))
+    cand = np.array([-lat[1], 0.0, lat[0]])   # 和左右垂直的水平方向：前或者后
+    cand /= np.linalg.norm(cand)
+
+    def cue(f):
+        sc = 0.0
+        t = P @ f
+        feet = P[:, 1] < y0 + 0.05 * H
+        ankle = (P[:, 1] > y0 + 0.07 * H) & (P[:, 1] < y0 + 0.16 * H)
+        if feet.sum() > 10 and ankle.sum() > 10:
+            sc += float(np.clip((t[feet].mean() - t[ankle].mean()) / (0.015 * H), -1, 1))
+        if col is not None:
+            hd = P[:, 1] > y0 + 0.84 * H
+            if hd.sum() > 30:
+                th = t[hd]
+                sk = _skin(col[hd])
+                fr, bk = th > np.percentile(th, 70), th < np.percentile(th, 30)
+                if fr.any() and bk.any():
+                    sc += 2.0 * float(sk[fr].mean() - sk[bk].mean())
+        return sc
+    if ratio < 1.08:
+        notes.append("看不出左右（身子前后和左右一样宽），没转方向；不对的话在 Blender 里把人转成面朝 -Y 再导")
+        return R, notes
+    sc = cue(cand)
+    if abs(sc) < 0.15:
+        f = cand if cand[2] >= 0 else -cand   # 看不出前后：按离原来正面近的
+        notes.append("看不出哪面是脸，按原来的朝向猜的；转反了就在 Blender 里把人转成面朝 -Y 再导")
+    else:
+        f = cand if sc > 0 else -cand
+    ang = math.degrees(math.atan2(f[0], f[2]))
+    snap = round(ang / 90) * 90
+    if abs(ang - snap) < 12:
+        a_ = math.radians(snap)
+        f = np.array([math.sin(a_), 0.0, math.cos(a_)])
+        ang = snap
+    if abs(ang) > 3:
+        R = _rot_y(f) @ R
+        side = {90: "侧着（脸朝右边）", -90: "侧着（脸朝左边）", 180: "背对着", -180: "背对着"}.get(int(round(ang)), "斜着（转了 %d°）" % round(ang))
+        notes.append("原来是%s，自动转成脸朝前了" % side)
+    return R, notes
+
+
 # ---------------------------------------------------------------- 主流程（不碰 bpy，测试里直接喂数据）
 def build(objs, bones=None, parts=None, name="LaoAvatar"):
     """objs：[{name, path（上级的名字，认名字用）, pos (N,3) glTF 坐标, nor, uv（可以 None）, tri (M,3), mat (M,) 全局材质下标, groups（可以 None：{"names": [...], "w": (N,G)})}]
@@ -886,6 +1011,25 @@ def build(objs, bones=None, parts=None, name="LaoAvatar"):
         raise ValueError("没找到人物：在 Blender 里先选中人物（所有部件），再导入")
     warn = []
     pos = np.concatenate([o["pos"] for o in objs]).astype(np.float64)
+    # 自动摆正（躺着的扶起来，侧着、背着的转成脸朝前）：头上的颜色（脸是皮肤色、后脑勺是头发）、脚尖朝哪
+    col = None
+    if all(o.get("col") is not None for o in objs):
+        col = np.concatenate([o["col"] for o in objs]).astype(np.float64)
+    else:
+        mats0 = objs[0].get("materials") or [{}]
+        cs = []
+        for o in objs:
+            vm = np.zeros(len(o["pos"]), np.int64)
+            vm[o["tri"].reshape(-1)] = np.repeat(o["mat"], 3)
+            cs.append(np.array([(mats0[k] if k < len(mats0) else {}).get("color", [0.8, 0.8, 0.8, 1])[:3] for k in range(len(mats0))])[np.clip(vm, 0, len(mats0) - 1)])
+        col = np.concatenate(cs)
+    R, fixed = auto_orient(pos, col)
+    c0 = pos.mean(0)
+    pos = (pos - c0) @ R.T
+    for o in objs:
+        o["nor"] = np.asarray(o["nor"], float) @ R.T
+    if bones:
+        bones = {k: {**b, "head": (np.asarray(b["head"], float) - c0) @ R.T, "tail": (np.asarray(b["tail"], float) - c0) @ R.T} for k, b in bones.items()}
     lo, hi = pos.min(0), pos.max(0)
     if hi[1] - lo[1] < 1e-6:
         raise ValueError("人物是平的（没有高度）")
@@ -1003,14 +1147,14 @@ def build(objs, bones=None, parts=None, name="LaoAvatar"):
     mats = objs[0].get("materials") or [{}]
     joints = [{"name": n, "parent": (NAMES.index(p) if p else -1), "pos": [float(x) for x in J[n]]} for n, p in JOINTS]
     extra = {k: [float(x) for x in J[k]] for k in EXTRA}
-    lao = {"v": 1, "src": "blender", "height": H_TARGET, "joints": joints, "extra": extra, "warn": warn, "parts": used[:200], "how": how,
+    lao = {"v": 1, "src": "blender", "fixed": fixed, "height": H_TARGET, "joints": joints, "extra": extra, "warn": warn, "parts": used[:200], "how": how,
            "landmarks": {"top": float(J["headTop"][1]), "neck": float(J["neck"][1]), "crotch": float(J["hips"][1])}}
     glb = write_glb(pos, nor, uv, tri, fmat, mats, J, jidx, w, morph=morph, extras={"lao": lao}, name=name)
     # 检查图：撒的点按跟哪根骨头动上色
     SP2, sk2 = sample_surface(pos, tri, 30000, seed=1)
     v2 = np.clip(np.where(sk2 >= 0, tri[np.maximum(sk2, 0), 0], np.arange(len(SP2)) - (len(SP2) - len(pos))), 0, len(pos) - 1)
     pv = preview(SP2, jidx[v2, 0], J)
-    rep = {"verts": int(len(pos)), "tris": int(len(tri)), "objects": len(objs), "parts": used[:60], "how": how, "warn": warn, "morphs": has,
+    rep = {"fixed": fixed, "verts": int(len(pos)), "tris": int(len(tri)), "objects": len(objs), "parts": used[:60], "how": how, "warn": warn, "morphs": has,
            "joints": {k: [round(float(x), 3) for x in J[k]] for k in list(NAMES) + list(EXTRA)}, "size": len(glb)}
     return glb, rep, pv
 
@@ -1090,7 +1234,7 @@ def gather(bpy, names=None, collection=None, scenery_ok=False):
         a.data.pose_position = "REST"
     vl.update()
     dg = bpy.context.evaluated_depsgraph_get()
-    mats, mkey = [], {}
+    mats, mkey, pix = [], {}, {}
     objs = []
     try:
         for o in obs:
@@ -1104,9 +1248,6 @@ def gather(bpy, names=None, collection=None, scenery_ok=False):
                 co = np.empty(nv * 3)
                 me.vertices.foreach_get("co", co)
                 co = co.reshape(-1, 3)
-                vn = np.empty(nv * 3)
-                me.vertices.foreach_get("normal", vn)
-                vn = vn.reshape(-1, 3)
                 lv = np.empty(nl, np.int64)
                 me.loops.foreach_get("vertex_index", lv)
                 tl = np.empty(nt * 3, np.int64)
@@ -1116,17 +1257,16 @@ def gather(bpy, names=None, collection=None, scenery_ok=False):
                 me.loop_triangles.foreach_get("polygon_index", tp)
                 tm = np.empty(nt, np.int64)
                 me.loop_triangles.foreach_get("material_index", tm)
-                np_ = len(me.polygons)
-                psm = np.ones(np_, bool)
-                try:
-                    tmp = np.empty(np_, bool)
-                    me.polygons.foreach_get("use_smooth", tmp)
-                    psm = tmp
-                except Exception:
-                    pass
-                pn = np.empty(np_ * 3)
-                me.polygons.foreach_get("normal", pn)
-                pn = pn.reshape(-1, 3)
+                psm = _smooth_flags(me)
+                # 法线自己算（Blender 4.1 / 5.x 改过法线的接口，自己算哪个版本都一样）：平滑的面用顶点法线，不平滑的用这个三角形的
+                tv = lv[tl]
+                A3 = co[tv]
+                tn = np.cross(A3[:, 1] - A3[:, 0], A3[:, 2] - A3[:, 0])
+                vn = np.zeros((nv, 3))
+                for k in range(3):
+                    np.add.at(vn, tv[:, k], tn)
+                vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+                tn /= np.maximum(np.linalg.norm(tn, axis=1, keepdims=True), 1e-12)
                 uvl = None
                 if me.uv_layers.active is not None:
                     uvl = np.empty(nl * 2)
@@ -1136,7 +1276,7 @@ def gather(bpy, names=None, collection=None, scenery_ok=False):
                 cl = tl.reshape(-1)
                 cp = np.repeat(tp, 3)
                 cvi = lv[cl]
-                cn = np.where(psm[cp][:, None], vn[cvi], pn[cp])
+                cn = np.where(psm[cp][:, None], vn[cvi], np.repeat(tn, 3, axis=0))
                 cuv = uvl[cl] if uvl is not None else np.zeros((len(cl), 2))
                 key = np.concatenate([cvi[:, None].astype(np.float64), np.round(cuv * 4096), np.round(cn * 64)], 1)
                 uk, inv = np.unique(key, axis=0, return_inverse=True)
@@ -1151,6 +1291,7 @@ def gather(bpy, names=None, collection=None, scenery_ok=False):
                 else:
                     tri = inv.reshape(-1, 3)
                 uv = cuv[first].copy()
+                uv0 = uv.copy()
                 uv[:, 1] = 1 - uv[:, 1]
                 # 材质
                 slots = [s.material for s in o.material_slots] or [None]
@@ -1163,6 +1304,18 @@ def gather(bpy, names=None, collection=None, scenery_ok=False):
                     gm.append(mkey[k])
                 gm = np.array(gm, np.int64)
                 mi = gm[np.clip(tm, 0, len(gm) - 1)]
+                # 每个顶点的颜色（贴图上取，没贴图用材质颜色）：自动摆正时认脸和头发
+                vmat = np.repeat(mi, 3)[first]
+                col = np.array([mats[k]["color"][:3] for k in range(len(mats))], float)[vmat]
+                for k in np.unique(vmat):
+                    px = _pixels(mats[k], pix)
+                    if px is None or uvl is None:
+                        continue
+                    sel = vmat == k
+                    h_, w_ = px.shape[:2]
+                    xi = np.clip(((uv0[sel, 0] % 1.0) * w_).astype(int), 0, w_ - 1)
+                    yi = np.clip(((uv0[sel, 1] % 1.0) * h_).astype(int), 0, h_ - 1)
+                    col[sel] = px[yi, xi, :3]
                 # 原来刷好的权重（有骨架的人物）
                 groups = None
                 if arms and len(o.vertex_groups):
@@ -1180,7 +1333,7 @@ def gather(bpy, names=None, collection=None, scenery_ok=False):
                     p = p.parent
                 for c in o.users_collection:
                     path.append(c.name)
-                objs.append({"name": o.name, "path": path, "pos": _to_gltf(P), "nor": _to_gltf(Nn), "uv": uv, "tri": tri, "mat": mi, "groups": groups})
+                objs.append({"name": o.name, "path": path, "pos": _to_gltf(P), "nor": _to_gltf(Nn), "uv": uv, "tri": tri, "mat": mi, "groups": groups, "col": col})
             finally:
                 oe.to_mesh_clear()
         bones = None
@@ -1199,6 +1352,89 @@ def gather(bpy, names=None, collection=None, scenery_ok=False):
     for o in objs:
         o["materials"] = mats
     return objs, bones, {"source": how, "objects": [o["name"] for o in objs]}
+
+
+def _pixels(info, cache):
+    """材质贴图的像素（h, w, 4），读一次存着；太大的隔几个取一个"""
+    img = info.get("_img")
+    if img is None:
+        return None
+    k = id(img)
+    if k in cache:
+        return cache[k]
+    px = None
+    try:
+        w, h = int(img.size[0]), int(img.size[1])
+        if w > 0 and h > 0:
+            a = np.empty(w * h * 4, np.float32)
+            img.pixels.foreach_get(a)
+            px = a.reshape(h, w, 4)
+            st = max(1, max(w, h) // 1024)
+            px = px[::st, ::st]
+    except Exception:
+        px = None
+    cache[k] = px
+    return px
+
+
+def _smooth_flags(me):
+    """每个面是不是平滑着色（Blender 4.1 起是 sharp_face 属性，老版本是 use_smooth）"""
+    n = len(me.polygons)
+    try:
+        at = me.attributes.get("sharp_face")
+        if at is not None and at.domain == "FACE":
+            v = np.empty(n, bool)
+            at.data.foreach_get("value", v)
+            return ~v
+    except Exception:
+        pass
+    try:
+        v = np.empty(n, bool)
+        me.polygons.foreach_get("use_smooth", v)
+        return v
+    except Exception:
+        return np.ones(n, bool)
+
+
+def _image_bytes(bpy, img, os):
+    """贴图的字节：png / jpg / webp 直接用；别的格式（tga、exr、Blender 里生成的）另存成 png"""
+    data = None
+    try:
+        if img.packed_file is not None:
+            data = bytes(img.packed_file.data)
+        else:
+            f = bpy.path.abspath(img.filepath)
+            if f and os.path.isfile(f):
+                with open(f, "rb") as fh:
+                    data = fh.read()
+    except Exception:
+        data = None
+    if data and data[:8] == b"\x89PNG\r\n\x1a\n":
+        return data, "image/png"
+    if data and data[:2] == b"\xff\xd8":
+        return data, "image/jpeg"
+    if data and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return data, "image/webp"
+    try:
+        import tempfile
+        if not img.has_data:
+            img.reload()
+        if img.size[0] < 1:
+            return None, None
+        t = os.path.join(tempfile.gettempdir(), "laolao_tex_%d.png" % (abs(hash(img.name)) % 100000))
+        im2 = img.copy()
+        try:
+            im2.filepath_raw = t
+            im2.file_format = "PNG"
+            im2.save()
+        finally:
+            bpy.data.images.remove(im2)
+        with open(t, "rb") as fh:
+            data = fh.read()
+        os.remove(t)
+        return data, "image/png"
+    except Exception:
+        return None, None
 
 
 def _mat_info(bpy, m, os):
@@ -1221,18 +1457,8 @@ def _mat_info(bpy, m, os):
                         src = bc.links[0].from_node
                         img = getattr(src, "image", None) if src.type == "TEX_IMAGE" else None
                         if img is not None:
-                            data, mime = None, None
-                            if img.packed_file is not None:
-                                data = bytes(img.packed_file.data)
-                            else:
-                                f = bpy.path.abspath(img.filepath)
-                                if f and os.path.isfile(f):
-                                    with open(f, "rb") as fh:
-                                        data = fh.read()
-                            if data and data[:8] == b"\x89PNG\r\n\x1a\n":
-                                mime = "image/png"
-                            elif data and data[:2] == b"\xff\xd8":
-                                mime = "image/jpeg"
+                            info["_img"] = img
+                            data, mime = _image_bytes(bpy, img, os)
                             if mime:
                                 info["image"], info["mime"] = data, mime
                                 info["color"] = [1.0, 1.0, 1.0, 1.0]

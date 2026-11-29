@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 「从 Blender 导入形象」（core/blender_avatar.py）的检查：造几个像捞小智在 Blender 里搭的那种小人，看关节找得准不准；
 #   再用假的 bpy 走一遍从 Blender 收集物体的流程。用法：python3 blender_avatar_check.py 输出文件夹
-import os, sys
+import math, os, sys
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core"))
 # 造几个测试用的小人（glTF 坐标：y 朝上、面朝 +z），像捞小智在 Blender 里用基本形状搭的那种
@@ -178,6 +178,50 @@ def main(out):
             assert rep["morphs"] == morphs, (tag, rep["morphs"])
         assert pv[:8] == b"\x89PNG\r\n\x1a\n"
     print("ok 关节：起了名字的、没名字的（按形状认）、平举的、合成一个物体的、本来有骨架（Mixamo）的，都找得准")
+    # 自动摆正：侧着、背着、斜着、躺着的都转成站着、脸朝前（看脸和头发的颜色、脚尖朝哪）
+    def turned(R, names=True):
+        ps, bs = doll(names)
+        for p in ps:
+            p["pos"] = p["pos"] @ R.T
+            p["nor"] = p["nor"] @ R.T
+        return ps
+    def ry(d):
+        a = math.radians(d); return np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
+    rx = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]])   # 往后倒，躺下
+    for tag, R, names in [("right", ry(90), True), ("left", ry(-90), False), ("back", ry(180), True), ("odd", ry(37), True), ("lying", rx, True), ("lying_side", rx @ ry(90), False)]:
+        glb, rep, pv = BA.build(turned(R, names), None)
+        open(os.path.join(out, "turn_" + tag + ".png"), "wb").write(pv)
+        J = rep["joints"]
+        for k, (x, y) in hang.items():
+            d = ((J[k][0] / H - x) ** 2 + (J[k][1] / H - y) ** 2) ** 0.5
+            assert d < 0.08 * 1.7, "%s 转过来以后 %s 不对：%s %s" % (tag, k, J[k], rep["fixed"])
+        assert J["toe_L"][2] > J["ankle_L"][2], (tag, "脚尖要朝前", rep["fixed"])
+        assert rep["fixed"], tag
+    # 像 AI 生成的模型：一整块、材质一个颜色、颜色全在贴图上（gather 从贴图取到每个顶点）；鞋子不往前（只能靠脸认前后）
+    ps, _ = doll(False)
+    Pc, Tc, Cc, b0 = [], [], [], 0
+    for k, p in enumerate(ps):
+        P = p["pos"].copy()
+        if k in (13, 14):   # 鞋：前后对称
+            P[:, 2] -= P[:, 2].mean()
+        c = np.tile([0.3, 0.32, 0.4], (len(P), 1))
+        if k == 0:   # 头：前面皮肤，后面（被头发挡住）
+            c[P[:, 2] > 0.02] = [0.93, 0.78, 0.68]
+        if k == 1:   # 头发：黑
+            c[:] = [0.08, 0.06, 0.05]
+        Pc.append(P); Tc.append(p["tri"] + b0); Cc.append(c); b0 += len(P)
+    for deg in (180, 90):
+        R = ry(deg)
+        one = {"name": "dacf2052-19b9", "path": ["Collection"], "pos": np.concatenate(Pc) @ R.T, "nor": np.zeros((b0, 3)) + [0, 0, 1], "uv": None, "tri": np.concatenate(Tc),
+               "mat": np.zeros(sum(len(t) for t in Tc), int), "groups": None, "materials": [{"name": "贴图", "color": [1, 1, 1, 1]}], "col": np.concatenate(Cc)}
+        glb, rep, pv = BA.build([one], None)
+        J = rep["joints"]
+        assert rep["fixed"] and "脸朝前" in rep["fixed"][-1], (deg, rep["fixed"])
+        assert J["head"][2] < J["headTop"][2] + 0.2 and abs(J["shoulder_L"][0] / H - 0.215) < 0.1, (deg, J["shoulder_L"])
+    print("ok 一整块、颜色在贴图上的模型：靠脸（皮肤色）和后脑勺（头发）认出前后")
+    glb, rep, pv = BA.build(doll(True)[0], None)
+    assert rep["fixed"] == [], rep["fixed"]
+    print("ok 自动摆正：侧着（左右）、背着、斜着、躺着的都转成站着、脸朝前；本来就正的不动")
     # 名字认部位
     for n, lab in [("左臂", "arm"), ("右手", "hand"), ("头发", "hair"), ("眼镜", "glasses"), ("左眼", "eye"), ("嘴巴", "mouth"), ("身体", "torso"), ("裙子", "torso"), ("左鞋", "foot"), ("右腿", "leg"), ("UpperArm.L", "arm"), ("Hand_R", "hand"), ("Head", "head"), ("Armature", None), ("Cube.001", None)]:
         assert BA.label_of(n) == lab, (n, BA.label_of(n), lab)

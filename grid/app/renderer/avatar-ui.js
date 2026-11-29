@@ -51,13 +51,27 @@
   $("#avBuild").onclick = run(() => call("showAvatarBuild", {}), (r) => { toast("3D 小人做好了，已经换上"); if (r && r.notes && r.notes.length) $("#avMsg").textContent = r.notes.join("；"); changed(); });
   $("#avImport").onclick = run(() => call("showAvatarImport"), (r) => { if (r) { toast("换上了导入的 3D 形象"); changed(); } });
   // Blender 里做好的人物一键导入：认部位、绑骨骼、换上（Blender 要开着、连着；先在 Blender 里选中人物）
-  if ($("#avBlender")) $("#avBlender").onclick = run(() => call("showAvatarBlender", {}), (r) => {
-    if (!r) return;
-    const parts = (r.parts || []).filter((p) => p.part).length, morph = (r.morphs || []).length ? "会眨眼、说话张嘴" : "";
-    toast("换上了 Blender 里的人物");
-    $("#avMsg").textContent = `从 Blender 导入了 ${(r.objects || []).length} 个物体，认出 ${parts} 个部位${morph ? "，" + morph : ""}。` + ((r.warn || []).length ? "注意：" + r.warn.join("；") : "");
-    changed();
-  });
+  //   要算几十秒（Blender 那边会卡住一会儿）：按钮上显示在导、过了几秒；结果和出的错写在卡片上（不是一闪就没）
+  if ($("#avBlender")) $("#avBlender").onclick = async () => {
+    const b = $("#avBlender"), m = $("#avBlMsg");
+    if (busy || b.disabled) return;
+    const t0 = Date.now(), label = b.textContent;
+    const tick = () => { const s = Math.round((Date.now() - t0) / 1000); m.className = "muted small av-blmsg"; m.textContent = `正在从 Blender 导入（${s} 秒）：认部位、绑骨骼……模型大的话要一两分钟，这时 Blender 会卡住，别关它。`; };
+    b.disabled = true; b.textContent = "导入中…"; m.hidden = false; tick();
+    const timer = setInterval(tick, 1000);
+    try {
+      const r = await call("showAvatarBlender", {});
+      const parts = (r.parts || []).filter((p) => p.part), names = [...new Set(parts.map((p) => ({ head: "头", hair: "头发", eye: "眼睛", mouth: "嘴", torso: "身子", arm: "胳膊", hand: "手", leg: "腿", foot: "脚", neck: "脖子", brow: "眉毛", glasses: "眼镜" }[p.part] || p.part)))];
+      const morph = (r.morphs || []).length ? "会眨眼、说话张嘴" : "";
+      m.className = "small av-blmsg ok";
+      m.textContent = ((r.fixed || []).length ? "✓ " + r.fixed.join("；") + "。\n" : "") + `✓ 换上了：用了 Blender 里 ${(r.objects || []).length} 个物体` + (names.length ? `，认出 ${names.join("、")}` : "") + (morph ? `，${morph}` : "") + "。右边那张检查图：每种颜色跟一根骨头动，红点是关节。" + ((r.warn || []).length ? "\n注意：" + r.warn.join("；") : "");
+      toast("换上了 Blender 里的人物");
+      changed();
+    } catch (e) {
+      m.className = "small av-blmsg err"; m.textContent = "没导成：" + msgOf(e);
+      toast("没导成：" + msgOf(e), true);
+    } finally { clearInterval(timer); b.disabled = false; b.textContent = label; refresh(); }
+  };
   $("#avRobot").onclick = run(() => call("showAvatarUse", "robot"), () => changed());
   $("#avWipe").onclick = run(async () => { if (!confirm("照片、立绘、3D 模型全部删掉，授权也撤回？")) return null; const r = await call("showAvatarWipe"); $("#avCands").innerHTML = ""; changed(); toast("都删掉了"); return r; });
   $("#avVoice").onclick = run(async () => {

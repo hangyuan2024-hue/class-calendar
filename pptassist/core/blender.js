@@ -50,7 +50,7 @@ const RULES = `用 Blender（老师电脑上开着的 Blender，通过 blender_ 
 7. 要图 / 视频：blender_render（still 一张图、animation 一段 mp4）；只是看看效果用 blender_look，别动不动就渲染（慢）。动画先 lx.frames 定好帧数。
 8. 坐标：Z 朝上，单位是米；角度一律写度数（lx 帮手自己换算）。
 9. 不要动老师没说的东西；要清空场景、删很多东西之前先问一句。不能碰电脑上的文件和网络：存文件、导入导出用 blender_file。
-11. 老师说把 Blender 里的人物（比如赵老师的形象）「导入成捞小智的形象 / 换成这个形象 / 让它动起来」：用 blender_avatar（先 blender_scene 看看人物是哪些物体；老师选中了就直接导）。看返回的 parts 和 warn：胳膊、手、眼睛、嘴认错或者没认出来，就按物体名字用 parts 指定再导一次。导好告诉老师认出了什么、会不会眨眼张嘴。
+11. 老师说把 Blender 里的人物（比如赵老师的形象）「导入成捞小智的形象 / 换成这个形象 / 让它动起来」：用 blender_avatar（先 blender_scene 看看人物是哪些物体；老师选中了就直接导）。躺着、侧着、背对着都会自动摆正（返回的 fixed 说了怎么转的），不用先在 Blender 里转。看返回的 parts 和 warn：胳膊、手、眼睛、嘴认错或者没认出来，就按物体名字用 parts 指定再导一次。导好告诉老师认出了什么、会不会眨眼张嘴。
 10. 每做完一步用一句话说做了什么；全部做完总结一下，告诉老师在 Blender 里怎么看（按小键盘 0 看镜头、空格播放动画）。`;
 
 // 模型传代码的写法不一（code / script / python / source，还有整段带着 ```）：都认
@@ -370,7 +370,7 @@ function create(o = {}) {
           if (onAv) used = await onAv(r.path, r);
           let seen = "";
           if (look && r.check) { try { seen = String(await look([r.check], "这是把一个 3D 人物绑上骨骼后的检查图（正面）：每种颜色是跟着同一根骨头动的一块，黑线是骨骼，红点是关节。看看：两条胳膊、两只手是不是各自一种颜色、没有和身子混在一起；红点是不是在肩膀、手肘、手腕、脖子、胯、膝盖、脚踝的位置。只说看到的问题，没问题就说「没问题」。")).slice(0, 400); } catch (e) {} }
-          return { ok: true, used: !!used, objects: r.objects && r.objects.length, how: r.how, parts: (r.parts || []).map((p) => p.name + "→" + (p.part || "?") + (p.side || "")).slice(0, 40), warn: r.warn, morphs: r.morphs, ...(seen ? { check_seen: seen } : {}),
+          return { ok: true, used: !!used, fixed: r.fixed || [], objects: r.objects && r.objects.length, how: r.how, parts: (r.parts || []).map((p) => p.name + "→" + (p.part || "?") + (p.side || "")).slice(0, 40), warn: r.warn, morphs: r.morphs, ...(seen ? { check_seen: seen } : {}),
             note: used ? "已经换上了：捞小智现在用这个形象（形象卡片里能换回机器人）" : "做好了：" + r.path };
         } },
       { name: "blender_undo", perm: () => ({ kind: "blender", title: "撤销 Blender 里的上一步" }), desc: "撤销 Blender 里上一步改动（老师说「不对」「改回去」，或者一步做坏了想重来）", params: {}, changes: true, say: () => "撤销 Blender 里的上一步", run: () => call("undo", {}, 30000) },
