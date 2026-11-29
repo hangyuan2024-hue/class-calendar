@@ -201,6 +201,12 @@
       setMode: (m) => { if (m === mode) return; mode = m; if (m === "think") a.mood("think", 20); else if (m === "listen") a.mood("nod", 1.2); else a.mood("idle", 0.5); },
       setManual: (v) => a.setManual(v), dispose: () => a.dispose() };
   }
+  // base64 → 字节（页面不许 fetch（connect-src 'none'），用 atob；一次转一大块，几 MB 的模型一眨眼）
+  function unb64(b64) {
+    const bin = atob(b64), n = bin.length, u8 = new Uint8Array(n);
+    for (let i = 0; i < n; i++) u8[i] = bin.charCodeAt(i);
+    return u8;
+  }
   // 形象库的情况（谁给了哪个演说人）：换演说人、换形象时看一眼
   let AVS = null, bindLoading = null;
   const boundOf = (p) => (p && AVS && AVS.keyed && AVS.bind && AVS.bind[p.key]) || null;
@@ -214,7 +220,7 @@
     if (!b64) { if ((av && av.own) || (av && av.bound)) { try { av.dispose(); } catch (e) {} av = null; host.innerHTML = ""; personaKey = null; mountPersona(); } paintPersona(); return; }
     if (!window.LaoAvatar || !window.THREE || !window.THREE.GLTFLoader) return;
     try {
-      const u8 = new Uint8Array(await (await fetch("data:application/octet-stream;base64," + b64)).arrayBuffer());   // 浏览器自己解（快；一个字一个字转，几十 MB 的模型会卡住界面）
+      const u8 = unb64(b64);
       if (av) try { av.dispose(); } catch (e) {}
       av = null; host.innerHTML = "";
       const a = window.LaoAvatar.create(host, window.LaoAvatar.sanitize({}), { transparent: true });
@@ -247,7 +253,7 @@
       bindLoading = key;
       call("showAvatarModelFor", p.key).then(async (b64) => {
         if (!b64 || personaKey !== key) return;
-        const u8 = new Uint8Array(await (await fetch("data:application/octet-stream;base64," + b64)).arrayBuffer());
+        const u8 = unb64(b64);
         const a = window.LaoAvatar.create(host, window.LaoAvatar.sanitize({}), { transparent: true });
         try { await a.setAi(u8.buffer, window.LaoAvatar.sanitize({ faceStyle: "ai3d" })); } catch (e) { try { a.dispose(); } catch (x) {} throw e; }
         if (personaKey !== key) { try { a.dispose(); } catch (e) {} return; }
@@ -268,7 +274,7 @@
         // 照片做的 3D 公仔：先用公仔顶着，读好了换上（读不出来就一直用公仔）
         if (g && window.THREE.GLTFLoader) call("showPersonaGlb", gi).then(async (b64) => {
           if (!b64 || personaKey !== key) return;
-          const u8 = new Uint8Array(await (await fetch("data:application/octet-stream;base64," + b64)).arrayBuffer());   // 浏览器自己解（快；一个字一个字转，几十 MB 的模型会卡住界面）
+          const u8 = unb64(b64);
           await a.setAi(u8.buffer, window.LaoAvatar.sanitize({ ...lk.spec, faceStyle: "ai3d" })); av.glb = true; setTimeout(() => act("wave", 2), 200);
         }).catch((e) => toast(p.name + "的 3D 形象读不出来，先用公仔：" + msgOf(e), true));
         return;
