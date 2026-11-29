@@ -222,16 +222,23 @@ def auto_labels(pos, vlab, vside, groups, H=H_TARGET):
     # 身子：中间、跨过半身高的最大一块
     torso = [x for x in G if x["lab"] == "torso"]
     if not torso:
-        cand = [x for x in free if cen(x) and x["lo"][1] < 0.72 * H and x["hi"][1] > 0.45 * H and x["ext"][1] < 0.7 * H]
+        # 身子：中间、从腰往上一直到脖子的那块（不是最大的那块：A 字裙、大裙摆可能比上身还大）
+        cand = [x for x in free if cen(x) and x["lo"][1] < 0.6 * H and x["hi"][1] > 0.45 * H and x["ext"][1] < 0.7 * H]
         if cand:
-            t = max(cand, key=lambda x: x["vol"])
+            vmax = max(x["vol"] for x in cand)
+            t = max([x for x in cand if x["vol"] > 0.15 * vmax], key=lambda x: x["hi"][1])
             setl(t, "torso")
             torso = [t]
     if not torso:
         return vlab, vside, info
     T_lo = min(x["lo"][1] for x in torso)
     T_hi = max(x["hi"][1] for x in torso)
-    T_half = max(max(abs(x["hi"][0] - xc), abs(x["lo"][0] - xc)) for x in torso)
+    # 身子多宽：按胸口那一段量（裙摆再宽也不算）
+    tm = np.zeros(len(pos), bool)
+    for x in torso:
+        tm |= x["m"]
+    chest = tm & (pos[:, 1] > T_lo + 0.6 * (T_hi - T_lo))
+    T_half = float(np.abs(pos[chest, 0] - xc).max()) if chest.any() else max(max(abs(x["hi"][0] - xc), abs(x["lo"][0] - xc)) for x in torso)
     free = [x for x in G if x["lab"] == ""]
     # 头：中间、在身子上面的最大一块；和它重叠的（头发、帽子）也跟头
     head = [x for x in G if x["lab"] == "head"]
@@ -316,10 +323,75 @@ def _runs(row):
     return list(zip(st.tolist(), en.tolist()))
 
 
+# ---------------------------------------------------------------- 横着切一刀：看截面上有几圈（一整块网格里分出胳膊）
+def weld(pos, eps=1e-5):
+    key = np.round(pos / eps).astype(np.int64)
+    _, w = np.unique(key, axis=0, return_inverse=True)
+    return w.reshape(-1)
+
+
+def _welded(pos, wv):
+    out = np.zeros((wv.max() + 1, 3))
+    out[wv] = pos
+    return out
+
+
+def slice_loops(pos, tri, h):
+    """在高度 h 横切网格：返回每一圈截线上的点（N,3）。网格碰在一起的地方是一圈，中间有缝（哪怕一毫米）就是两圈"""
+    vy = pos[:, 1] - h
+    vy[np.abs(vy) < 1e-9] = 1e-9
+    up = vy > 0
+    su = up[tri].sum(1)
+    T = tri[(su == 1) | (su == 2)]
+    if not len(T):
+        return []
+    ks, ps = [], []
+    for a_, b_ in ((0, 1), (1, 2), (2, 0)):
+        a, b = T[:, a_], T[:, b_]
+        x = up[a] != up[b]
+        k = np.where(x, np.minimum(a, b).astype(np.int64) * 10_000_000 + np.maximum(a, b), -1)
+        t = vy[a] / (vy[a] - vy[b])
+        ks.append(k)
+        ps.append(pos[a] + (pos[b] - pos[a]) * t[:, None])
+    K = np.stack(ks, 1)
+    Pt = np.stack(ps, 1)
+    sel = K >= 0
+    ek = np.full((len(T), 2), -1, np.int64)
+    ep = np.zeros((len(T), 2, 3))
+    for r in range(len(T)):
+        c = np.nonzero(sel[r])[0][:2]
+        if len(c) == 2:
+            ek[r] = K[r, c]
+            ep[r] = Pt[r, c]
+    ok = (ek >= 0).all(1)
+    ek, ep = ek[ok], ep[ok]
+    if not len(ek):
+        return []
+    uk, inv = np.unique(ek.reshape(-1), return_inverse=True)
+    inv = inv.reshape(-1, 2)
+    par = np.arange(len(uk))
+
+    def f(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+    for a, b in inv:
+        ra, rb = f(a), f(b)
+        if ra != rb:
+            par[max(ra, rb)] = min(ra, rb)
+    root = np.array([f(x) for x in range(len(uk))])
+    pts = np.zeros((len(uk), 3))
+    pts[inv[:, 0]] = ep[:, 0]
+    pts[inv[:, 1]] = ep[:, 1]
+    return [pts[root == r] for r in np.unique(root)]
+
+
 # ---------------------------------------------------------------- 找关节
 class Finder:
-    def __init__(self, P, lab_of_pt, side_of_pt):
+    def __init__(self, P, lab_of_pt, side_of_pt, mesh=None):
         self.P, self.lab, self.side = P, lab_of_pt, side_of_pt
+        self.mesh = mesh   # (焊好的顶点, 三角形)：横切找胳膊用
         self.H = float(P[:, 1].max())
         self.warn, self.how = [], {}
         c = self.H / 160.0
@@ -486,7 +558,7 @@ class Finder:
             if len(arm) + len(hand) > 40:
                 self._arm_from_parts(J, s, nm, P[arm] if len(arm) else None, P[hand] if len(hand) else None)
                 self.how["arm_" + nm] = "部件"
-            elif not self._arm_from_silhouette(J, s, nm, x0, yc, yn, torso_half):
+            elif not (self.mesh is not None and self._arm_from_slices(J, s, nm, x0, yc, yn)) and not self._arm_from_silhouette(J, s, nm, x0, yc, yn, torso_half):
                 self._arm_guess(J, s, nm, x0, yc, yn, torso_half)
         return J
 
@@ -515,6 +587,58 @@ class Finder:
             wr = sh + (tip - sh) * 0.73
         el = sh + (wr - sh) * 0.507
         J["shoulder_" + nm], J["elbow_" + nm], J["wrist_" + nm], J["handTip_" + nm] = sh, el, wr, tip
+
+    def _arm_from_slices(self, J, s, nm, x0, yc, yn):
+        """一层层横切：身子那圈旁边单独的小圈是胳膊（头发垂在后面的不算）；从上往下连成一条，就是胳膊的中线"""
+        pos, tri = self.mesh
+        H = self.H
+        lv = np.arange(yn - 0.03 * H, max(yc - 0.12 * H, 0.2 * H), -0.012 * H)
+        chain = []
+        miss = 0
+        for h in lv:
+            loops = slice_loops(pos, tri, h)
+            if not loops:
+                continue
+            info = [(L, L.mean(0), L.max(0) - L.min(0)) for L in loops if len(L) >= 4]
+            if not info:
+                continue
+            # 身子那圈：包着中线、最大的
+            body = max(info, key=lambda q: (q[0][:, 0].min() - 0.01 <= x0 <= q[0][:, 0].max() + 0.01, len(q[0])))
+            bz, bd = body[1][2], max(body[2][2], 1e-6)
+            cand = [q for q in info if q is not body and (q[1][0] - x0) * s > 0 and q[2][0] < 0.14 * H and q[2][2] < 0.16 * H
+                    and q[1][2] > bz - 0.35 * bd                                  # 不是垂在背后的头发
+                    and (q[1][0] - x0) * s > 0.04 * H]
+            if chain and cand:
+                last = chain[-1][1]
+                cand = [q for q in cand if np.linalg.norm(q[1][[0, 2]] - last[[0, 2]]) < 0.08 * H] or []
+            if cand:
+                q = max(cand, key=lambda q: len(q[0]))
+                chain.append((h, q[1], q[2]))
+                miss = 0
+            elif chain:
+                miss += 1
+                if miss > 2:
+                    break
+        if len(chain) < 6:
+            return False
+        ys = np.array([c[0] for c in chain])
+        C = np.array([c[1] for c in chain])
+        C[:, 1] = ys
+        dia = float(np.median([max(c[2][0], c[2][2]) for c in chain]))
+        top, bot = C[0], C[-1]
+        sh = top + np.array([0, min(0.6 * dia, yn - 0.02 * H - top[1]), 0])
+        sh[1] = min(sh[1], yn - 0.02 * H)
+        d = C[-1] - C[0]
+        if np.linalg.norm(d) < 1e-6:
+            return False
+        d /= np.linalg.norm(d)
+        # 胳膊（到指尖）一般是身高的 0.36 左右；量到的比这短（手碰着身子、裙子，下面分不出来了）就按这个长度往下接
+        L_meas = float(np.linalg.norm(bot - sh)) + 0.5 * dia
+        L = max(L_meas, 0.34 * H)
+        tip = sh + d * L
+        self._chain(J, nm, sh, tip)
+        self.how["arm_" + nm] = "横切" + ("" if L_meas >= 0.34 * H else "（手碰着身子，按比例接上）")
+        return True
 
     def _arm_from_silhouette(self, J, s, nm, x0, yc, yn, torso_half):
         """身子旁边单独的那块（从正面看和身子之间有缝）"""
@@ -611,7 +735,35 @@ def fix_order(J, warn):
 
 
 # ---------------------------------------------------------------- 蒙皮
-def skin(pos, vlab, vside, J, group_w=None):
+def _arm_gate(pos, nor, J, nm, H=H_TARGET):
+    """没名字的皮（一整块网格）里哪些是这条胳膊：离胳膊骨头不超过胳膊本身的粗细，而且表面朝外（背着骨头）。
+    胳膊贴着裙子、身子的时候，裙子那块离骨头也近，但它的表面是朝另一边的——不会被胳膊带走"""
+    segs = [(J["shoulder_" + nm], J["elbow_" + nm]), (J["elbow_" + nm], J["wrist_" + nm]), (J["wrist_" + nm], J["handTip_" + nm])]
+    best = np.full(len(pos), np.inf)
+    rad = np.zeros((len(pos), 3))
+    tt = np.zeros(len(pos))
+    which = np.zeros(len(pos), int)
+    for k, (a, b) in enumerate(segs):
+        ab = b - a
+        L2 = max(float(ab @ ab), 1e-12)
+        t = np.clip((pos - a) @ ab / L2, 0, 1)
+        c = a + t[:, None] * ab
+        v = pos - c
+        d = np.linalg.norm(v, axis=1)
+        m = d < best
+        best[m], rad[m], tt[m], which[m] = d[m], v[m], t[m], k
+    rad /= np.maximum(best[:, None], 1e-9)
+    nn = nor / np.maximum(np.linalg.norm(nor, axis=1, keepdims=True), 1e-9)
+    dot = (rad * nn).sum(1)
+    # 胳膊多粗：大臂、小臂中段朝外的皮离骨头的距离
+    m = (which < 2) & (tt > 0.15) & (tt < 0.85) & (dot > 0.7) & (best < 0.08 * H)
+    r = float(np.median(best[m])) if m.sum() > 20 else 0.035 * H
+    r = float(np.clip(r, 0.012 * H, 0.07 * H))
+    ok = (best < max(1.6 * r, r + 0.012 * H)) & ((dot > -0.1) | (best < 0.5 * r))
+    return ok, r
+
+
+def skin(pos, vlab, vside, J, group_w=None, nor=None):
     """每个顶点跟哪几根骨头动（最多 4 根）。group_w：(N, 17) 本来刷好的权重（行和为 0 的照算）"""
     n = len(pos)
     K = len(NAMES)
@@ -638,13 +790,17 @@ def skin(pos, vlab, vside, J, group_w=None):
         only((vlab == "leg") & (vside == s), leg_k[s])
         only((vlab == "foot") & (vside == s), [leg_k[s][2]])
     only(vlab == "torso", body_k + [ix["hip_L"], ix["hip_R"]])
-    # 没名字的：胳膊只管身子外侧的（肩膀以外），腿只管裆部以下的
+    # 没名字的：胳膊只管胳膊粗细以内、表面朝外的皮（有法线时）；不然按位置：肩膀以外的；腿只管裆部以下的
     un = vlab == ""
     for s in (1, -1):
         nm = "L" if s > 0 else "R"
-        inner = (pos[:, 0] - J["chest"][0]) * s < (abs(J["shoulder_" + nm][0] - J["chest"][0]) * 0.8)
-        low_arm = pos[:, 1] < J["shoulder_" + nm][1] - 0.25 * abs(J["shoulder_" + nm][1] - J["hips"][1])
-        bad = un & (inner & low_arm | ((pos[:, 0] - J["chest"][0]) * s < 0))
+        if nor is not None:
+            ok, _ = _arm_gate(pos, nor, J, nm)
+            bad = un & (~ok | ((pos[:, 0] - J["chest"][0]) * s < 0))
+        else:
+            inner = (pos[:, 0] - J["chest"][0]) * s < (abs(J["shoulder_" + nm][0] - J["chest"][0]) * 0.8)
+            low_arm = pos[:, 1] < J["shoulder_" + nm][1] - 0.25 * abs(J["shoulder_" + nm][1] - J["hips"][1])
+            bad = un & (inner & low_arm | ((pos[:, 0] - J["chest"][0]) * s < 0))
         allow[np.ix_(bad, arm_k[s])] = False
         allow[np.ix_(un & ((pos[:, 0] - J["hips"][0]) * s < -0.01), leg_k[s])] = False
     allow[np.ix_(un & (pos[:, 1] > J["hips"][1] + 0.03), leg_k[1] + leg_k[-1])] = False
@@ -1003,7 +1159,7 @@ def auto_orient(pos, col=None):
 
 
 # ---------------------------------------------------------------- 主流程（不碰 bpy，测试里直接喂数据）
-def build(objs, bones=None, parts=None, name="LaoAvatar"):
+def build(objs, bones=None, parts=None, name="LaoAvatar", auto=True):
     """objs：[{name, path（上级的名字，认名字用）, pos (N,3) glTF 坐标, nor, uv（可以 None）, tri (M,3), mat (M,) 全局材质下标, groups（可以 None：{"names": [...], "w": (N,G)})}]
     bones：{名字: {head, tail, parent}}（glTF 坐标）或 None；parts：老师 / 模型指定的 {标签: [物体名]}
     返回 (glb bytes, report dict, 检查图 png bytes)"""
@@ -1070,7 +1226,7 @@ def build(objs, bones=None, parts=None, name="LaoAvatar"):
     tri = np.concatenate([o["tri"] + b for o, b in zip(objs, np.cumsum([0] + [len(o["pos"]) for o in objs])[:-1])]).astype(np.int64)
     fmat = np.concatenate([o["mat"] for o in objs]).astype(np.int64)
     # 名字认不出的：按形状认（每个物体一块；只有一个物体的话，按连在一起的几块分）
-    if (vlab == "").any():
+    if auto and (vlab == "").any():
         grp = vobj.copy()
         if len(objs) <= 2:
             grp = components(pos, tri) + vobj * 100000
@@ -1087,7 +1243,8 @@ def build(objs, bones=None, parts=None, name="LaoAvatar"):
     SP, sk = sample_surface(pos, tri, 60000)
     vert_of = np.where(sk >= 0, tri[np.maximum(sk, 0), 0], np.arange(len(SP)) - (len(SP) - len(pos)))
     vert_of = np.clip(vert_of, 0, len(pos) - 1)
-    F = Finder(SP, vlab[vert_of], vside[vert_of])
+    wv = weld(pos)
+    F = Finder(SP, vlab[vert_of], vside[vert_of], mesh=(_welded(pos, wv), wv[tri]))
     parts_pts = {}
     for lab in set(vlab.tolist()):
         if lab:
@@ -1133,8 +1290,8 @@ def build(objs, bones=None, parts=None, name="LaoAvatar"):
         if (G.sum(1) > 1e-6).mean() > 0.9:
             group_w = G
             how["weights"] = "用了原来刷好的权重"
-    jidx, w = skin(pos, vlab, vside, J, group_w)
     nor = np.concatenate([o["nor"] for o in objs]).astype(np.float64)
+    jidx, w = skin(pos, vlab, vside, J, group_w, nor)
     pos, nor = relax_arms(pos, nor, jidx, w, J, warn)
     blink, talk, has = morphs(pos, vlab, vobj)
     morph = [(k, d * 1.0) for k, d in (("blink", blink), ("talk", talk)) if k in has]
@@ -1164,7 +1321,7 @@ def _to_gltf(M):   # Blender（Z 朝上，人面朝 -Y）→ glTF（Y 朝上，�
     return np.stack([M[:, 0], M[:, 2], -M[:, 1]], 1)
 
 
-def gather(bpy, names=None, collection=None, scenery_ok=False):
+def gather(bpy, names=None, collection=None, scenery_ok=False, max_tris=80000):
     """从 Blender 收集人物 → objs, bones, info"""
     import os
     scene = bpy.context.scene
@@ -1232,6 +1389,29 @@ def gather(bpy, names=None, collection=None, scenery_ok=False):
     old = {a: a.data.pose_position for a in arms}
     for a in arms:
         a.data.pose_position = "REST"
+    # 面太多的（AI 生成的模型常有几十万个面）先减面：说话、挥手用不着那么细，文件小了捞小智读得快、动得顺
+    dec, total = [], 0
+    for o in obs:
+        if o.type == "MESH":
+            try:
+                total += len(o.data.loops) - 2 * len(o.data.polygons)
+            except Exception:
+                pass
+    if max_tris and total > max_tris * 1.2:
+        r = max(0.02, float(max_tris) / total)
+        for o in obs:
+            if o.type != "MESH" or not hasattr(o.modifiers, "new"):
+                continue
+            try:
+                m = o.modifiers.new("laolao_decimate", "DECIMATE")
+                m.ratio = r
+                try:
+                    m.use_collapse_triangulate = True
+                except Exception:
+                    pass
+                dec.append((o, m))
+            except Exception:
+                pass
     vl.update()
     dg = bpy.context.evaluated_depsgraph_get()
     mats, mkey, pix = [], {}, {}
@@ -1346,12 +1526,20 @@ def gather(bpy, names=None, collection=None, scenery_ok=False):
                     t = Mw[:3, :3] @ np.array(b.tail_local) + Mw[:3, 3]
                     bones[b.name] = {"head": _to_gltf(h[None])[0], "tail": _to_gltf(t[None])[0], "parent": b.parent.name if b.parent else None}
     finally:
+        for o, m in dec:
+            try:
+                o.modifiers.remove(m)
+            except Exception:
+                pass
         for a, v in old.items():
             a.data.pose_position = v
         vl.update()
     for o in objs:
         o["materials"] = mats
-    return objs, bones, {"source": how, "objects": [o["name"] for o in objs]}
+    info = {"source": how, "objects": [o["name"] for o in objs]}
+    if dec:
+        info["decimated"] = [int(total), int(sum(len(o["tri"]) for o in objs))]
+    return objs, bones, info
 
 
 def _pixels(info, cache):
@@ -1484,8 +1672,11 @@ def _mat_info(bpy, m, os):
 def run(bpy, args):
     """连接插件的 avatar 命令：args = {path, objects?, collection?, parts?, name?}"""
     import base64
-    objs, bones, info = gather(bpy, args.get("objects"), args.get("collection"), bool(args.get("scenery")))
+    objs, bones, info = gather(bpy, args.get("objects"), args.get("collection"), bool(args.get("scenery")), int(args.get("max_tris") or 80000))
     glb, rep, pv = build(objs, bones, args.get("parts"), name="LaoAvatar")
+    if info.get("decimated"):
+        a, b = info["decimated"]
+        rep["fixed"] = ["模型有 %.1f 万个面，减到 %.1f 万（动起来顺，看着差不多；Blender 里的原模型没动）" % (a / 1e4, b / 1e4)] + rep["fixed"]
     p = args.get("path")
     if p:
         with open(p, "wb") as f:

@@ -100,8 +100,15 @@ class UVL:
     def __init__(self, uv): self.data = Seq(len(uv), uv=uv)
 class UVS:
     def __init__(self, uv): self.active = UVL(uv) if uv is not None else None
+class Mod:
+    def __init__(self, typ): self.type, self.ratio = typ, 1.0
+class Mods(list):
+    def __init__(self, o): super().__init__(); self.o = o; self.removed = 0
+    def new(self, name, typ): m = Mod(typ); self.append(m); return m
+    def remove(self, m): list.remove(self, m); self.removed += 1
 class Mesh:
     def __init__(self, P, T, uv=None):
+        self._P, self._T = P, T
         n = len(P); vn = P - P.mean(0); vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-9)
         loops = T.reshape(-1)
         self.vertices = Seq(n, co=P, normal=vn, items=[])
@@ -123,14 +130,22 @@ class Obj:
         self.matrix_world = M if M is not None else np.eye(4).tolist()
         self.mesh = Mesh(P, T) if P is not None else None
         self.material_slots = [Slot(mat)] if mat else []
-        self.parent, self.children, self.users_collection, self.modifiers, self.vertex_groups = None, [], [], [], []
+        self.parent, self.children, self.users_collection, self.vertex_groups = None, [], [], []
         lo, hi = (P.min(0), P.max(0)) if P is not None else (np.zeros(3), np.zeros(3))
         self.bound_box = [[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
         self.dimensions = list(hi - lo)
         self.cleared = 0
+        self.data = type("Me", (), {"loops": [0] * (len(T) * 3 if P is not None else 0), "polygons": [0] * (len(T) if P is not None else 0)})()
+        self.modifiers = Mods(self)
     def visible_get(self): return self._vis
     def evaluated_get(self, dg): return self
-    def to_mesh(self): return self.mesh
+    def to_mesh(self):
+        dec = [m for m in self.modifiers if m.type == "DECIMATE"]
+        if dec and self.mesh is not None:   # 减面：留一部分三角形
+            k = max(1, int(len(self.mesh.loop_triangles) * dec[0].ratio))
+            T = self.mesh._T[:k]
+            return Mesh(self.mesh._P, T)
+        return self.mesh
     def to_mesh_clear(self): self.cleared += 1
 class Objs(dict):
     def get(self, k, d=None): return dict.get(self, k, d)
@@ -145,6 +160,57 @@ class BPY:
         self.context = Ctx(obs, list(sel))
         self.data = type("D", (), {"objects": Objs({o.name: o for o in obs}), "collections": Objs()})()
         self.path = type("P", (), {"abspath": staticmethod(lambda f: f)})()
+
+
+def _glb_parts(glb):
+    import json, struct
+    n = struct.unpack("<I", glb[12:16])[0]
+    js = json.loads(glb[20:20 + n])
+    return js, glb[20 + n + 8:]
+
+
+def _acc(js, binc, i):
+    a = js["accessors"][i]; v = js["bufferViews"][a["bufferView"]]
+    dt = {5126: np.float32, 5123: np.uint16, 5125: np.uint32}[a["componentType"]]
+    k = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[a["type"]]
+    return np.frombuffer(binc, dt, a["count"] * k, v["byteOffset"]).reshape(a["count"], k)
+
+
+def skirt_doll():
+    ps, _ = doll(False)
+    for p in ps:
+        if p["name"] == "Mesh.007":   # 裙子 → A 字裙：上面窄、下面宽到手外面
+            P = p["pos"]
+            k = np.clip((0.8 - P[:, 1]) / 0.35, 0, 1)
+            sc = (0.19 + 0.13 * k) / 0.19
+            P[:, 0] *= sc; P[:, 2] *= sc
+            P[:, 1] = 0.8 - (0.8 - P[:, 1]) * 1.75
+            p["pos"] = P
+            c = P.mean(0); N = P - c; N[:, 1] = 0; p["nor"] = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+    for p in ps:   # 胳膊、身子的法线：从轴往外（真实模型的样子）
+        if p["name"] in ("Mesh.006", "Mesh.008", "Mesh.009"):
+            P = p["pos"]; a0, b0 = P[-2], P[-1]; ab = b0 - a0
+            t = np.clip((P - a0) @ ab / (ab @ ab), 0, 1); N = P - (a0 + t[:, None] * ab)
+            p["nor"] = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+    Pc, Tc, Nc, Lc, b0 = [], [], [], [], 0
+    for k, p in enumerate(ps):
+        Pc.append(p["pos"]); Tc.append(p["tri"] + b0); Nc.append(p["nor"]); Lc.append(np.full(len(p["pos"]), k)); b0 += len(p["pos"])
+    one = {"name": "dacf2052", "path": [], "pos": np.concatenate(Pc), "nor": np.concatenate(Nc), "uv": None, "tri": np.concatenate(Tc), "mat": np.zeros(sum(len(t) for t in Tc), int), "groups": None, "materials": MATS}
+    return one, np.concatenate(Lc)
+
+
+def skirt_case(out, auto):
+    one, which = skirt_doll()
+    glb, rep, pv = BA.build([one], None, auto=auto)
+    open(os.path.join(out, "skirt%s.png" % ("" if auto else "_onepiece")), "wb").write(pv)
+    js_, binc = _glb_parts(glb)
+    pr = js_["meshes"][0]["primitives"][0]["attributes"]
+    jn, wt = _acc(js_, binc, pr["JOINTS_0"]), _acc(js_, binc, pr["WEIGHTS_0"])
+    armk = [BA.NAMES.index(n) for n in ("shoulder_L", "elbow_L", "wrist_L", "shoulder_R", "elbow_R", "wrist_R")]
+    armw = sum((wt * (jn == k)).sum(1) for k in armk)
+    frac = float((armw[which == 7] > 0.1).mean())
+    arms = [float((armw[which == k] > 0.5).mean()) for k in (8, 9, 10, 11)]   # 两条胳膊、两只手
+    return frac, arms, rep
 
 
 def main(out):
@@ -222,6 +288,12 @@ def main(out):
     glb, rep, pv = BA.build(doll(True)[0], None)
     assert rep["fixed"] == [], rep["fixed"]
     print("ok 自动摆正：侧着（左右）、背着、斜着、躺着的都转成站着、脸朝前；本来就正的不动")
+    # 胳膊贴着裙子（一整块网格、A 字裙往外张、手碰到裙子）：裙子不能跟着胳膊走
+    for auto in (True, False):   # False：不按形状认部件（真的一整块网格走的路：剪影找关节 + 按胳膊粗细和表面朝向分皮）
+        frac, arms, rep = skirt_case(out, auto)
+        assert frac < 0.04, ("裙子有 %.0f%% 跟着胳膊动" % (frac * 100), auto, rep["how"])
+        assert min(arms) > 0.9, ("胳膊、手没跟着胳膊", auto, arms, rep["how"], rep["warn"])
+    print("ok 胳膊贴着裙子（一整块、A 字裙、手碰到裙子）：裙子不跟胳膊走，胳膊和手跟着胳膊（按部件认、按剪影认都对）")
     # 名字认部位
     for n, lab in [("左臂", "arm"), ("右手", "hand"), ("头发", "hair"), ("眼镜", "glasses"), ("左眼", "eye"), ("嘴巴", "mouth"), ("身体", "torso"), ("裙子", "torso"), ("左鞋", "foot"), ("右腿", "leg"), ("UpperArm.L", "arm"), ("Hand_R", "hand"), ("Head", "head"), ("Armature", None), ("Cube.001", None)]:
         assert BA.label_of(n) == lab, (n, BA.label_of(n), lab)
@@ -251,12 +323,17 @@ def main(out):
     sel = [o for o in obs if o.name in ("头", "身体", "左臂", "右臂", "左腿", "右腿")]
     rep2 = BA.run(BPY(obs, sel), {"path": os.path.join(out, "fake2.glb")})
     assert sorted(rep2["objects"]) == sorted(o.name for o in sel) and rep2["source"] == "选中的"
+    # 面太多：在 Blender 里临时加减面修改器，算完拿掉（原模型不动）；报告里说减了多少
+    rep3 = BA.run(BPY(obs, sel), {"path": os.path.join(out, "fake3.glb"), "max_tris": 2000})
+    assert rep3["fixed"] and "减到" in rep3["fixed"][0], rep3["fixed"]
+    assert rep3["tris"] < 3000, rep3["tris"]
+    assert all(len(o.modifiers) == 0 and o.modifiers.removed == 1 for o in sel), "减面的修改器要拿掉"
     try:
         BA.run(BPY(obs), {"objects": ["没有这个"], "path": os.path.join(out, "x.glb")})
         raise AssertionError("应该报错")
     except ValueError as e:
         assert "没有这个" in str(e)
-    print("ok 从 Blender 收集：没选就找场景里的人（地面、看不见的不要），选了就只用选中的")
+    print("ok 从 Blender 收集：没选就找场景里的人（地面、看不见的不要），选了就只用选中的；面太多的先减面，Blender 里的原模型不动")
 
 
 if __name__ == "__main__":

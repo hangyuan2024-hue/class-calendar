@@ -229,7 +229,10 @@ function createWindow() {
   win.loadFile(path.join(__dirname, "renderer", "index.html"));
   // 界面崩了 / 卡死：自己重新载入（后台的算力不受影响）
   win.webContents.on("render-process-gone", (e, d) => { svc.logs.add("界面崩了（" + d.reason + "）：重新载入", "error", "看门狗"); setTimeout(() => { if (win && !win.isDestroyed()) win.reload(); }, 1000); });
-  win.on("unresponsive", () => { svc.logs.add("界面没响应：30 秒后还不好就重新载入", "warn", "看门狗"); setTimeout(() => { if (win && !win.isDestroyed()) { try { win.webContents.forcefullyCrashRenderer(); } catch (e) {} win.reload(); } }, 30000); });
+  // 界面卡住：30 秒后还卡着才重新载入（以前是到点就重载，哪怕早就缓过来了——读大模型卡几秒，30 秒后被拉回对话页）
+  let stuck = 0;
+  win.on("unresponsive", () => { const me = ++stuck; svc.logs.add("界面没响应：30 秒后还不好就重新载入", "warn", "看门狗"); setTimeout(() => { if (stuck === me && win && !win.isDestroyed()) { svc.logs.add("界面卡了 30 秒：重新载入", "error", "看门狗"); try { win.webContents.forcefullyCrashRenderer(); } catch (e) {} win.reload(); } }, 30000); });
+  win.on("responsive", () => { if (stuck) { stuck = 0; svc.logs.add("界面缓过来了", "info", "看门狗"); } });
 }
 app.on("second-instance", show);
 app.whenReady().then(() => {

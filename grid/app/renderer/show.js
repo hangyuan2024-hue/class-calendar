@@ -207,7 +207,7 @@
     if (!b64) { if (av && av.own) { try { av.dispose(); } catch (e) {} av = null; host.innerHTML = ""; personaKey = null; mountPersona(); } return; }
     if (!window.LaoAvatar || !window.THREE || !window.THREE.GLTFLoader) return;
     try {
-      const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const u8 = new Uint8Array(await (await fetch("data:application/octet-stream;base64," + b64)).arrayBuffer());   // 浏览器自己解（快；一个字一个字转，几十 MB 的模型会卡住界面）
       if (av) try { av.dispose(); } catch (e) {}
       av = null; host.innerHTML = "";
       const a = window.LaoAvatar.create(host, window.LaoAvatar.sanitize({}), { transparent: true });
@@ -242,7 +242,7 @@
         // 照片做的 3D 公仔：先用公仔顶着，读好了换上（读不出来就一直用公仔）
         if (g && window.THREE.GLTFLoader) call("showPersonaGlb", gi).then(async (b64) => {
           if (!b64 || personaKey !== key) return;
-          const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          const u8 = new Uint8Array(await (await fetch("data:application/octet-stream;base64," + b64)).arrayBuffer());   // 浏览器自己解（快；一个字一个字转，几十 MB 的模型会卡住界面）
           await a.setAi(u8.buffer, window.LaoAvatar.sanitize({ ...lk.spec, faceStyle: "ai3d" })); av.glb = true; setTimeout(() => act("wave", 2), 200);
         }).catch((e) => toast(p.name + "的 3D 形象读不出来，先用公仔：" + msgOf(e), true));
         return;

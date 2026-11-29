@@ -979,6 +979,8 @@
   function buildAi(T, P, AI, K) {
     const { glow, mats } = K;
     const lao = AI.lao, F = lao.face || null, scene = AI.gltf.scene;
+    // 从 Blender 导入的（多半是写实的老师）：动作收着点——挥手在脸旁边、小幅度；比划在胸前；不蹦跳
+    const soft = lao.src === "blender" || lao.style === "soft";
     const managed = !!(T.ColorManagement && T.ColorManagement.legacyMode === false);
     const root3 = new T.Group(), body = new T.Group(); root3.add(body);
     const A = { root: root3, body };
@@ -994,7 +996,11 @@
       if (o.isBone) bones[o.name] = o;
       if (o.isMesh) {
         o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
-        const m = o.material; if (m && m.isMeshStandardMaterial) { m.metalness = 0; m.roughness = 0.66; own.push(m); }
+        const m = o.material; if (m && m.isMeshStandardMaterial) {
+          m.metalness = 0; m.roughness = 0.66; own.push(m);
+          // Blender 里导入的写实人物：贴图本身偏暗（按 Blender 的灯光调的），在捞小智的灯下发灰——让贴图自己亮一点，颜色不变
+          if (soft) { m.roughness = 0.72; if (m.map) { m.emissiveMap = m.map; m.emissive = new T.Color(0.32, 0.32, 0.32); } else m.emissive = m.color.clone().multiplyScalar(0.25); m.needsUpdate = true; }
+        }
         if (o.isSkinnedMesh) skinned.push(o);
       }
     });
@@ -1105,7 +1111,7 @@
       st.lookC = [lerp(st.lookC[0], st.lookT[0], 1 - Math.exp(-dt * 6)), lerp(st.lookC[1], st.lookT[1], 1 - Math.exp(-dt * 6))];
       st.beat *= Math.exp(-dt * 5);
       const LW = st.lookW * (1 - W.think) * (1 - W.point);
-      body.position.y = Math.sin(t * 1.4) * 0.004 + W.happy * Math.abs(Math.sin(t * 7)) * 0.01;
+      body.position.y = Math.sin(t * 1.4) * 0.004 + W.happy * Math.abs(Math.sin(t * 7)) * (soft ? 0.002 : 0.01);
       bones.hips.position.copy(hipsRest).add(V(Math.sin(t * 0.45) * 0.006, 0, 0)); bones.hips.rotation.set(0, 0, Math.sin(t * 0.45) * 0.012);
       bones.spine.rotation.set(Math.sin(t * 1.8) * 0.006 - W.think * 0.03 + W.bow * 0.32 + W.listen * 0.08 + st.beat * 0.03, 0, -Math.sin(t * 0.45) * 0.016);
       bones.chest.rotation.set(Math.sin(t * 1.8) * 0.008, 0, 0);
@@ -1127,18 +1133,21 @@
         const gT = S.clone().add(V(s * 0.25 * L, -0.5 * L, 0.6 * L)).add(V(0, 0.05 * Math.sin(ph) * L, 0.04 * Math.cos(ph * 1.3) * L));
         Tg = lerpV(Tg, gT, G2); pole = lerpV(pole, V(s * 0.6, -1, -0.3), G2);
         // 开心 / 在听：两手收到身前；重音：手往前顿一下
-        const hT = S.clone().add(V(-s * 0.05 * L, -0.55 * L, 0.55 * L)).add(V(0, W.happy * Math.sin(t * 7) * 0.04 * L, 0)), hold = Math.max(W.happy, W.listen * 0.7);
+        const hT = S.clone().add(V(-s * 0.05 * L, -0.55 * L, 0.55 * L)).add(V(0, W.happy * Math.sin(t * (soft ? 3 : 7)) * (soft ? 0.015 : 0.04) * L, 0)), hold = Math.max(W.happy, W.listen * 0.7);
         Tg = lerpV(Tg, hT, hold).add(V(0, 0, st.beat * 0.08 * L * (0.6 + G2)));
         if (s < 0) {
-          const wT = S.clone().add(V(s * 0.55 * L, 0.62 * L, 0.15 * L));                       // 挥手：手举到头旁边
-          const pT = S.clone().add(V(s * 0.82, 0.5, 0.38).normalize().multiplyScalar(L * 0.98));  // 指幻灯片：往左上方伸直
+          // 挥手：手举到头旁边（soft：手在脸旁边、手肘朝下，像打招呼）
+          const wT = soft ? S.clone().add(V(s * 0.3 * L, 0.3 * L, 0.3 * L)) : S.clone().add(V(s * 0.55 * L, 0.62 * L, 0.15 * L));
+          // 指幻灯片：往左上方伸直（soft：手心朝上往旁边一引，胸口那么高）
+          const pT = soft ? S.clone().add(V(s * 0.72, -0.18, 0.55).normalize().multiplyScalar(L * 0.9)) : S.clone().add(V(s * 0.82, 0.5, 0.38).normalize().multiplyScalar(L * 0.98));
           const kT = chin.clone().add(V(s * 0.02, -a.hl * 0.85, 0.035));                         // 想一想：手到下巴底下
-          Tg = lerpV(Tg, wT, W.wave); pole = lerpV(pole, V(s, -0.7, -0.2), W.wave);
+          Tg = lerpV(Tg, wT, W.wave); pole = lerpV(pole, soft ? V(s * 0.35, -1, 0.05) : V(s, -0.7, -0.2), W.wave);
           Tg = lerpV(Tg, pT, W.point); pole = lerpV(pole, V(0, -1, -0.2), W.point);
           Tg = lerpV(Tg, kT, W.think); pole = lerpV(pole, V(s * 0.7, -1, 0.3), W.think);
-          wave = W.wave * Math.sin(t * 8) * 0.38;
+          wave = soft ? W.wave * Math.sin(t * 5.5) * 0.2 : W.wave * Math.sin(t * 8) * 0.38;
           if (W.think > 0.05) hand = lerpV(V(0, -1, 0), chin.clone().sub(kT).normalize(), W.think);
           if (W.wave > 0.05) hand = lerpV(hand || V(0, -1, 0), V(s * 0.15, 1, 0.1).normalize(), W.wave);
+          if (soft && W.point > 0.05) hand = lerpV(hand || V(0, -1, 0), V(s * 0.8, 0.05, 0.6).normalize(), W.point);
         }
         solveArm(a, Tg, pole, hand, wave);
       }

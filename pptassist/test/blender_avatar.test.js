@@ -73,22 +73,23 @@ const glbJson = (b) => { assert.equal(b.toString("ascii", 0, 4), "glTF"); const 
       await api.setAi(u8.buffer, LaoAvatar.sanitize({ faceStyle: "ai3d" }));
       const A = api.model, W = (b) => { const v = new THREE.Vector3(); b.getWorldPosition(v); return v; };
       for (let i = 0; i < 30; i++) api.frame(1 / 30, 0, "idle");
-      const head = W(A.head).y, idleR = W(A.arms[0].wr).y, idleL = W(A.arms[1].wr).y;
+      const head = W(A.head).y, idleR = W(A.arms[0].wr).y, idleL = W(A.arms[1].wr).y, shoulder = W(A.arms[0].sh).y, headTop = A.height;
       let blinkMax = 0;
       for (let i = 0; i < 60; i++) { api.frame(1 / 30, 0.8, "wave"); A.root.traverse((o) => { if (o.morphTargetDictionary) blinkMax = Math.max(blinkMax, o.morphTargetInfluences[o.morphTargetDictionary.blink] || 0); }); }
       const waveR = W(A.arms[0].wr).y, waveL = W(A.arms[1].wr).y;
       let talk = 0; A.root.traverse((o) => { if (o.morphTargetDictionary && o.morphTargetDictionary.talk != null) talk = o.morphTargetInfluences[o.morphTargetDictionary.talk]; });
       let bad = 0; A.root.traverse((o) => { if (o.isSkinnedMesh) { const v = new THREE.Vector3(), p = o.geometry.attributes.position; for (let k = 0; k < p.count; k += 23) { v.fromBufferAttribute(p, k); o.applyBoneTransform ? o.applyBoneTransform(v) : o.boneTransform(k, v); v.applyMatrix4(o.matrixWorld); if (!isFinite(v.y) || v.y > 2.2 || v.y < -0.5) bad++; } } });
       api.dispose();
-      return { head, idleR, idleL, waveR, waveL, talk, bad, blinkMax };
+      return { head, shoulder, headTop, idleR, idleL, waveR, waveL, talk, bad, blinkMax };
     }, b64);
-    assert.ok(Math.max(m.waveR, m.waveL) > m.head - 0.05 && Math.max(m.waveR, m.waveL) - Math.max(m.idleR, m.idleL) > 0.3, tag + " 挥手：手要举到头旁边 " + JSON.stringify(m));
+    // 从 Blender 导入的是「文雅」那套：挥手时手在脸旁边（比肩膀高、不举过头顶）
+    assert.ok(Math.max(m.waveR, m.waveL) > m.shoulder + 0.02 && Math.max(m.waveR, m.waveL) < m.headTop && Math.max(m.waveR, m.waveL) - Math.max(m.idleR, m.idleL) > 0.25, tag + " 挥手：手要举到脸旁边 " + JSON.stringify(m));
     assert.equal(m.bad, 0, tag + " 网格炸开了");
     if (tag === "named") assert.ok(m.talk > 0.5, "说话时嘴张开 " + JSON.stringify(m));
   }
   assert.deepEqual(errs, []);
   await br.close();
-  ok("动作引擎（avatar3d.js）：起名字的、没名字的、合成一个的、带骨架的、平举的，挥手都能把手举到头旁边，网格不炸；说话时嘴张开、会眨眼");
+  ok("动作引擎（avatar3d.js）：起名字的、没名字的、合成一个的、带骨架的、平举的，挥手时手在脸旁边（文雅的那套），网格不炸；说话时嘴张开、会眨眼");
   console.log("从 Blender 导入形象：全部通过");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
