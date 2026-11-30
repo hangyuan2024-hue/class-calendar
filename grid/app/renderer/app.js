@@ -198,7 +198,13 @@
     if (k === "image") addImage(v);
     if (k === "done") { if (v.ok && v.secs > 60) toast(`算完一个任务（${dur(v.secs)}）`); else if (!v.ok && v.error) toast("这个任务没算完：" + String(v.error).split("\n")[0].slice(0, 80), true); }
   });
-  window.lg.on("kicked", (m) => toast("调度中心说：" + m, true));
+  // 被移出训练网：每 2 秒领一次任务都会被拒——提示 10 分钟说一次就够了，说清楚怎么办（加回来以后自己就连上了）
+  let kickedAt = 0;
+  window.lg.on("kicked", (m) => {
+    if (Date.now() - kickedAt < 10 * 60e3) return;
+    kickedAt = Date.now();
+    toast("调度中心说：" + m + "。这时候捞捞内置 DeepSeek、训练都用不了；管理员在控制中心「移出的电脑」里点「加回来」，这台电脑一会儿就自己连上了（不用重新邀请）", true);
+  });
   window.lg.on("agent", ({ k, v }) => { if (k === "manual") { if (S) S.manual = v; paintCtl(v); } });
 
   // ---------- 任务向导 ----------

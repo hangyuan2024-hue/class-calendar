@@ -47,6 +47,17 @@
     $$("#jobs [data-act]").forEach((b) => (b.onclick = guard(async (e) => { e.stopPropagation(); await api("/api/admin/job/set", { id: +b.dataset.id, state: b.dataset.act === "pause" ? "paused" : "active" }); refresh(); })));
     $$("#jobs tr[data-job]").forEach((tr) => (tr.onclick = () => openJob(+tr.dataset.job)));
     $("#devCount").textContent = `${ov.online} 台在线 / 共 ${ov.devices.length} 台`;
+    // 移出的电脑：点错了可以加回来（它的口令照旧能用，不用重新邀请）
+    const rm = ov.removed || [];
+    $("#removedDevs").hidden = !rm.length;
+    if (rm.length) {
+      const key = JSON.stringify(rm.map((d) => d.id));
+      if ($("#removedDevs").dataset.k !== key) {
+        $("#removedDevs").dataset.k = key;
+        $("#removedDevs").innerHTML = "移出的电脑：" + rm.map((d) => `<span class="rm-dev">${esc(d.member)} · ${esc(d.name)}${d.last_seen ? `（${ago(d.last_seen)}在线）` : ""} <button class="btn sm" data-back="${d.id}">加回来</button></span>`).join(" ");
+        $$("#removedDevs [data-back]").forEach((b) => (b.onclick = guard(async () => { await api("/api/admin/device/set", { id: +b.dataset.back, disabled: false }); toast("加回来了：那台电脑一会儿就会重新连上"); $("#removedDevs").dataset.k = ""; refresh(); })));
+      }
+    }
     const newest = ov.devices.map((d) => d.version).filter(Boolean).sort(cmpVer).pop() || "";
     $("#devs").innerHTML = ov.devices.map((d) => `<div class="dev ${d.state}" data-dev="${d.id}"><i class="dot"></i><b>${esc(d.member)} · ${esc(d.name)}</b>${d.version ? ` <span class="ver ${cmpVer(d.version, newest) < 0 ? "old" : ""}" title="${cmpVer(d.version, newest) < 0 ? "不是最新版：空闲时会自动更新" : "最新版"}">v${esc(d.version)}</span>` : ""}
       <small>${esc(d.gpu || "没有显卡信息")}${d.vram ? " · " + d.vram + "G" : ""}${d.ram ? " · 内存 " + d.ram + "G" : ""}</small>

@@ -132,6 +132,22 @@ const ok = (m) => console.log("✓", m);
     s3 = await H3.showAvatarRemove(bl.id); assert.deepEqual(s3.bind, {}, "删了的形象，给谁用的也取消");
     s3 = await H3.showAvatarBind("zhao", s3.lib[0].id); s3 = await H3.showAvatarBind("zhao", null); assert.deepEqual(s3.bind, {});
     ok("加入了捞捞的：库里的形象能给演说人用（赵老师换成导入的），捞捞的不让换；没加入的不行");
+    // 搞丢了：上次从 Blender 导入的（show/blender/avatar-from-blender.glb）还在，能找回来；导出成普通 .glb 拿去 Blender 接着改
+    const last = path.join(base3, "show", "blender", "avatar-from-blender.glb");
+    fs.mkdirSync(path.dirname(last), { recursive: true }); fs.copyFileSync(big("lost"), last);
+    const revealed = [];
+    const a4 = AV.create({ base: () => base3, keyed: () => true, blenderLast: () => last, reveal: (f) => revealed.push(f), pickFile: async () => pick, ai3dMod, ai3dFactory, install });
+    const H4 = AV.handlers(a4, () => {});
+    let s4 = await H4.showAvatar();
+    assert.ok(s4.lastBlender && s4.lastBlender.at, "库里没有它：能找回");
+    s4 = await H4.showAvatarRestoreBlender();
+    assert.equal(s4.added.name, "找回的 Blender 形象"); assert.equal(s4.current, s4.added.id);
+    assert.equal((await H4.showAvatar()).lastBlender, null, "找回以后就不再提示");
+    await assert.rejects(() => H4.showAvatarRestoreBlender(), /没有可以找回的/);
+    await H4.showAvatarRename(s4.added.id, "赵老师/写实");
+    const ex = await H4.showAvatarExport(s4.added.id);
+    assert.ok(/赵老师_写实\.glb$/.test(ex.file) && fs.readFileSync(ex.file).equals(fs.readFileSync(last))); assert.deepEqual(revealed, [ex.file]);
+    ok("搞丢了也能找回：上次从 Blender 导入的还在就能「找回来」；导出成普通 .glb（名字就是形象名），拿去 Blender 接着改");
   }
   console.log("捞小智的形象：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

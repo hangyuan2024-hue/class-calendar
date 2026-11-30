@@ -29,7 +29,7 @@ function create(o) {
   async function manifest() {
     let out = null;
     for (const u of o.sources || SOURCES) {
-      try { const r = await doFetch(u + "?t=" + Date.now(), { signal: AbortSignal.timeout(15000) }); if (r.ok) { const m = await r.json(); if (m && m.models) { out = m; break; } } } catch (e) {}
+      try { const r = await doFetch(u + "?t=" + Date.now(), { signal: AbortSignal.timeout(15000) }); if (r.ok) { const m = await r.json(); if (m && m.models) { out = m; out.publicOk = true; break; } } } catch (e) {}
     }
     // 不公开的模型（老师自己的声音）：凭声音码拿
     for (const code of (o.codes ? o.codes() : []).filter(Boolean)) {
@@ -77,6 +77,15 @@ function create(o) {
       for (const name of [...all, ...privateNames.filter((n) => !all.includes(n))]) {
         const rel = m.models[name];
         const cur = st.current[name];
+        // 3D 形象（演说人-avatar）整个从清单里撤掉了（管理员在控制中心撤回了，比如训练失败的那个）：这台电脑上也不用了、删掉
+        //   只在公开清单确实拿到了的时候这么做（网不好拿不到清单不算撤回）
+        if (!rel && m.publicOk && /-avatar$/.test(name) && (cur || st.pending[name])) {
+          delete st.current[name]; delete st.pending[name]; if (st.prev) delete st.prev[name];
+          const d = path.join(dir, name.replace(/[^\w.\-]/g, (ch) => "_" + ch.charCodeAt(0).toString(16)));
+          try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) {}
+          log({ name, stage: "removed" });
+          continue;
+        }
         if (!rel) continue;
         // 管理员撤回了：清单里的版本比现在用的旧，也要换回去
         if (cur && cur.version === rel.version) { delete st.pending[name]; continue; }

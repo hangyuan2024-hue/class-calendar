@@ -59,7 +59,7 @@ function createXz(o) {
   const gsv = (o.gsvFactory || GSVW.create)({ base, store, get: () => cfg.gsv, set: (v) => { cfg.gsv = { ...(cfg.gsv || {}), ...v }; save(); }, gpuName: () => gpu,
     mirrorOpt: { region: regionNow }, beforeStart: async () => { try { llm.stop(); } catch (e) {} }, ...(o.gsvOpt || {}) });
   // 形象卡片（avatar.js）：照片做 3D、导入 glb、Blender 导入的人物都交给它
-  const avatarCard = require(path.join(APP, "avatar")).create({ base, pickFile: o.pickFile, gpuName: () => gpu, mirrorOpt: { region: regionNow }, log });
+  const avatarCard = require(path.join(APP, "avatar")).create({ base, pickFile: o.pickFile, reveal: o.reveal, openPath: o.openPath, blenderLast: () => path.join(base(), "show", "blender", "avatar-from-blender.glb"), gpuName: () => gpu, mirrorOpt: { region: regionNow }, log });
   const show = (o.showFactory || require(path.join(APP, "show")).create)({
     dir: () => path.join(base(), "show"), server: () => "", llm, log, send: (e) => send("show", e),
     captureScreen: o.captureScreen,

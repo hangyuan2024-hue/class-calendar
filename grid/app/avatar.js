@@ -7,6 +7,7 @@
 //   加入了捞捞（有邀请码登录过）的：还能把库里的形象给某个演说人用（比如赵老师换成导入的写实形象）；捞捞（机器人捞小智）的形象不让换。
 "use strict";
 const fs = require("fs");
+const crypto = require("crypto");
 const path = require("path");
 const PPT = (f) => require(path.join(__dirname, "ppt", f));
 const IMG = ["png", "jpg", "jpeg", "webp"];
@@ -72,11 +73,42 @@ function create(o) {
     L.push(it); c.current = it.id; c.use = "3d"; save();
     return it;
   }
+  // 上次从 Blender 导入的结果（show/blender/avatar-from-blender.glb）：库里删了 / 搞丢了也能从这里找回来
+  let lastMemo = null;
+  function lastBlender() {
+    const f = o.blenderLast && o.blenderLast();
+    if (!f) return null;
+    let s; try { s = fs.statSync(f); } catch (e) { return null; }
+    if (s.size < 12) return null;
+    const key = f + ":" + s.size + ":" + s.mtimeMs + ":" + lib().map((x) => x.id).join(",");
+    if (lastMemo && lastMemo.key === key) return lastMemo.v;
+    const h = (file) => crypto.createHash("sha1").update(fs.readFileSync(file)).digest("hex");
+    const hf = h(f);
+    const inLib = lib().some((x) => { try { return fs.statSync(libF(x.id)).size === s.size && h(libF(x.id)) === hf; } catch (e) { return false; } });
+    const v = inLib ? null : { file: f, at: s.mtimeMs, size: s.size };
+    lastMemo = { key, v };
+    return v;
+  }
+  function restoreBlender() {
+    const v = lastBlender(); need(v, "没有可以找回的（上次从 Blender 导入的已经在列表里了，或者这台电脑上没导入过）");
+    lastMemo = null;
+    const it = add(fs.readFileSync(v.file), { from: "blender", name: "找回的 Blender 形象" });
+    return { ...state(), added: it };
+  }
+  // 导出成普通的 .glb（文件名就是形象的名字），打开所在的文件夹：拿去 Blender 里「文件 → 导入 → glTF 2.0」就能接着改
+  function exportItem(id) {
+    const it = lib().find((x) => x.id === id); need(it, "库里没有这个形象");
+    const d = F("导出"); fs.mkdirSync(d, { recursive: true });
+    const f = path.join(d, it.name.replace(/[\\/:*?"<>|]/g, "_") + ".glb");
+    fs.copyFileSync(libF(id), f);
+    if (o.reveal) o.reveal(f); else if (o.openPath) o.openPath(d);
+    return { file: f };
+  }
   function state() {
     const c = load(), e = engine(), L = lib();
     const cur = c.use === "3d" ? L.find((x) => x.id === c.current) : null;
     return { use: cur ? "3d" : "robot", current: cur ? cur.id : null, currentName: cur ? cur.name : null, has3d: L.length > 0,
-      lib: L.map((x) => ({ id: x.id, name: x.name, from: x.from, at: x.at })), keyed: keyed(), bind: keyed() ? { ...(c.bind || {}) } : {}, locked: [...LOCKED],
+      lib: L.map((x) => ({ id: x.id, name: x.name, from: x.from, at: x.at })), keyed: keyed(), lastBlender: (() => { try { const v = lastBlender(); return v ? { at: v.at } : null; } catch (e) { return null; } })(), bind: keyed() ? { ...(c.bind || {}) } : {}, locked: [...LOCKED],
       engine: !!e, ready: !!(e && c.setupOk), consent: c.consent || null,
       photo: !!photo(), cands: cands().length, figure: !!figure(), busy: ai.state().busy, step: ai.state().cmd || null };
   }
@@ -217,7 +249,7 @@ function create(o) {
     lib(); if (c.use !== "3d" || !c.current) c.use = "robot"; save();
     return state();
   }
-  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, wipe, cancel: () => ai.cancel(), cands: () => cands().map(dataUrl) };
+  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, cancel: () => ai.cancel(), cands: () => cands().map(dataUrl) };
 }
 
 // 界面用的几个功能（算力客户端、捞小智电脑版共用）：进度用 send({ type: "avatar", text, p }) 报给界面
@@ -238,6 +270,8 @@ function handlers(av, send) {
     showAvatarRename: async (id, name) => av.rename(id, name),
     showAvatarRemove: async (id) => av.remove(id),
     showAvatarBind: async (persona, id) => av.bind(persona, id),
+    showAvatarRestoreBlender: async () => av.restoreBlender(),
+    showAvatarExport: async (id) => av.exportItem(id),
     showAvatarWipe: async () => av.wipe(),
     showAvatarCancel: async () => av.cancel(),
   };

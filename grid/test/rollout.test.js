@@ -65,6 +65,20 @@ const ok = (m) => console.log("✓", m);
     ok("只有一台电脑（没有旧版可比）：它自己出错不算新版的错，不停推、不让它退回");
   }
 
+  // 点错了把一台电脑移出训练网：控制中心「移出的电脑」里能看到，点「加回来」它原来的口令照旧能用（不用重新邀请）
+  {
+    const d3 = dev(3);
+    c.setDevice(d3.id, { disabled: true });
+    assert.equal(c.auth(D[3].token), null, "移出了：口令不认");
+    const rm = c.overview(true).removed;
+    assert.ok(rm.some((x) => x.id === d3.id && x.name === "丁的电脑"), JSON.stringify(rm));
+    assert.equal(c.overview(false).removed, undefined, "不是管理员看不到");
+    c.setDevice(d3.id, { disabled: false });
+    assert.ok(c.auth(D[3].token), "加回来：原来的口令又能用了");
+    assert.ok(!c.overview(true).removed.some((x) => x.id === d3.id));
+    ok("点错了移出的电脑：控制中心能看到、点「加回来」，原来的口令照旧能用");
+  }
+
   // ---------- 客户端 ----------
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-ro-"));
   const exe = crypto.randomBytes(1000);

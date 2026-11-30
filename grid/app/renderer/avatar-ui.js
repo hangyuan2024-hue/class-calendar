@@ -33,7 +33,9 @@
   function paintLib() {
     const box = $("#avLib"); if (!box) return;
     const L = A.lib || [];
-    if (!L.length) { box.innerHTML = ""; box.hidden = true; return; }
+    // 上次从 Blender 导入的、库里没有了（删了 / 搞丢了）：能找回来
+    const back = A.lastBlender ? `<div class="av-li av-back"><span class="av-li-n"><b>上次从 Blender 导入的形象</b><span class="muted small">不在列表里了（${new Date(A.lastBlender.at).toLocaleString()} 导入的）</span></span><span class="grow"></span><button class="btn small primary" data-act="restore">找回来</button></div>` : "";
+    if (!L.length && !back) { box.innerHTML = ""; box.hidden = true; return; }
     box.hidden = false;
     const ps = A.keyed ? personasFree() : [], bind = A.bind || {};
     const who = (id) => ps.filter((p) => bind[p.key] === id);
@@ -41,12 +43,12 @@
     let h = row("robot", "机器人捞小智", "默认", A.use !== "3d", A.use !== "3d" ? "" : `<button class="btn small" data-act="use">用这个</button>`);
     for (const it of L) {
       const cur = A.use === "3d" && A.current === it.id, w = who(it.id);
-      let extra = (cur ? "" : `<button class="btn small" data-act="use">用这个</button>`) + `<button class="btn small" data-act="ren">改名</button><button class="btn small" data-act="del">${delArm === it.id ? "确定删除？" : "删除"}</button>`;
+      let extra = (cur ? "" : `<button class="btn small" data-act="use">用这个</button>`) + `<button class="btn small" data-act="ren">改名</button><button class="btn small" data-act="exp" title="存成普通的 .glb 文件（名字就是形象的名字），打开所在的文件夹：拿去 Blender 里「文件 → 导入 → glTF 2.0」接着改">导出</button><button class="btn small" data-act="del">${delArm === it.id ? "确定删除？" : "删除"}</button>`;
       if (ps.length) extra += `<select class="av-bind" data-act="bind" title="给演说人用：选了谁，换成那个人时就是这个形象（捞捞的不能换）"><option value="">给谁用…</option>${ps.map((p) => `<option value="${esc(p.key)}"${bind[p.key] === it.id ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`;
       h += row(it.id, it.name, (FROM[it.from] || "") + (w.length ? " · " + w.map((p) => p.name).join("、") + "在用" : ""), cur, extra);
     }
     if (A.keyed && ps.length) h += `<div class="muted small av-li-tip">你加入了捞捞：形象能给演说人用（选「给谁用」），换成那个人时就是这个形象。捞捞的形象不能换。</div>`;
-    box.innerHTML = h;
+    box.innerHTML = back + h;
   }
   // 导入以后：问一下名字（默认名字先填好，直接点「好」也行）
   function askName(it, q) {
@@ -71,6 +73,8 @@
       const id = b.closest(".av-li").dataset.id, act = b.dataset.act;
       try {
         if (act === "use") { A = await call("showAvatarUse", id === "robot" ? "robot" : id); toast(id === "robot" ? "换回机器人了" : "换成「" + A.currentName + "」了"); changed(); }
+        else if (act === "restore") { A = await call("showAvatarRestoreBlender"); toast("找回来了，已经换上"); changed(); paint(); askName(A.added, "找回来了，起个名字："); return; }
+        else if (act === "exp") { const r = await call("showAvatarExport", id); toast("导出了：" + r.file + "（在 Blender 里「文件 → 导入 → glTF 2.0」就能打开）"); return; }
         else if (act === "ren") { const it = (A.lib || []).find((x) => x.id === id); askName(it, "改个名字："); return; }
         else if (act === "del") {
           if (delArm !== id) { delArm = id; paintLib(); setTimeout(() => { if (delArm === id) { delArm = null; paintLib(); } }, 4000); return; }

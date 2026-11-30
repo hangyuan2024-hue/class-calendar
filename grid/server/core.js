@@ -776,6 +776,8 @@ function open(file, opt = {}) {
       return { id: j.id, name: j.name, stage: j.stage_name, kind: j.kind, state: j.state, priority: j.priority, done: j.done, total: j.total, pct, eta, tasks: c, reviews: { total: rv.n || 0, done: rv.d || 0 }, created: j.created, finished: j.finished, round: meta.round, result: meta.result || null, note: j.note, recipe: j.recipe_id };
     });
   }
+  // 移出训练网的电脑（控制中心「移出的电脑」：点错了能加回来，口令照旧能用）
+  const removedDevices = () => all("select d.id, d.name, m.name as member, d.last_seen from devices d join members m on m.id=d.member_id where d.disabled=1 and m.disabled=0 order by d.last_seen desc limit 30");
   function overview(admin) {
     const jobs = jobsView();
     const stages = all("select * from stages order by sort").map((s) => {
@@ -784,7 +786,7 @@ function open(file, opt = {}) {
     });
     const devices = devicesView(admin);
     const total = jobs.length ? jobs.reduce((a, b) => a + b.pct, 0) / jobs.length : 0;
-    return {
+    return { removed: admin ? removedDevices() : undefined, 
       time: clock(), total, stages, jobs, devices,
       online: devices.filter((d) => d.online).length,
       busy: devices.filter((d) => d.state === "busy").length,
@@ -924,7 +926,7 @@ function open(file, opt = {}) {
 
   return {
     db, kv, event, brief, dailyBrief, classifyError, inputKey, lanExtras, lanReport, lanView, on: (f) => (listeners.add(f), () => listeners.delete(f)),
-    adminToken, isAdmin, invite, join, auth, heartbeat, addRecipe, stage, createJob, lease, renew, checkpoint, lostCkpt, finish, fail, sweep,
+    adminToken, isAdmin, invite, join, auth, removedDevices, heartbeat, addRecipe, stage, createJob, lease, renew, checkpoint, lostCkpt, finish, fail, sweep,
     humanNext, humanDone, reviewNext, vote, cut, retire, addTasks, dataset, importVoice, voiceData, voices, addMember, laneDevice, updateGate, setRollout, rollouts, sendCommand, commandDone, commandsOf, stats, deviceLogs, overview, jobDetail, devicesView, board, setJob, setDevice, retry,
     recipe: (id) => one("select * from recipes where id=?", id), recipes: () => all("select id,name,meta,created from recipes order by created desc"),
     review: (id) => one("select * from reviews where id=?", id),

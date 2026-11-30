@@ -97,6 +97,21 @@ const ok = (m) => console.log("✓", m);
     assert.ok(G.isSpeaker("speaker-zhao") && G.isSpeaker("laolao-voice") && !G.isSpeaker("qa-lora") && !G.isSpeaker("voice-王老师"));
     ok("演说人：列出公开的声音（捞捞、赵老师），选了谁才下谁，以后照样自动更新");
   }
+  // 演说人的 3D 形象（训练失败的那种）管理员整个撤回：老师端也不用了、删掉；清单拿不到（网不好）不算撤回
+  {
+    const ev2 = [];
+    const g2 = G.create({ dir: path.join(tmp, "gm2"), sources: [base + "/pub/models/manifest.json"], want: ["speaker-zhao-avatar"], onEvent: (e) => ev2.push(e) });
+    man = { models: { "speaker-zhao-avatar": ent("v1") } };
+    const st2 = await g2.check(); assert.ok(g2.use("speaker-zhao-avatar"), "先装上 " + JSON.stringify(st2) + JSON.stringify(ev2));
+    const d = path.join(tmp, "gm2", "speaker-zhao-avatar");
+    assert.ok(fs.existsSync(d));
+    const g3 = G.create({ dir: path.join(tmp, "gm2"), sources: ["http://127.0.0.1:1/x"], want: ["speaker-zhao-avatar"], onEvent: () => {} });
+    await g3.check(); assert.ok(g3.use("speaker-zhao-avatar"), "清单拿不到：照旧用着");
+    man = { models: {} };
+    await g2.check();
+    assert.equal(g2.use("speaker-zhao-avatar"), null); assert.ok(!fs.existsSync(d), "文件也删了");
+    ok("训练失败的 3D 形象，管理员在控制中心撤回：老师端也不用了、删掉（清单拿不到时照旧，不乱删）");
+  }
   srv.close(); fs.rmSync(tmp, { recursive: true, force: true });
   console.log("捞捞自己的模型（老师端）：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });
