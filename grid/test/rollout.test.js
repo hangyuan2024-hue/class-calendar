@@ -48,6 +48,22 @@ const ok = (m) => console.log("✓", m);
   assert.ok(c.updateGate(dev(1), { version: "0.1.102" }).ok);
   assert.equal(c.rollouts()[0].version, "0.1.102");
   ok("新版在试的电脑上出错比旧版多：停推、动态里说清楚；管理员看过了可以直接推给所有人");
+  // 没有旧版的电脑可比（就一两台电脑，都换了新版）：电脑自己出错（训练环境没装好之类）不算新版的错，不停推
+  {
+    const c2 = Core.open(":memory:", { clock: () => T, rolloutMin: 60, rolloutWaitMin: 180 });
+    c2.addRecipe({ id: "r", name: "r", key: "recipes/r.py", sig: "x" });
+    const inv2 = c2.invite({ maxUses: 9 });
+    const E = ["甲"].map((n) => c2.join({ code: inv2.code, name: n, device: { name: n + "的电脑" } }));
+    const d0 = () => c2.auth(E[0].token);
+    c2.db.prepare("update devices set info=? where id=?").run(JSON.stringify({ version: "0.1.100" }), d0().id);
+    assert.ok(c2.updateGate(d0(), { version: "0.1.200", current: "0.1.100" }).ok);
+    c2.db.prepare("update devices set info=? where id=?").run(JSON.stringify({ version: "0.1.200" }), d0().id);
+    T += 61 * 60e3;
+    for (let k = 0; k < 5; k++) c2.db.prepare("insert into events(ts,type,msg,device_id) values(?,?,?,?)").run(T, "error", "Python 打不开", d0().id);
+    const g2 = c2.updateGate(d0(), { version: "0.1.200", current: "0.1.200" });
+    assert.ok(g2.ok && !g2.rollback && g2.stage !== "paused", JSON.stringify(g2));
+    ok("只有一台电脑（没有旧版可比）：它自己出错不算新版的错，不停推、不让它退回");
+  }
 
   // ---------- 客户端 ----------
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-ro-"));
@@ -83,6 +99,32 @@ const ok = (m) => console.log("✓", m);
   s = await up5.check();
   assert.ok(s.state !== "ready" && /没留上一版/.test(s.error));
   ok("装着的是坏版本：用留着的上一版安装包自动退回；没留就照实说（去官网下上一版）");
+  // 退回以后不再装回去（以前：退回 0.1.101 → 一开机发现「下好了、比现在新」的 0.1.103 → 又装回去 → 又让退 → 来回装个没完）
+  {
+    const d6 = path.join(tmp, "f"), u6 = path.join(d6, "update");
+    fs.mkdirSync(u6, { recursive: true });
+    for (const v of ["0.1.101", "0.1.103"]) { fs.writeFileSync(path.join(u6, `LaolaoGrid-Setup-${v}.exe`), "x" + v); fs.writeFileSync(path.join(u6, `LaolaoGrid-Setup-${v}.exe.ok`), v); }
+    const bad = U.create({ dir: () => d6, version: "0.1.103", sources: [base + "/v.json"], gate: async () => ({ ok: false, rollback: true, why: "出错多" }), install: async () => true });
+    s = await bad.check();
+    assert.equal(s.latest, "0.1.101"); assert.ok(s.rollback);
+    assert.ok(!fs.existsSync(path.join(u6, "LaolaoGrid-Setup-0.1.103.exe.ok")), "坏版本的安装包删掉");
+    // 装回 0.1.101、重新打开：开机检查不能把 0.1.103 装回去
+    fs.writeFileSync(path.join(u6, "LaolaoGrid-Setup-0.1.103.exe"), "x"); fs.writeFileSync(path.join(u6, "LaolaoGrid-Setup-0.1.103.exe.ok"), "0.1.103");   // 就算还留着
+    const gets0 = gets;
+    let gate6 = { ok: false, stage: "paused", why: "新版 0.1.103 出错多，先不更新" };
+    const back = U.create({ dir: () => d6, version: "0.1.101", sources: [base + "/v.json"], gate: async () => gate6, install: async () => true });
+    assert.equal(back.pending(), null, "开机不装回坏版本");
+    s = await back.check();
+    assert.equal(s.state, "held"); assert.equal(gets, gets0, "也不再下它");
+    gate6 = { ok: false, stage: "half", why: "先推给一半" };
+    s = await back.check();
+    assert.equal(s.state, "held"); assert.match(s.waiting, /退回过/);
+    // 管理员看过了、接着推（调度中心说可以）：这才再装
+    gate6 = { ok: true, stage: "all" };
+    s = await back.check();
+    assert.equal(s.state, "ready"); assert.equal(s.latest, "0.1.103");
+    ok("退回过的版本：开机不装回去、看新版也不再下它（不再来回装）；管理员说没问题了才再装");
+  }
   srv.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log("分批推新版：全部通过");

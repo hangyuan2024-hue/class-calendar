@@ -8,6 +8,7 @@
 //        · 手上有任务：接着算，不停、不领新任务这种事不做；算完了再看上面两条
 //        · 下次开机（或者退出软件时）发现下好了还没装 → 先装
 //   4. 静默安装（/S），装完自己重新打开（--force-run）。训练环境和数据在另一个文件夹，不受影响。
+//   5. 调度中心让退回的版本记在 update/bad.json：开机不装回去、看新版不再下它（等更新的一版，或者管理员说它没问题了）
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -25,6 +26,14 @@ function create(o) {
   let st = { state: "idle", current: o.version, latest: null, notes: "", progress: 0, error: "", checked: 0 };
   let timer = null, busy = false, applying = false;
   const set = (p) => { st = { ...st, ...p }; o.onEvent && o.onEvent({ ...st }); };
+  // 在这台电脑上退回过的版本（调度中心说它出错多）：开机时不再装回去、看新版时也不再下它，除非调度中心说它没问题了
+  //   以前：退回上一版以后，下次开机发现「下好了、比现在新」的坏版本安装包 → 又装回去 → 调度中心又让退 → 来回装个没完
+  const BAD = () => path.join(dir(), "bad.json");
+  const bad = () => { try { return JSON.parse(fs.readFileSync(BAD(), "utf8")).versions || []; } catch (e) { return []; } };
+  const setBad = (v, on) => {
+    const b = bad().filter((x) => x !== v); if (on) b.push(v);
+    try { fs.mkdirSync(dir(), { recursive: true }); fs.writeFileSync(BAD(), JSON.stringify({ versions: b.slice(-20) })); } catch (e) {}
+  };
   const fetchJson = async (u) => { const r = await (o.fetch || fetch)(u + "?t=" + Date.now(), { cache: "no-store", signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(r.status); return r.json(); };
 
   async function check(force) {
@@ -42,11 +51,19 @@ function create(o) {
         try { g = await o.gate(info.version, o.version); } catch (e) { g = null; }   // 老调度中心没有这个接口：照旧更新
         if (g && g.rollback) {
           const back = kept();
+          // 这一版记成坏的，它的安装包也删掉（不然退回以后一开机又把它装回来）
+          setBad(o.version, true);
+          for (const f of [`LaolaoGrid-Setup-${o.version}.exe`, `LaolaoGrid-Setup-${o.version}.exe.ok`]) { try { fs.rmSync(path.join(dir(), f), { force: true }); } catch (e) {} }
           if (back) { set({ state: "ready", latest: back.version, file: back.file, progress: 1, error: "", readyAt: Date.now() - 7 * 3600e3, rollback: true, waiting: g.why || "新版出错多：退回上一版" }); return st; }
           set({ error: "新版出错多，但这台电脑没留上一版的安装包：去官网下载上一版重装" });
         }
       }
       if (!newer(info.version, o.version)) { if (!(g && g.rollback)) set({ state: "idle", latest: info.version, error: "" }); return st; }
+      // 退回过的那一版：调度中心说它没问题了（管理员接着推了）才再装；不然等更新的一版
+      if (bad().includes(info.version)) {
+        if (force || (g && g.ok)) setBad(info.version, false);
+        else { set({ state: "held", latest: info.version, waiting: `新版 ${info.version} 在这台电脑上出过问题、退回过：等更新的一版`, error: "" }); return st; }
+      }
       if (g && g.ok === false) { set({ state: "held", latest: info.version, waiting: g.why || "新版先在别的电脑上试", error: "" }); return st; }
       const file = path.join(dir(), `LaolaoGrid-Setup-${info.version}.exe`);
       if (st.state === "ready" && st.file === file && fs.existsSync(file)) return st;
@@ -101,7 +118,7 @@ function create(o) {
       let best = null;
       for (const f of fs.readdirSync(dir())) {
         const m = /^LaolaoGrid-Setup-(\d+\.\d+\.\d+)\.exe$/.exec(f);
-        if (m && newer(o.version, m[1]) && fs.existsSync(path.join(dir(), f + ".ok")) && (!best || newer(m[1], best.version))) best = { version: m[1], file: path.join(dir(), f) };
+        if (m && newer(o.version, m[1]) && fs.existsSync(path.join(dir(), f + ".ok")) && !bad().includes(m[1]) && (!best || newer(m[1], best.version))) best = { version: m[1], file: path.join(dir(), f) };
       }
       return best;
     } catch (e) { return null; }
@@ -111,7 +128,7 @@ function create(o) {
     try {
       for (const f of fs.readdirSync(dir())) {
         const m = /^LaolaoGrid-Setup-(\d+\.\d+\.\d+)\.exe$/.exec(f);
-        if (m && newer(m[1], o.version) && fs.existsSync(path.join(dir(), f + ".ok"))) return { version: m[1], file: path.join(dir(), f) };
+        if (m && newer(m[1], o.version) && fs.existsSync(path.join(dir(), f + ".ok")) && !bad().includes(m[1])) return { version: m[1], file: path.join(dir(), f) };
       }
     } catch (e) {}
     return null;

@@ -135,6 +135,7 @@ function open(file, opt = {}) {
   // ---------- 客户端新版本分批推（灰度）：先一台试 → 一半 → 全部；新版出错比旧版多就停下不再推 ----------
   //   客户端下载新版前先问一句（POST /api/update-gate {version}）；老调度中心没有这个接口，客户端照旧直接更新
   //   每一档至少 rolloutMin 分钟（默认 60）；看这一档里已经换上新版的电脑：出错占比比还在旧版的电脑高出 15 个百分点以上 → 停推
+  //   （旧版的电脑得算过至少 3 个任务才比；没得比——比如就一两台电脑都换了新版——不停推，到点往下推）
   //   一直没算出几个任务（证据不够）：最多等 rolloutWaitMin（默认 180）分钟，没出错就往下推
   db.exec("create table if not exists rollout(version text primary key, stage text, started integer, stage_at integer, canary text, note text)");
   const RO_MIN = (opt.rolloutMin != null ? opt.rolloutMin : 60) * 60e3, RO_WAIT = (opt.rolloutWaitMin != null ? opt.rolloutWaitMin : 180) * 60e3;
@@ -166,7 +167,8 @@ function open(file, opt = {}) {
     if ((r.stage === "canary" || r.stage === "half") && now - r.stage_at >= RO_MIN) {
       const h = rolloutHealth(v, r.stage_at);
       const enough = h.newer.n >= 3, waited = now - r.stage_at >= RO_WAIT;
-      if (enough && h.newer.rate > (h.older.n ? h.older.rate : 0) + 0.15) {
+      // 要有旧版的电脑对比（至少算过 3 个）才停推：只有一两台电脑、全换了新版的时候，出错多半是电脑自己的事（比如训练环境没装好），不是新版的错
+      if (enough && h.older.n >= 3 && h.newer.rate > h.older.rate + 0.15) {
         run("update rollout set stage='paused', stage_at=?, note=? where version=?", now, `新版出错占比 ${Math.round(h.newer.rate * 100)}%，旧版 ${Math.round((h.older.rate || 0) * 100)}%`, v);
         event("update", `新版 ${v} 在试的电脑上出错比旧版多（${h.newer.err}/${h.newer.n} 对 ${h.older.err}/${h.older.n}）：先不推给别人了，看看控制中心的出错信息`, {});
       } else if (enough || waited) {

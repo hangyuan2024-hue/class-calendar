@@ -325,7 +325,18 @@
   };
   $$("[data-close]").forEach((b) => (b.onclick = () => (b.closest(".modal").hidden = true)));
 
-  function start() { $("#login").hidden = true; $("#app").hidden = false; refresh(); loadInvites(); loadCycle(); loadVoices(); loadStats(); loadDl(); clearInterval(loadStats.t); loadStats.t = setInterval(() => { loadStats(); loadDl(); }, 60000); clearInterval(loadCycle.t); loadCycle.t = setInterval(() => { loadCycle(); loadVoices(); }, 10000); clearInterval(start.t); start.t = setInterval(refresh, 2500); }
+  // 客户端新版本分批推到哪一档；停推的看过了可以接着推（推给所有电脑）
+  const RO = { canary: "先一台试", half: "推给一半", all: "推给所有电脑", paused: "停推了" };
+  async function loadRollouts() {
+    let rs = []; try { rs = await api("/api/admin/rollouts"); } catch (e) { return; }
+    $("#rollouts").innerHTML = `<tr><th>版本</th><th>推到哪</th><th>说明</th><th></th></tr>` + (rs.length ? rs.map((r) => `<tr><td class="num">${esc(r.version)}</td><td><span class="st ${r.stage === "paused" ? "rejected" : r.stage === "all" ? "released" : "testing"}">${RO[r.stage] || esc(r.stage)}</span></td><td>${esc(r.note || "")}<small>开始 ${ago(r.started)} · 这一档 ${ago(r.stage_at)}</small></td>` +
+      `<td>${r.stage === "paused" ? `<button class="btn small" data-rv="${esc(r.version)}" data-rs="all">接着推（给所有电脑）</button>` : r.stage !== "all" ? `<button class="btn small" data-rv="${esc(r.version)}" data-rs="all">直接推给所有电脑</button> <button class="btn small" data-rv="${esc(r.version)}" data-rs="paused">停推</button>` : ""}</td></tr>`).join("") : `<tr><td colspan="4" class="muted">还没有推过新版</td></tr>`);
+    $$("#rollouts [data-rv]").forEach((b) => (b.onclick = guard(async () => {
+      if (b.dataset.rs === "paused" && !confirm(`停推 ${b.dataset.rv}？已经装上的电脑会自动退回上一版。`)) return;
+      await api("/api/admin/rollout", { version: b.dataset.rv, stage: b.dataset.rs }); toast(b.dataset.rs === "all" ? "推给所有电脑了（退回过的电脑也会再装）" : "停推了"); loadRollouts();
+    })));
+  }
+  function start() { $("#login").hidden = true; $("#app").hidden = false; refresh(); loadInvites(); loadCycle(); loadVoices(); loadStats(); loadDl(); loadRollouts(); clearInterval(loadStats.t); loadStats.t = setInterval(() => { loadStats(); loadDl(); }, 60000); clearInterval(loadCycle.t); loadCycle.t = setInterval(() => { loadCycle(); loadVoices(); loadRollouts(); }, 10000); clearInterval(start.t); start.t = setInterval(refresh, 2500); }
   if (token) api("/api/admin/overview").then(start, () => {}); else showLogin();
   window.__ready = true;
 })();
