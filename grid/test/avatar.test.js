@@ -105,6 +105,11 @@ const ok = (m) => console.log("✓", m);
     assert.equal(s3.added.name, "Blender 形象");
     s3 = a3.importFile(big("zhao3"), { objects: ["赵老师"] });
     assert.equal(s3.added.name, "赵老师 2");
+    // 共同的上级名字（Blender 里挂在「李老师」下面）优先；只有部位的名字（头、鼻子、上衣……）不拿来当名字
+    let sx = a3.importFile(big("li"), { name: "李老师", objects: ["头", "鼻子"] }); assert.equal(sx.added.name, "李老师");
+    sx = a3.importFile(big("parts"), { objects: ["头", "鼻子", "上衣", "左脸颊", "领口", "腰带"] }); assert.match(sx.added.name, /^Blender 形象/);
+    await H3.showAvatarRemove(sx.added.id); await H3.showAvatarRemove(sx.lib.find((x) => x.name === "李老师").id);
+    s3 = await H3.showAvatar();
     const [, zhao, bl, zhao2] = s3.lib;
     s3 = await H3.showAvatarRename(bl.id, "王老师");
     assert.equal(s3.lib.find((x) => x.id === bl.id).name, "王老师");

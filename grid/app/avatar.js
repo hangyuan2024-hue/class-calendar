@@ -57,9 +57,11 @@ function create(o) {
   const cleanName = (n) => String(n || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 24);
   // 物体名字里像人名的（有中文、不是一串乱码）拿来当默认名字
   const guessName = (meta = {}) => {
+    // 先用这些物体共同的上级（Blender 里挂在「赵老师」下面的那种）；没有再从物体名字里找像人名的（部位的名字不算）
+    if (meta.name && /[\u4e00-\u9fffA-Za-z]/.test(meta.name) && !/^[0-9a-f-]{8,}/i.test(meta.name)) return cleanName(meta.name);
     const ns = (meta.objects || []).map(String).filter((n) => /[\u4e00-\u9fff]/.test(n) && !/^[0-9a-f-]{8,}/i.test(n));
-    const top = ns.find((n) => !/头|发|眼|嘴|手|臂|腿|脚|鞋|身|裙|衣|脖/.test(n));
-    return cleanName(top || meta.name || "");
+    const top = ns.find((n) => !/头|发|眼|嘴|唇|鼻|耳|眉|颊|脸|手|臂|袖|腿|脚|鞋|身|裙|衣|领|腰|胸|带|脖|颈/.test(n));
+    return cleanName(top || "");
   };
   function add(b, meta = {}) {
     need(b.length > 12 && b.toString("ascii", 0, 4) === "glTF", "这不是 .glb 的 3D 模型文件");
@@ -198,7 +200,7 @@ function create(o) {
   function importFile(f, meta = {}) {
     const b = fs.readFileSync(f);
     need(b.length > 1000 && b.toString("ascii", 0, 4) === "glTF", "做出来的不是 .glb 文件");
-    const it = add(b, { from: "blender", name: meta.name || guessName(meta) });
+    const it = add(b, { from: "blender", name: guessName(meta) });
     return { ...state(), added: it };
   }
   // 用哪个：库里的 id；"3d" = 最近用的那个（老的叫法）；别的 = 机器人

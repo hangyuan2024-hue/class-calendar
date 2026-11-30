@@ -113,6 +113,24 @@ def _bone_kind(n):
 def joints_from_bones(bones):
     """bones：{名字: {"head": [x,y,z], "tail": [...], "parent": 名字或 None}}（已经换成 glTF 坐标、摆正）→ (J, 骨头→关节的对应)"""
     J, owner, spines = {}, {}, []
+    # 捞小智自己导出的形象（骨头就叫 hips、shoulder_L、elbow_L……）：一一对上，不用猜
+    #   注意这里的 shoulder_L 是大臂的根（不是锁骨），hip_L 是大腿根——按通用的名字猜会认错
+    own = {n: n for n in NAMES if n in bones}
+    if len(own) >= 11:
+        for n in own:
+            J[n] = np.array(bones[n]["head"], float)
+            owner[n] = n
+        for n in bones:
+            if n in owner:
+                continue
+            p = bones[n].get("parent")
+            hops = 0
+            while p and p not in owner and hops < 30:
+                p = bones.get(p, {}).get("parent")
+                hops += 1
+            if p in owner:
+                owner[n] = owner[p]
+        return J, owner
     for n, b in bones.items():
         k, s = _bone_kind(n)
         if k is None:
@@ -1141,10 +1159,21 @@ def auto_orient(pos, col=None):
         if col is not None:
             hd = P[:, 1] > y0 + 0.84 * H
             if hd.sum() > 30:
-                th = t[hd]
-                sk = _skin(col[hd])
-                fr, bk = th > np.percentile(th, 70), th < np.percentile(th, 30)
-                if fr.any() and bk.any():
+                # 只看最外面那一层（看得见的）：头发下面包着的头皮、脸上贴的眼睛嘴巴不算——
+                #   绕竖轴分成一格一格（角度 × 高度），每格只留离中心最远的那个点
+                Q, C = P[hd], col[hd]
+                cx, cz = Q[:, 0].mean(), Q[:, 2].mean()
+                ang = np.arctan2(Q[:, 0] - cx, Q[:, 2] - cz)
+                rad = np.hypot(Q[:, 0] - cx, Q[:, 2] - cz)
+                ia = ((ang + math.pi) / (2 * math.pi) * 48).astype(int) % 48
+                iy = np.clip(((Q[:, 1] - Q[:, 1].min()) / max(float(np.ptp(Q[:, 1])), 1e-9) * 12).astype(int), 0, 11)
+                cell = ia * 12 + iy
+                order = np.lexsort((-rad, cell))
+                first = order[np.r_[True, cell[order][1:] != cell[order][:-1]]]
+                d = np.cos(ang[first] - math.atan2(f[0], f[2]))
+                sk = _skin(C[first])
+                fr, bk = d > 0.5, d < -0.5
+                if fr.sum() > 3 and bk.sum() > 3:
                     sc += 2.0 * float(sk[fr].mean() - sk[bk].mean())
         return sc
     if ratio < 1.08:
@@ -1548,6 +1577,14 @@ def gather(bpy, names=None, collection=None, scenery_ok=False, max_tris=80000):
     for o in objs:
         o["materials"] = mats
     info = {"source": how, "objects": [o["name"] for o in objs]}
+    # 人物的名字：这些物体共同的上级（比如导进来的「赵老师」下面挂着头、头发、裙子……）；集合、骨架这类通用名字不算
+    from collections import Counter
+    GENERIC = re.compile(r"^(collection|scene|场景|集合|armature|骨架|empty|空物体|root|world|sketchfab|gltf|object)", re.I)
+    ups = Counter(p for o in objs for p in (o.get("path") or [])[:1] if p and not GENERIC.search(p))
+    if ups:
+        nm, k = ups.most_common(1)[0]
+        if k >= max(2, len(objs) // 2):
+            info["name"] = nm
     if dec:
         info["decimated"] = [int(total), int(sum(len(o["tri"]) for o in objs))]
     return objs, bones, info
@@ -1695,6 +1732,8 @@ def run(bpy, args):
         with open(p[:-4] + "_check.png" if p.endswith(".glb") else p + "_check.png", "wb") as f:
             f.write(pv)
     rep.update(info)
+    if info.get("name"):
+        rep["name"] = info["name"]
     rep["path"] = p
     rep["check"] = "data:image/png;base64," + base64.b64encode(pv).decode()
     return rep

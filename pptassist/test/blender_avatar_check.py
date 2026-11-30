@@ -337,6 +337,39 @@ def main(out):
     assert (armw[np.isin(which, [20, 21])] > 0.5).mean() > 0.9
     print("ok 大臂整段贴着身子、只有小臂分得开：顺着胳膊往上接到肩膀；裙子不跟胳膊走")
     print("ok 胳膊贴着裙子（一整块、A 字裙、手碰到裙子）：裙子不跟胳膊走，胳膊和手跟着胳膊（按部件认、按剪影认都对）")
+    # 捞小智导出的形象再拿回 Blender、再导进来（找回来的那种）：骨架是捞小智自己的（hips、shoulder_L……），一一对上、原来的权重照用
+    one, which = skirt_doll()
+    glb1, rep1, _ = BA.build([one], None, auto=False)
+    js_, binc = _glb_parts(glb1)
+    pr = js_["meshes"][0]["primitives"]
+    P = _acc(js_, binc, pr[0]["attributes"]["POSITION"]).astype(float)
+    Nn = _acc(js_, binc, pr[0]["attributes"]["NORMAL"]).astype(float)
+    jn = _acc(js_, binc, pr[0]["attributes"]["JOINTS_0"]).astype(int)
+    wt = _acc(js_, binc, pr[0]["attributes"]["WEIGHTS_0"]).astype(float)
+    T = np.concatenate([_acc(js_, binc, q["indices"]).reshape(-1, 3).astype(int) for q in pr])
+    G = np.zeros((len(P), len(BA.NAMES)))
+    for k in range(4):
+        np.add.at(G, (np.arange(len(P)), jn[:, k]), wt[:, k])
+    # Blender 导入 glTF：骨头在各自关节的位置（节点里存的是相对上级的平移，累加起来）
+    nodes = js_["nodes"]; skin = js_["skins"][0]["joints"]
+    par = {c: i for i, nd in enumerate(nodes) for c in nd.get("children", [])}
+    def world(i):
+        t = np.array(nodes[i].get("translation", [0, 0, 0]), float)
+        return t + (world(par[i]) if i in par and nodes[par[i]].get("name") in BA.NAMES else 0)
+    bones = {nodes[i]["name"]: {"head": world(i), "tail": world(i) + [0, 0.05, 0], "parent": nodes[par[i]]["name"] if i in par and nodes[par[i]].get("name") in BA.NAMES else None} for i in skin}
+    back = {"name": "LaoAvatarBody", "path": ["LaoAvatar"], "pos": P, "nor": Nn, "uv": None, "tri": T, "mat": np.zeros(len(T), int), "groups": {"names": list(BA.NAMES), "w": G}, "materials": MATS}
+    glb2, rep2, _ = BA.build([back], bones, auto=False)
+    assert rep2["how"].get("weights") == "用了原来刷好的权重", rep2["how"]
+    for k in ("shoulder_L", "elbow_L", "wrist_L", "hip_L", "neck"):
+        d = np.linalg.norm(np.array(rep2["joints"][k]) - np.array(rep1["joints"][k]))
+        assert d < 0.01, (k, rep1["joints"][k], rep2["joints"][k])
+    js2, bin2 = _glb_parts(glb2)
+    pr2 = js2["meshes"][0]["primitives"][0]["attributes"]
+    jn2, wt2 = _acc(js2, bin2, pr2["JOINTS_0"]).astype(int), _acc(js2, bin2, pr2["WEIGHTS_0"]).astype(float)
+    arm = [BA.NAMES.index(n) for n in ("shoulder_L", "elbow_L", "wrist_L", "shoulder_R", "elbow_R", "wrist_R")]
+    a1 = sum((wt * (jn == k)).sum(1) for k in arm); a2 = sum((wt2 * (jn2 == k)).sum(1) for k in arm)
+    assert np.abs(a1 - a2).max() < 0.05, np.abs(a1 - a2).max()
+    print("ok 捞小智导出的形象拿回 Blender 再导进来：骨头一一对上（shoulder_L 是大臂不是锁骨），原来的权重照用")
     # 名字认部位
     for n, lab in [("左臂", "arm"), ("右手", "hand"), ("头发", "hair"), ("眼镜", "glasses"), ("左眼", "eye"), ("嘴巴", "mouth"), ("身体", "torso"), ("裙子", "torso"), ("左鞋", "foot"), ("右腿", "leg"), ("UpperArm.L", "arm"), ("Hand_R", "hand"), ("Head", "head"), ("Armature", None), ("Cube.001", None)]:
         assert BA.label_of(n) == lab, (n, BA.label_of(n), lab)
@@ -364,6 +397,14 @@ def main(out):
     assert all(o.cleared for o in obs if o.name in rep["objects"])
     assert os.path.exists(os.path.join(out, "fake_check.png"))
     sel = [o for o in obs if o.name in ("头", "身体", "左臂", "右臂", "左腿", "右腿")]
+    # 物体都挂在「赵老师」下面：导入时拿它当名字
+    for o in obs:
+        if o.name not in ("地面", "Plane", "藏起来的"):
+            o.parent = type("Par", (), {"name": "赵老师", "parent": None, "type": "EMPTY"})()
+    rp = BA.run(BPY(obs), {"path": os.path.join(out, "fakeP.glb")})
+    assert rp.get("name") == "赵老师", rp.get("name")
+    for o in obs:
+        o.parent = None
     rep2 = BA.run(BPY(obs, sel), {"path": os.path.join(out, "fake2.glb")})
     assert sorted(rep2["objects"]) == sorted(o.name for o in sel) and rep2["source"] == "选中的"
     # 面太多：在 Blender 里临时加减面修改器，算完拿掉（原模型不动）；报告里说减了多少
