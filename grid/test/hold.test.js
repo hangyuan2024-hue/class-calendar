@@ -119,9 +119,12 @@ const until = async (f, ms, what) => { const t0 = Date.now(); while (!(await f()
     let n = 0; a.on("task", () => n++);
     a.start();
     await until(() => states.some((s) => /现在算不了：训练环境的 Python 打不开.*一键安装/.test(s.why || "")), 10000, "歇着");
+    // 歇着以前可能已经领了第二个（每 0.1 秒领一次；CI 上的 Windows 慢，第一个报错回来之前第二个已经领了）——要紧的是歇着以后不再领
+    const n0 = n;
     await sleep(600);
     const ts = await tasksOf(jobId);
-    assert.strictEqual(n, 1);
+    assert.ok(n0 >= 1 && n0 <= 2, "领了 " + n0 + " 个");
+    assert.strictEqual(n, n0, "歇着以后不该再领");
     assert.ok(ts.every((t) => !t.errors && t.state === "queued"), JSON.stringify(ts.map((t) => [t.state, t.errors])));
     ok("训练环境的 Python 打不开：任务不记失败、留给别的电脑，这台歇着，状态里写怎么修（以前同一个任务在这台电脑上失败 5 次就停了）");
     await a.stop();
