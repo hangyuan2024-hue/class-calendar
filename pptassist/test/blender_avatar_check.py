@@ -199,8 +199,35 @@ def skirt_doll():
     return one, np.concatenate(Lc)
 
 
-def skirt_case(out, auto):
+def fused_doll():
+    """大臂整段贴着身子（并进了身子那块，横切分不出来），只有小臂、手单独垂着；A 字裙，手碰到裙子"""
     one, which = skirt_doll()
+    keep = ~np.isin(which, [8, 9])           # 去掉整条胳膊
+    s = 1.7 / 1.7
+    extra = []
+    for sx in (1, -1):
+        extra.append(obj("x", cyl([sx * 0.235, 0.93, 0], [sx * 0.25, 0.72, 0], 0.042)))
+    P, T, N, W = [one["pos"]], [], [one["nor"]], [which]
+    # 原来的三角形里去掉胳膊的
+    old = one["tri"]
+    T.append(old[keep[old].all(1)])
+    b0 = len(one["pos"])
+    for k, e in enumerate(extra):
+        Pe = e["pos"]; a0, b1 = Pe[-2], Pe[-1]; ab = b1 - a0
+        t = np.clip((Pe - a0) @ ab / (ab @ ab), 0, 1); Ne = Pe - (a0 + t[:, None] * ab)
+        P.append(Pe); N.append(Ne / np.maximum(np.linalg.norm(Ne, axis=1, keepdims=True), 1e-9)); T.append(e["tri"] + b0); W.append(np.full(len(Pe), 20 + k)); b0 += len(Pe)
+    # 身子上面加宽成肩膀（大臂并在里面）
+    Pc = np.concatenate(P)
+    body = np.concatenate(W) == 6
+    up = body & (Pc[:, 1] > 0.95)
+    k = np.clip((Pc[:, 1] - 0.95) / 0.2, 0, 1)
+    Pc[up, 0] *= (1 + 0.38 * k[up])
+    one2 = dict(one, pos=Pc, nor=np.concatenate(N), tri=np.concatenate(T), mat=np.zeros(sum(len(t) for t in T), int))
+    return one2, np.concatenate(W)
+
+
+def skirt_case(out, auto, doll_fn=None):
+    one, which = (doll_fn or skirt_doll)()
     glb, rep, pv = BA.build([one], None, auto=auto)
     open(os.path.join(out, "skirt%s.png" % ("" if auto else "_onepiece")), "wb").write(pv)
     js_, binc = _glb_parts(glb)
@@ -293,6 +320,22 @@ def main(out):
         frac, arms, rep = skirt_case(out, auto)
         assert frac < 0.04, ("裙子有 %.0f%% 跟着胳膊动" % (frac * 100), auto, rep["how"])
         assert min(arms) > 0.9, ("胳膊、手没跟着胳膊", auto, arms, rep["how"], rep["warn"])
+    # 大臂整段贴着身子（从手肘往下才分得开）：往上接到肩膀，不把整条胳膊画进裙子
+    one, which = fused_doll()
+    glb, rep, pv = BA.build([one], None, auto=False)
+    open(os.path.join(out, "fused.png"), "wb").write(pv)
+    J = rep["joints"]
+    for k, (x, y) in {"shoulder_L": [0.2, 1.11], "wrist_L": [0.25, 0.72], "shoulder_R": [-0.2, 1.11], "wrist_R": [-0.25, 0.72]}.items():
+        d = ((J[k][0] / H - x) ** 2 + (J[k][1] / H - y) ** 2) ** 0.5
+        assert d < 0.07 * 1.7, ("大臂贴着身子", k, J[k][0] / H, J[k][1] / H, rep["how"])
+    assert "往上接到肩膀" in rep["how"]["arm_L"], rep["how"]
+    js_, binc = _glb_parts(glb)
+    pr = js_["meshes"][0]["primitives"][0]["attributes"]
+    jn, wt = _acc(js_, binc, pr["JOINTS_0"]), _acc(js_, binc, pr["WEIGHTS_0"])
+    armw = sum((wt * (jn == BA.NAMES.index(n))).sum(1) for n in ("shoulder_L", "elbow_L", "wrist_L", "shoulder_R", "elbow_R", "wrist_R"))
+    assert (armw[which == 7] > 0.1).mean() < 0.06, (armw[which == 7] > 0.1).mean()   # 只有手按进裙子的那一圈
+    assert (armw[np.isin(which, [20, 21])] > 0.5).mean() > 0.9
+    print("ok 大臂整段贴着身子、只有小臂分得开：顺着胳膊往上接到肩膀；裙子不跟胳膊走")
     print("ok 胳膊贴着裙子（一整块、A 字裙、手碰到裙子）：裙子不跟胳膊走，胳膊和手跟着胳膊（按部件认、按剪影认都对）")
     # 名字认部位
     for n, lab in [("左臂", "arm"), ("右手", "hand"), ("头发", "hair"), ("眼镜", "glasses"), ("左眼", "eye"), ("嘴巴", "mouth"), ("身体", "torso"), ("裙子", "torso"), ("左鞋", "foot"), ("右腿", "leg"), ("UpperArm.L", "arm"), ("Hand_R", "hand"), ("Head", "head"), ("Armature", None), ("Cube.001", None)]:

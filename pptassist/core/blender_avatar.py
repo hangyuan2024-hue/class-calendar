@@ -626,18 +626,29 @@ class Finder:
         C[:, 1] = ys
         dia = float(np.median([max(c[2][0], c[2][2]) for c in chain]))
         top, bot = C[0], C[-1]
-        sh = top + np.array([0, min(0.6 * dia, yn - 0.02 * H - top[1]), 0])
-        sh[1] = min(sh[1], yn - 0.02 * H)
         d = C[-1] - C[0]
         if np.linalg.norm(d) < 1e-6:
             return False
         d /= np.linalg.norm(d)
+        # 肩膀一般在脖子下面一点；分出来的最上面一截要是低得多（大臂整段贴着身子，从手肘往下才分得开）：顺着胳膊往上接到肩膀那么高
+        ys = yn - 0.035 * H
+        joined = top[1] < ys - 0.07 * H
+        if joined and d[1] < -0.3:
+            sh = top + (-d) * ((ys - top[1]) / (-d[1]))
+            # 肩膀不会比身子还靠外太多、也不会跑进身子中间
+            sh[0] = x0 + s * float(np.clip((sh[0] - x0) * s, 0.06 * H, 0.16 * H))
+            sh[1] = ys
+            d = bot - sh
+            d /= np.linalg.norm(d)
+        else:
+            sh = top + np.array([0, min(0.6 * dia, yn - 0.02 * H - top[1]), 0])
+            sh[1] = min(sh[1], yn - 0.02 * H)
         # 胳膊（到指尖）一般是身高的 0.36 左右；量到的比这短（手碰着身子、裙子，下面分不出来了）就按这个长度往下接
         L_meas = float(np.linalg.norm(bot - sh)) + 0.5 * dia
         L = max(L_meas, 0.34 * H)
         tip = sh + d * L
         self._chain(J, nm, sh, tip)
-        self.how["arm_" + nm] = "横切" + ("" if L_meas >= 0.34 * H else "（手碰着身子，按比例接上）")
+        self.how["arm_" + nm] = "横切" + ("（大臂贴着身子，往上接到肩膀）" if joined else "") + ("" if L_meas >= 0.34 * H else "（手碰着身子，按比例接上）")
         return True
 
     def _arm_from_silhouette(self, J, s, nm, x0, yc, yn, torso_half):
@@ -758,7 +769,7 @@ def _arm_gate(pos, nor, J, nm, H=H_TARGET):
     # 胳膊多粗：大臂、小臂中段朝外的皮离骨头的距离
     m = (which < 2) & (tt > 0.15) & (tt < 0.85) & (dot > 0.7) & (best < 0.08 * H)
     r = float(np.median(best[m])) if m.sum() > 20 else 0.035 * H
-    r = float(np.clip(r, 0.012 * H, 0.07 * H))
+    r = float(np.clip(r, 0.012 * H, 0.045 * H))   # 胳膊不会比这粗（量错了也不至于把一大片裙子划进来）
     ok = (best < max(1.6 * r, r + 0.012 * H)) & ((dot > -0.1) | (best < 0.5 * r))
     return ok, r
 

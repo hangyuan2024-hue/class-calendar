@@ -134,7 +134,7 @@
       const parts = (r.parts || []).filter((p) => p.part), names = [...new Set(parts.map((p) => ({ head: "头", hair: "头发", eye: "眼睛", mouth: "嘴", torso: "身子", arm: "胳膊", hand: "手", leg: "腿", foot: "脚", neck: "脖子", brow: "眉毛", glasses: "眼镜" }[p.part] || p.part)))];
       const morph = (r.morphs || []).length ? "会眨眼、说话张嘴" : "";
       m.className = "small av-blmsg ok";
-      m.textContent = ((r.fixed || []).length ? "✓ " + r.fixed.join("；") + "。\n" : "") + `✓ 换上了：用了 Blender 里 ${(r.objects || []).length} 个物体` + (names.length ? `，认出 ${names.join("、")}` : "") + (morph ? `，${morph}` : "") + "。右边那张检查图：每种颜色跟一根骨头动，红点是关节。" + ((r.warn || []).length ? "\n注意：" + r.warn.join("；") : "");
+      m.textContent = ((r.fixed || []).length ? "✓ " + r.fixed.join("；") + "。\n" : "") + `✓ 换上了：用了 Blender 里 ${(r.objects || []).length} 个物体` + (names.length ? `，认出 ${names.join("、")}` : "") + (morph ? `，${morph}` : "") + "。" + (r.how && (r.how.arm_L || r.how.arm_R) ? `胳膊是按「${[...new Set([r.how.arm_L, r.how.arm_R].filter(Boolean))].join(" / ")}」找的。` : "") + "右边那张检查图：每种颜色跟一根骨头动，红点是关节。" + ((r.warn || []).length ? "\n注意：" + r.warn.join("；") : "");
       toast("换上了 Blender 里的人物");
       changed();
       A = await call("showAvatar").catch(() => A); paint();
