@@ -23,11 +23,11 @@
   const go = (p) => {
     page = p;
     document.querySelectorAll(".page").forEach((x) => x.classList.toggle("on", x.id === "p-" + p));
-    document.querySelectorAll(".side a[data-p]").forEach((a) => a.classList.toggle("on", a.dataset.p === p));
+    document.querySelectorAll(".side a[data-p]").forEach((a) => a.classList.toggle("on", a.dataset.p === p || (p === "lecvid" && a.dataset.p === "plugins")));
     window.dispatchEvent(new CustomEvent("lg-page", { detail: p }));
   };
   document.querySelectorAll(".side a[data-p]").forEach((a) => (a.onclick = () => go(a.dataset.p)));
   const back = document.createElement("button"); back.className = "btn small"; back.textContent = "← 回到对话"; back.style.marginLeft = "12px"; back.onclick = () => go("show");
-  for (const id of ["#p-plugins h2", "#p-xset h2", "#p-tasks h2"]) { const h2 = $(id); if (h2) { const b = back.cloneNode(true); b.onclick = () => go("show"); h2.appendChild(b); } }
+  for (const id of ["#p-plugins h2", "#p-xset h2", "#p-tasks h2", "#p-class h2"]) { const h2 = $(id); if (h2) { const b = back.cloneNode(true); b.onclick = () => go("show"); h2.appendChild(b); } }
   window.addEventListener("lg-go", (e) => go(e.detail));
 })();

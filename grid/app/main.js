@@ -1,6 +1,6 @@
 // 捞捞算力 · Electron 主进程：开窗口、托盘（关掉窗口后台照样算）、开机自启、空闲时间、控制中心窗口
 "use strict";
-const { app, BrowserWindow, ipcMain, shell, Menu, Tray, powerMonitor, powerSaveBlocker, nativeImage, session, dialog, Notification, desktopCapturer, screen, WebContentsView } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, Menu, Tray, powerMonitor, powerSaveBlocker, nativeImage, session, dialog, Notification, desktopCapturer, screen } = require("electron");
 const path = require("path");
 const { createService } = require("./service");
 
@@ -46,7 +46,6 @@ const svc = createService({
   openPath: (f) => shell.openPath(f),
   // 捞小智要问老师「能不能操作电脑」：窗口拿到前面（缩在托盘里就弹通知，点一下打开）
   attention: (title) => { if (!win) return; if (!win.isVisible()) { try { const n = new Notification({ title: "捞小智想操作你的电脑", body: String(title || "") + "（点这里确认）", icon: path.join(__dirname, "renderer", "icon.png") }); n.on("click", show); n.show(); } catch (e) {} } else { try { if (win.isMinimized()) win.restore(); win.flashFrame(true); } catch (e) {} } },
-  pptLayout: (r) => pptLayout(r),
   // 「看屏幕」：发这句话的时候截一张主屏幕（缩到 1600 宽），跟着这句话给模型看；只在打开了开关时截
   captureScreen: async () => {
     const { desktopCapturer, screen } = require("electron");
@@ -154,50 +153,20 @@ const svc = createService({
   },
 });
 ipcMain.on("assist-end", (ev) => { if (bar && !bar.isDestroyed() && ev.sender === bar.webContents) svc.H.assistEnd(); });
-// ---------- PPT 讲课（原来的捞捞PPT助手，并进捞小智了）：PPT助手的界面放在窗口里的一块（WebContentsView），后台用它自己的 service ----------
+// ---------- 讲课视频（原来的捞捞PPT助手，现在是捞小智的插件）：界面是捞小智自己的（renderer/lecture.js），后台用它的 service ----------
 //   老师以前在 PPT助手里做的形象、声音、PPT 都在 LaolaoPPT 文件夹里，接着用
-let pptView = null, pptSvc = null;
-function pptService() {
-  if (pptSvc) return pptSvc;
-  const { createService: createPpt } = require(path.join(__dirname, "ppt", "service.js"));
-  const llama = app.isPackaged ? path.join(process.resourcesPath, "llama", "llama-server.exe") : process.env.LG_LLAMA || null;
-  pptSvc = createPpt({
-    user: path.join(app.getPath("appData"), "LaolaoPPT"), documents: app.getPath("documents"), version: app.getVersion(), sharedStore: true,
-    send: (ch, d) => { if (pptView && !pptView.webContents.isDestroyed()) pptView.webContents.send(ch, d); },
-    pickFile: async (exts, title, kind) => { const r = await dialog.showOpenDialog(win, { title, properties: ["openFile"], filters: [{ name: kind || "文件", extensions: exts }, { name: "所有文件", extensions: ["*"] }] }); return r.canceled ? null : r.filePaths[0]; },
-    pickDir: async (title) => { const r = await dialog.showOpenDialog(win, { title, properties: ["openDirectory"] }); return r.canceled ? null : r.filePaths[0]; },
-    openPath: (f) => shell.openPath(f), reveal: (f) => shell.showItemInFolder(f),
-    llamaExe: llama, llamaCpuExe: llama, embedded: true,
-    openExternal: (u) => { if (/^https:\/\/(github\.com|www\.laolaokechengbiao\.cn)\//.test(u)) shell.openExternal(u); },
-  });
-  return pptSvc;
-}
-// 界面告诉这里「PPT 讲课」那一块在哪、要不要显示：{ show, x, y, w, h }
-function pptLayout(r) {
-  if (!win || win.isDestroyed()) return false;
-  if (!r || !r.show) { if (pptView) pptView.setVisible(false); return true; }
-  if (!pptView) {
-    pptService();
-    pptView = new WebContentsView({ webPreferences: { preload: path.join(__dirname, "pptui", "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
-    pptView.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    pptView.webContents.on("will-navigate", (e) => e.preventDefault());
-    pptView.webContents.loadFile(path.join(__dirname, "pptui", "index.html"), { query: { embed: "1" } });
-    win.contentView.addChildView(pptView);
-    win.on("closed", () => { pptView = null; });
-  }
-  pptView.setBounds({ x: Math.round(r.x), y: Math.round(r.y), width: Math.max(1, Math.round(r.w)), height: Math.max(1, Math.round(r.h)) });
-  pptView.setVisible(true);
-  return true;
-}
+const pptHost = require("./ppthost").createPptHost({
+  pptDir: path.join(__dirname, "ppt"), userDir: path.join(app.getPath("appData"), "LaolaoPPT"), documents: app.getPath("documents"), version: app.getVersion(),
+  win: () => win,
+  pickFile: async (exts, title, kind) => { const r = await dialog.showOpenDialog(win, { title, properties: ["openFile"], filters: [{ name: kind || "文件", extensions: exts }, { name: "所有文件", extensions: ["*"] }] }); return r.canceled ? null : r.filePaths[0]; },
+  pickDir: async (title) => { const r = await dialog.showOpenDialog(win, { title, properties: ["openDirectory"] }); return r.canceled ? null : r.filePaths[0]; },
+  openPath: (f) => shell.openPath(f), reveal: (f) => shell.showItemInFolder(f),
+  llama: app.isPackaged ? path.join(process.resourcesPath, "llama", "llama-server.exe") : process.env.LG_LLAMA || null,
+});
+let pptUsed = false;
 ipcMain.handle("call", async (ev, method, args) => {
-  // PPT 讲课那一块（原 PPT助手的界面）发来的：交给 PPT助手的 service
-  if (pptView && ev.sender === pptView.webContents) {
-    const P = pptService();
-    if (method === "goXiaozhi") { if (win) win.webContents.send("show", { type: "go", page: "show" }); return true; }
-    if (!Object.prototype.hasOwnProperty.call(P.H, method)) throw new Error("不支持的操作：" + method);
-    return P.H[method](...(Array.isArray(args) ? args : []));
-  }
   if (!win || ev.sender !== win.webContents) throw new Error("拒绝");
+  if (method === "ppt") { const a = Array.isArray(args) ? args : []; pptUsed = true; return pptHost.call(a[0], a.slice(1)); }   // 讲课视频插件
   if (!Object.prototype.hasOwnProperty.call(svc.H, method)) throw new Error("不支持的操作：" + method);
   return svc.H[method](...(Array.isArray(args) ? args : []));
 });
@@ -257,7 +226,7 @@ app.on("window-all-closed", () => {});
 // 退出：Electron 不会等 async 的 before-quit 做完——以前软件已经退出了，正在跑的配方还没停，Windows 上它就成了没人管的孤儿，
 //   一直在后台训练、占着显卡（重新打开软件显示「现在没有要算的」，显卡却在忙）。现在先拦下退出，停完（最多 15 秒）再真的退
 let quitReady = false, shutP = null;
-function shutdownOnce() { if (!shutP) { try { sandboxBrowser.close(); } catch (e) {} try { pptSvc && pptSvc.shutdown(); } catch (e) {} shutP = Promise.race([Promise.resolve().then(() => svc.shutdown()).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); } return shutP; }
+function shutdownOnce() { if (!shutP) { try { sandboxBrowser.close(); } catch (e) {} try { if (pptUsed) pptHost.service().shutdown(); } catch (e) {} shutP = Promise.race([Promise.resolve().then(() => svc.shutdown()).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); } return shutP; }
 app.on("before-quit", (e) => {
   quitting = true;
   if (quitReady) return;

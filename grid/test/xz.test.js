@@ -94,7 +94,18 @@ const { createXz, SOURCES, pickBase } = require("../xz/service");
   assert.ok(cfg.files.includes("xz/**") && cfg.files.includes("app/show.js"));
   // show.js 用到的 app/ 下的文件都要打进去（漏了一个，捞小智一打开就报找不到模块）
   for (const m of fs.readFileSync(path.join(R, "app", "show.js"), "utf8").matchAll(/require\("\.\/([\w-]+)"\)/g)) assert.ok(cfg.files.includes(`app/${m[1]}.js`), "打包里少了 app/" + m[1] + ".js");
-  ok("打包配置只放捞小智用到的文件：没有配方、训练计划、调度中心、领任务和远程协助的代码");
+  // 页面引用的 app/renderer 下的文件、主进程 / service 用到的 app/ 下的文件，也都要打进去（漏了：装好的捞小智里那一块没反应）
+  const glob = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*") + "$");
+  const inPack = (f) => cfg.files.some((g) => !g.startsWith("!") && glob(g).test(f)) && !cfg.files.some((g) => g.startsWith("!") && glob(g.slice(1)).test(f));
+  const xhtml = fs.readFileSync(path.join(R, "xz", "renderer", "index.html"), "utf8");
+  for (const m of xhtml.matchAll(/(?:src|href)="\.\.\/\.\.\/(app\/renderer\/[^"]+)"/g)) { assert.ok(inPack(m[1]), "打包里少了 " + m[1]); assert.ok(fs.existsSync(path.join(R, m[1])) || /vendor|fonts/.test(m[1]), "没有这个文件：" + m[1]); }
+  for (const f of ["main.js", "service.js"]) {
+    const src = fs.readFileSync(path.join(R, "xz", f), "utf8");
+    for (const m of src.matchAll(/require\("\.\.\/app\/([\w-]+)"\)/g)) assert.ok(inPack(`app/${m[1]}.js`), `打包里少了 app/${m[1]}.js（xz/${f} 要用）`);
+    for (const m of src.matchAll(/require\(path\.join\(APP, "([\w-]+)"\)\)/g)) assert.ok(inPack(`app/${m[1]}.js`), `打包里少了 app/${m[1]}.js（xz/${f} 要用）`);
+  }
+  assert.ok(inPack("app/ppt/service.js"), "讲课视频的后台（app/ppt/service.js）要打进去");
+  ok("打包配置只放捞小智用到的文件：没有配方、训练计划、调度中心、领任务和远程协助的代码；页面和主进程要的文件都在");
 
   xz.shutdown(); srv.close();
   console.log("捞小智电脑版：全部通过");

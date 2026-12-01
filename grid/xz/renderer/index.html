@@ -17,7 +17,7 @@
     <div class="nav-chat" id="navChat">
       <button class="new-chat" id="sideNew"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新对话</button>
       <a data-p="plugins"><i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><path d="M16.5 13.5v6M13.5 16.5h6"/></svg></i><span>插件</span></a>
-      <a data-p="ppt"><i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M12 16.5V20M8.5 20h7M8 9h5M8 12h8"/></svg></i><span>PPT 讲课</span></a>
+      <a data-p="class"><i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="11" rx="1.5"/><path d="M7 19.5l2.5-4M17 19.5l-2.5-4M7.5 9.5l3 2.5 5.5-4.5"/></svg></i><span>上课</span></a>
       <a data-p="tasks"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4.2l2.8 1.8M9 3.5h6"/></svg></i><span>定时任务</span><em id="navTaskDot" hidden></em></a>
       <div class="nav-sec">最近的对话</div>
       <div class="chat-list" id="chatList"></div>
@@ -149,8 +149,42 @@
       </div>
     </section>
 
-    <!-- PPT 讲课：原来的捞捞PPT助手（形象、声音、选页讲解、生成带讲课视频的 PPT），界面由主进程放在这一块里 -->
-    <section class="page" id="p-ppt"><div class="ppt-host" id="pptHost"><div class="muted">正在打开 PPT 讲课…</div></div></section>
+    <!-- 上课（捞捞PPT助手）：老师上课用的工具都在这里；讲课视频在插件里 -->
+    <section class="page" id="p-class">
+      <h2>上课 <small class="muted">捞捞PPT助手：帮老师讲课、让学生动起来</small></h2>
+      <div class="cl-grid" id="clGrid">
+        <button class="glass cl-tile" data-go="lecvid"><b>讲课视频</b><span class="muted small">给 PPT 每页配上老师形象开讲，放映时自动讲、点问题按钮回答</span></button>
+        <div class="glass cl-tile soon" data-k="pen"><b>画笔和投屏</b><span class="muted small">荧光笔、显示鼠标轨迹的笔，盖在 PowerPoint / WPS 上；工具只在老师屏幕上，投影上不出现</span><em>马上就有</em></div>
+        <div class="glass cl-tile soon" data-k="danmaku"><b>扫码弹幕</b><span class="muted small">学生扫码进网页发弹幕，飘在投影上；老师能关、能挡</span><em>马上就有</em></div>
+        <div class="glass cl-tile soon" data-k="dictate"><b>上课听写</b><span class="muted small">打开就把老师讲的话实时变成文字，学生在自己手机上给文字画重点</span><em>马上就有</em></div>
+        <div class="glass cl-tile soon" data-k="mindmap"><b>思维导图</b><span class="muted small">老师讲着，捞小智跟着把逻辑结构画成思维导图</span><em>马上就有</em></div>
+      </div>
+    </section>
+    <!-- 讲课视频（插件）：原来的捞捞PPT助手做讲课视频的那部分，界面是捞小智自己的（renderer/lecture.js） -->
+    <section class="page" id="p-lecvid">
+      <h2>讲课视频 <small class="muted">用捞小智的形象和声音，给 PPT 每一页做会讲课的视频</small><button class="btn small ghost lv-back" id="lvBack">← 插件</button></h2>
+      <div class="glass sh-card lv-top">
+        <div class="lv-file"><b id="lvName">还没打开 PPT</b><span class="muted small" id="lvMeta"></span></div>
+        <span class="grow"></span>
+        <button class="btn small" id="lvLast" hidden>用捞小智刚做的这份</button>
+        <button class="btn small primary" id="lvOpen">打开 PPT</button>
+      </div>
+      <div class="lv-empty muted" id="lvEmpty">打开一份 .pptx（或者用捞小智刚做 / 刚改的那份），勾上要讲的页，捞小智先帮你打讲解的草稿；改好点「开始生成」，做好的 PPT 另存一份，原文件不动。</div>
+      <div class="lv-main" id="lvMain" hidden>
+        <div class="glass sh-card lv-slides"><div class="sh-card-h"><b>选页</b><span class="muted small" id="lvCount"></span><span class="grow"></span><button class="btn small ghost" id="lvAll">全选 / 全不选</button></div><div class="lv-list" id="lvList"></div></div>
+        <div class="glass sh-card lv-edit" id="lvEdit"></div>
+        <div class="glass sh-card lv-make">
+          <div class="lv-stage" id="lvStage"></div>
+          <div class="small lv-who" id="lvWho"></div>
+          <div class="muted small">声音：捞小智现在选的声音（对话框下面换）；哪一段想用自己的录音，在那一段点「用我录的音频」。</div>
+          <div class="lv-opts"><label class="small">形象在 <select id="lvSide"><option value="right">右边</option><option value="left">左边</option></select></label><label class="small">大小 <input type="range" id="lvScale" min="0.3" max="0.9" step="0.05"> <span id="lvScaleV"></span></label></div>
+          <button class="btn primary" id="lvGo" disabled>开始生成</button>
+          <div class="lv-jobs" id="lvJobs"></div>
+          <div class="lv-done" id="lvDone" hidden></div>
+        </div>
+      </div>
+      <div class="lv-off" id="lvOff" aria-hidden="true"></div>
+    </section>
 
     <!-- 定时任务：到点提醒 / 让捞小智做一件事 / 在 Blender 里做 -->
     <section class="page" id="p-tasks">
@@ -209,10 +243,14 @@
               <div class="btns"><button class="btn small" id="avStop" hidden>停下</button><span class="grow"></span><button class="btn small" id="avWipe" title="照片、立绘、3D 模型全部删掉，授权也撤回">删除照片和模型</button></div>
             </div>
           </div>
+                    <div class="glass sh-card" id="lvCard">
+            <div class="sh-card-h"><b>讲课视频</b><span class="grow"></span><button class="btn small primary" id="lvCardGo">做讲课视频</button></div>
+            <div class="muted small">原来的捞捞PPT助手：用捞小智的形象和声音，给 PPT 每一页做会讲课、会回答问题的视频，嵌进 PPT 里。</div>
+          </div>
           <div class="glass sh-card" id="shPptCard">
             <div class="sh-card-h"><b>PPT</b><span class="grow"></span><button class="btn small" id="shPptExam" title="8 道题：真的做一份 PPT、再照着改，做完程序核对，看现在这版模型做 PPT 的本事怎么样">考一考它</button><button class="btn small" id="shPptPick" title="打开老师自己的 .pptx，让捞小智照着说的改（不动原文件）">打开 PPT 让它改</button></div>
             <div id="shPptName" class="muted small">还没有 PPT：让它做一份，或者打开一份让它改</div>
-            <div class="btns" id="shPptBtns" hidden><button class="btn small primary" id="shPptShow">看 PPT</button><button class="btn small" id="shPptOpen" title="用 PowerPoint / WPS 打开">打开</button><button class="btn small" id="shPptDir" title="在文件夹里看">文件夹</button></div>
+            <div class="btns" id="shPptBtns" hidden><button class="btn small primary" id="shPptShow">看 PPT</button><button class="btn small" id="shPptOpen" title="用 PowerPoint / WPS 打开">打开</button><button class="btn small" id="shPptDir" title="在文件夹里看">文件夹</button><button class="btn small" id="shPptLec" title="用捞小智的形象和声音，给这份 PPT 每页做讲课视频">做成讲课视频</button></div>
           </div>
           <div class="glass sh-card" id="ckCard">
             <div class="sh-card-h"><b id="ckTitle">检测报告</b><span class="grow"></span><button class="btn small primary" id="ckScanBtn" title="传头皮照片、答几道自测题；按设置走合作方接口或者捞捞自己的分析">做一次检测</button><button class="btn small" id="ckImport" title="导入合作方导出的结果（JSON，或 Excel 另存的 CSV）">导入</button><button class="btn small" id="ckSetBtn">设置</button></div>
@@ -251,7 +289,8 @@
 <script src="../../app/renderer/permit.js"></script>
 <script src="../../app/renderer/tasks.js"></script>
 <script src="../../app/renderer/xset.js"></script>
-<script src="../../app/renderer/pptpage.js"></script>
+<script src="../../app/renderer/lecture.js"></script>
+<script src="../../app/renderer/classroom.js"></script>
 <script src="xz.js"></script>
 </body>
 </html>

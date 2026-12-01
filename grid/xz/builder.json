@@ -18,6 +18,7 @@
     "!xz/builder.json",
     "app/show.js",
     "app/browser.js",
+    "app/ppthost.js",
     "app/llmw.js",
     "app/gsvw.js",
     "app/hear.js",
@@ -83,6 +84,10 @@
     "app/renderer/zhi3d.js",
     "app/renderer/deckview.js",
     "app/renderer/avatar3d.js",
+    "app/renderer/tasks.js",
+    "app/renderer/xset.js",
+    "app/renderer/lecture.js",
+    "app/renderer/classroom.js",
     "app/renderer/icon.png",
     "app/renderer/vendor/three/**",
     "py/asr_server.py",
@@ -98,7 +103,6 @@
     "!node_modules/sherpa-onnx-darwin-*/**",
     "!app/ai3d/**/__pycache__/**",
     "app/ppt/**",
-    "app/pptui/**",
     "node_modules/ffmpeg-static/**"
   ],
   "asarUnpack": [

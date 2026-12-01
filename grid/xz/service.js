@@ -110,6 +110,9 @@ function createXz(o) {
     async showPptUndo() { return show.pptUndo(); },
     async showPickPpt() { const f = o.pickFile ? await o.pickFile(["pptx"], "打开一份 PPT（.pptx），让捞小智改", "PowerPoint") : null; if (!f) return null; await show.openPpt(f); return st(); },
     showSpeak: async (text) => show.speak(text),
+    // 讲课视频插件：用捞小智现在的声音配一段（不管「念出来」开没开）；捞小智刚做 / 刚改的那份 PPT
+    showSpeakFor: async (text) => show.speak(String(text || "").slice(0, 2000), { force: true }),
+    showLastPpt: async () => { const l = show.lastPpt(); return l && l.file ? { file: l.file, title: l.title, pages: l.pages } : null; },
     showHear: async (b64) => show.hear(b64),
     async showCall(on) { show.setCall(!!on); return st(); },
     setShowSpeak: async (on) => show.setSpeak(on),
@@ -198,7 +201,6 @@ function createXz(o) {
     },
     relaunch: async () => { if (o.relaunch) o.relaunch(); return true; },
     // PPT 讲课（原 PPT助手）那一块在窗口里的位置：主进程放界面
-    pptLayout: async (r) => (o.pptLayout ? o.pptLayout(r) : false),
     openSite: async () => { o.openExternal && o.openExternal("https://www.laolaokechengbiao.cn/xiaozhi/"); return true; },
   };
   function settingsView() {

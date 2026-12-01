@@ -411,9 +411,9 @@ function create(o) {
   }
   // 临时声音：Kokoro，不行再电脑自带
   const speakTemp = async (t) => (await speakKokoro(t)) || (await speakSys(t));
-  async function speak(text) {
-    if (!speakOn) return null;
-    const t = sayable(text); if (!t) return null;
+  async function speak(text, opt) {
+    if (!speakOn && !(opt && opt.force)) return null;   // force：讲课视频配音，不管「念出来」开没开
+    const t = sayable(text, opt && opt.force ? 1500 : 200); if (!t) return null;
     await sysCheck();
     const e = engineNow();
     if (e.eng === "lite") {

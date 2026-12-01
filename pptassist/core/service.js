@@ -758,6 +758,30 @@ function createService(env) {
       edit = null; agent.reset();   // 换了一份 PPT：AI 助手从头来
       return { file: f, info };
     },
+    // 捞小智里的「讲课视频」插件：直接打开一个文件（捞小智刚做好 / 刚改好的那份 PPT）
+    async openPptFile(f) {
+      f = String(f || "");
+      if (!/\.pptx$/i.test(f) || !fs.existsSync(f)) throw new Error("只能打开 .pptx 文件");
+      if (fs.statSync(f).size > 300 * 1024 * 1024) throw new Error("PPT 太大了（超过 300M）");
+      const info = await PPTX.read(fs.readFileSync(f));
+      doc = { file: f, info };
+      edit = null; agent.reset();
+      return { file: f, info };
+    },
+    // 这一段的声音由捞小智念好送过来（用捞小智现在选的声音：老师的声音、训练的声音、轻量版…）
+    segFromWav(key, bytes) {
+      if (!keyOk(key)) throw new Error("编号不对");
+      const b = Buffer.from(bytes || []);
+      if (b.length < 44 || b.toString("ascii", 0, 4) !== "RIFF" || b.toString("ascii", 8, 12) !== "WAVE") throw new Error("声音不对（要 wav）");
+      if (b.length > 80 * 1024 * 1024) throw new Error("这一段声音太长了");
+      const wav = P("cache", `tts-${key}-xz-${crypto.createHash("sha1").update(b).digest("hex").slice(0, 12)}.wav`);
+      fs.mkdirSync(path.dirname(wav), { recursive: true });
+      fs.writeFileSync(wav, b);
+      const w = MEDIA.readWav(b);
+      const r = { key, src: "xz", wav, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipLevels(w.samples, w.rate, 25) };
+      fs.writeFileSync(P("cache", `seg-${key}.json`), JSON.stringify({ wav, ms: r.ms }));
+      return r;
+    },
     draft(no, opt = {}) {
       if (!doc) throw new Error("先打开一个 PPT");
       const s = doc.info.slides.find((x) => x.no === no); if (!s) throw new Error("没有这一页");

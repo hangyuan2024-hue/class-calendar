@@ -15,26 +15,12 @@ for (const f of ["engine.js", "workflows.js", "dl.js", "installer.js", "mirror.j
 console.log("pptassist/core 的 AI 引擎代码 → app/ppt");
 // 成品展示「捞小智」（讲题 + 做 PPT + 办教务的事 + 说话）：也是和捞捞PPT助手同一份代码
 for (const f of ["chat.js", "cloud.js", "team.js", "files.js", "folder.js", "modelstore.js", "agent.js", "xiaozhi.js", "campus.js", "checkup.js", "pptedit.js", "pptx.js", "deck.js", "pptview.js", "latex2omml.js", "gridmodels.js", "voice.js", "media.js", "systts.js", "ai3d.js", "websearch.js", "ground.js", "sources.js", "research.js", "mindmap.js", "kbfiles.js", "webexam.js", "voiceexam.js", "eyes.js", "pptlab.js", "blender.js", "blender_addon.py", "schedule.js"]) fs.copyFileSync(path.join(ppt, f), path.join(pout, f));
-// 捞捞PPT助手并进了捞小智（左边的「PPT 讲课」）：它的后台（core 里的全部代码）和界面（renderer）都拷过来
+// 捞捞PPT助手并进了捞小智（插件「讲课视频」、左边的「上课」）：它的后台（core 里的全部代码）拷过来
 for (const f of fs.readdirSync(ppt)) if (/\.(js|py|ps1)$/.test(f)) fs.copyFileSync(path.join(ppt, f), path.join(pout, f));
-{
-  const src = path.join(R, "..", "pptassist", "renderer"), out = path.join(R, "app", "pptui");
-  fs.rmSync(out, { recursive: true, force: true });
-  fs.cpSync(src, out, { recursive: true, filter: (f) => !/[\\/]vendor([\\/]|$)/.test(path.relative(src, f) ? "/" + path.relative(src, f) : "") });
-  fs.copyFileSync(path.join(R, "..", "pptassist", "preload.js"), path.join(out, "preload.js"));
-  const V = (...a) => { const d = path.join(out, "vendor", ...a); fs.mkdirSync(d, { recursive: true }); return d; };
-  for (const f of ["three.min.js"]) fs.copyFileSync(path.join(R, "node_modules", "three", "build", f), path.join(V("three"), f));
-  fs.copyFileSync(path.join(R, "node_modules", "three", "examples", "js", "loaders", "GLTFLoader.js"), path.join(V("three"), "GLTFLoader.js"));
-  for (const pkg of ["face_mesh", "selfie_segmentation"]) {
-    const s0 = path.join(R, "node_modules", "@mediapipe", pkg);
-    if (!fs.existsSync(s0)) { console.log("（没装 @mediapipe/" + pkg + "：PPT 讲课里的认脸用不了）"); continue; }
-    for (const f of fs.readdirSync(s0)) if (/\.(js|wasm|data|binarypb|tflite)$/.test(f) || /^(README\.md|LICENSE)$/.test(f)) fs.copyFileSync(path.join(s0, f), path.join(V("mediapipe", pkg), f));
-  }
-  const mj = path.join(R, "node_modules", "mathjax", "es5", "tex-svg.js");
-  if (fs.existsSync(mj)) { fs.copyFileSync(mj, path.join(V("mathjax"), "tex-svg.js")); fs.copyFileSync(path.join(R, "node_modules", "mathjax", "LICENSE"), path.join(V("mathjax"), "LICENSE")); }
-  else console.log("（没装 mathjax：PPT 讲课里的公式预览用不了）");
-  console.log("捞捞PPT助手的界面 → app/pptui");
-}
+// 视频左上角的「AI生成」标识图（media.js 要用；漏了它，讲课视频一合成就报「Error opening input files」）
+fs.cpSync(path.join(ppt, "assets"), path.join(pout, "assets"), { recursive: true });
+// 原来嵌在窗口里的 PPT助手界面（app/pptui）不要了：讲课视频是捞小智自己的界面（renderer/lecture.js）
+fs.rmSync(path.join(R, "app", "pptui"), { recursive: true, force: true });
 // 展示里的 PPT 预览（大图 + 缩略图）
 fs.copyFileSync(path.join(R, "..", "pptassist", "renderer", "deckview.js"), path.join(R, "app", "renderer", "deckview.js"));
 // 展示里的形象：捞小智（app/renderer/zhi3d.js，自带）+ three.js

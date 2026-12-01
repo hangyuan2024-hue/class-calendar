@@ -1,0 +1,235 @@
+// 插件「讲课视频」（原来的捞捞PPT助手）：给 PPT 选几页，每页写讲解和问答，
+//   用捞小智现在的形象（插件「捞小智的形象」里做的 / 导入的 3D 小人）和捞小智现在选的声音，
+//   做成会说话的视频嵌进 PPT：放映时进到那一页形象自己讲，点问题按钮形象回答。
+//   界面是捞小智自己的；后台还是 PPT助手那一份（主进程 ppthost.js，调用都走 lg.call("ppt", 方法, ...)）
+(function () {
+  "use strict";
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
+  if (!$("#p-lecvid") || !window.lg) return;
+  const call = (...a) => window.lg.call(...a);
+  const P = (m, ...a) => window.lg.call("ppt", m, ...a);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const msg = (e) => String((e && e.message) || e).replace(/^Error invoking remote method 'call': (Error: )?/, "");
+  function toast(t, bad) { const el = document.createElement("div"); el.className = "toast" + (bad ? " bad" : ""); el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), bad ? 6000 : 3500); }
+  const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(msg(e), true); } };
+  function unb64(b64) { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+
+  let doc = null, cur = 0, qaSeq = 0, layout = { side: "right", scale: 0.6 }, glb = null, stage = null, busy = false;
+  const plan = new Map();
+  const PL = (no) => { if (!plan.has(no)) plan.set(no, { on: false, narration: "", qa: [], drafted: false, action: "auto" }); return plan.get(no); };
+  const ACTS = [["auto", "自动"], ["wave", "挥手"], ["point", "指着讲"], ["gesture", "比划"], ["nod", "点头"], ["think", "想一想"]];
+  const actSel = (k, v) => `<select class="lv-act" data-act="${k}" title="这一段形象做什么动作">${ACTS.map(([a, t]) => `<option value="${a}"${(v || "auto") === a ? " selected" : ""}>${t}</option>`).join("")}</select>`;
+
+  // ---------- 打开 PPT ----------
+  function opened(r) {
+    if (!r) return;
+    doc = r; plan.clear(); qaSeq = 0;
+    cur = (r.info.slides.find((s) => !s.hidden) || r.info.slides[0] || {}).no || 0;
+    $("#lvName").textContent = r.file.split(/[\\/]/).pop();
+    $("#lvMeta").textContent = `${r.info.slides.length} 页`;
+    $("#lvMain").hidden = false; $("#lvEmpty").hidden = true; $("#lvDone").hidden = true;
+    if (r.info.slides.some((s) => s.laolao)) toast("这个 PPT 里已经加过讲课视频了：最好用没加过的原文件", true);
+    paintSlides(); paintEdit(); paintJobs();
+  }
+  $("#lvOpen").onclick = guard(async () => opened(await P("openPpt")));
+  $("#lvLast").onclick = guard(async () => { const l = await call("showLastPpt"); if (!l) throw new Error("捞小智还没做 / 改过 PPT"); opened(await P("openPptFile", l.file)); });
+  async function paintLast() { try { const l = await call("showLastPpt"); $("#lvLast").hidden = !l; if (l) $("#lvLast").title = l.title || l.file; } catch (e) { $("#lvLast").hidden = true; } }
+
+  // ---------- 选页 ----------
+  function paintSlides() {
+    const on = [...plan.values()].filter((p) => p.on).length;
+    $("#lvCount").textContent = on ? `选了 ${on} 页` : "勾上要讲的页";
+    $("#lvList").innerHTML = doc.info.slides.map((s) => {
+      const p = PL(s.no);
+      return `<div class="lv-sl${s.no === cur ? " cur" : ""}${s.hidden ? " off" : ""}" data-no="${s.no}"><input type="checkbox" aria-label="第 ${s.no} 页要讲" ${p.on ? "checked" : ""} ${s.hidden ? "disabled" : ""}><span class="lv-no">${s.no}</span><div class="lv-t"><b>${esc(s.title || "（没有标题）")}</b><small>${esc(s.texts.join(" ") || " ")}</small></div>${s.hidden ? '<span class="lv-tag">隐藏页</span>' : ""}</div>`;
+    }).join("");
+  }
+  async function draftInto(no) {
+    const p = PL(no), firstOn = [...plan.entries()].filter(([, x]) => x.on).map(([n]) => n).sort((a, b) => a - b)[0];
+    const d = await P("draft", no, { first: firstOn === no });
+    p.narration = d.narration; p.qa = d.qa.map((x) => ({ id: ++qaSeq, ...x })); p.drafted = true;
+  }
+  $("#lvList").addEventListener("click", guard(async (e) => {
+    const row = e.target.closest(".lv-sl"); if (!row) return;
+    const no = +row.dataset.no;
+    if (e.target.matches("input[type=checkbox]")) { const p = PL(no); p.on = e.target.checked; if (p.on && !p.drafted) await draftInto(no); }
+    cur = no; paintSlides(); paintEdit(); paintJobs();
+  }));
+  $("#lvAll").onclick = guard(async () => {
+    if (!doc) return;
+    const all = doc.info.slides.filter((s) => !s.hidden), allOn = all.every((s) => PL(s.no).on);
+    for (const s of all) { const p = PL(s.no); p.on = !allOn; if (p.on && !p.drafted) await draftInto(s.no); }
+    paintSlides(); paintEdit(); paintJobs();
+  });
+
+  // ---------- 这一页讲什么 ----------
+  async function recBadge(key) { return (await P("hasRecording", key)) ? `<span class="lv-rec">用我录的</span><button class="btn small ghost" data-drop="${key}">不用录音了</button>` : `<button class="btn small ghost" data-rec="${key}" title="这一段不用捞小智念，用老师自己录好的音频">用我录的音频</button>`; }
+  async function paintEdit() {
+    const box = $("#lvEdit"), s = doc && doc.info.slides.find((x) => x.no === cur); if (!s) { box.innerHTML = ""; return; }
+    const p = PL(cur), head = `<div class="lv-eh"><span class="lv-no big">${s.no}</span><div><b>${esc(s.title || "（没有标题）")}</b><div class="lv-texts">${esc(s.texts.join("　") || "（这一页没有文字）")}</div></div></div>`;
+    if (!p.on) { box.innerHTML = head + `<p class="muted small">${s.hidden ? "隐藏页不能加。" : "在左边勾上这一页，捞小智先帮你打个讲解的草稿。"}</p>`; return; }
+    const nk = "n" + cur;
+    box.innerHTML = head +
+      `<div class="lv-seg"><div class="lv-segh"><b>讲解</b><span class="muted small">进到这一页，形象自动开讲</span><span class="grow"></span>${actSel("n", p.action)}${await recBadge(nk)}<button class="btn small ghost" id="lvRedraft">重新打草稿</button></div>` +
+      `<textarea id="lvNarr" rows="5" placeholder="不想讲就空着">${esc(p.narration)}</textarea></div>` +
+      `<div class="lv-seg"><div class="lv-segh"><b>问答</b><span class="muted small">放映时页面上出问题按钮，点了形象回答</span><span class="grow"></span><button class="btn small" id="lvAddQa">加一个问题</button></div>` +
+      (await Promise.all(p.qa.map(async (q) => `<div class="lv-qa" data-id="${q.id}"><div class="lv-qrow"><input data-f="q" value="${esc(q.q)}" maxlength="40" placeholder="问题（显示在按钮上，短一点）"><button class="btn small ghost" data-del="${q.id}">删掉</button></div><textarea data-f="a" rows="2" placeholder="回答（形象念出来）">${esc(q.a)}</textarea><div class="lv-qrow">${actSel("q" + q.id, q.action)}${await recBadge("q" + cur + "-" + q.id)}</div></div>`))).join("") +
+      (p.qa.length ? "" : `<p class="muted small">还没有问题。</p>`) + `</div>`;
+  }
+  $("#lvEdit").addEventListener("input", (e) => {
+    const p = PL(cur);
+    if (e.target.id === "lvNarr") p.narration = e.target.value;
+    const box = e.target.closest(".lv-qa"); if (box && e.target.dataset.f) { const q = p.qa.find((x) => x.id === +box.dataset.id); if (q) q[e.target.dataset.f] = e.target.value; }
+  });
+  $("#lvEdit").addEventListener("change", (e) => {
+    const a = e.target.dataset.act; if (!a) return;
+    const p = PL(cur);
+    if (a === "n") p.action = e.target.value; else { const q = p.qa.find((x) => "q" + x.id === a); if (q) q.action = e.target.value; }
+  });
+  $("#lvEdit").addEventListener("click", guard(async (e) => {
+    const p = PL(cur), b = e.target.closest("button"); if (!b) return;
+    if (b.id === "lvRedraft") { const d = await P("draft", cur, {}); p.narration = d.narration; return paintEdit(); }
+    if (b.id === "lvAddQa") { p.qa.push({ id: ++qaSeq, q: "", a: "" }); await paintEdit(); const inp = $$("#lvEdit .lv-qa input"); if (inp.length) inp[inp.length - 1].focus(); return; }
+    if (b.dataset.del) { p.qa = p.qa.filter((x) => x.id !== +b.dataset.del); return paintEdit(); }
+    if (b.dataset.rec) { if (await P("pickRecording", b.dataset.rec)) { toast("这一段就用你的录音了"); paintEdit(); } return; }
+    if (b.dataset.drop) { await P("dropRecording", b.dataset.drop); return paintEdit(); }
+  }));
+
+  // ---------- 形象：捞小智现在的形象（老师自己的 3D 小人；没有就用公仔）----------
+  async function loadWho() {
+    glb = null;
+    try { const b64 = await call("showAvatarModel"); if (b64) glb = unb64(b64); } catch (e) {}
+    $("#lvWho").innerHTML = glb ? "形象：<b>捞小智现在的形象</b>（在插件「捞小智的形象」里换）" : "形象：<b>默认公仔</b>（插件「捞小智的形象」里做 / 导入老师的 3D 小人，讲课视频就用它）";
+    const host = $("#lvStage");
+    if (stage) { try { stage.dispose(); } catch (e) {} stage = null; host.innerHTML = ""; }
+    if (!window.LaoAvatar || !window.THREE) return;
+    try {
+      const ai = glb ? await window.LaoAvatar.loadAi(glb.slice().buffer) : null;
+      stage = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(ai ? { faceStyle: "ai3d" } : {}), { transparent: true, ai });
+      if (stage) setTimeout(() => { try { stage.mood("wave", 2); } catch (e) {} }, 300);
+    } catch (e) { host.innerHTML = '<div class="muted small">这台电脑画不了 3D</div>'; }
+  }
+  window.addEventListener("lg-avatar", () => { if (page === "lecvid") loadWho(); });
+
+  // ---------- 生成 ----------
+  function jobsOf() {
+    const out = [];
+    for (const [no, p] of [...plan.entries()].sort((a, b) => a[0] - b[0])) {
+      if (!p.on) continue;
+      const s = doc.info.slides.find((x) => x.no === no); if (!s) continue;
+      if (p.narration.trim()) out.push({ key: "n" + no, no, kind: "讲解", text: p.narration.trim(), bg: s.bg || "#ffffff", action: p.action || "auto" });
+      for (const q of p.qa) if (q.q.trim() && q.a.trim()) out.push({ key: `q${no}-${q.id}`, no, kind: "回答", q: q.q.trim(), text: q.a.trim(), bg: "#ffffff", action: q.action || "auto" });
+    }
+    return out;
+  }
+  function paintJobs() {
+    $("#lvSide").value = layout.side || "right"; $("#lvScale").value = layout.scale || 0.6; $("#lvScaleV").textContent = Math.round($("#lvScale").value * 100) + "%";
+    if (busy) return;
+    const js = doc ? jobsOf() : [];
+    $("#lvJobs").innerHTML = js.length ? js.map((j) => `<div class="lv-job" data-key="${j.key}"><span class="lv-jn">第 ${j.no} 页 · ${j.kind}</span><span class="lv-jt">${esc(j.q ? "问：" + j.q : j.text)}</span><span class="lv-st">等着</span><div class="lv-bar"><i></i></div></div>`).join("") : `<p class="muted small">勾上要讲的页、写好讲解或问答，这里会列出要做的每一段。</p>`;
+    $("#lvGo").disabled = !js.length;
+  }
+  const saveLayout = guard(async () => { layout = { side: $("#lvSide").value, scale: +$("#lvScale").value }; await P("saveLayout", layout); });
+  $("#lvSide").onchange = saveLayout;
+  $("#lvScale").oninput = () => { $("#lvScaleV").textContent = Math.round($("#lvScale").value * 100) + "%"; };
+  $("#lvScale").onchange = saveLayout;
+  const row = (key) => $(`.lv-job[data-key="${key}"]`);
+  const status = (key, t, cls = "", pct = null) => { const r = row(key); if (!r) return; const st = $(".lv-st", r); st.textContent = t; st.className = "lv-st " + cls; if (pct != null) $(".lv-bar i", r).style.width = Math.round(pct * 100) + "%"; };
+
+  function moodAt(job, first, t, dur) {
+    const a = job.action || "auto";
+    if (a === "wave") return t < 2 ? "wave" : "gesture";
+    if (a === "point") return t > dur * 0.12 && t < dur * 0.75 ? "point" : "gesture";
+    if (a === "gesture") return "gesture";
+    if (a === "nod") return t < 1.3 || t > dur - 1.4 ? "nod" : "gesture";
+    if (a === "think") return t < 1.6 ? "think" : "gesture";
+    if (job.kind === "讲解") { if (first && t < 1.6) return "wave"; if (t > dur * 0.3 && t < dur * 0.6) return "point"; return "gesture"; }
+    if (t < 1.1) return "think"; if (t > dur - 1.3) return "nod"; return "gesture";
+  }
+  // 配音：这一段老师传了自己的录音就用录音；不然用捞小智现在选的声音念
+  async function voiceFor(job) {
+    if (await P("hasRecording", job.key)) return P("synth", job.key, job.text);
+    const r = await call("showSpeakFor", job.text);
+    if (!r || !r.wav) throw new Error((r && r.skip) || "捞小智现在念不出来：在插件「声音」里点「试一下声音」看看原因");
+    return P("segFromWav", job.key, unb64(r.wav));
+  }
+  const VW = 720, VH = 1280;
+  async function renderVideo(job, seg, first, onP) {
+    const id = await P("videoBegin", job.key, { jpeg: true });
+    const host = $("#lvOff"); host.innerHTML = "";
+    let st = null;
+    try {
+      const ai = glb ? await window.LaoAvatar.loadAi(glb.slice().buffer) : null;
+      st = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(ai ? { faceStyle: "ai3d" } : {}), { manual: true, capture: true, pixelRatio: window.__lvRatio || 2, bg: parseInt(String(job.bg).slice(1), 16) || 0xffffff, width: VW, height: VH, ai });
+      if (!st) throw new Error("这台电脑画不了 3D（显卡驱动太旧？）");
+      const out = document.createElement("canvas"); out.width = VW; out.height = VH;
+      const og = out.getContext("2d"); og.imageSmoothingQuality = "high";
+      const fps = 25, n = Math.ceil(seg.ms / (1000 / fps)) + 15, dur = n / fps;
+      for (let f = 0; f < n; f++) {
+        const t = f / fps;
+        og.drawImage(st.frame(1 / fps, seg.levels[f] || 0, t > dur - 0.6 ? "idle" : moodAt(job, first, t, dur)), 0, 0, VW, VH);
+        if (f === 0) { const pb = await new Promise((r) => out.toBlob(r, "image/png")); await P("videoFrame", id, new Uint8Array(await pb.arrayBuffer()), true); }
+        const blob = await new Promise((r) => out.toBlob(r, "image/jpeg", 0.93));
+        await P("videoFrame", id, new Uint8Array(await blob.arrayBuffer()));
+        if (f % 5 === 0) onP(f / n);
+      }
+      return await P("videoEnd", id);
+    } catch (e) { P("videoCancel", id).catch(() => {}); throw e; }
+    finally { if (st) st.dispose(); host.innerHTML = ""; }
+  }
+  $("#lvGo").onclick = guard(async () => {
+    if (!doc) throw new Error("先打开一个 PPT");
+    const js = jobsOf(); if (!js.length) throw new Error("没有要做的：勾上页，写上讲解或问答");
+    paintJobs(); busy = true;
+    if (stage) stage.setManual(true);   // 生成的时候右边的预览先停下，显卡全给画视频
+    const btn = $("#lvGo"); btn.disabled = true; $("#lvDone").hidden = true;
+    const firstKey = js.find((j) => j.kind === "讲解");
+    let failed = 0;
+    try {
+      for (const j of js) {
+        try {
+          status(j.key, "配音…", "", 0.05);
+          const seg = await voiceFor(j);
+          status(j.key, "画视频…", "", 0.15);
+          await renderVideo(j, seg, firstKey && firstKey.key === j.key, (p) => status(j.key, `画视频 ${Math.round(p * 100)}%`, "", 0.15 + p * 0.85));
+          status(j.key, `好了 · ${(seg.ms / 1000).toFixed(1)} 秒`, "ok", 1);
+        } catch (e) { failed++; status(j.key, msg(e), "err"); }
+      }
+      if (failed) throw new Error(`有 ${failed} 段没做好（看红字），改好再点一次；做好的不会重做`);
+      const items = [];
+      for (const [no, p] of [...plan.entries()].sort((a, b) => a[0] - b[0])) {
+        if (!p.on) continue;
+        items.push({ no, narration: p.narration.trim() ? "n" + no : null, qa: p.qa.filter((q) => q.q.trim() && q.a.trim()).map((q) => ({ q: q.q.trim(), a: q.a.trim(), key: `q${no}-${q.id}` })) });
+      }
+      const r = await P("build", items);
+      const d = $("#lvDone"); d.hidden = false;
+      d.innerHTML = `<b>做好了</b><span class="muted small lv-path">${esc(r.file)}</span><div class="btns"><button class="btn small primary" id="lvOpenOut" title="用 PowerPoint / WPS 打开">打开做好的 PPT</button><button class="btn small" id="lvRevealOut">所在文件夹</button></div>`;
+      $("#lvOpenOut").onclick = () => P("openFile", r.file); $("#lvRevealOut").onclick = () => P("reveal", r.file);
+      const noAuto = (r.report || []).filter((x) => x.narration && !x.auto).map((x) => x.no);
+      toast(noAuto.length ? `第 ${noAuto.join("、")} 页动画太复杂：讲解视频要点一下才播放` : "做好了：放映时进到那一页，形象就开讲");
+    } finally { busy = false; btn.disabled = false; if (stage && page === "lecvid") stage.setManual(false); }
+  });
+
+  // ---------- 进来 / 离开 ----------
+  let page = "show", inited = false;
+  window.addEventListener("lg-page", guard(async (e) => {
+    page = e.detail;
+    if (page !== "lecvid") { if (stage) stage.setManual(true); return; }
+    if (stage) stage.setManual(false);
+    paintLast();
+    if (!inited) {
+      inited = true;
+      const S = await P("state");
+      if (S && S.profile) layout = { side: S.profile.side || "right", scale: S.profile.scale || 0.6 };
+      paintJobs(); loadWho();
+    }
+  }));
+  // 别的地方（PPT 卡片「做成讲课视频」、对话里）要用某一份 PPT 做讲课视频
+  window.addEventListener("lg-lecture", guard(async (e) => {
+    window.dispatchEvent(new CustomEvent("lg-go", { detail: "lecvid" }));
+    const f = e.detail && e.detail.file;
+    opened(f ? await P("openPptFile", f) : await P("openPpt"));
+  }));
+  $("#lvBack").onclick = () => window.dispatchEvent(new CustomEvent("lg-go", { detail: "plugins" }));
+})();

@@ -510,7 +510,6 @@ function createService(o) {
   H.openSite = async () => { if (o.openExternal) o.openExternal("https://www.laolaokechengbiao.cn/xiaozhi/"); return true; };
   H.relaunch = async () => { if (o.restart) o.restart(); return true; };
   // PPT 讲课（原捞捞PPT助手）那一块在窗口里的位置：主进程放界面
-  H.pptLayout = async (r) => (o.pptLayout ? o.pptLayout(r) : false);
   H.settings = async () => ({ ...set(), autostart: !!cfg.autostart, region: set().region, regionInfo: region.info(), power: power.status(), onBattery: o.onBattery ? await o.onBattery() : false, version: o.version });
   H.setSettings = async (p = {}) => {
     const cur = set(), next = { ...cur };
@@ -724,6 +723,9 @@ function createService(o) {
     async showPptUndo() { return show.pptUndo(); },
     async showPickPpt() { const f = o.pickFile ? await o.pickFile(["pptx"], "打开一份 PPT（.pptx），让捞小智改", "PowerPoint") : null; if (!f) return null; await show.openPpt(f); return showSt(); },
     showSpeak: async (text) => show.speak(text),
+    // 讲课视频插件：用捞小智现在的声音配一段（不管「念出来」开没开）；捞小智刚做 / 刚改的那份 PPT
+    showSpeakFor: async (text) => show.speak(String(text || "").slice(0, 2000), { force: true }),
+    showLastPpt: async () => { const l = show.lastPpt(); return l && l.file ? { file: l.file, title: l.title, pages: l.pages } : null; },
     showHear: async (b64) => show.hear(b64),
     async showCall(on) { show.setCall(!!on); return showSt(); },
     setShowSpeak: async (on) => show.setSpeak(on),
