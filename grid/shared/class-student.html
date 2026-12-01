@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<title>课堂弹幕</title>
+<title>课堂</title>
 <style>
   :root { --ink: #16181d; --mut: #6b7280; --line: #e4e6ea; --bg: #f6f7f9; --acc: #1f6feb; --ok: #128a4a; --bad: #c62828; }
   * { box-sizing: border-box; }
@@ -32,11 +32,36 @@
   ol li { font-size: 14px; color: var(--mut); }
   .closed main > :not(header):not(#st):not(.note) { opacity: .5; pointer-events: none; }
   .note { font-size: 13px; color: var(--mut); }
+  .tabs { display: none; gap: 4px; background: #eceef1; border-radius: 12px; padding: 4px; }
+  body.dict .tabs { display: grid; grid-template-columns: 1fr 1fr; }
+  .tabs button { background: transparent; color: var(--mut); font-weight: 600; padding: 9px; }
+  .tabs button[aria-selected="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  #pDict { display: none; gap: 10px; }
+  body.tab-dict #pDict { display: grid; }
+  body.tab-dict #pDm { display: none; }
+  .dtools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+  .dtools label { display: flex; gap: 6px; align-items: center; color: var(--mut); white-space: nowrap; }
+  .dtools input[type=checkbox] { width: 18px; height: 18px; padding: 0; margin: 0; }
+  .dtools .grow { flex: 1; }
+  .dtools button { padding: 8px 12px; font-size: 14px; }
+  #lines { display: grid; gap: 2px; }
+  #lines p { margin: 0; padding: 8px 10px; border-radius: 8px; line-height: 1.7; font-size: 17px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  #lines p.mk { background: #fff3a3; box-shadow: inset 3px 0 0 #e0b400; }
+  #lines p small { color: var(--mut); font-size: 12px; margin-left: 6px; white-space: nowrap; }
+  body.mine #lines p:not(.mk) { display: none; }
+  #dSt { font-size: 13px; color: var(--mut); }
 </style>
 </head>
 <body>
 <main>
-  <header><h1 id="title">课堂弹幕</h1><small id="code"></small></header>
+  <header><h1 id="title">课堂</h1><small id="code"></small></header>
+  <div class="tabs" role="tablist" aria-label="切换"><button role="tab" id="tabDm" aria-selected="true">弹幕</button><button role="tab" id="tabDict" aria-selected="false">听写 · 画重点</button></div>
+  <section id="pDict" aria-label="听写">
+    <div class="dtools"><label><input type="checkbox" id="onlyMine"> 只看我画的</label><span class="grow"></span><button id="copy">复制我的重点</button></div>
+    <div id="dSt">老师讲的话会一句一句出现在这里；点一下就画上重点，再点一下取消</div>
+    <div class="box"><div id="lines" aria-live="polite"></div></div>
+  </section>
+  <div id="pDm">
   <div class="box">
     <div class="row"><input id="t" maxlength="40" placeholder="想说的话，发到大屏幕上" enterkeyhint="send" autocomplete="off"><button id="go">发送</button></div>
     <div class="count" id="n">0 / 40</div>
@@ -48,6 +73,7 @@
   <div id="st" role="status" aria-live="polite"></div>
   <ol id="mine" aria-label="我发过的"></ol>
   <p class="note">弹幕会出现在教室的大屏幕上。老师可以关掉弹幕、挡掉不合适的话。</p>
+  </div>
 </main>
 <script>
 (function () {
@@ -60,7 +86,7 @@
   try { $("#nick").value = localStorage.getItem("lg-dm-nick") || ""; } catch (e) {}
   $("#code").textContent = base.split("/").pop().toUpperCase();
   function st(t, cls) { var e = $("#st"); e.textContent = t; e.className = cls || ""; }
-  function info() {
+  var info = function () {
     fetch(base + "/info", { cache: "no-store" }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (x) {
       if (!x.ok) { document.body.classList.add("closed"); st(x.d.error || "这节课已经结束了", "bad"); return; }
       if (x.d.title) { $("#title").textContent = x.d.title; document.title = x.d.title; }
@@ -91,6 +117,66 @@
   $("#t").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); send($("#t").value, "text"); } });
   $("#t").addEventListener("input", function () { $("#n").textContent = Array.from($("#t").value).length + " / 40"; });
   document.querySelector(".quick").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) send(b.getAttribute("data-q"), "react"); });
+  // ---------- 听写 · 画重点 ----------
+  var room = base.split("/").pop(), lines = [], after = 0, heat = {}, reading = false, mk = {};
+  try { mk = JSON.parse(localStorage.getItem("lg-mk-" + room) || "{}") || {}; } catch (e) { mk = {}; }
+  function saveMk() { try { localStorage.setItem("lg-mk-" + room, JSON.stringify(mk)); } catch (e) {} }
+  function tab(t) {
+    document.body.classList.toggle("tab-dict", t === "dict");
+    $("#tabDm").setAttribute("aria-selected", String(t !== "dict")); $("#tabDict").setAttribute("aria-selected", String(t === "dict"));
+    if (t === "dict") readLoop();
+  }
+  $("#tabDm").onclick = function () { tab("dm"); };
+  $("#tabDict").onclick = function () { tab("dict"); };
+  function paintLines() {
+    var box = $("#lines"), follow = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+    box.innerHTML = "";
+    lines.forEach(function (l) {
+      var p = document.createElement("p"); p.dataset.n = l.n; p.textContent = l.text;
+      if (mk[l.n]) p.className = "mk";
+      var c = heat[l.n] || 0; if (c >= 2) { var sm = document.createElement("small"); sm.textContent = c + " 人画了"; p.appendChild(sm); }
+      box.appendChild(p);
+    });
+    if (!lines.length) box.innerHTML = '<p style="color:#6b7280;cursor:default">老师还没开始讲</p>';
+    if (follow && document.body.classList.contains("tab-dict")) window.scrollTo(0, document.body.scrollHeight);
+  }
+  $("#lines").addEventListener("click", function (e) {
+    var p = e.target.closest("p[data-n]"); if (!p) return;
+    var n = +p.dataset.n, on = !mk[n];
+    if (on) mk[n] = 1; else delete mk[n];
+    saveMk(); p.classList.toggle("mk", on);
+    fetch(base + "/mark", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ n: n, on: on, sid: sid }) }).catch(function () {});
+  });
+  $("#onlyMine").onchange = function () { document.body.classList.toggle("mine", this.checked); };
+  $("#copy").onclick = function () {
+    var t = lines.filter(function (l) { return mk[l.n]; }).map(function (l) { return "· " + l.text; }).join("\n");
+    if (!t) { $("#dSt").textContent = "还没有画重点：点一下句子就画上"; return; }
+    var done = function () { $("#dSt").textContent = "复制好了，可以粘贴到笔记里"; };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function () { fallback(t); done(); }); else { fallback(t); done(); }
+  };
+  function fallback(t) { var a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand("copy"); } catch (e) {} a.remove(); }
+  function readLoop() {
+    if (reading) return; reading = true;
+    fetch(base + "/feed?after=" + after, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
+      reading = false;
+      if (d.gone || d.error) { $("#dSt").textContent = "这节课已经结束了"; return; }
+      if (d.n < after) { lines = []; after = 0; }   // 老师清空了
+      lines = lines.concat(d.lines || []); if (lines.length > 3000) lines = lines.slice(-3000);
+      after = d.n || after; heat = d.heat || {};
+      document.body.classList.toggle("dict", !!(d.on || lines.length));
+      $("#dSt").textContent = d.on ? "老师在讲，文字一句一句出来；点一下就画上重点" : "老师停了听写";
+      paintLines();
+      setTimeout(readLoop, d.on ? 50 : 8000);
+    }).catch(function () { reading = false; setTimeout(readLoop, 3000); });
+  }
+  var firstInfo = true;
+  var info0 = info;
+  info = function () {
+    fetch(base + "/info", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
+      if (d && d.dict) { document.body.classList.add("dict"); if (firstInfo) { firstInfo = false; tab("dict"); } readLoop(); }
+    }).catch(function () {});
+    info0();
+  };
   info(); setInterval(info, 15000);
 })();
 </script>

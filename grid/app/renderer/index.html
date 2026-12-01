@@ -261,9 +261,18 @@
           </div>
         </div>
       </div>
+      <div class="glass sh-card cl-live" id="dtCard">
+        <div class="cl-live-h"><div><b>上课听写</b><div class="muted small" id="dtSt">打开后把老师讲的话实时变成文字；学生扫上面弹幕的同一个二维码，在手机上看文字、画重点</div></div><span class="grow"></span><button class="btn primary" id="dtGo">开始听写</button></div>
+        <div class="dt-body" id="dtBody" hidden>
+          <div class="cl-tools"><span class="dt-lvl" aria-hidden="true"><i id="dtLvl"></i></span><label class="small cl-tidy"><input type="checkbox" id="dtCap"> 投影上显示字幕</label><span class="cl-gap"></span><button class="btn small" id="dtSave">存成文档</button><button class="btn small ghost" id="dtClear">清空</button></div>
+          <div class="dt-cols">
+            <div class="dt-text" id="dtText" aria-live="polite"></div>
+            <div class="dt-hot"><b class="small">学生画得最多的</b><div id="dtHot" class="small"></div></div>
+          </div>
+        </div>
+      </div>
       <div class="cl-grid" id="clGrid">
         <button class="glass cl-tile" data-go="lecvid"><b>讲课视频</b><span class="muted small">给 PPT 每页配上老师形象开讲，放映时自动讲、点问题按钮回答</span></button>
-        <div class="glass cl-tile soon" data-k="dictate"><b>上课听写</b><span class="muted small">打开就把老师讲的话实时变成文字，学生在自己手机上给文字画重点</span><em>马上就有</em></div>
         <div class="glass cl-tile soon" data-k="mindmap"><b>思维导图</b><span class="muted small">老师讲着，捞小智跟着把逻辑结构画成思维导图</span><em>马上就有</em></div>
       </div>
     </section>

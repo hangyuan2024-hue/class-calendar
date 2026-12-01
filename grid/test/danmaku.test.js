@@ -56,7 +56,7 @@ function serve(rooms) {
   let r = await post(S1.base + "/dl/class/new"); assert.equal(r.status, 200);
   const live = r.d;
   let res = await fetch(`${S1.base}/dl/class/${live.room}`);
-  assert.equal(res.status, 200); assert.match(res.headers.get("content-security-policy"), /connect-src 'self'/); assert.match(await res.text(), /课堂弹幕/);
+  assert.equal(res.status, 200); assert.match(res.headers.get("content-security-policy"), /connect-src 'self'/); assert.match(await res.text(), /<h1 id="title">课堂</);
   res = await fetch(`${S1.base}/dl/class/zzzzzz`); assert.equal(res.status, 404); assert.match(await res.text(), /结束了/);
   assert.equal((await fetch(`${S1.base}/dl/class/new`)).status, 404, "开教室要 POST");
   assert.equal((await post(`${S1.base}/dl/class/${live.room}/send`, { text: "hi", sid: "web00001" })).status, 200);

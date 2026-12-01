@@ -97,3 +97,130 @@
   window.lg.on("class", paint);
   window.addEventListener("lg-page", async (e) => { if (e.detail === "class") try { paint(await C("state")); } catch (err) {} });
 })();
+
+// ---------- 上课听写：麦克风一直听着，老师说完一句（停顿一下）就送去变文字 ----------
+(function () {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  if (!$("#dtCard") || !window.lg) return;
+  const C = (m, ...a) => window.lg.call("cls", m, ...a);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const msg = (e) => String((e && e.message) || e).replace(/^Error invoking remote method 'call': (Error: )?/, "");
+  function toast(t, good) { const el = document.createElement("div"); el.className = "toast" + (good ? "" : " bad"); el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 6000); }
+  const FRAME = 2048, END_MS = 700, MAX_MS = 12000, MIN_MS = 350;
+  const mic = { on: false, buf: null, pre: [], voiced: 0, quiet: 0, speech: 0, floor: 0.004, lvl: 0, q: [], working: false, rate: 48000 };
+  const frameMs = () => (FRAME / mic.rate) * 1000;
+  let last = null, status = "";
+  function toWav(x, rate) {
+    const r = rate / 16000, n = Math.floor(x.length / r), pcm = new Int16Array(n);
+    for (let i = 0; i < n; i++) { const a = Math.floor(i * r), b = Math.max(a + 1, Math.floor((i + 1) * r)); let s = 0; for (let j = a; j < b; j++) s += x[j]; const v = Math.max(-1, Math.min(1, s / (b - a))); pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
+    const u8 = new Uint8Array(44 + n * 2), dv = new DataView(u8.buffer);
+    const str = (o, t) => { for (let i = 0; i < t.length; i++) u8[o + i] = t.charCodeAt(i); };
+    str(0, "RIFF"); dv.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); str(36, "data"); dv.setUint32(40, n * 2, true);
+    new Uint8Array(u8.buffer, 44).set(new Uint8Array(pcm.buffer));
+    let bin = ""; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function onAudio(ev) {
+    if (!mic.on) return;
+    const x = ev.inputBuffer.getChannelData(0);
+    let e = 0; for (let i = 0; i < x.length; i++) e += x[i] * x[i];
+    const rms = Math.sqrt(e / x.length);
+    mic.lvl = mic.lvl * 0.6 + rms * 0.4;
+    const bar = $("#dtLvl"); if (bar) bar.style.width = Math.min(100, Math.round(Math.sqrt(mic.lvl) * 260)) + "%";
+    const f = new Float32Array(x);
+    if (!mic.buf) {
+      mic.pre.push(f); if (mic.pre.length > Math.ceil(300 / frameMs())) mic.pre.shift();
+      if (rms > Math.max(mic.floor * 3.5, 0.012)) mic.voiced++; else { mic.voiced = 0; mic.floor = Math.min(0.05, mic.floor * 0.97 + rms * 0.03); }
+      if (mic.voiced >= Math.ceil(120 / frameMs())) { mic.buf = mic.pre.slice(); mic.pre = []; mic.quiet = 0; mic.speech = mic.voiced; mic.voiced = 0; }
+      return;
+    }
+    mic.buf.push(f);
+    if (rms > Math.max(mic.floor * 2.5, 0.008)) { mic.quiet = 0; mic.speech++; } else mic.quiet++;
+    if (mic.quiet * frameMs() >= END_MS || mic.buf.length * frameMs() >= MAX_MS) cut();
+  }
+  function cut() {
+    const frames = mic.buf; mic.buf = null;
+    if (mic.speech * frameMs() < MIN_MS) return;   // 咳嗽、碰了一下桌子
+    const n = frames.reduce((a, b) => a + b.length, 0), all = new Float32Array(n);
+    let k = 0; for (const b of frames) { all.set(b, k); k += b.length; }
+    mic.q.push(toWav(all, mic.rate));
+    if (mic.q.length > 6) mic.q.splice(0, mic.q.length - 6);   // 识别跟不上（第一次加载模型）：只留最近的几句
+    work();
+  }
+  // 一句一句按顺序变文字
+  async function work() {
+    if (mic.working) return;
+    mic.working = true;
+    try {
+      while (mic.on && mic.q.length) {
+        const wav = mic.q.shift();
+        setStatus("正在变文字…");
+        let text = "";
+        try { text = ((await window.lg.call("showHear", wav)) || {}).text || ""; }
+        catch (e) {
+          const m = msg(e);
+          if (/声音组件/.test(m)) { toast("上课听写要用声音组件（里面带听写）：到插件「声音」里点「装上声音组件」"); await stop(); return; }
+          toast("这一句没听清：" + m);
+        }
+        text = text.trim();
+        if (mic.on && text.replace(/[\s，。！？、,.!?嗯啊呃哦]/g, "").length >= 1) paint(await C("dictAdd", text));
+      }
+    } finally { mic.working = false; if (mic.on) setStatus(""); }
+  }
+  async function start() {
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
+    catch (e) { return toast("用不了麦克风：" + (e.name === "NotAllowedError" ? "没有允许用麦克风" : e.name === "NotFoundError" ? "这台电脑没有麦克风（插上麦克风或者用耳麦）" : msg(e))); }
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    Object.assign(mic, { on: true, stream, ctx, rate: ctx.sampleRate, buf: null, pre: [], voiced: 0, quiet: 0, floor: 0.004, lvl: 0, q: [] });
+    mic.src = ctx.createMediaStreamSource(stream);
+    mic.node = ctx.createScriptProcessor(FRAME, 1, 1);
+    mic.node.onaudioprocess = onAudio;
+    mic.src.connect(mic.node); mic.node.connect(ctx.destination);   // 不接到输出 Chromium 不跑它（输出是静音的）
+    try {
+      const st = await C("dictStart", { captions: $("#dtCap").checked });
+      paint(st);
+      if (st.dict && st.dict.warn) toast("听写照样能用，但学生手机上看不到：" + st.dict.warn);
+    } catch (e) { toast(msg(e)); await stop(); }
+  }
+  async function stop() {
+    if (mic.on) {
+      mic.on = false; mic.buf = null; mic.q = [];
+      try { mic.node.disconnect(); mic.src.disconnect(); } catch (e) {}
+      try { mic.stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+      try { await mic.ctx.close(); } catch (e) {}
+    }
+    try { paint(await C("dictStop")); } catch (e) {}
+  }
+  function setStatus(t) { status = t; paint(); }
+  function paint(s) {
+    if (s) last = s; s = last; if (!s) return;
+    const d = s.dm && s.dm.dict, on = s.dict && s.dict.on && mic.on;
+    if (s.dict && s.dict.on && !mic.on && !mic.starting) C("dictStop").catch(() => {});   // 界面刷新过（麦克风没在听）：后台也停
+    $("#dtGo").textContent = on ? "停止听写" : "开始听写"; $("#dtGo").classList.toggle("primary", !on);
+    $("#dtBody").hidden = !(on || (d && d.count));
+    $("#dtCap").checked = !!(s.dict && s.dict.captions);
+    const share = s.dm && s.dm.on ? `学生扫上面「扫码弹幕」的二维码，在「听写」里看文字、画重点` : "学生要看的话，在上面点「开始弹幕」出二维码";
+    $("#dtSt").textContent = on ? `在听 · ${d ? d.count : 0} 句${status ? " · " + status : ""} · ${share}` : d && d.count ? `停了 · 记下了 ${d.count} 句` : "打开后把老师讲的话实时变成文字；学生扫上面弹幕的同一个二维码，在手机上看文字、画重点";
+    if (!d) return;
+    const hotN = new Set(d.hot.map((x) => x.n));
+    const box = $("#dtText"), follow = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    box.innerHTML = d.lines.length ? d.lines.map((l) => `<p class="${hotN.has(l.n) ? "hot" : ""}">${esc(l.text)}</p>`).join("") + (on && status ? `<p class="dt-now">${esc(status)}</p>` : "") : `<p class="muted small">${on ? "说吧，说完一句停一下，文字就出来了" : ""}</p>`;
+    if (follow) box.scrollTop = box.scrollHeight;
+    $("#dtHot").innerHTML = d.hot.length ? `<ol>${d.hot.map((x) => `<li>${esc(x.text)}<em>${x.count} 人</em></li>`).join("")}</ol>` : '<span class="muted">还没有学生画</span>';
+  }
+  $("#dtGo").onclick = async () => {
+    if (mic.on) return stop();
+    mic.starting = true; try { await start(); } finally { mic.starting = false; }
+  };
+  $("#dtCap").onchange = async () => { try { paint(await C("dictSet", { captions: $("#dtCap").checked })); } catch (e) { toast(msg(e)); } };
+  $("#dtSave").onclick = async () => { try { const r = await C("dictSave"); toast("存好了：" + r.file, true); } catch (e) { toast(msg(e)); } };
+  $("#dtClear").onclick = async () => { if (!confirmClear()) return; try { paint(await C("dictClear")); } catch (e) { toast(msg(e)); } };
+  let clearArm = 0;
+  function confirmClear() { if (Date.now() - clearArm < 3000) { clearArm = 0; $("#dtClear").textContent = "清空"; return true; } clearArm = Date.now(); $("#dtClear").textContent = "再点一下清空"; setTimeout(() => { $("#dtClear").textContent = "清空"; }, 3000); return false; }
+  window.lg.on("class", paint);
+  window.addEventListener("lg-page", async (e) => { if (e.detail === "class") try { paint(await C("state")); } catch (err) {} });
+  window.__dict = { mic, cut, onAudio };   // 测试用
+})();

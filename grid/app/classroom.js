@@ -27,6 +27,7 @@ function createClassroom(o) {
   const PRE = o.preload || path.join(__dirname, "clspre.js");
   let on = null;   // { overlay, bar, scr, tool, color, collapsed, poll }
   let tool = "mouse", color = "#ff3b30", width = 4, wantProj = null, tidy = true;
+  let dictOn = false, captions = false, dictWarn = "";
   const listeners = new Set();
   // 扫码弹幕（danmaku.js）：弹幕和二维码都画在投影那一层上
   const dm = require("./danmaku").createDanmaku({
@@ -39,7 +40,7 @@ function createClassroom(o) {
   function state() {
     const d = screen.getAllDisplays(), primary = screen.getPrimaryDisplay();
     return {
-      on: !!on, tool, color, width, dm: dm.state(), single: on ? on.scr.single : d.length <= 1, tidy,
+      on: !!on, tool, color, width, dm: dm.state(), dict: { on: dictOn, captions, warn: dictWarn }, single: on ? on.scr.single : d.length <= 1, tidy,
       proj: on ? on.scr.proj.id : wantProj,
       displays: d.map((x, i) => ({ id: x.id, name: x.label || `屏幕 ${i + 1}`, w: x.size.width, h: x.size.height, primary: x.id === primary.id })),
     };
@@ -126,6 +127,7 @@ function createClassroom(o) {
     const cur = on; on = null;
     if (cur.poll) clearInterval(cur.poll);
     dm.stop().catch(() => {});   // 下课，弹幕也收
+    if (dictOn) { dm.dictOn(false); dictOn = false; const m = o.getMain && o.getMain(); if (m && !m.isDestroyed()) try { m.webContents.setBackgroundThrottling(true); } catch (e) {} }
     for (const [k] of KEYS) try { globalShortcut.unregister("CommandOrControl+Alt+" + k); } catch (e) {}
     for (const w of [cur.overlay, cur.bar]) try { if (w && !w.isDestroyed()) w.destroy(); } catch (e) {}
     emit();
@@ -171,6 +173,41 @@ function createClassroom(o) {
     dmStop: async () => { await dm.stop(); return state(); },
     dmSet: async (b) => { await dm.set(b && typeof b === "object" ? b : {}); if (b && b.clear && on) send(on.overlay, { t: "dmclear" }); return state(); },
     dmAct: async (id, what) => { dm.act(id, what); return state(); },
+    // 上课听写：麦克风和识别在捞小智界面那边（renderer/classroom.js 录一句 → showHear 变文字 → dictAdd）；
+    //   这里管整节课的文字、送给学生（和弹幕同一个教室、同一个二维码）、投影上的字幕、存成文档
+    dictStart: async (opt = {}) => {
+      if (!on) start({});
+      dictWarn = "";
+      if (!dm.state().on) { try { await dm.start({}); } catch (e) { dictWarn = e.message; } }   // 开不了教室（没网也没 Wi‑Fi）也照样听写，只是学生看不到
+      if ("captions" in opt) captions = !!opt.captions;
+      dm.dictOn(true); dictOn = true;
+      const m = o.getMain && o.getMain(); if (m && !m.isDestroyed()) try { m.webContents.setBackgroundThrottling(false); } catch (e) {}   // 老师切到 PowerPoint，捞小智在后面也要接着听
+      return state();
+    },
+    dictStop: async () => {
+      dm.dictOn(false); dictOn = false;
+      if (on) send(on.overlay, { t: "cap", text: "" });
+      const m = o.getMain && o.getMain(); if (m && !m.isDestroyed()) try { m.webContents.setBackgroundThrottling(true); } catch (e) {}
+      return state();
+    },
+    dictAdd: async (text) => { if (!dictOn) return state(); const l = dm.dictAdd(text); if (l && captions && on) send(on.overlay, { t: "cap", text: l.text }); return state(); },
+    dictSet: async (b = {}) => { if ("captions" in b) { captions = !!b.captions; if (!captions && on) send(on.overlay, { t: "cap", text: "" }); } return state(); },
+    dictClear: async () => { dm.dictClear(); return state(); },
+    // 存成文档（文档 / 捞小智上课 / 听写-日期.md）：画了重点的句子标出几个人画了
+    dictSave: async () => {
+      const lines = dm.dictLines(); if (!lines.length) throw new Error("还没有听写到文字");
+      const dir = o.docsDir || require("os").tmpdir();
+      const fs = require("fs"), d = new Date(), p2 = (x) => String(x).padStart(2, "0");
+      const f = path.join(dir, "捞小智上课", `听写-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.md`);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      const h = dm.heat(), hot = lines.filter((l) => h[l.n]).sort((a, b) => h[b.n] - h[a.n]).slice(0, 15);
+      const md = `# 上课听写 ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}\n\n` +
+        (hot.length ? `## 学生画得最多的\n\n${hot.map((l) => `- ${l.text}（${h[l.n]} 人）`).join("\n")}\n\n` : "") +
+        `## 全文\n\n${lines.map((l) => (h[l.n] ? `**${l.text}**` : l.text)).join("\n\n")}\n`;
+      fs.writeFileSync(f, md, "utf8");
+      if (o.reveal) try { o.reveal(f); } catch (e) {}
+      return { file: f };
+    },
   };
   async function call(m, args) {
     if (!Object.prototype.hasOwnProperty.call(API, m)) throw new Error("不支持的操作：" + m);

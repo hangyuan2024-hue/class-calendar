@@ -4,6 +4,7 @@
 //     · 局域网直连（http://老师电脑IP:18620/dl/class/教室）：学生连同一个 Wi‑Fi，直接发给老师电脑；没网的教室也能用
 //       连不上服务器（没网、内网电脑、通用版）就自动用这个；两条都有时老师可以换
 //   两条路来的弹幕都到这里：挡词、先审后发、拉黑，然后交给投影那一层（overlay）飘过去
+//   上课听写的文字也走这两条路送到学生手机上（学生在上面画重点，每句几个人画了再送回来）
 "use strict";
 const http = require("http"), os = require("os"), fs = require("fs"), path = require("path");
 const Room = require("../shared/class-room");
@@ -41,19 +42,49 @@ function createDanmaku(o = {}) {
   const recent = [];   // 老师这边列表：{ id, text, nick, who, net, via, state: shown | held | dropped | blocked | filtered }
   const blocked = new Set();
   let seq = 0;
+  // 上课听写：整节课的文字（老师电脑这边是全的；学生那边是这里送过去的）
+  const D = { on: false, lines: [], n: 0, relayAck: 0, lanHeat: {}, relayHeat: {}, pushing: false, again: false };
   const page = () => fs.readFileSync(o.page || PAGE, "utf8");
 
   function pub() {
-    if (!S) return { on: false, ...cfg, list: [] };
+    if (!S) return { on: false, ...cfg, list: [], dict: dictPub() };
     const url = S.mode === "relay" ? S.relayUrl : S.lanUrl;
     return {
       on: true, mode: S.mode, url, room: S.room, lanUrl: S.lanUrl, relayUrl: S.relayUrl, can: { lan: !!S.lanUrl, relay: !!S.relayUrl },
       open: cfg.open, review: cfg.review, words: cfg.words, screen: cfg.screen, qr: !!S.qr, blocked: blocked.size,
       list: recent.slice(-60).reverse().map((m) => ({ id: m.id, text: m.text, nick: m.nick, state: m.state, via: m.via, t: m.t })),
       held: recent.filter((m) => m.state === "held").length,
+      dict: dictPub(),
     };
   }
   const emit = () => changed(pub());
+  function heatAll() { const h = {}; for (const src of [D.lanHeat, D.relayHeat]) for (const [n, c] of Object.entries(src)) h[n] = (h[n] || 0) + c; return h; }
+  function dictPub() {
+    const h = heatAll();
+    const hot = Object.entries(h).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 8)
+      .map(([n, c]) => { const l = D.lines.find((x) => x.n === +n); return l ? { n: +n, text: l.text, count: c } : null; }).filter(Boolean);
+    return { on: D.on, count: D.lines.length, lines: D.lines.slice(-120), hot };
+  }
+  // 把还没送到的文字送给学生：局域网直接放进去；服务器那条记着送到第几句，没送成的下次一起补
+  async function pushFeed(extra = {}) {
+    if (!S) return;
+    const s = S;
+    const lr = lanRooms.rooms.get(s.room);
+    if (lr && s.lanKey) try { lanRooms.feed(s.room, s.lanKey, { on: D.on, lines: D.lines.filter((x) => x.n > lr.feed.n), ...extra }); } catch (e) {}
+    if (!s.relay) return;
+    if (D.pushing) { D.again = true; return; }
+    D.pushing = true;
+    try {
+      do {
+        D.again = false;
+        const lines = D.lines.filter((x) => x.n > D.relayAck).slice(0, 400);
+        const r = await relayCall(`/dl/class/${s.room}/feed?k=${s.relay.key}`, { method: "POST", body: JSON.stringify({ on: D.on, lines, ...extra }) }, 8000);
+        if (S !== s) return;
+        D.relayAck = r.n || D.relayAck; extra = {};
+        if (D.lines.some((x) => x.n > D.relayAck)) D.again = true;
+      } while (D.again);
+    } catch (e) { /* 下一句再补 */ } finally { D.pushing = false; }
+  }
 
   function incoming(m, via) {
     if (!S) return;
@@ -69,11 +100,19 @@ function createDanmaku(o = {}) {
   }
 
   // ---------- 局域网 ----------
-  const lanRooms = Room.create({ local: true, page, onMsg: (id, m) => { if (S && id === S.room) incoming(m, "lan"); } });
+  const lanRooms = Room.create({ local: true, page, markWakeMs: 0, onMsg: (id, m) => { if (S && id === S.room) incoming(m, "lan"); } });
+  // 局域网这边学生画重点：老师电脑自己就是教室，隔一会儿看一下
+  const heatTimer = setInterval(() => {
+    if (!S) return;
+    const r = lanRooms.rooms.get(S.room); if (!r) return;
+    const h = {}; for (const [n, set] of r.marks) if (set.size) h[n] = set.size;
+    if (JSON.stringify(h) !== JSON.stringify(D.lanHeat)) { D.lanHeat = h; emit(); }
+  }, 1500);
+  heatTimer.unref && heatTimer.unref();
   function startLan(room) {
     const ip = (o.lanIp || lanIp)();
     if (!ip) return Promise.resolve(null);
-    lanRooms.newRoom("", room);
+    const lk = lanRooms.newRoom("", room).key;
     const srv = http.createServer((req, res) => {
       const u = new URL(req.url, "http://x");
       lanRooms.handle(req, res, u, req.socket.remoteAddress || "").then((done) => { if (!done) { res.writeHead(404); res.end(); } }).catch(() => { try { res.writeHead(500); res.end(); } catch (e) {} });
@@ -85,7 +124,7 @@ function createDanmaku(o = {}) {
     });
     return tryListen(o.lanPort == null ? LAN_PORT : o.lanPort).then((p) => p || tryListen(0)).then((p) => {
       if (!p) { try { srv.close(); } catch (e) {} return null; }
-      return { srv, url: `http://${ip}:${p}/dl/class/${room}` };
+      return { srv, key: lk, url: `http://${ip}:${p}/dl/class/${room}` };
     });
   }
 
@@ -97,14 +136,15 @@ function createDanmaku(o = {}) {
     return d;
   }
   async function pollLoop(s) {
-    let after = 0, fails = 0;
+    let after = 0, fails = 0, mv = 0;
     while (S === s && s.relay) {
       try {
-        const d = await relayCall(`/dl/class/${s.room}/poll?k=${s.relay.key}&after=${after}`, {}, 35000);
+        const d = await relayCall(`/dl/class/${s.room}/poll?k=${s.relay.key}&after=${after}&mv=${mv}`, {}, 35000);
         if (S !== s) return;
         if (d.gone) { s.relay = null; s.relayUrl = null; if (s.mode === "relay" && s.lanUrl) s.mode = "lan"; emit(); return; }
         for (const m of d.msgs || []) incoming(m, "relay");
-        after = d.n || after; fails = 0;
+        if (d.marks && JSON.stringify(d.marks) !== JSON.stringify(D.relayHeat)) { D.relayHeat = d.marks; emit(); }
+        after = d.n || after; mv = d.mv || mv; fails = 0;
       } catch (e) {
         if (S !== s) return;
         if (e.status === 403 || e.status === 404) { s.relay = null; s.relayUrl = null; if (s.lanUrl) s.mode = "lan"; emit(); return; }
@@ -122,12 +162,15 @@ function createDanmaku(o = {}) {
     if (!room) { const tmp = Room.create({ local: true }); room = tmp.newRoom("").room; }
     const lan = await startLan(room);
     if (!relay && !lan) throw new Error("开不了弹幕：这台电脑既连不上捞捞服务器，也没连 Wi‑Fi / 网线");
-    S = { room, relay, relayUrl: relay ? `${relayBase}/dl/class/${room}` : null, lan, lanUrl: lan ? lan.url : null, qr: false };
+    if (opt.open != null) cfg.open = !!opt.open;
+    S = { room, relay, relayUrl: relay ? `${relayBase}/dl/class/${room}` : null, lan, lanUrl: lan ? lan.url : null, lanKey: lan ? lan.key : null, qr: false };
+    D.relayAck = 0; D.lanHeat = {}; D.relayHeat = {};
     S.mode = opt.mode === "lan" && lan ? "lan" : relay ? "relay" : "lan";
     recent.length = 0;
     if (opt.title != null) await setTitle(opt.title);
     if (!cfg.open) await set({ open: false });
     if (relay) pollLoop(S);
+    if (D.on || D.lines.length) pushFeed();   // 先开了听写、后开的教室：之前的文字也给学生
     emit();
     return pub();
   }
@@ -171,6 +214,21 @@ function createDanmaku(o = {}) {
     emit();
     return pub();
   }
-  return { start, stop, set, act, state: pub, incoming, _S: () => S };
+  // ---------- 上课听写 ----------
+  function dictOn(v) { D.on = !!v; pushFeed(); emit(); return pub(); }
+  function dictAdd(text) {
+    text = Room.clean(text, 300);
+    if (!text) return null;
+    const l = { n: ++D.n, text, t: Date.now() };
+    D.lines.push(l); if (D.lines.length > 3000) D.lines.shift();
+    pushFeed(); emit();
+    return l;
+  }
+  function dictClear() { D.lines = []; D.n = 0; D.relayAck = 0; D.lanHeat = {}; D.relayHeat = {}; pushFeed({ clear: true }); emit(); return pub(); }
+  function dictText() {
+    const h = heatAll();
+    return D.lines.map((l) => (h[l.n] ? `【${h[l.n]} 人画了重点】` : "") + l.text).join("\n");
+  }
+  return { start, stop, set, act, state: pub, incoming, dictOn, dictAdd, dictClear, dictText, dictLines: () => D.lines.slice(), heat: heatAll, _S: () => S };
 }
 module.exports = { createDanmaku, lanIp, BAD, norm };

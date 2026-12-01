@@ -41,7 +41,7 @@ const ok = (m) => console.log("✓ " + m);
   // 课堂弹幕也走 dl 域名（/dl/class/…），不受下载门口「只对中国大陆」的限制，也不进下载统计
   { const cls = await (await fetch(`http://127.0.0.1:${port}/dl/class/new`, { method: "POST", headers: { "x-forwarded-for": "8.8.8.8" } })).json();
     assert.match(cls.room, /^[a-z0-9]{6}$/);
-    const pg = await fetch(`http://127.0.0.1:${port}/dl/class/${cls.room}`, { headers: { "x-forwarded-for": "8.8.8.8" } }); assert.equal(pg.status, 200); assert.match(await pg.text(), /课堂弹幕/);
+    const pg = await fetch(`http://127.0.0.1:${port}/dl/class/${cls.room}`, { headers: { "x-forwarded-for": "8.8.8.8" } }); assert.equal(pg.status, 200); assert.match(await pg.text(), /<h1 id="title">课堂</);
     const sr = await fetch(`http://127.0.0.1:${port}/dl/class/${cls.room}/send`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "8.8.8.8" }, body: JSON.stringify({ text: "老师好", sid: "stu00001" }) }); assert.equal(sr.status, 200);
     const pl = await (await fetch(`http://127.0.0.1:${port}/dl/class/${cls.room}/poll?k=${cls.key}&after=0`)).json(); assert.deepEqual(pl.msgs.map((m) => m.text), ["老师好"]);
     ok("课堂弹幕在服务器上：开教室、学生网页、学生发、老师取（国外的手机也能发）"); }

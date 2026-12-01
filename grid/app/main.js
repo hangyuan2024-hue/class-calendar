@@ -160,7 +160,7 @@ let classroom = null;
 function cls() {
   if (classroom) return classroom;
   const E = require("electron");
-  classroom = require("./classroom").createClassroom({ BrowserWindow: E.BrowserWindow, screen: E.screen, globalShortcut: E.globalShortcut, ipcMain: E.ipcMain, getMain: () => win,
+  classroom = require("./classroom").createClassroom({ BrowserWindow: E.BrowserWindow, screen: E.screen, globalShortcut: E.globalShortcut, ipcMain: E.ipcMain, getMain: () => win, docsDir: app.getPath("documents"), reveal: (f) => shell.showItemInFolder(f),
     relay: EDITION.open ? null : "https://dl.laolaokechengbiao.cn" });   // 扫码弹幕经服务器转发走 HTTPS 域名；通用版没有，就只用局域网直连
   classroom.onChange((st) => { if (win && !win.isDestroyed()) win.webContents.send("class", st); });
   return classroom;

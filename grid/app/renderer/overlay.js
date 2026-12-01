@@ -124,6 +124,11 @@
     } else if (m.t === "pt") { if (tool === "trail") addPt(m.x, m.y); }
     else if (m.t === "undo") { strokes.pop(); redraw(); }
     else if (m.t === "dm") danmaku(m);
+    else if (m.t === "cap") {   // 上课听写的字幕：最新一句，8 秒后淡掉
+      const c = $("#cap"); clearTimeout(c._t);
+      c.textContent = String(m.text || ""); c.classList.toggle("on", !!m.text);
+      if (m.text) c._t = setTimeout(() => c.classList.remove("on"), 8000);
+    }
     else if (m.t === "dmclear") { for (const e of [...$("#dm").children]) e.remove(); lanes.fill(0); }
     else if (m.t === "qr") {
       $("#qr").classList.toggle("on", !!(m.show && m.url));
