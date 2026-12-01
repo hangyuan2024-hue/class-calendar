@@ -83,6 +83,15 @@ const xz = createXz({
 
 // ---------- 讲课视频（原来的捞捞PPT助手，现在是捞小智的插件）：界面是捞小智自己的（renderer/lecture.js），后台用它的 service ----------
 //   老师以前在 PPT助手里做的形象、声音、PPT 都在 LaolaoPPT 文件夹里，接着用
+// ---------- 上课（捞捞PPT助手）：投影上盖一层画笔，工具栏在老师屏（classroom.js）。要等 app 准备好才能用 screen，所以用到再建 ----------
+let classroom = null;
+function cls() {
+  if (classroom) return classroom;
+  const E = require("electron");
+  classroom = require("../app/classroom").createClassroom({ BrowserWindow: E.BrowserWindow, screen: E.screen, globalShortcut: E.globalShortcut, ipcMain: E.ipcMain, getMain: () => win });
+  classroom.onChange((st) => { if (win && !win.isDestroyed()) win.webContents.send("class", st); });
+  return classroom;
+}
 const pptHost = require("../app/ppthost").createPptHost({
   pptDir: path.join(__dirname, "..", "app", "ppt"), userDir: path.join(app.getPath("appData"), "LaolaoPPT"), documents: app.getPath("documents"), version: app.getVersion(),
   win: () => win,
@@ -94,6 +103,7 @@ const pptHost = require("../app/ppthost").createPptHost({
 let pptUsed = false;
 ipcMain.handle("call", async (_e, method, args) => {
   if (win && _e.sender !== win.webContents) throw new Error("拒绝");
+  if (method === "cls") { const a = Array.isArray(args) ? args : []; return cls().call(a[0], a.slice(1)); }   // 上课：画笔和投屏
   if (method === "ppt") { const a = Array.isArray(args) ? args : []; pptUsed = true; return pptHost.call(a[0], a.slice(1)); }   // 讲课视频插件
   const fn = xz.H[method];
   if (typeof fn !== "function") throw new Error("没有这个功能：" + method);
@@ -145,4 +155,5 @@ app.whenReady().then(() => {
 });
 app.on("second-instance", showWin);
 app.on("window-all-closed", () => { if (quitting || !xz.settings().tray) app.quit(); });
-app.on("before-quit", () => { quitting = true; try { sandboxBrowser.close(); } catch (e) {} try { xz.shutdown(); } catch (e) {} try { if (pptUsed) pptHost.service().shutdown(); } catch (e) {} });
+app.on("before-quit", () => { quitting = true; try { sandboxBrowser.close(); } catch (e) {} try { xz.shutdown(); } catch (e) {} try { if (pptUsed) pptHost.service().shutdown(); } catch (e) {}
+  try { if (classroom) classroom.stop(); } catch (e) {} });

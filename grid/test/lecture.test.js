@@ -56,7 +56,7 @@ function sineWav(sec = 1.4, rate = 16000) {
     assert.ok(h.includes('data-p="class"') && !h.includes('data-p="ppt"'), f + "：左边是「上课」");
     assert.match(h, /lecture\.js/); assert.match(h, /classroom\.js/); assert.ok(!/pptpage\.js/.test(h));
   }
-  const pre = fs.readFileSync(path.join(R, "app", "preload.js"), "utf8"); assert.match(pre, /"ppt"\]\)/, "preload 放行 ppt 事件");
+  const pre = fs.readFileSync(path.join(R, "app", "preload.js"), "utf8"); assert.match(pre, /"ppt"[,\]]/, "preload 放行 ppt 事件");
   for (const f of ["app/service.js", "xz/service.js"]) { const s = fs.readFileSync(path.join(R, f), "utf8"); assert.match(s, /showSpeakFor:/); assert.match(s, /showLastPpt:/); }
   ok(`页面：两个版本左边都是「上课」，讲课视频是捞小智自己的界面（${ids.size} 个元素都在），不再嵌 PPT助手的窗口`);
 

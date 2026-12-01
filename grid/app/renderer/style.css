@@ -1151,3 +1151,19 @@ button.cl-tile:focus-visible { outline: 2px solid var(--ink, var(--cy)); outline
 @media (max-width: 1180px) { .lv-main { grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); } .lv-make { grid-column: 1 / -1; position: static; } }
 @media (prefers-reduced-motion: reduce) { .lv-bar i, button.cl-tile { transition: none; } }
 .lv-done .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.cl-live { display: grid; gap: 12px; padding: 18px 20px; margin-bottom: 14px; }
+.cl-live-h { display: flex; align-items: center; gap: 12px; }
+.cl-live-h .grow { flex: 1; }
+.cl-live-h b { font-size: 16px; }
+.cl-screens { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.cl-scr { font: inherit; color: inherit; background: var(--bg-soft, rgba(255,255,255,.04)); border: 1.5px solid var(--line2, var(--line)); border-radius: 8px; display: grid; place-items: center; gap: 2px; padding: 6px; cursor: pointer; text-align: center; }
+.cl-scr small { color: var(--mut); }
+.cl-scr.proj { border-color: var(--ink, var(--cy)); border-width: 2px; }
+.cl-scr.teacher { cursor: default; }
+.cl-scr:focus-visible { outline: 2px solid var(--ink, var(--cy)); outline-offset: 2px; }
+.cl-tidy { display: flex; gap: 6px; align-items: center; }
+.cl-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cl-tools .on { background: var(--ink, var(--cy)); color: var(--card, #fff); border-color: transparent; }
+.cl-gap { width: 10px; }
+body:not(.clean) .cl-tools .on { color: #04101e; }
+body.clean .cl-tools .btn.on, body.clean .cl-tools .btn.on:hover { background: var(--ink); border-color: var(--ink); color: #fff; }

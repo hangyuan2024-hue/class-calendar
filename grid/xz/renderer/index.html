@@ -152,9 +152,17 @@
     <!-- 上课（捞捞PPT助手）：老师上课用的工具都在这里；讲课视频在插件里 -->
     <section class="page" id="p-class">
       <h2>上课 <small class="muted">捞捞PPT助手：帮老师讲课、让学生动起来</small></h2>
+      <div class="glass sh-card cl-live" id="clLive">
+        <div class="cl-live-h"><div><b>画笔和投屏</b><div class="muted small" id="clScr">盖在 PowerPoint / WPS 放映上面：荧光笔、画笔、显示鼠标轨迹的笔；工具栏在老师屏上</div></div><span class="grow"></span><button class="btn primary" id="clGo">开始上课</button></div>
+        <div class="cl-screens" id="clScreens" role="radiogroup" aria-label="哪块屏是投影"></div>
+        <label class="small cl-tidy"><input type="checkbox" id="clTidy" checked> 开始时把捞小智的窗口挪回老师屏，投影上只留画的东西</label>
+        <div class="cl-tools" id="clTools" hidden>
+          <button class="btn small" data-tool="mouse">鼠标</button><button class="btn small" data-tool="trail">轨迹笔</button><button class="btn small" data-tool="highlight">荧光笔</button><button class="btn small" data-tool="pen">画笔</button><button class="btn small" data-tool="eraser">橡皮</button><span class="cl-gap"></span><button class="btn small ghost" data-act="undo">撤销</button><button class="btn small ghost" data-act="clear">全擦掉</button>
+        </div>
+        <div class="muted small">快捷键（上课时）：Ctrl+Alt+1 鼠标，2 轨迹笔，3 荧光笔，4 画笔，E 橡皮，Z 撤销，C 全擦掉</div>
+      </div>
       <div class="cl-grid" id="clGrid">
         <button class="glass cl-tile" data-go="lecvid"><b>讲课视频</b><span class="muted small">给 PPT 每页配上老师形象开讲，放映时自动讲、点问题按钮回答</span></button>
-        <div class="glass cl-tile soon" data-k="pen"><b>画笔和投屏</b><span class="muted small">荧光笔、显示鼠标轨迹的笔，盖在 PowerPoint / WPS 上；工具只在老师屏幕上，投影上不出现</span><em>马上就有</em></div>
         <div class="glass cl-tile soon" data-k="danmaku"><b>扫码弹幕</b><span class="muted small">学生扫码进网页发弹幕，飘在投影上；老师能关、能挡</span><em>马上就有</em></div>
         <div class="glass cl-tile soon" data-k="dictate"><b>上课听写</b><span class="muted small">打开就把老师讲的话实时变成文字，学生在自己手机上给文字画重点</span><em>马上就有</em></div>
         <div class="glass cl-tile soon" data-k="mindmap"><b>思维导图</b><span class="muted small">老师讲着，捞小智跟着把逻辑结构画成思维导图</span><em>马上就有</em></div>

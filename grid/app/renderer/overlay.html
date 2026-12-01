@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>捞小智 · 上课</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #hl { opacity: .42; }
+  body.ink { cursor: crosshair; }
+  body.eraser { cursor: none; }
+  #er { position: fixed; width: 32px; height: 32px; margin: -16px 0 0 -16px; border-radius: 50%; border: 2px solid rgba(255,255,255,.95); box-shadow: 0 0 0 1px rgba(0,0,0,.45); pointer-events: none; display: none; }
+  body.eraser #er { display: block; }
+  #dm { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+</style>
+</head>
+<body>
+<canvas id="hl"></canvas>
+<canvas id="ink"></canvas>
+<canvas id="trail"></canvas>
+<div id="dm" aria-hidden="true"></div>
+<div id="er"></div>
+<script src="overlay.js"></script>
+</body>
+</html>

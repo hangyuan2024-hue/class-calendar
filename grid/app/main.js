@@ -155,6 +155,15 @@ const svc = createService({
 ipcMain.on("assist-end", (ev) => { if (bar && !bar.isDestroyed() && ev.sender === bar.webContents) svc.H.assistEnd(); });
 // ---------- 讲课视频（原来的捞捞PPT助手，现在是捞小智的插件）：界面是捞小智自己的（renderer/lecture.js），后台用它的 service ----------
 //   老师以前在 PPT助手里做的形象、声音、PPT 都在 LaolaoPPT 文件夹里，接着用
+// ---------- 上课（捞捞PPT助手）：投影上盖一层画笔，工具栏在老师屏（classroom.js）。要等 app 准备好才能用 screen，所以用到再建 ----------
+let classroom = null;
+function cls() {
+  if (classroom) return classroom;
+  const E = require("electron");
+  classroom = require("./classroom").createClassroom({ BrowserWindow: E.BrowserWindow, screen: E.screen, globalShortcut: E.globalShortcut, ipcMain: E.ipcMain, getMain: () => win });
+  classroom.onChange((st) => { if (win && !win.isDestroyed()) win.webContents.send("class", st); });
+  return classroom;
+}
 const pptHost = require("./ppthost").createPptHost({
   pptDir: path.join(__dirname, "ppt"), userDir: path.join(app.getPath("appData"), "LaolaoPPT"), documents: app.getPath("documents"), version: app.getVersion(),
   win: () => win,
@@ -166,6 +175,7 @@ const pptHost = require("./ppthost").createPptHost({
 let pptUsed = false;
 ipcMain.handle("call", async (ev, method, args) => {
   if (!win || ev.sender !== win.webContents) throw new Error("拒绝");
+  if (method === "cls") { const a = Array.isArray(args) ? args : []; return cls().call(a[0], a.slice(1)); }   // 上课：画笔和投屏
   if (method === "ppt") { const a = Array.isArray(args) ? args : []; pptUsed = true; return pptHost.call(a[0], a.slice(1)); }   // 讲课视频插件
   if (!Object.prototype.hasOwnProperty.call(svc.H, method)) throw new Error("不支持的操作：" + method);
   return svc.H[method](...(Array.isArray(args) ? args : []));
@@ -226,7 +236,8 @@ app.on("window-all-closed", () => {});
 // 退出：Electron 不会等 async 的 before-quit 做完——以前软件已经退出了，正在跑的配方还没停，Windows 上它就成了没人管的孤儿，
 //   一直在后台训练、占着显卡（重新打开软件显示「现在没有要算的」，显卡却在忙）。现在先拦下退出，停完（最多 15 秒）再真的退
 let quitReady = false, shutP = null;
-function shutdownOnce() { if (!shutP) { try { sandboxBrowser.close(); } catch (e) {} try { if (pptUsed) pptHost.service().shutdown(); } catch (e) {} shutP = Promise.race([Promise.resolve().then(() => svc.shutdown()).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); } return shutP; }
+function shutdownOnce() { if (!shutP) { try { sandboxBrowser.close(); } catch (e) {} try { if (pptUsed) pptHost.service().shutdown(); } catch (e) {}
+  try { if (classroom) classroom.stop(); } catch (e) {} shutP = Promise.race([Promise.resolve().then(() => svc.shutdown()).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); } return shutP; }
 app.on("before-quit", (e) => {
   quitting = true;
   if (quitReady) return;
