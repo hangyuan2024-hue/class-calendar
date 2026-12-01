@@ -135,6 +135,48 @@ function flatten(map) {
   return out;
 }
 
+// ---------------- 捞小智的导图编辑器（思维导图电脑版）用 ----------------
+// map.json → 树 { id, text, children }（只要上下级；连线、位置、图片这些留在原文件里，存的时候原样带回去）
+function toTree(map) {
+  const { byId, kids, roots, order } = tree(map), seen = new Set();
+  const walk = (id) => { if (seen.has(id)) return null; seen.add(id); const n = byId.get(id); return { id: String(id), text: clean(n.text) || "（空）", children: order(kids.get(id) || []).map(walk).filter(Boolean) }; };
+  const rs = roots.map(walk).filter(Boolean);
+  if (rs.length === 1) return rs[0];
+  return { id: null, text: String((map && map.title) || "思维导图"), children: rs };   // 好几个中心：外面套一个
+}
+// 编辑器改过的树 → 存回 map.json：原来的节点（同一个 id）其它东西（备注、图片、公式、样式、位置）都留着，只换文字和上下级；
+//   逻辑连线（kind: relation）两头都还在就留着；新节点排在父节点右边、兄弟的下面
+function fromEdit(old, t, title) {
+  const base = old && typeof old === "object" ? JSON.parse(JSON.stringify(old)) : { id: newId("lx"), nodes: [], edges: [], pos: {}, size: {}, v: 3, flat: true, line: "curve", from: "捞小智" };
+  if (!base.flat && Array.isArray(base.nodes)) { base.edges = base.edges || []; base.nodes = flatten(base); }
+  const byId = new Map((base.nodes || []).map((n) => [String(n.id), n]));
+  const nodes = [], edges = [], keep = new Set();
+  let count = 0;
+  const pos = base.pos || {}, size = base.size || {};
+  const walk = (n, parent) => {
+    if (++count > MAX_NODES) throw new Error("节点太多（最多 " + MAX_NODES + " 个）");
+    let id = n.id != null && byId.has(String(n.id)) && !keep.has(String(n.id)) ? String(n.id) : null;
+    const text = String(n.text || "").trim().slice(0, 500) || "（空）";
+    if (id) nodes.push({ ...byId.get(id), id, text, children: [] });
+    else { id = newId("n"); nodes.push({ id, text, children: [] }); }
+    keep.add(id);
+    if (parent) edges.push({ id: "tree-" + id, from: { node: parent, side: "e" }, to: { node: id, side: "w" }, dir: "fwd", kind: "hierarchy" });
+    const kidIds = (n.children || []).map((c) => walk(c, id));
+    if (!pos[id]) {
+      const pp = parent && pos[parent] ? pos[parent] : { x: 0, y: 0 };
+      const sibs = parent ? edges.filter((e) => e.from.node === parent && e.to.node !== id && pos[e.to.node]).map((e) => pos[e.to.node].y) : [];
+      pos[id] = { x: parent ? pp.x + 350 : 0, y: sibs.length ? Math.max(...sibs) + 155 : pp.y };
+      size[id] = size[id] || { w: 260, h: 110 };
+    }
+    return id;
+  };
+  if (t.id == null && Array.isArray(t.children) && old && toTree(old).id == null) t.children.forEach((c) => walk(c, null));   // 好几个中心的导图：外面那层是编辑器自己套的
+  else walk(t, null);
+  for (const e of base.edges || []) if (e && e.kind === "relation" && keep.has(String(e.from && e.from.node)) && keep.has(String(e.to && e.to.node))) edges.push(e);
+  for (const k of Object.keys(pos)) if (!keep.has(k)) { delete pos[k]; delete size[k]; }
+  return { ...base, title: String(title || base.title || t.text || "思维导图").trim().slice(0, 80), nodes, edges, pos, size, v: 3, flat: true };
+}
+
 // ---------------- 连上导图 ----------------
 // o.dirs：没开服务时直接读的文件夹（默认电脑版的 %APPDATA%\捞捞课程表\mindmap\maps）；o.ports
 function create(o = {}) {
@@ -263,4 +305,4 @@ function create(o = {}) {
   return { find, list, get, resolve, make, add, save, chunks, tools };
 }
 
-module.exports = { create, toOutline, parseOutline, fromTree, graft, tree, PORTS };
+module.exports = { create, toOutline, parseOutline, fromTree, graft, tree, toTree, fromEdit, PORTS };

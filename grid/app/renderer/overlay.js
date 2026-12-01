@@ -123,6 +123,10 @@
       document.body.className = tool === "pen" || tool === "highlight" ? "ink" : tool === "eraser" ? "eraser" : "";
     } else if (m.t === "pt") { if (tool === "trail") addPt(m.x, m.y); }
     else if (m.t === "undo") { strokes.pop(); redraw(); }
+    else if (m.t === "map") {   // 上课实时导图整屏投上去
+      const box = $("#map"); box.classList.toggle("on", !!(m.show && m.tree));
+      if (m.show && m.tree && window.LaoMap) { try { const r = window.LaoMap.svg(window.LaoMap.keyed(JSON.parse(JSON.stringify(m.tree))), { noFold: true, pad: 30 }); box.innerHTML = r.svg; const sv = box.firstElementChild; sv.removeAttribute("width"); sv.removeAttribute("height"); sv.setAttribute("preserveAspectRatio", "xMidYMid meet"); } catch (e) {} }
+    }
     else if (m.t === "dm") danmaku(m);
     else if (m.t === "cap") {   // 上课听写的字幕：最新一句，8 秒后淡掉
       const c = $("#cap"); clearTimeout(c._t);

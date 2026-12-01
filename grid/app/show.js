@@ -786,7 +786,15 @@ function create(o) {
     touch: () => { try { o.llm.touch && o.llm.touch(); } catch (e) {} },
     backend: async ({ eyes: e }) => { const s = S(); await s.llm.start(e ? { eyes: true } : {}); return { url, extra: bigNow ? { chat_template_kwargs: { enable_thinking: false } } : null }; } });
   const mm = () => S().xz.mindmap;
+  // 思维导图电脑版（app/mapdesk.js）：导图库和网站 / 课程表电脑版是同一个；上课实时导图问捞小智的大脑
+  let deskInst = null, mmLib = null;
+  async function ask(messages, opt = {}) {
+    const r = await S().llm.chat(messages, { think: false, ...opt });
+    return String((r && typeof r === "object" ? (r.content || r.text || "") : r) || "");
+  }
+  const desk = () => deskInst || (deskInst = require("./mapdesk").create({ MM: PPT("mindmap.js"), lib: () => mm() || mmLib || (mmLib = PPT("mindmap.js").create()), ask }));
   return {
+    mapList: () => desk().list(), mapOpen: (id) => desk().open(id), mapSave: (b) => desk().save(b), mapLive: (b) => desk().live(b),
     apiInfo: () => api.info(),
     // Blender：状态、打开、选 blender.exe、插件文件（想一直用就在 Blender 里从磁盘安装它）、给外面的 AI 的接入配置
     blenderStatus: () => blender().status(),

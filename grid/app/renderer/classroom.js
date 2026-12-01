@@ -7,6 +7,7 @@
   $("#clGrid").addEventListener("click", (e) => { const t = e.target.closest("[data-go]"); if (t) go(t.dataset.go); });
   // 插件页的「讲课视频」卡片、捞小智做好的 PPT 卡片上的「做成讲课视频」
   const lc = $("#lvCardGo"); if (lc) lc.onclick = () => go("lecvid");
+  const mc = $("#mdCardGo"); if (mc) mc.onclick = () => go("mindmap");
   const pl = $("#shPptLec");
   if (pl) pl.onclick = async () => {
     let l = null; try { l = await window.lg.call("showLastPpt"); } catch (e) {}
@@ -223,4 +224,6 @@
   window.lg.on("class", paint);
   window.addEventListener("lg-page", async (e) => { if (e.detail === "class") try { paint(await C("state")); } catch (err) {} });
   window.__dict = { mic, cut, onAudio };   // 测试用
+  // 思维导图页「跟着听写实时画」：听写没开就帮老师开
+  window.LaoDict = { on: () => mic.on, start: async () => { if (mic.on) return; mic.starting = true; try { await start(); } finally { mic.starting = false; } } };
 })();

@@ -1198,3 +1198,34 @@ body.clean .cl-tools .btn.on, body.clean .cl-tools .btn.on:hover { background: v
 .dt-hot em { font-style: normal; color: var(--mut); margin-left: 4px; }
 @media (max-width: 860px) { .dt-cols { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .dt-lvl i { transition: none; } }
+/* ---------- 思维导图电脑版 ---------- */
+#p-mindmap.on { display: flex; flex-direction: column; min-height: 0; }
+.md-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 12px; flex-wrap: wrap; }
+.md-bar .grow { flex: 1; }
+.md-title { font: inherit; font-size: 16px; font-weight: 600; border: 1px solid transparent; background: transparent; color: inherit; padding: 6px 8px; border-radius: 8px; min-width: 220px; }
+.md-title:hover, .md-title:focus { border-color: var(--line2, var(--line)); outline: none; }
+.md-main { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px; flex: 1; min-height: 520px; }
+.md-lib { padding: 12px; display: grid; grid-template-rows: auto auto 1fr; gap: 8px; min-height: 0; }
+.md-lib .sh-card-h { gap: 8px; }
+.md-lib .grow { flex: 1; }
+.md-lib input { width: 100%; }
+.md-list { overflow-y: auto; display: grid; gap: 2px; align-content: start; max-height: calc(100vh - 280px); }
+.md-item { min-width: 0; overflow: hidden; font: inherit; color: inherit; text-align: left; background: transparent; border: 0; border-radius: 8px; padding: 8px 10px; display: grid; gap: 2px; cursor: pointer; }
+.md-item:hover { background: var(--bg-hover, rgba(255,255,255,.05)); }
+.md-item.on { background: var(--bg-soft, rgba(255,255,255,.08)); }
+.md-item b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-item small { color: var(--mut); font-size: 11px; }
+.md-stage { position: relative; overflow: hidden; border-radius: 14px; background: #fff; min-height: 520px; cursor: grab; outline: none; }
+.md-stage:focus-visible { box-shadow: 0 0 0 2px var(--ink, var(--cy)); }
+.md-stage.panning { cursor: grabbing; }
+.md-canvas { position: absolute; inset: 0; }
+.md-canvas svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.md-canvas .mm-n { cursor: pointer; }
+.md-canvas .mm-fold { cursor: pointer; }
+.md-canvas .mm-fresh { animation: mmFresh 1.2s ease-in-out 3; }
+@keyframes mmFresh { 50% { opacity: .2; } }
+@media (prefers-reduced-motion: reduce) { .md-canvas .mm-fresh { animation: none; } }
+.md-edit { position: absolute; z-index: 3; font-family: inherit; padding: 4px 8px; border: 2px solid #228be6; border-radius: 8px; background: #fff; color: #212529; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
+.md-tools { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; align-items: center; background: rgba(255,255,255,.92); border-radius: 10px; padding: 4px 8px; color: #495057; }
+.md-tools .btn { color: #212529; }
+@media (max-width: 900px) { .md-main { grid-template-columns: 1fr; } .md-lib { max-height: 220px; } }

@@ -4,7 +4,7 @@
 //   · 工具栏（pentools.html）放在老师那块屏上；投影上只有画的东西（以后还有弹幕）
 //   · 只有一块屏（复制模式，投影跟电脑一样）：工具栏贴在屏幕边上，不用的时候缩成一条小边，鼠标碰到才展开
 //   · 上课开始时捞小智的窗口要是在投影屏上，挪回老师屏
-//   快捷键（上课的时候才有）：Ctrl+Alt+1 鼠标 / 2 轨迹笔 / 3 荧光笔 / 4 画笔 / E 橡皮 / Z 撤销 / C 清空 / Q 弹幕二维码投上去、收起
+//   快捷键（上课的时候才有）：Ctrl+Alt+1 鼠标 / 2 轨迹笔 / 3 荧光笔 / 4 画笔 / E 橡皮 / Z 撤销 / C 清空 / Q 弹幕二维码投上去、收起 / M 导图整屏投上去、收起
 "use strict";
 const path = require("path");
 
@@ -28,6 +28,7 @@ function createClassroom(o) {
   let on = null;   // { overlay, bar, scr, tool, color, collapsed, poll }
   let tool = "mouse", color = "#ff3b30", width = 4, wantProj = null, tidy = true;
   let dictOn = false, captions = false, dictWarn = "";
+  let mapTree = null, mapShow = false;   // 上课实时导图：最新的树；投影上要不要整屏显示
   const listeners = new Set();
   // 扫码弹幕（danmaku.js）：弹幕和二维码都画在投影那一层上
   const dm = require("./danmaku").createDanmaku({
@@ -40,7 +41,7 @@ function createClassroom(o) {
   function state() {
     const d = screen.getAllDisplays(), primary = screen.getPrimaryDisplay();
     return {
-      on: !!on, tool, color, width, dm: dm.state(), dict: { on: dictOn, captions, warn: dictWarn }, single: on ? on.scr.single : d.length <= 1, tidy,
+      on: !!on, tool, color, width, dm: dm.state(), dict: { on: dictOn, captions, warn: dictWarn }, map: { show: mapShow, has: !!mapTree }, single: on ? on.scr.single : d.length <= 1, tidy,
       proj: on ? on.scr.proj.id : wantProj,
       displays: d.map((x, i) => ({ id: x.id, name: x.label || `屏幕 ${i + 1}`, w: x.size.width, h: x.size.height, primary: x.id === primary.id })),
     };
@@ -81,7 +82,8 @@ function createClassroom(o) {
   }
   const KEYS = [["1", () => setTool("mouse")], ["2", () => setTool("trail")], ["3", () => setTool("highlight")], ["4", () => setTool("pen")], ["E", () => setTool("eraser")],
     ["Z", () => on && send(on.overlay, { t: "undo" })], ["C", () => on && send(on.overlay, { t: "clear" })],
-    ["Q", () => { const d = dm.state(); if (d.on) dm.set({ qr: !d.qr }); }]];   // 二维码投到投影上 / 收起
+    ["Q", () => { const d = dm.state(); if (d.on) dm.set({ qr: !d.qr }); }],
+    ["M", () => { if (mapTree) showMap(!mapShow); }]];   // 导图整屏投上去 / 收起   // 二维码投到投影上 / 收起
 
   function start(opt = {}) {
     if (opt.proj != null) wantProj = opt.proj;
@@ -122,11 +124,13 @@ function createClassroom(o) {
     if (scr.single) setTimeout(() => collapse(true), 2500);   // 只有一块屏：投影上也看得见工具栏，先缩起来
     return state();
   }
+  function showMap(v) { mapShow = !!v && !!mapTree; if (on) send(on.overlay, { t: "map", show: mapShow, tree: mapShow ? mapTree : null }); emit(); }
   function stop() {
     if (!on) return state();
     const cur = on; on = null;
     if (cur.poll) clearInterval(cur.poll);
     dm.stop().catch(() => {});   // 下课，弹幕也收
+    mapShow = false;
     if (dictOn) { dm.dictOn(false); dictOn = false; const m = o.getMain && o.getMain(); if (m && !m.isDestroyed()) try { m.webContents.setBackgroundThrottling(true); } catch (e) {} }
     for (const [k] of KEYS) try { globalShortcut.unregister("CommandOrControl+Alt+" + k); } catch (e) {}
     for (const w of [cur.overlay, cur.bar]) try { if (w && !w.isDestroyed()) w.destroy(); } catch (e) {}
@@ -154,7 +158,7 @@ function createClassroom(o) {
       return;
     }
     if (on.overlay && !on.overlay.isDestroyed() && sender === on.overlay.webContents) {
-      if (msg.t === "hello") { send(on.overlay, { t: "tool", tool, color, width }); const d = dm.state(); send(on.overlay, { t: "qr", show: !!(d.on && d.qr), url: d.url || "" }); }
+      if (msg.t === "hello") { send(on.overlay, { t: "tool", tool, color, width }); if (mapShow) send(on.overlay, { t: "map", show: true, tree: mapTree }); const d = dm.state(); send(on.overlay, { t: "qr", show: !!(d.on && d.qr), url: d.url || "" }); }
     }
   }
   if (ipcMain) ipcMain.on("cls", (e, msg) => { try { fromWindow(e.sender, msg); } catch (err) {} });
@@ -191,6 +195,9 @@ function createClassroom(o) {
       return state();
     },
     dictAdd: async (text) => { if (!dictOn) return state(); const l = dm.dictAdd(text); if (l && captions && on) send(on.overlay, { t: "cap", text: l.text }); return state(); },
+    // 上课实时导图（思维导图页生成 / 老师改过的）：送给学生手机、投影上整屏显示
+    mapPush: async (t) => { mapTree = t && typeof t === "object" ? t : null; dm.mapSet(mapTree); if (mapShow && on) send(on.overlay, { t: "map", show: !!mapTree, tree: mapTree }); if (!mapTree) mapShow = false; emit(); return state(); },
+    mapShow: async (v) => { if (v && !on) start({}); showMap(v); return state(); },
     dictSet: async (b = {}) => { if ("captions" in b) { captions = !!b.captions; if (!captions && on) send(on.overlay, { t: "cap", text: "" }); } return state(); },
     dictClear: async () => { dm.dictClear(); return state(); },
     // 存成文档（文档 / 捞小智上课 / 听写-日期.md）：画了重点的句子标出几个人画了

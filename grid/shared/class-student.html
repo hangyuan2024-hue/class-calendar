@@ -50,6 +50,19 @@
   #lines p small { color: var(--mut); font-size: 12px; margin-left: 6px; white-space: nowrap; }
   body.mine #lines p:not(.mk) { display: none; }
   #dSt { font-size: 13px; color: var(--mut); }
+  .seg { display: none; gap: 4px; }
+  body.hasmap .seg { display: inline-flex; }
+  .seg button { padding: 6px 12px; font-size: 14px; background: #fff; color: var(--mut); border: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  #mapBox { display: none; }
+  body.view-map #mapBox { display: block; }
+  body.view-map #textBox, body.view-map .dtools label, body.view-map #copy { display: none; }
+  #mapBox ul { list-style: none; margin: 0; padding-left: 16px; border-left: 2px solid var(--line); }
+  #mapBox > ul { padding-left: 0; border: 0; }
+  #mapBox li { margin: 6px 0; }
+  #mapBox li > span { display: inline-block; padding: 2px 0; line-height: 1.5; }
+  #mapBox > ul > li > span { font-size: 19px; font-weight: 700; }
+  #mapBox > ul > li > ul > li > span { font-weight: 600; color: var(--acc); }
 </style>
 </head>
 <body>
@@ -57,9 +70,10 @@
   <header><h1 id="title">课堂</h1><small id="code"></small></header>
   <div class="tabs" role="tablist" aria-label="切换"><button role="tab" id="tabDm" aria-selected="true">弹幕</button><button role="tab" id="tabDict" aria-selected="false">听写 · 画重点</button></div>
   <section id="pDict" aria-label="听写">
-    <div class="dtools"><label><input type="checkbox" id="onlyMine"> 只看我画的</label><span class="grow"></span><button id="copy">复制我的重点</button></div>
+    <div class="dtools"><span class="seg" role="group" aria-label="看文字还是导图"><button id="vText" aria-pressed="true">文字</button><button id="vMap" aria-pressed="false">导图</button></span><label><input type="checkbox" id="onlyMine"> 只看我画的</label><span class="grow"></span><button id="copy">复制我的重点</button></div>
     <div id="dSt">老师讲的话会一句一句出现在这里；点一下就画上重点，再点一下取消</div>
-    <div class="box"><div id="lines" aria-live="polite"></div></div>
+    <div class="box" id="textBox"><div id="lines" aria-live="polite"></div></div>
+    <div class="box" id="mapBox" aria-label="老师讲课的思维导图"></div>
   </section>
   <div id="pDm">
   <div class="box">
@@ -118,7 +132,18 @@
   $("#t").addEventListener("input", function () { $("#n").textContent = Array.from($("#t").value).length + " / 40"; });
   document.querySelector(".quick").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) send(b.getAttribute("data-q"), "react"); });
   // ---------- 听写 · 画重点 ----------
-  var room = base.split("/").pop(), lines = [], after = 0, heat = {}, reading = false, mk = {};
+  var room = base.split("/").pop(), lines = [], after = 0, heat = {}, reading = false, mk = {}, mv = -1;
+  function view(v) { document.body.classList.toggle("view-map", v === "map"); $("#vText").setAttribute("aria-pressed", String(v !== "map")); $("#vMap").setAttribute("aria-pressed", String(v === "map")); }
+  $("#vText").onclick = function () { view("text"); };
+  $("#vMap").onclick = function () { view("map"); };
+  // 老师讲课的思维导图（{ t, c }）→ 一层一层的列表
+  function paintMap(m) {
+    var box = $("#mapBox"); box.innerHTML = "";
+    document.body.classList.toggle("hasmap", !!m);
+    if (!m) return;
+    function ul(nodes) { var u = document.createElement("ul"); nodes.forEach(function (n) { var li = document.createElement("li"), sp = document.createElement("span"); sp.textContent = n.t; li.appendChild(sp); if (n.c && n.c.length) li.appendChild(ul(n.c)); u.appendChild(li); }); return u; }
+    box.appendChild(ul([m]));
+  }
   try { mk = JSON.parse(localStorage.getItem("lg-mk-" + room) || "{}") || {}; } catch (e) { mk = {}; }
   function saveMk() { try { localStorage.setItem("lg-mk-" + room, JSON.stringify(mk)); } catch (e) {} }
   function tab(t) {
@@ -157,13 +182,14 @@
   function fallback(t) { var a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand("copy"); } catch (e) {} a.remove(); }
   function readLoop() {
     if (reading) return; reading = true;
-    fetch(base + "/feed?after=" + after, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
+    fetch(base + "/feed?after=" + after + "&mv=" + mv, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
       reading = false;
       if (d.gone || d.error) { $("#dSt").textContent = "这节课已经结束了"; return; }
       if (d.n < after) { lines = []; after = 0; }   // 老师清空了
       lines = lines.concat(d.lines || []); if (lines.length > 3000) lines = lines.slice(-3000);
       after = d.n || after; heat = d.heat || {};
-      document.body.classList.toggle("dict", !!(d.on || lines.length));
+      if (d.mv != null && d.mv !== mv && "map" in d) { mv = d.mv; paintMap(d.map); }
+      document.body.classList.toggle("dict", !!(d.on || lines.length || document.body.classList.contains("hasmap")));
       $("#dSt").textContent = d.on ? "老师在讲，文字一句一句出来；点一下就画上重点" : "老师停了听写";
       paintLines();
       setTimeout(readLoop, d.on ? 50 : 8000);

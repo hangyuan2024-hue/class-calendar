@@ -15,6 +15,7 @@
 //   POST /dl/class/<教室>/feed?k=    { on, lines: [{ n, text }], clear } 老师电脑送文字（n 是老师那边的编号，重复送不会重）
 //   GET  /dl/class/<教室>/feed?after= 学生取文字（没有新的就等一会儿）→ { on, lines, n, heat }
 //   POST /dl/class/<教室>/mark       { n, on, sid } 学生画 / 取消重点；老师 poll 的时候拿到每句有几个人画了
+//   上课实时导图：老师 feed 时带上 map（{ t, c: [...] } 的树），学生 GET feed?mv= 拿到新的导图
 "use strict";
 const crypto = require("crypto");
 
@@ -50,7 +51,7 @@ function create(o = {}) {
     let id = want && ROOM_RE.test(want) && !R.has(want) ? want : null;
     while (!id) { const b = crypto.randomBytes(6); const c = [...b].map((x) => ROOM_CH[x % ROOM_CH.length]).join(""); if (!R.has(c)) id = c; }
     const r = { id, key: crypto.randomBytes(16).toString("hex"), open: true, title: "", msgs: [], n: 0, waiters: [], seen: now(), sids: new Map(), ips: new Map(),
-      feed: { on: false, lines: [], n: 0 }, readers: [], marks: new Map(), markAt: new Map(), markTimer: null };
+      feed: { on: false, lines: [], n: 0, map: null, mapVer: 0 }, readers: [], marks: new Map(), markAt: new Map(), markTimer: null };
     R.set(id, r);
     return { room: id, key: r.key };
   }
@@ -103,17 +104,29 @@ function create(o = {}) {
       f.lines.push({ n, text }); f.n = n;
     }
     if (f.lines.length > LIM.lines) f.lines.splice(0, f.lines.length - LIM.lines);
+    if (b.map !== undefined) {
+      const m = b.map == null ? null : slimMap(b.map);
+      const js = JSON.stringify(m);
+      if (js.length > 120 * 1024) throw Object.assign(new Error("导图太大了"), { status: 413 });
+      if (js !== JSON.stringify(f.map)) { f.map = m; f.mapVer++; }
+    }
     wakeReaders(r);
-    return { n: f.n, on: f.on };
+    return { n: f.n, on: f.on, mapVer: f.mapVer };
   }
-  async function read(id, after) {
+  // 导图只留文字和上下级（t 文字、c 下一级），最多 4 层 600 个节点
+  function slimMap(m) {
+    let n = 0;
+    const walk = (x, d) => { if (!x || typeof x !== "object" || ++n > 600) return null; const t = clean(x.t != null ? x.t : x.text, 60); return { t: t || "（空）", c: d >= 5 ? [] : (Array.isArray(x.c || x.children) ? (x.c || x.children) : []).map((y) => walk(y, d + 1)).filter(Boolean) }; };
+    return walk(m, 0);
+  }
+  async function read(id, after, mv) {
     let r = R.get(id);
     if (!r) throw Object.assign(new Error("这节课已经结束了"), { status: 404 });
-    after = Math.max(0, Number(after) || 0);
-    if (r.feed.on && r.feed.n <= after && r.readers.length < LIM.readers) await new Promise((ok) => { const tm = setTimeout(ok, LIM.feedWait); r.readers.push(() => { clearTimeout(tm); ok(); }); });
+    after = Math.max(0, Number(after) || 0); mv = mv == null || mv === "" || isNaN(Number(mv)) ? Infinity : Number(mv);   // 不带 mv：不管导图（老的学生网页）
+    if (r.feed.on && r.feed.n <= after && !(r.feed.mapVer > mv) && r.readers.length < LIM.readers) await new Promise((ok) => { const tm = setTimeout(ok, LIM.feedWait); r.readers.push(() => { clearTimeout(tm); ok(); }); });
     r = R.get(id); if (!r) return { on: false, lines: [], n: after, gone: true };
     const lines = r.feed.lines.filter((x) => x.n > after);
-    return { on: r.feed.on, lines: after ? lines : lines.slice(-500), n: r.feed.n, heat: heat(r) };
+    return { on: r.feed.on, lines: after ? lines : lines.slice(-500), n: r.feed.n, heat: heat(r), mv: r.feed.mapVer, ...(r.feed.mapVer > mv ? { map: r.feed.map } : {}) };
   }
   function mark(id, b, ip = "") {
     const r = R.get(id);
@@ -161,12 +174,12 @@ function create(o = {}) {
         res.end(o.page ? o.page() : "");
         return true;
       }
-      if (act === "info" && req.method === "GET") { const r = R.get(id); return json(res, r ? 200 : 404, r ? { open: r.open, title: r.title, dict: r.feed.on || r.feed.lines.length > 0 } : { error: "这节课已经结束了" }), true; }
+      if (act === "info" && req.method === "GET") { const r = R.get(id); return json(res, r ? 200 : 404, r ? { open: r.open, title: r.title, dict: r.feed.on || r.feed.lines.length > 0 || !!r.feed.map } : { error: "这节课已经结束了" }), true; }
       if (act === "send" && req.method === "POST") { const b = await readBody(req); send(id, b, ip); return json(res, 200, { ok: true }), true; }
       if (act === "poll" && req.method === "GET") return json(res, 200, await poll(id, u.searchParams.get("k"), u.searchParams.get("after"), u.searchParams.get("mv"))), true;
       if (act === "set" && req.method === "POST") { const b = await readBody(req); return json(res, 200, set(id, u.searchParams.get("k"), b)), true; }
       if (act === "feed" && req.method === "POST") { const b = await readBody(req, 256 * 1024); return json(res, 200, feed(id, u.searchParams.get("k"), b)), true; }
-      if (act === "feed" && req.method === "GET") return json(res, 200, await read(id, u.searchParams.get("after"))), true;
+      if (act === "feed" && req.method === "GET") return json(res, 200, await read(id, u.searchParams.get("after"), u.searchParams.get("mv"))), true;
       if (act === "mark" && req.method === "POST") { const b = await readBody(req); return json(res, 200, mark(id, b, ip)), true; }
       if (act === "close" && req.method === "POST") { req.resume(); return json(res, 200, close(id, u.searchParams.get("k"))), true; }
       return json(res, 404, { error: "没有这个接口" }), true;

@@ -23,7 +23,7 @@
   const go = (p) => {
     page = p;
     document.querySelectorAll(".page").forEach((x) => x.classList.toggle("on", x.id === "p-" + p));
-    document.querySelectorAll(".side a[data-p]").forEach((a) => a.classList.toggle("on", a.dataset.p === p || (p === "lecvid" && a.dataset.p === "plugins")));
+    document.querySelectorAll(".side a[data-p]").forEach((a) => a.classList.toggle("on", a.dataset.p === p || (p === "lecvid" && a.dataset.p === "plugins") || (p === "mindmap" && a.dataset.p === "class")));
     window.dispatchEvent(new CustomEvent("lg-page", { detail: p }));
   };
   document.querySelectorAll(".side a[data-p]").forEach((a) => (a.onclick = () => go(a.dataset.p)));

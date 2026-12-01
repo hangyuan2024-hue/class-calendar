@@ -724,6 +724,11 @@ function createService(o) {
     async showPickPpt() { const f = o.pickFile ? await o.pickFile(["pptx"], "打开一份 PPT（.pptx），让捞小智改", "PowerPoint") : null; if (!f) return null; await show.openPpt(f); return showSt(); },
     showSpeak: async (text) => show.speak(text),
     // 讲课视频插件：用捞小智现在的声音配一段（不管「念出来」开没开）；捞小智刚做 / 刚改的那份 PPT
+    // 思维导图电脑版：导图库（和网站 / 课程表电脑版同一个）、打开、存、上课实时导图
+    showMapList: async () => show.mapList(),
+    showMapOpen: async (id) => show.mapOpen(String(id || "")),
+    showMapSave: async (b) => show.mapSave(b && typeof b === "object" ? b : {}),
+    showMapLive: async (b) => show.mapLive(b && typeof b === "object" ? b : {}),
     showSpeakFor: async (text) => show.speak(String(text || "").slice(0, 2000), { force: true }),
     showLastPpt: async () => { const l = show.lastPpt(); return l && l.file ? { file: l.file, title: l.title, pages: l.pages } : null; },
     showHear: async (b64) => show.hear(b64),

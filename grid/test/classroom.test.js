@@ -49,7 +49,7 @@ const D = (id, x, w, h) => ({ id, label: "", bounds: { x, y: 0, width: w, height
   assert.ok(ov.ign === true && ov.fwd, "一开始是鼠标：点得着 PowerPoint");
   assert.ok(bar.b.x >= laptop.bounds.x && bar.b.x + bar.b.width <= laptop.bounds.width && bar.o.focusable === false, "工具栏在老师屏上，也不抢键盘");
   assert.ok(main.b.x < 1536, "捞小智的窗口从投影上挪回老师屏");
-  assert.equal(E.keys.size, 8, "上课时有快捷键");
+  assert.equal(E.keys.size, 9, "上课时有快捷键");
   ok("开始上课：透明层盖在投影屏（点不着、不抢键盘、在放映上面），工具栏和捞小智都在老师屏，快捷键装好");
 
   await C.call("tool", ["pen"]); assert.equal(ov.ign, false, "画笔：这一层接住鼠标");
