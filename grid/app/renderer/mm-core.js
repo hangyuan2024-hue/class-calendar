@@ -627,8 +627,34 @@
       const ds = descendants(ix, id).filter((x) => !hidden(x)); if (!ds.length) return posOf(id).y;
       return Math.max(...ds.map((x) => posOf(x).y + sizeOf(x).h)) + 24;
     }
+    // 按「检查结构」的方案重排：plan = [{ ref: 原节点id | null（新的分组标题）, text, children }]，挂在 rootId 下面。
+    //   只挪方案里提到的节点（原来的字、备注、图片都不动），没提到的留在原来的上一级下面；然后把这一棵重新排版
+    function restructure(rootId, plan) {
+      if (!ix.byId.has(rootId) || !Array.isArray(plan)) return [];
+      const inTree = new Set([rootId, ...descendants(ix, rootId)]), used = new Set(), made = [];
+      const walkRefs = (list) => { for (const it of list) { if (it.ref && inTree.has(String(it.ref)) && String(it.ref) !== rootId) used.add(String(it.ref)); walkRefs(it.children || []); } };
+      walkRefs(plan);
+      change(() => {
+        map.edges = map.edges.filter((e) => e.kind === "relation" || !used.has(String(e.to.node)));
+        const placed = new Set();
+        const put = (list, par) => { for (const it of list) {
+          let id = it.ref != null ? String(it.ref) : null;
+          if (id && (!used.has(id) || placed.has(id))) id = null;
+          if (!id) { if (!String(it.text || "").trim()) { put(it.children || [], par); continue; } id = uid(); map.nodes.push({ id, text: String(it.text).slice(0, 200), bold: true }); made.push(id); }
+          placed.add(id);
+          map.edges.push({ id: "e" + uid(), from: { node: par, side: "e" }, to: { node: id, side: "w" }, dir: "fwd", kind: "hierarchy" });
+          put(it.children || [], id);
+        } };
+        put(plan, rootId);
+        for (const id of used) if (!placed.has(id)) map.edges.push({ id: "e" + uid(), from: { node: rootId, side: "e" }, to: { node: id, side: "w" }, dir: "fwd", kind: "hierarchy" });
+        ix = index(map); layout(rootId);
+      });
+      fit();
+      return made;
+    }
+
     // 贴进来一段分了层的文字（每行一个，用缩进或「-」分层）：长成选中节点下面的一串
-    function addTree(items, parent) {
+    function addTree(items, parent, opt = {}) {
       parent = parent || [...sel][0] || ix.roots[0];
       if (!items.length || !parent) return [];
       const made = [];
@@ -636,7 +662,9 @@
         const pp = posOf(parent), ps = sizeOf(parent); let y = belowKids(parent);
         const put = (list, par, x) => { for (const it of list) { const id = uid(); map.nodes.push({ id, text: String(it.text).slice(0, 2000) }); map.edges.push({ id: "e" + id, from: { node: par, side: "e" }, to: { node: id, side: "w" }, dir: "fwd", kind: "hierarchy" }); map.pos[id] = { x, y }; y += 52; made.push(id); delete map.fold[par]; if (it.children && it.children.length) put(it.children, id, x + 220); } };
         put(items, parent, pp.x + ps.w + 70);
+        if (opt.layout) { ix = index(map); layout(opt.layout === true ? null : opt.layout); }
       });
+      if (opt.layout) fit();
       sel = new Set(made.slice(0, 1)); draw(); emit("Select", [...sel]);
       return made;
     }
@@ -659,7 +687,7 @@
       remove: () => { if (sel.size) change(() => removeNodes([...sel])); sel = new Set(); },
       link: startLink, undo: doUndo, redo: doRedo, canUndo: () => undo.length > 0, canRedo: () => redo.length > 0,
       measure: (n) => measure(n), md,
-      find, paste, copy, addTree, group: makeGroup, exportCanvas, addMediaNode, refreshMedia: () => { for (const el of layer.children) el._key = null; draw(); },
+      find, paste, copy, addTree, restructure, group: makeGroup, exportCanvas, addMediaNode, refreshMedia: () => { for (const el of layer.children) el._key = null; draw(); },
       outline: () => ix.roots.map((r) => outline(r, 0)).join("\n"),
     };
   }

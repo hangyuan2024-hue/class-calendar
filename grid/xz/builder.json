@@ -23,6 +23,7 @@
     "app/clspre.js",
     "app/danmaku.js",
     "app/mapdesk.js",
+    "app/mmai.js",
     "shared/class-room.js",
     "shared/class-student.html",
     "app/llmw.js",

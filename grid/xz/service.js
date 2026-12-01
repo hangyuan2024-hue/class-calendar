@@ -119,6 +119,7 @@ function createXz(o) {
     showMapLiveMap: async (b) => show.mapLiveMap(b && typeof b === "object" ? b : {}),
     showMapTree: async (m) => show.mapTree(m),
     showMm: async (op, ...args) => show.mmOp(String(op || ""), args),
+    showMmAi: async (op, b) => show.mmAi(String(op || ""), b),
     showSpeakFor: async (text) => show.speak(String(text || "").slice(0, 2000), { force: true }),
     showLastPpt: async () => { const l = show.lastPpt(); return l && l.file ? { file: l.file, title: l.title, pages: l.pages } : null; },
     showHear: async (b64) => show.hear(b64),

@@ -214,11 +214,26 @@
             <button class="btn small ghost" id="mmInsert" type="button" title="插入图片、PDF；看这张导图用到的文件" aria-haspopup="menu">插入 ▾</button>
             <button class="btn small ghost mmp-ic" id="mmFindBtn" type="button" title="查找（Ctrl+F）" aria-label="查找">⌕</button>
             <button class="btn small ghost" id="mmExport" type="button" title="导出成图片、PDF、Markdown 大纲" aria-haspopup="menu">导出 ▾</button>
+            <button class="btn small mmp-aibtn" id="mmAiBtn" type="button" title="问捞小智、生成导图、检查结构和公式（Ctrl+J）" aria-expanded="false">问捞小智</button>
             <span class="mmp-div" aria-hidden="true"></span>
             <label class="small mmp-live" title="上课听写来了几句，捞小智就把新讲的要点长到「上课导图」上"><input type="checkbox" id="mmLive"> 跟着听写实时画</label>
             <button class="btn small" id="mmShow" type="button" title="把开着的导图整屏投到投影上（Ctrl+Alt+M）">投到投影上</button>
           </div>
           <div class="mmp-nfind" id="mmNFind" hidden role="search"><input id="mmFindIn" placeholder="查找节点里的字" aria-label="查找节点里的字"><span class="muted small" id="mmFindN"></span><button class="btn small ghost mmp-ic" id="mmFindPrev" type="button" aria-label="上一个">↑</button><button class="btn small ghost mmp-ic" id="mmFindNext" type="button" aria-label="下一个">↓</button><button class="btn small ghost mmp-ic" id="mmFindX" type="button" aria-label="关上查找">×</button></div>
+          <aside class="mmp-ai" id="mmAi" hidden aria-label="捞小智">
+            <div class="mmp-aih"><b>捞小智</b><button class="mmp-bg" id="mmAiBg" type="button" title="学段、学科、想要的讲法：每次问都带上">学习背景：没设置</button><span class="grow"></span><button class="btn small ghost mmp-ic" id="mmAiClear" type="button" title="清空这张导图的对话" aria-label="清空对话">⌫</button><button class="btn small ghost mmp-ic" id="mmAiX" type="button" aria-label="关上">×</button></div>
+            <div class="mmp-aitools" role="toolbar" aria-label="捞小智能做的">
+              <button class="btn small ghost" type="button" data-ai="generate" title="贴一段文字、大纲、讲稿，整理成导图">文字生成导图</button>
+              <button class="btn small ghost" type="button" data-ai="expand" title="给选中的节点长出下一级">展开选中节点</button>
+              <button class="btn small ghost" type="button" data-ai="summary" title="总结选中的分支；没选就总结整张">总结</button>
+              <button class="btn small ghost" type="button" data-ai="review" title="层级、顺序、重复：给建议和重排方案">检查结构</button>
+              <button class="btn small ghost" type="button" data-ai="math" title="公式写法、数学上对不对">检查公式</button>
+              <button class="btn small ghost" type="button" data-ai="multi" title="好几张导图汇总成一张新的">多张汇总</button>
+            </div>
+            <div class="mmp-ailog" id="mmAiLog" aria-live="polite"></div>
+            <div class="mmp-aictx small muted" id="mmAiCtx"></div>
+            <form class="mmp-aiform" id="mmAiForm"><textarea id="mmAiIn" rows="2" maxlength="4000" placeholder="问捞小智…（Enter 发送，Shift+Enter 换行）" aria-label="问捞小智"></textarea><button class="btn small primary" id="mmAiSend" type="submit">发送</button></form>
+          </aside>
           <input type="file" id="mmFile" hidden accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" multiple>
           <div class="mmp-canvas" id="mmCanvas" hidden aria-label="导图画布：Tab 加下一级，Enter 加同级，F2 或直接打字改字，Delete 删，空格收起，方向键换节点，双击空白处加节点"></div>
           <div class="mmp-empty" id="mmEmpty">
@@ -232,6 +247,17 @@
       <dialog class="mmp-dlg" id="mmAsk"><form method="dialog"><b id="mmAskT"></b><input id="mmAskIn"><select id="mmAskSel" hidden></select><div class="mmp-dlg-b"><button class="btn small" value="cancel">取消</button><button class="btn small primary" value="ok">好</button></div></form></dialog>
       <dialog class="mmp-dlg mmp-mediadlg" id="mmMediaDlg"><form method="dialog"><b>这张导图用到的图片和文件</b><p class="muted small">没有节点在用的可以删掉，省地方。</p><div id="mmMediaList"></div><div class="mmp-dlg-b"><button class="btn small" value="ok">关上</button></div></form></dialog>
       <dialog class="mmp-pdfdlg" id="mmPdfDlg" aria-label="看 PDF"><div class="mmp-pdfbar"><b id="mmPdfName"></b><span class="grow"></span><button class="btn small ghost mmp-ic" id="mmPdfPrev" type="button" aria-label="上一页">‹</button><span class="small" id="mmPdfPg"></span><button class="btn small ghost mmp-ic" id="mmPdfNext" type="button" aria-label="下一页">›</button><button class="btn small" id="mmPdfKeep" type="button" title="节点上也停在这一页">节点停在这页</button><button class="btn small ghost mmp-ic" id="mmPdfX" type="button" aria-label="关上">×</button></div><div class="mmp-pdfbody"><canvas id="mmPdfCv"></canvas></div></dialog>
+      <dialog class="mmp-dlg mmp-bgdlg" id="mmBgDlg"><form method="dialog"><b>学习背景</b><p class="muted small">捞小智回答、生成、总结都按这个来定深浅和讲法。</p>
+        <label class="mmp-f">学段<select id="mmBgStage"><option value="">不限</option><option>小学</option><option>初中</option><option>高中</option><option>大学</option><option>考研</option><option>老师备课</option></select></label>
+        <label class="mmp-f">学科<input id="mmBgSubject" maxlength="20" placeholder="比如：数学、物理、英语"></label>
+        <label class="mmp-f">想要什么样的讲法<textarea id="mmBgGoal" rows="3" maxlength="200" placeholder="比如：讲得通俗一点，多举例子；按高考要求"></textarea></label>
+        <div class="mmp-dlg-b"><button class="btn small" value="cancel">取消</button><button class="btn small primary" value="ok">好</button></div></form></dialog>
+      <dialog class="mmp-dlg mmp-gendlg" id="mmGenDlg"><form method="dialog"><b>文字生成导图</b><p class="muted small">贴一段课文、讲稿、笔记或者大纲，捞小智整理成导图。</p>
+        <textarea id="mmGenIn" rows="10" maxlength="12000" placeholder="把文字贴在这里"></textarea>
+        <div class="mmp-gento"><label><input type="radio" name="mmGenTo" value="new" checked> 新建一张导图</label><label><input type="radio" name="mmGenTo" value="here" id="mmGenHere"> 长在选中的节点下面</label></div>
+        <div class="mmp-dlg-b"><button class="btn small" value="cancel">取消</button><button class="btn small primary" value="ok">生成</button></div></form></dialog>
+      <dialog class="mmp-dlg mmp-multidlg" id="mmMultiDlg"><form method="dialog"><b>多张汇总</b><p class="muted small">选 2～8 张导图，捞小智合并成一张新的（原来的不动）。</p><div id="mmMultiList"></div>
+        <div class="mmp-dlg-b"><button class="btn small" value="cancel">取消</button><button class="btn small primary" value="ok">汇总</button></div></form></dialog>
       <dialog class="mmp-dlg mmp-trashdlg" id="mmTrashDlg"><form method="dialog"><b>回收站</b><p class="muted small">删掉的导图都在这里，能找回来。</p><div id="mmTrashList"></div><div class="mmp-dlg-b"><button class="btn small" value="ok">关上</button></div></form></dialog>
     </section>
     <!-- 讲课视频（插件）：原来的捞捞PPT助手做讲课视频的那部分，界面是捞小智自己的（renderer/lecture.js） -->

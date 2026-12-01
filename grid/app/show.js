@@ -800,6 +800,9 @@ function create(o) {
   const desk = () => deskInst || (deskInst = require("./mapdesk").create({ MM: PPT("mindmap.js"), lib: () => storeLib, ask }));
   // 思维导图页（renderer/mm-page.js）用的：只放行这些
   const MM_OPS = new Set(["list", "get", "save", "folders", "addFolder", "renameFolder", "moveFolder", "removeFolder", "place", "trashList", "remove", "restore", "purge", "duplicate"]);
+  // 思维导图里的捞小智（app/mmai.js）：问答、生成、展开、总结、检查结构、检查公式、多张汇总
+  let aiInst = null;
+  const mmAi = (op, b) => (aiInst || (aiInst = require("./mmai").create({ ask, get: async (id) => store().get(String(id)) }))).run(String(op || ""), b || {});
   async function mmOp(op, args) {
     if (op === "media") { const f = store().mediaPath(args[0], args[1]); return { name: path.basename(f), b64: require("fs").readFileSync(f).toString("base64") }; }
     if (op === "addMedia") return store().addMedia(args[0], args[1], args[2]);
@@ -836,7 +839,7 @@ function create(o) {
     return store()[op](...args);
   }
   return {
-    mapList: () => desk().list(), mapOpen: (id) => desk().open(id), mapSave: (b) => desk().save(b), mapLive: (b) => desk().live(b), mapLiveMap: (b) => desk().liveMap(b), mapTree: (m) => desk().tree(m), mmOp,
+    mapList: () => desk().list(), mapOpen: (id) => desk().open(id), mapSave: (b) => desk().save(b), mapLive: (b) => desk().live(b), mapLiveMap: (b) => desk().liveMap(b), mapTree: (m) => desk().tree(m), mmOp, mmAi,
     apiInfo: () => api.info(),
     // 思维导图电脑版的 AI 走这个本机接口（背后是捞小智现在用的大脑：本机模型或云端）
     apiEnsure: async () => { const p = await api.start(); return { port: p, key: api.key(), model: require("./localapi").MODEL }; },

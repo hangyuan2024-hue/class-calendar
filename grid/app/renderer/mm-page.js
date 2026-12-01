@@ -22,7 +22,7 @@
   let cur = null;   // { id, title }
   const ed = L.create($("#mmCanvas"), {
     onChange: () => { autoTitle(); saveSoon(); paintBar(); pushSoon(); },
-    onSelect: () => paintBar(),
+    onSelect: () => { paintBar(); paintCtx(); },
     onSave: () => save(false),
     onMode: (m) => { $("#mmLinkBtn").classList.toggle("on", m === "link"); $("#mmSt").textContent = m === "link" ? "逻辑连线：点起点节点，再点终点节点（Esc 取消）" : stText; },
     onPick: (p) => pick(p),
@@ -121,7 +121,7 @@
       const m = await mm("get", id);
       cur = { id: m.id, title: m.title || "思维导图" };
       $("#mmCanvas").hidden = false; $("#mmEmpty").hidden = true;
-      ed.load(m); status("已存 · " + when(m.updated || Date.now()));
+      ed.load(m); status("已存 · " + when(m.updated || Date.now())); if (!$("#mmAi").hidden) { loadLog(); paintCtx(); }
       paintLib(); paintBar(); $("#mmCanvas").focus();
       try { localStorage.setItem("lg-mm-last", id); } catch (e) {}
     } catch (e) { toast("打不开：" + msg(e)); }
@@ -412,6 +412,146 @@
     } catch (err) { status(""); toast("导出没成功：" + msg(err)); }
   }
 
+  // ---------- 问捞小智（第 3 期）：问答、生成、展开、总结、检查结构、检查公式、多张汇总 ----------
+  const AI = { busy: false, log: [] };
+  const aiCall = (op, b) => call("showMmAi", op, { ...b, bg: getBg() });
+  function getBg() { try { return JSON.parse(localStorage.getItem("lg-mm-bg") || "{}") || {}; } catch (e) { return {}; } }
+  function paintBg() { const b = getBg(), t = [b.stage, b.subject].filter(Boolean).join(" · "); $("#mmAiBg").textContent = "学习背景：" + (t || (b.goal ? "已设置" : "没设置")); }
+  const logKey = () => "lg-mm-ai-" + (cur && cur.id);
+  function loadLog() { try { AI.log = cur ? JSON.parse(localStorage.getItem(logKey()) || "[]") : []; } catch (e) { AI.log = []; } paintLog(); }
+  function keepLog() { if (!cur) return; AI.log = AI.log.slice(-60); try { localStorage.setItem(logKey(), JSON.stringify(AI.log)); } catch (e) {} }
+  const nodeOf = (id) => ed.map() && ed.map().nodes.find((n) => n.id === id);
+  const short = (t, n = 16) => { t = String(t || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t || "（空）"; };
+  function paintCtx() {
+    if ($("#mmAi").hidden) return;
+    const ids = ed.selected().filter((x) => nodeOf(x));
+    $("#mmAiCtx").textContent = !cur ? "" : ids.length ? `问的是：选中的「${ids.slice(0, 3).map((x) => short(nodeOf(x).text, 12)).join("」「")}」${ids.length > 3 ? ` 等 ${ids.length} 个` : ""}（连它的上下级）` : "问的是：整张导图（点一个节点就只问它）";
+  }
+  function bubble(m, i) {
+    if (m.role === "user") return `<div class="mai-u">${esc(m.content)}</div>`;
+    const a = m.act || {}, btn = (k, t, x = "") => `<button class="btn small ghost" type="button" data-act="${k}" data-i="${i}" ${x}>${t}</button>`;
+    let extra = "";
+    if (a.kind === "review" && a.plan) extra = `<div class="mai-acts">${btn("plan", "按方案重排")}</div>`;
+    if (a.kind === "math") extra = (a.items || []).map((it, j) => { const n = nodeOf(it.id); return `<div class="mai-fix"><div class="mai-fixh">「${esc(short(n ? n.text : "（这个节点已经删了）", 24))}」</div><div>${esc(it.problem)}</div>${it.fix ? `<div class="mai-fixto">改成：${L.md(it.fix)}</div>` : ""}<div class="mai-acts">${n ? btn("go", "看在哪", `data-j="${j}"`) : ""}${n && it.fix && !it.done ? btn("fix", "改成这样", `data-j="${j}"`) : it.done ? '<span class="small muted">已改</span>' : ""}</div></div>`; }).join("");
+    if (!a.kind || a.kind === "ask" || a.kind === "summary") extra = `<div class="mai-acts">${btn("tree", "加到导图")}${btn("note", "放进备注")}</div>`;
+    return `<div class="mai-a${m.err ? " err" : ""}">${m.content ? L.md(m.content) : ""}${m.note ? `<div class="small muted">${esc(m.note)}</div>` : ""}${m.err ? "" : extra}</div>`;
+  }
+  function paintLog() {
+    const el = $("#mmAiLog");
+    el.innerHTML = AI.log.map(bubble).join("") + (AI.busy ? `<div class="mai-a mai-wait">捞小智在想… <span class="small muted">${esc(AI.busy)}</span></div>` : "") || '<p class="muted small mai-none">可以问这张导图里的任何问题；也可以用上面的按钮：把一段文字整理成导图、给节点长出下一级、检查结构和公式。</p>';
+    el.scrollTop = el.scrollHeight;
+    $("#mmAiSend").disabled = !!AI.busy; for (const b of document.querySelectorAll("[data-ai]")) b.disabled = !!AI.busy || (!cur && !/^(multi|generate)$/.test(b.dataset.ai));
+  }
+  function say(m) { AI.log.push(m); keepLog(); paintLog(); }
+  async function run(label, fn) {
+    if (AI.busy) return;
+    AI.busy = label; paintLog();
+    try { await fn(); } catch (e) { say({ role: "assistant", content: "没做成：" + msg(e), err: true }); }
+    finally { AI.busy = false; paintLog(); }
+  }
+  function openAi(v) {
+    const on = v == null ? $("#mmAi").hidden : v;
+    $("#mmAi").hidden = !on; $("#mmAiBtn").setAttribute("aria-expanded", String(on)); $("#mmAiBtn").classList.toggle("on", on);
+    $("#p-mindmap").classList.toggle("ai-open", on); if (cur) setTimeout(() => { const ids = ed.selected(); if (ids.length) ed.select(ids); else ed.draw(); }, 0);   // 画布让出地方，选中的别被挡住
+    if (on) { paintBg(); loadLog(); paintCtx(); $("#mmAiIn").focus(); }
+  }
+  $("#mmAiBtn").onclick = () => openAi(); $("#mmAiX").onclick = () => openAi(false);
+  document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j" && $("#p-mindmap").classList.contains("on") && cur) { e.preventDefault(); openAi(); } });
+  $("#mmAiClear").onclick = () => { AI.log = []; keepLog(); paintLog(); };
+  $("#mmAiBg").onclick = () => {
+    const d = $("#mmBgDlg"), b = getBg(); $("#mmBgStage").value = b.stage || ""; $("#mmBgSubject").value = b.subject || ""; $("#mmBgGoal").value = b.goal || "";
+    d.onclose = () => { if (d.returnValue !== "ok") return; try { localStorage.setItem("lg-mm-bg", JSON.stringify({ stage: $("#mmBgStage").value, subject: $("#mmBgSubject").value.trim(), goal: $("#mmBgGoal").value.trim() })); } catch (e) {} paintBg(); };
+    d.returnValue = ""; d.showModal();
+  };
+  // 连着问
+  $("#mmAiIn").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#mmAiForm").requestSubmit(); } });
+  $("#mmAiForm").onsubmit = (e) => {
+    e.preventDefault(); const q = $("#mmAiIn").value.trim(); if (!q || !cur || AI.busy) return;
+    const history = AI.log.filter((m) => !m.err && m.content && (m.role === "user" || !m.act || m.act.kind === "ask")).map((m) => ({ role: m.role, content: m.content }));
+    $("#mmAiIn").value = ""; say({ role: "user", content: q });
+    const ids = ed.selected();
+    run("在看导图", async () => { const r = await aiCall("ask", { map: ed.map(), ids, question: q, history }); say({ role: "assistant", content: r.text, act: { kind: "ask", ids } }); });
+  };
+  // 新建一张导图，内容是 children（生成、多张汇总用）
+  async function mapFrom(title, children) {
+    await newMap(null, title, { edit: false });
+    const m = ed.map(), r = ed.index().roots[0]; m.nodes.find((n) => n.id === r).text = title; ed.clean();
+    ed.addTree(children, r, { layout: true }); await save(true); paintBar(); paintCtx(); loadLog();
+  }
+  async function tool(k) {
+    const sel = ed.selected();
+    if (k === "generate") {
+      const d = $("#mmGenDlg"); $("#mmGenHere").disabled = !cur || sel.length !== 1; if ($("#mmGenHere").disabled) d.querySelector('[value="new"]').checked = true;
+      d.returnValue = ""; d.showModal(); $("#mmGenIn").focus();
+      await new Promise((ok) => { d.onclose = ok; });
+      const text = $("#mmGenIn").value.trim(); if (d.returnValue !== "ok" || !text) return;
+      const here = d.querySelector('[name="mmGenTo"]:checked').value === "here" && sel.length === 1 ? sel[0] : null;
+      say({ role: "user", content: "把这段文字整理成导图：" + short(text, 60) });
+      return run("在整理", async () => {
+        const r = await aiCall("generate", { text, title: here ? short(nodeOf(here).text, 30) : "" });
+        if (here && cur) { ed.addTree(r.children, here, { layout: here }); say({ role: "assistant", content: `在「${short(nodeOf(here).text)}」下面长了 ${r.count} 个节点（Ctrl+Z 能撤销）`, act: { kind: "done" } }); }
+        else { await mapFrom(r.title, r.children); $("#mmGenIn").value = ""; say({ role: "assistant", content: `新建了导图「${r.title}」，${r.count} 个节点`, act: { kind: "done" } }); }
+      });
+    }
+    if (!cur) return;
+    if (k === "expand") {
+      if (sel.length !== 1) return toast("先点一个要展开的节点");
+      say({ role: "user", content: `展开「${short(nodeOf(sel[0]).text)}」` });
+      return run("在想下一级", async () => { const r = await aiCall("expand", { map: ed.map(), ids: sel }); ed.addTree(r.children, r.id, { layout: r.id }); say({ role: "assistant", content: `长出了 ${r.children.length} 个：` + r.children.map((c) => c.text).join("；"), act: { kind: "done" } }); });
+    }
+    if (k === "summary") {
+      say({ role: "user", content: sel.length ? `总结「${short(nodeOf(sel[0]).text)}」这一支` : "总结整张导图" });
+      return run("在总结", async () => { const r = await aiCall("summary", { map: ed.map(), ids: sel }); say({ role: "assistant", content: r.text, act: { kind: "summary", ids: [r.id] } }); });
+    }
+    if (k === "review") {
+      say({ role: "user", content: "检查一下结构" });
+      return run("在看结构", async () => { const r = await aiCall("review", { map: ed.map() }); say({ role: "assistant", content: r.text, note: r.plan ? (r.note ? r.note + "。" : "") + "「按方案重排」只挪节点、可能加几个分组标题，不改原来的字，Ctrl+Z 能撤销" : r.note, act: { kind: "review", plan: r.plan, root: r.root } }); });
+    }
+    if (k === "math") {
+      say({ role: "user", content: "检查公式" });
+      return run("在查公式", async () => {
+        const local = [];   // 先在这边用 KaTeX 查写法
+        for (const n of ed.map().nodes) for (const mm2 of String(n.text || "").matchAll(/\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g)) {
+          try { window.katex && window.katex.renderToString(mm2[1] || mm2[2], { throwOnError: true, displayMode: !!mm2[1] }); }
+          catch (err) { local.push({ id: n.id, problem: "公式写法有错：" + String(err.message || err).replace(/^KaTeX parse error:\s*/, "").slice(0, 120), fix: "" }); break; }
+        }
+        const r = await aiCall("math", { map: ed.map() });
+        const items = local.concat(r.items.filter((x) => !local.some((y) => y.id === x.id && !x.fix)));
+        if (!r.checked && !local.length) return say({ role: "assistant", content: "这张导图里没有公式（公式写在 $...$ 里）", act: { kind: "done" } });
+        say({ role: "assistant", content: items.length ? `查了 ${r.checked} 个带公式的节点，${items.length} 处要看一下：` : `查了 ${r.checked} 个带公式的节点，没发现问题`, act: { kind: "math", items } });
+      });
+    }
+    if (k === "multi") {
+      const d = $("#mmMultiDlg");
+      $("#mmMultiList").innerHTML = lib.maps.slice(0, 200).map((m) => `<label class="mmp-mrow"><input type="checkbox" value="${esc(m.id)}" ${cur && cur.id === m.id ? "checked" : ""}><span>${esc(m.title)}</span><small class="muted">${m.nodeCount} 个节点</small></label>`).join("") || '<p class="muted small">还没有导图</p>';
+      d.returnValue = ""; d.showModal();
+      await new Promise((ok) => { d.onclose = ok; });
+      const ids = [...d.querySelectorAll("input:checked")].map((x) => x.value);
+      if (d.returnValue !== "ok") return; if (ids.length < 2 || ids.length > 8) return toast("选 2～8 张");
+      if (cur && ed.dirty()) await save(true);
+      say({ role: "user", content: `汇总 ${ids.length} 张导图：` + ids.map((id) => "「" + short((lib.maps.find((m) => m.id === id) || {}).title) + "」").join("") });
+      return run("在汇总", async () => { const r = await aiCall("multi", { ids }); await mapFrom(r.title, r.children); say({ role: "assistant", content: `汇总成了新导图「${r.title}」，${r.count} 个节点`, act: { kind: "done" } }); });
+    }
+  }
+  $("#mmAi").querySelector(".mmp-aitools").onclick = (e) => { const b = e.target.closest("[data-ai]"); if (b) tool(b.dataset.ai).catch((err) => toast(msg(err))); };
+  // 回答下面的按钮
+  $("#mmAiLog").onclick = (e) => {
+    const b = e.target.closest("[data-act]"); if (!b || !cur) return;
+    const m = AI.log[+b.dataset.i]; if (!m) return; const a = m.act || {};
+    const target = () => { const s2 = ed.selected().filter(nodeOf); return s2.length === 1 ? s2[0] : (a.ids || []).find(nodeOf) || ed.index().roots[0]; };
+    if (b.dataset.act === "tree") {   // 回答里有列表：按列表长；没有：一个节点（第一句），全文放进它的备注
+      const id = target(), items = m.content.split("\n").filter((l) => /^\s*([-*+]|\d+[.)])\s+\S/.test(l));
+      if (items.length) ed.addTree(textTree(items.join("\n")), id, { layout: id });
+      else { const first = m.content.replace(/^#+\s*/gm, "").split(/\n|(?<=[。！？])/).map((x) => x.trim()).find(Boolean) || "捞小智的回答"; const made = ed.addTree([{ text: short(first, 40), children: [] }], id, { layout: id }); if (made[0]) ed.update([made[0]], (n) => { n.note = m.content; }); }
+      ed.select([id]); toast(`加到「${short(nodeOf(id).text)}」下面了`, true);
+    }
+    if (b.dataset.act === "note") { const id = target(); ed.update([id], (n) => { n.note = (n.note ? n.note + "\n\n" : "") + m.content; }); toast(`放进「${short(nodeOf(id).text)}」的备注了`, true); }
+    if (b.dataset.act === "plan" && a.plan) { if (!nodeOf(a.root)) return toast("导图改过了，再检查一次"); ed.restructure(a.root, a.plan); a.plan = null; keepLog(); paintLog(); toast("重排好了（Ctrl+Z 能撤销）", true); }
+    const it = (a.items || [])[+b.dataset.j];
+    if (b.dataset.act === "go" && it) ed.select([it.id]);
+    if (b.dataset.act === "fix" && it && nodeOf(it.id)) { ed.update([it.id], (n) => { n.text = it.fix; }); it.done = true; keepLog(); paintLog(); }
+  };
+
   // ---------- 投到投影上、学生手机 ----------
   let shown = false, pushT = null;
   function pushSoon() { if (!live.on && !shown) return; clearTimeout(pushT); pushT = setTimeout(async () => { try { await call("cls", "mapPush", await call("showMapTree", ed.map())); } catch (e) {} }, 800); }
@@ -483,5 +623,5 @@
   });
   $("#mmBack").onclick = () => window.dispatchEvent(new CustomEvent("lg-go", { detail: "class" }));
   $("#mmHome").onclick = async () => { if (live.on) return toast("正在跟着听写画：先关掉「跟着听写实时画」"); if (cur && ed.dirty()) await save(true); cur = null; paintLib(); paintBar(); };
-  window.__mmpage = { ed, live, tick, setLive, openMap, newMap, save, refreshLib, cur: () => cur, addFiles, exportAs, openFind, stepFind, textTree, pdfRender, mediaPanel };   // 测试用
+  window.__mmpage = { ed, live, tick, setLive, openMap, newMap, save, refreshLib, cur: () => cur, AI, openAi, tool, addFiles, exportAs, openFind, stepFind, textTree, pdfRender, mediaPanel };   // 测试用
 })();

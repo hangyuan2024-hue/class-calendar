@@ -17,6 +17,7 @@ const Room = require("../shared/class-room");
 const { createDanmaku } = require("../app/danmaku");
 const { createClassroom } = require("../app/classroom");
 const View = require("../app/renderer/mmview.js");
+const AiMod = require("../app/mmai");
 
 (async () => {
   // ---------- 1. 存取 ----------
@@ -111,8 +112,8 @@ const View = require("../app/renderer/mmview.js");
     assert.ok(/data-go="mindmap"/.test(h));
   }
   for (const f of ["app/main.js", "xz/main.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); assert.ok(!/lgmm|mmhost/.test(s2), f + " 不再开导图网页的协议"); }
-  for (const f of ["app/service.js", "xz/service.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); for (const k of ["showMm", "showMapLiveMap", "showMapTree"]) assert.ok(s2.includes(k + ":"), f + " 少了 " + k); }
-  const pack = fs.readFileSync(path.join(R, "xz", "builder.json"), "utf8"); for (const f of ["app/mapdesk.js", "app/mmstore.js", "app/renderer/mmview.js", "app/renderer/mm-core.js", "app/renderer/mm-page.js"]) assert.ok(pack.includes(`"${f}"`), "打包少了 " + f);
+  for (const f of ["app/service.js", "xz/service.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); for (const k of ["showMm", "showMmAi", "showMapLiveMap", "showMapTree"]) assert.ok(s2.includes(k + ":"), f + " 少了 " + k); }
+  const pack = fs.readFileSync(path.join(R, "xz", "builder.json"), "utf8"); for (const f of ["app/mapdesk.js", "app/mmai.js", "app/mmstore.js", "app/renderer/mmview.js", "app/renderer/mm-core.js", "app/renderer/mm-page.js"]) assert.ok(pack.includes(`"${f}"`), "打包少了 " + f);
   assert.ok(!fs.existsSync(path.join(R, "app", "mmhost.js")) && (() => { const pj = fs.readFileSync(path.join(R, "scripts", "prepare.js"), "utf8"); return !/walk\(""\)|cpSync\([^\n]*"js"\)|path\.join\(R, "app", "mindmap"\)\)/.test(pj) && (pj.match(/cpSync\(/g) || []).every(() => true) && !/cpSync\(src, /.test(pj); })(), "不再把网站的导图拷进来（只拿 KaTeX、PDF.js 这两个第三方库）");
   ok("两个版本：思维导图是捞小智自己写的页面（不嵌网页、不拷网站代码）；后台接口都在；打包带上了");
 
@@ -142,6 +143,26 @@ const View = require("../app/renderer/mmview.js");
   assert.throws(() => st5.get("../etc"), /编号不对/);
   ok("导图库：读得到网站存的导图、这边改了那边照样读；文件夹（.library.json，不能套自己、删了不删导图）；图片放在导图文件夹里；复制、回收站找回来回到原文件夹");
 
+  // ---------- 5b. 问捞小智的后台（app/mmai.js） ----------
+  {
+    const t = AiMod.parseTree("中心\n- [n2] 甲\n  - 新组\n    - [n3] 乙\n1. 丙\n# 丁");
+    assert.equal(t.title, "中心"); assert.deepEqual(t.children.map((c) => [c.ref, c.text]), [["n2", "甲"], [null, "丙"], [null, "丁"]]);
+    assert.equal(t.children[0].children[0].children[0].ref, "n3");
+    assert.deepEqual(AiMod.jsonList('看这里 [{"id":"n1"}] 完'), [{ id: "n1" }]); assert.deepEqual(AiMod.jsonList("没有"), []);
+    const mp = { title: "T", nodes: [{ id: "a", text: "根" }, { id: "b", text: "一" }, { id: "c", text: "二" }, { id: "d", text: "三" }], edges: [["a", "b"], ["a", "c"], ["c", "d"]].map(([f, t2]) => ({ from: { node: f }, to: { node: t2 }, kind: "hierarchy" })), pos: { b: { y: 0 }, c: { y: 10 } } };
+    // 重排方案：编号换回真 id；编错的、重复的不要；漏太多就不给方案
+    const bad = AiMod.create({ ask: async () => "建议：\n- 还行\n大纲：\n[n1] 根\n- [n4] 三\n  - [n2] 一\n  - [n4] 三又来\n  - [n77] 不存在\n    - 新标题" });
+    let r = await bad.run("review", { map: mp });
+    assert.equal(r.text, "- 还行"); assert.equal(r.root, "a");
+    assert.deepEqual(JSON.parse(JSON.stringify(r.plan)), [{ ref: "d", text: "", children: [{ ref: "b", text: "", children: [] }, { ref: null, text: "新标题", children: [] }] }]);
+    assert.match(r.note, /1 个节点会留在原来的位置/);
+    r = await AiMod.create({ ask: async () => "建议：\n- 乱\n大纲：\n[n1] 根\n- 别的" }).run("review", { map: mp });
+    assert.ok(r.plan === null && /漏了太多/.test(r.note), "方案漏了一大半：不给方案");
+    await assert.rejects(AiMod.create({ ask: async () => "" }).run("ask", { map: mp, question: "?" }), /没回答出来/);
+    assert.equal(AiMod.bgText({ stage: "高中", subject: "物理" }), "学习者背景（讲法、深浅按这个来）：学段：高中；学科：物理。");
+    ok("问捞小智的后台：大纲解析（编号、新标题、# 标题、1. 编号）、重排方案（编号换回、重复和编错的不要、漏太多不给）、学习背景");
+  }
+
   // ---------- 6. 浏览器里：捞小智自己的导图编辑器 ----------
   let chromium = null; try { ({ chromium } = require("playwright")); } catch (e) {}
   const CHROME = ["/usr/bin/google-chrome", "/usr/bin/chromium", process.env.CHROME_PATH].find((f) => f && fs.existsSync(f));
@@ -157,6 +178,19 @@ window.lg = { on: (e, f) => { window.__on = f; }, call: (...a) => window.__node(
   const dlib = { list: async () => ({ maps: dstore.list() }), get: async (id) => dstore.get(id), save: async (m) => { dstore.save(m); return {}; } };
   const desk6 = Desk.create({ MM, lib: () => dlib, ask: async () => "一元一次方程\n- 解法\n  - 移项要变号\n- 检验" });
   const calls = [], pushed = [];
+  // 第 3 期：假的大脑，按系统提示词认是哪个活
+  const aiAsked = [];
+  const fakeAsk = async (ms) => {
+    const sys = ms[0].content, u = ms[ms.length - 1].content; aiAsked.push(ms);
+    if (sys.includes("结构检查员")) { const refs = [...u.matchAll(/\[(n\d+)\] ([^\n]*)/g)]; return "建议：\n- [n3] 和 [n2] 不是一个尺度，归到一组\n大纲：\n[n1] " + refs[0][2] + "\n" + "- 全部要点\n" + refs.slice(1).map((r) => "  - [" + r[1] + "] " + r[2]).join("\n") + "\n  - [n99] 编错的号"; }
+    if (sys.includes("公式检查员")) { const r = u.match(/\[(n\d+)\] (.*\$x=3\$.*)/); return "好的：\n```json\n" + JSON.stringify(r ? [{ id: r[1], problem: "代回去 2x+1=7 应该是 x=3，写成 x=4 了", fix: "检验 $x=4$" }] : []) + "\n```"; }
+    if (sys.includes("汇总成一张新的")) return "两张合起来\n- 方程\n  - 移项\n- 应用";
+    if (sys.includes("长出下一级")) return "- 去括号\n- 去分母\n  - 两边乘最小公倍数";
+    if (sys.includes("整理成思维导图大纲")) return "```\n二次函数\n- 图像\n  - 开口方向\n- 顶点式 $y=a(x-h)^2+k$\n```";
+    if (sys.includes("总结用户给的")) return "这张导图讲一元一次方程。\n- 移项要变号\n- 最后要检验";
+    return "移项就是把一项从等号一边搬到另一边。\n- 搬过去要**变号**\n- 例：$x+3=5$ 得 $x=2$";
+  };
+  const ai8 = AiMod.create({ ask: fakeAsk, get: async (id) => dstore.get(id) });
   const node = async (s2) => {
     const a2 = JSON.parse(s2, (k, v) => (v && typeof v === "object" && typeof v.__u8 === "string" ? Buffer.from(v.__u8, "base64") : v)); calls.push(a2[0] === "cls" ? "cls." + a2[1] : a2[0] === "showMm" ? "mm." + a2[1] : a2[0]);
     try {
@@ -165,6 +199,7 @@ window.lg = { on: (e, f) => { window.__on = f; }, call: (...a) => window.__node(
       else if (a2[0] === "showMm" && a2[1] === "pdfAsset") r = fs.readFileSync(path.join(PDFJS, { cMapUrl: "cmaps", standardFontDataUrl: "standard_fonts", wasmUrl: "wasm" }[a2[2]], a2[3]));
       else if (a2[0] === "showMm" && a2[1] === "export") r = dstore.exportFile(path.join(droot, "导出"), a2[2], a2[3], a2[4]);
       else if (a2[0] === "showMm") r = await dstore[a2[1]](...a2.slice(2));
+      else if (a2[0] === "showMmAi") r = await ai8.run(a2[1], a2[2]);
       else if (a2[0] === "showMapLiveMap") r = await desk6.liveMap(a2[1]);
       else if (a2[0] === "showMapTree") r = await desk6.tree(a2[1]);
       else if (a2[0] === "cls" && a2[1] === "mapPush") { pushed.push(a2[2]); r = { map: { show: false } }; }
@@ -412,6 +447,82 @@ window.lg = { on: (e, f) => { window.__on = f; }, call: (...a) => window.__node(
     assert.deepEqual(errs, [], errs.join(" | "));
     await pg.screenshot({ path: path.join(os.tmpdir(), "lg-mm-phase2.png") });
     ok("导出图片、Markdown（放「文档/捞小智导图」）；用到的文件里删掉没人用的；存的格式和网站一样");
+
+    // ---------- 8. 第 3 期：问捞小智 ----------
+    await pg.evaluate(() => localStorage.setItem("lg-mm-bg", JSON.stringify({ stage: "初中", subject: "数学", goal: "讲得通俗" })));
+    await pg.click("#mmAiBtn"); await pg.waitForSelector("#mmAi:not([hidden])");
+    assert.match(await pg.textContent("#mmAiBg"), /初中 · 数学/);
+    // 连着问：选中「解法」再问；第二问带上前面的对话
+    await pg.evaluate((id) => window.__mmpage.ed.select([id]), n1);
+    assert.match(await pg.textContent("#mmAiCtx"), /选中的「解法」/);
+    await pg.fill("#mmAiIn", "移项是什么意思？"); await pg.press("#mmAiIn", "Enter");
+    await pg.waitForSelector(".mai-a .mai-acts");
+    let q = aiAsked.at(-1);
+    assert.ok(q[0].content.includes("学段：初中") && q[0].content.includes("讲得通俗"), "带上学习背景");
+    assert.ok(/现在选中的节点：\n【解法】[\s\S]*下一级：移项要\*\*变号\*\*/.test(q.at(-1).content) && q.at(-1).content.includes("- 一元一次方程"), "带上整张大纲和选中的节点（连上下级）");
+    assert.ok(await pg.$(".mai-a b") && await pg.$(".mai-a .katex"), "回答里 Markdown、公式画出来");
+    await pg.fill("#mmAiIn", "举个例子"); await pg.press("#mmAiIn", "Enter");
+    await pg.waitForFunction(() => document.querySelectorAll(".mai-a .mai-acts").length === 2);
+    q = aiAsked.at(-1); assert.deepEqual(q.slice(1, -1).map((m) => m.role), ["user", "assistant"], "连着问：前面一轮也带上");
+    // 回答「加到导图」：列表那几条长在选中的节点下面
+    let n8 = (await doc()).nodes.length;
+    await pg.click('.mai-a:last-of-type [data-act="tree"]');
+    m7 = await pg.evaluate(() => window.__mmpage.ed.map());
+    assert.equal(m7.nodes.length, n8 + 2); assert.ok(MM.toOutline(m7).includes("- 解法\n") && /- 搬过去要\*\*变号\*\*/.test(MM.toOutline(m7)));
+    await pg.click('.mai-a:last-of-type [data-act="note"]');
+    assert.match((await pg.evaluate((id) => window.__mmpage.ed.map().nodes.find((n) => n.id === id).note, n1)), /移项就是/, "放进备注");
+    // 对话按导图记着（关了再开还在）
+    await pg.click("#mmAiX"); await pg.click("#mmAiBtn"); assert.equal((await pg.$$(".mai-u")).length, 2);
+    ok("问捞小智：带学习背景、整张大纲、选中的节点和前几轮对话；回答画 Markdown 和公式；加到导图、放进备注；对话记着");
+
+    // 展开选中节点
+    await pg.evaluate((id) => window.__mmpage.ed.select([id]), n2);
+    await pg.click('[data-ai="expand"]'); await pg.waitForFunction(() => /长出了 2 个/.test(document.getElementById("mmAiLog").textContent));
+    assert.ok(/- 检验 \$x=3\$\n(.*\n)*? {4}- 去括号\n {4}- 去分母\n {6}- 两边乘最小公倍数/.test(MM.toOutline(await pg.evaluate(() => window.__mmpage.ed.map()))));
+    // 总结
+    await pg.evaluate(() => window.__mmpage.ed.select([]));
+    await pg.click('[data-ai="summary"]'); await pg.waitForFunction(() => /这张导图讲一元一次方程/.test(document.getElementById("mmAiLog").textContent));
+    // 检查结构 → 按方案重排：原来的节点都在（字、备注不变），挂到新的分组下；能撤销
+    const before8 = await pg.evaluate(() => window.__mmpage.ed.map());
+    await pg.click('[data-ai="review"]'); await pg.waitForSelector('[data-act="plan"]');
+    assert.match(await pg.textContent("#mmAiLog"), /不是一个尺度/);
+    await pg.click('[data-act="plan"]');
+    const after8 = await pg.evaluate(() => window.__mmpage.ed.map()), ix8 = await pg.evaluate(() => { const i = window.__mmpage.ed.index(); return { parent: Object.fromEntries(i.parent), roots: i.roots }; });
+    const head = after8.nodes.find((n) => n.text === "全部要点");
+    assert.ok(head && ix8.parent[head.id] === r0, "加了分组标题，挂在中心下面");
+    for (const n of before8.nodes) { const n2x = after8.nodes.find((x) => x.id === n.id); assert.ok(n2x && n2x.text === n.text && n2x.note === n.note, "原来的节点、字、备注都在：" + n.text); }
+    assert.equal(ix8.parent[n1], head.id, "一级节点挪到分组下面");
+    assert.ok(!(await pg.$('[data-act="plan"]')), "重排过的方案按钮没了");
+    await pg.keyboard.press("Control+z"); await pg.focus("#mmCanvas"); await pg.keyboard.press("Control+z");
+    assert.ok(!(await pg.evaluate(() => window.__mmpage.ed.map().nodes.some((n) => n.text === "全部要点"))), "撤销");
+    ok("展开选中节点（长在下面）、总结、检查结构（建议 + 重排：只挪节点、加分组标题，字和备注不动，能撤销）");
+
+    // 检查公式：KaTeX 写法错（这边查）+ 数学错（大模型查），改成这样
+    await pg.evaluate((id) => window.__mmpage.ed.update([id], (n) => { n.text = "分数 $\\frac{1}{$"; }), n3);
+    await pg.click('[data-ai="math"]'); await pg.waitForSelector(".mai-fix");
+    const fx = await pg.$$eval(".mai-fix", (x) => x.map((e) => e.textContent));
+    assert.ok(fx.some((t) => /分数[\s\S]*公式写法有错/.test(t)) && fx.some((t) => /x=4 了/.test(t)), fx.join(" | "));
+    await pg.click('.mai-fix [data-act="fix"]');
+    assert.equal(await pg.evaluate((id) => window.__mmpage.ed.map().nodes.find((n) => n.id === id).text, n2), "检验 $x=4$", "改成这样");
+    assert.ok(/已改/.test(await pg.textContent("#mmAiLog")));
+    // 文字生成导图：新建一张
+    await pg.click('[data-ai="generate"]'); await pg.fill("#mmGenIn", "二次函数 y=ax²+bx+c，图像是抛物线，a>0 开口向上……");
+    await pg.click('#mmGenDlg button[value="ok"]');
+    await pg.waitForFunction(() => /新建了导图「二次函数」/.test(document.getElementById("mmAiLog").textContent), null, { timeout: 8000 });
+    const gid = await pg.evaluate(() => window.__mmpage.cur().id);
+    assert.ok(gid !== id6);
+    await pg.waitForFunction(() => !window.__mmpage.ed.dirty());
+    { const o8 = MM.toOutline(dstore.get(gid)); assert.ok(o8.startsWith("- 二次函数\n") && o8.includes("\n  - 图像\n    - 开口方向") && o8.includes("\n  - 顶点式 $y=a(x-h)^2+k$") && o8.split("\n").length === 4, "生成的导图存好了：\n" + o8); }
+    assert.ok(await pg.$(".mm-node .katex"));
+    // 多张汇总
+    await pg.click('[data-ai="multi"]'); await pg.check(`#mmMultiList input[value="${id6}"]`);
+    await pg.click('#mmMultiDlg button[value="ok"]');
+    await pg.waitForFunction(() => /汇总成了新导图「汇总：两张合起来」/.test(document.getElementById("mmAiLog").textContent), null, { timeout: 8000 });
+    q = aiAsked.at(-1)[1].content; assert.ok(q.includes("导图「一元一次方程」") && q.includes("导图「二次函数」") && q.includes("- 顶点式"), "两张导图的大纲都送去了");
+    assert.ok(MM.toOutline(await pg.evaluate(() => window.__mmpage.ed.map())).includes("    - 移项"));
+    assert.deepEqual(errs, [], errs.join(" | "));
+    await pg.screenshot({ path: path.join(os.tmpdir(), "lg-mm-phase3.png") });
+    ok("检查公式（写法错、数学错，一键改）；文字生成新导图（存好、公式画出来）；多张汇总成新导图");
   } finally { await br.close(); srv6.close(); }
   console.log("思维导图：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });
