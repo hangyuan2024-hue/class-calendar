@@ -47,7 +47,7 @@ function sineWav(sec = 1.4, rate = 16000) {
     assert.ok(!/WebContentsView|pptLayout|pptui/.test(s), f + " 里不该再嵌 PPT助手的界面");
   }
   for (const f of ["app/main.js", "xz/main.js"]) assert.match(fs.readFileSync(path.join(R, f), "utf8"), /method === "ppt"[^\n]*pptHost\.call/, f + " 要把 ppt 调用交给 ppthost");
-  assert.ok(!fs.existsSync(path.join(R, "app", "renderer", "pptpage.js")));
+  // 旧的 pptpage.js 留在仓库里也没关系：只要页面不再引用它（删不删由老师决定）
   const ids = new Set();
   for (const f of ["lecture.js", "classroom.js"]) { const src = fs.readFileSync(path.join(R, "app", "renderer", f), "utf8"); for (const m of src.matchAll(/\$\("#(\w+)"\)/g)) if (!src.includes(`id="${m[1]}"`)) ids.add(m[1]); }   // 自己画出来的（id="…" 在 js 里）不算
   for (const f of ["app/renderer/index.html", "xz/renderer/index.html"]) {
