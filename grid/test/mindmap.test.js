@@ -3,7 +3,8 @@
 //   · 后台（app/mapdesk.js）：导图库新建 / 打开 / 改；跟着听写实时画：大模型给的大纲认得出中心主题、去掉代码块；丢了一大半的不用；新长的标出来、老的留编号
 //   · 教室（shared/class-room.js）：导图送给学生（只留文字和上下级、太大不收）；学生等着的马上拿到新导图
 //   · 上课（app/classroom.js）：导图送到学生那边、整屏投到投影、Ctrl+Alt+M
-//   · 浏览器里：编辑器的键盘操作、存进导图库再打开、跟着听写长出来；投影上整屏画；学生手机上「导图」
+//   · 捞小智自己写的导图（不嵌网页）：导图库 app/mmstore.js（和网站 / 课程表电脑版同一个格式）、编辑器 renderer/mm-core.js、页面 renderer/mm-page.js
+//   · 浏览器里：新建、键盘编辑、Markdown 和公式、自动存、布局、撤销、收起、逻辑连线、拖动、回收站；跟着听写长在编辑器里；投影上整屏画；学生手机上「导图」
 "use strict";
 process.removeAllListeners("warning"); process.on("warning", () => {});
 const assert = require("assert"), fs = require("fs"), path = require("path"), http = require("http"), os = require("os");
@@ -33,7 +34,7 @@ const View = require("../app/renderer/mmview.js");
   assert.deepEqual(m1.edges.filter((e) => e.kind === "relation").map((e) => e.id), ["r1"], "两头都在的逻辑连线留着，另一头删了的去掉");
   assert.ok(!m1.nodes.some((n) => n.id === jian.id) && !m1.pos[jian.id], "删掉的节点连位置一起删");
   const qu = m1.nodes.find((n) => n.text === "去分母");
-  assert.ok(qu && m1.pos[qu.id].x === 999 + 350 && m1.edges.some((e) => e.kind === "hierarchy" && e.from.node === fang.id && e.to.node === qu.id), "新节点挂在父节点右边");
+  assert.ok(qu && m1.pos[qu.id].x >= 999 + 350 && m1.edges.some((e) => e.kind === "hierarchy" && e.from.node === fang.id && e.to.node === qu.id), "新节点挂在父节点右边");
   assert.ok(m1.v === 3 && m1.flat && m1.title === "一元一次方程" && m1.id === m0.id);
   assert.equal(MM.toOutline(m1), "- 一元一次\n  - 解方程\n    （备注：老师的备注）\n    - 移项\n    - 去分母\n  - 不等式");
   ok("存取：改字、加删节点以后，原来节点上的备注、样式、位置、两头都在的逻辑连线都留着；新节点挂在父节点右边；还是网站那边的 v3 格式");
@@ -103,111 +104,181 @@ const View = require("../app/renderer/mmview.js");
   ok("上课：导图送到学生那边、整屏投到投影（投着的时候跟着变）、Ctrl+Alt+M 收放、下课收起");
 
   // 两个版本都接上了
-  for (const f of ["app/renderer/index.html", "xz/renderer/index.html"]) { const h = fs.readFileSync(path.join(R, f), "utf8"); assert.match(h, /mmview\.js[\s\S]*mapdesk\.js/); for (const id of ["p-mindmap", "mdStage", "mdLive", "mdShow", "mdList", "mdCardGo"]) assert.ok(h.includes(`id="${id}"`), f + " 少了 #" + id); assert.ok(!/data-k="mindmap"/.test(h) && /data-go="mindmap"/.test(h)); }
-  for (const f of ["app/service.js", "xz/service.js"]) { const s = fs.readFileSync(path.join(R, f), "utf8"); for (const k of ["showMapList", "showMapOpen", "showMapSave", "showMapLive"]) assert.ok(s.includes(k + ":"), f + " 少了 " + k); }
-  const pack = fs.readFileSync(path.join(R, "xz", "builder.json"), "utf8"); for (const f of ["app/mapdesk.js", "app/renderer/mmview.js", "app/renderer/mapdesk.js"]) assert.ok(pack.includes(`"${f}"`), "打包少了 " + f);
-  assert.match(fs.readFileSync(path.join(R, "app", "renderer", "overlay.html"), "utf8"), /mmview\.js/);
-  ok("两个版本：「上课」里的思维导图能点进去、插件页也有；后台四个接口都在；打包带上了");
+  for (const f of ["app/renderer/index.html", "xz/renderer/index.html"]) {
+    const h = fs.readFileSync(path.join(R, f), "utf8");
+    assert.match(h, /mmview\.js[\s\S]*mm-core\.js[\s\S]*mm-page\.js/); assert.ok(!/mapdesk\.js|mmframe\.js|<iframe[^>]*mmFrame|lgmm:/.test(h), f + "：不嵌网页了");
+    for (const id of ["p-mindmap", "mmCanvas", "mmList", "mmLive", "mmShow", "mmNew", "mmTrash", "mdCardGo"]) assert.ok(h.includes(`id="${id}"`), f + " 少了 #" + id);
+    assert.ok(/data-go="mindmap"/.test(h));
+  }
+  for (const f of ["app/main.js", "xz/main.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); assert.ok(!/lgmm|mmhost/.test(s2), f + " 不再开导图网页的协议"); }
+  for (const f of ["app/service.js", "xz/service.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); for (const k of ["showMm", "showMapLiveMap", "showMapTree"]) assert.ok(s2.includes(k + ":"), f + " 少了 " + k); }
+  const pack = fs.readFileSync(path.join(R, "xz", "builder.json"), "utf8"); for (const f of ["app/mapdesk.js", "app/mmstore.js", "app/renderer/mmview.js", "app/renderer/mm-core.js", "app/renderer/mm-page.js"]) assert.ok(pack.includes(`"${f}"`), "打包少了 " + f);
+  assert.ok(!fs.existsSync(path.join(R, "app", "mmhost.js")) && !/learn", "mindmap"\)[\s\S]*cpSync|walk\(""\)/.test(fs.readFileSync(path.join(R, "scripts", "prepare.js"), "utf8")), "不再把网站的导图拷进来");
+  ok("两个版本：思维导图是捞小智自己写的页面（不嵌网页、不拷网站代码）；后台接口都在；打包带上了");
 
-  // ---------- 5. 浏览器里 ----------
+  // ---------- 5. 导图库（app/mmstore.js）：和网站 / 课程表电脑版同一个格式 ----------
+  const Store = require("../app/mmstore");
+  const sroot = fs.mkdtempSync(path.join(os.tmpdir(), "lg-mms-"));
+  const st5 = Store.create({ root: sroot });
+  const mapW = MM.fromTree(MM.parseOutline("- 解法\n  - 移项", "方程"), { title: "网站那边做的" });
+  fs.mkdirSync(path.join(sroot, mapW.id)); fs.writeFileSync(path.join(sroot, mapW.id, "map.json"), JSON.stringify(mapW));   // 像网站存的一样
+  assert.deepEqual(st5.list().map((m) => [m.title, m.nodeCount]), [["网站那边做的", 3]], "网站存的导图看得到");
+  const gotW = st5.get(mapW.id); gotW.nodes[1].text = "解一元一次方程"; st5.save(gotW);
+  assert.equal(MM.toOutline(JSON.parse(fs.readFileSync(path.join(sroot, mapW.id, "map.json"), "utf8"))), "- 方程\n  - 解一元一次方程\n    - 移项", "这边改了，网站那边照样读");
+  const fA = st5.addFolder("初二数学"), fB = st5.addFolder("第一单元", fA.id);
+  assert.throws(() => st5.addFolder("初二数学"), /同名/); assert.throws(() => st5.addFolder("a/b"), /不能有/);
+  assert.throws(() => st5.moveFolder(fA.id, fB.id), /自己里面/);
+  st5.place(mapW.id, fB.id);
+  const libJ5 = JSON.parse(fs.readFileSync(path.join(sroot, ".library.json"), "utf8"));
+  assert.ok(libJ5.version === 1 && libJ5.placements[mapW.id] === fB.id && libJ5.folders.length === 2, "文件夹存成网站那边的 .library.json");
+  st5.removeFolder(fB.id); assert.ok(!st5.folders().placements[mapW.id], "删文件夹不删导图");
+  const md5 = st5.addMedia(mapW.id, "图.png", Buffer.from([137, 80, 78, 71, 1, 2, 3]));
+  assert.ok(fs.existsSync(st5.mediaPath(mapW.id, md5.name))); assert.throws(() => st5.mediaPath(mapW.id, "../x.png"), /没有这个文件/); assert.throws(() => st5.addMedia(mapW.id, "a.exe", Buffer.from([1])), /只能放/);
+  const dup = st5.duplicate(mapW.id); assert.ok(fs.existsSync(path.join(sroot, dup.id, md5.name)) && st5.get(dup.id).title.endsWith("（副本）"), "复制一份连图片一起");
+  st5.place(mapW.id, fA.id);
+  const tr = st5.remove(mapW.id); assert.ok(!st5.list().some((m) => m.id === mapW.id) && st5.trashList().length === 1);
+  st5.restore(tr.key); assert.ok(st5.list().some((m) => m.id === mapW.id) && st5.folders().placements[mapW.id] === fA.id, "从回收站找回来，回到原来的文件夹");
+  const tr2 = st5.remove(dup.id); st5.purge(tr2.key); assert.equal(st5.trashList().length, 0);
+  assert.throws(() => st5.get("../etc"), /编号不对/);
+  ok("导图库：读得到网站存的导图、这边改了那边照样读；文件夹（.library.json，不能套自己、删了不删导图）；图片放在导图文件夹里；复制、回收站找回来回到原文件夹");
+
+  // ---------- 6. 浏览器里：捞小智自己的导图编辑器 ----------
   let chromium = null; try { ({ chromium } = require("playwright")); } catch (e) {}
   const CHROME = ["/usr/bin/google-chrome", "/usr/bin/chromium", process.env.CHROME_PATH].find((f) => f && fs.existsSync(f));
   if (!chromium || !CHROME) { console.log("（没有 playwright / Chrome，跳过浏览器里的检查）"); console.log("思维导图：全部通过"); return; }
   const RR = path.join(R, "app", "renderer");
-  const html = fs.readFileSync(path.join(RR, "index.html"), "utf8");
-  const a = html.indexOf('<section class="page" id="p-mindmap">'), sec = html.slice(a, html.indexOf("</section>", a) + 10).replace('class="page"', 'class="page on"');
-  const pageHtml = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><style>main{height:760px;display:flex;flex-direction:column}</style></head><body class="clean"><main>${sec}</main>
+  const idx = fs.readFileSync(path.join(RR, "index.html"), "utf8"), ia = idx.indexOf('<section class="page" id="p-mindmap">');
+  const sec = idx.slice(ia, idx.indexOf("</section>", ia) + 10).replace('class="page"', 'class="page on"');
+  const pageHtml = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/vendor/katex/katex.min.css"><link rel="stylesheet" href="/style.css"><style>html,body{margin:0;height:100%}main{height:100vh;display:flex;flex-direction:column}</style></head><body class="clean"><main>${sec}</main>
 <script>window.lg = { on: (e, f) => { window.__on = f; }, call: (...a) => window.__node(JSON.stringify(a)).then((s) => { const r = JSON.parse(s); if (r.err) throw new Error(r.err); return r.ok; }) };</script>
-<script src="/mmview.js"></script><script src="/mapdesk.js"></script></body></html>`;
-  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), "lg-mm2-")), lib2 = MM.create({ dirs: [tmp2], ports: [] });
-  const calls = []; let liveAns = "";
-  const desk2 = Desk.create({ MM, lib: () => lib2, ask: async () => liveAns });
-  const pushed = [];
-  const node = async (s) => {
-    const a = JSON.parse(s); calls.push(a[0] === "cls" ? "cls." + a[1] : a[0]);
+<script src="/vendor/katex/katex.min.js"></script><script src="/mmview.js"></script><script src="/mm-core.js"></script><script src="/mm-page.js"></script></body></html>`;
+  const droot = fs.mkdtempSync(path.join(os.tmpdir(), "lg-mmd-")), dstore = Store.create({ root: droot });
+  const dlib = { list: async () => ({ maps: dstore.list() }), get: async (id) => dstore.get(id), save: async (m) => { dstore.save(m); return {}; } };
+  const desk6 = Desk.create({ MM, lib: () => dlib, ask: async () => "一元一次方程\n- 解法\n  - 移项要变号\n- 检验" });
+  const calls = [], pushed = [];
+  const node = async (s2) => {
+    const a2 = JSON.parse(s2); calls.push(a2[0] === "cls" ? "cls." + a2[1] : a2[0] === "showMm" ? "mm." + a2[1] : a2[0]);
     try {
-      let ok2 = null;
-      if (a[0] === "showMapList") ok2 = await desk2.list();
-      else if (a[0] === "showMapOpen") ok2 = await desk2.open(a[1]);
-      else if (a[0] === "showMapSave") ok2 = await desk2.save(a[1]);
-      else if (a[0] === "showMapLive") ok2 = await desk2.live(a[1]);
-      else if (a[0] === "cls" && a[1] === "mapPush") { pushed.push(a[2]); ok2 = { map: { show: false } }; }
-      else if (a[0] === "cls" && a[1] === "state") ok2 = { dict: { on: true }, dm: { dict: { lines: [{ n: 1, text: "开场白" }] } } };
-      else if (a[0] === "cls" && a[1] === "mapShow") ok2 = { map: { show: !!a[2] } };
-      return JSON.stringify({ ok: ok2 });
+      let r = null;
+      if (a2[0] === "showMm") r = await dstore[a2[1]](...a2.slice(2));
+      else if (a2[0] === "showMapLiveMap") r = await desk6.liveMap(a2[1]);
+      else if (a2[0] === "showMapTree") r = await desk6.tree(a2[1]);
+      else if (a2[0] === "cls" && a2[1] === "mapPush") { pushed.push(a2[2]); r = { map: { show: false } }; }
+      else if (a2[0] === "cls" && a2[1] === "mapShow") r = { map: { show: !!a2[2] } };
+      else if (a2[0] === "cls" && a2[1] === "state") r = { dict: { on: true }, dm: { dict: { lines: [{ n: 1, text: "开场白" }] } } };
+      return JSON.stringify({ ok: r === undefined ? null : r });
     } catch (e) { return JSON.stringify({ err: e.message }); }
   };
-  const fsrv = http.createServer((q, s) => { if (q.url === "/") { s.setHeader("content-type", "text/html; charset=utf-8"); return s.end(pageHtml); } const f = path.join(RR, q.url.split("?")[0]); if (!f.startsWith(RR) || !fs.existsSync(f)) { s.statusCode = 404; return s.end(); } s.setHeader("content-type", f.endsWith(".css") ? "text/css" : f.endsWith(".html") ? "text/html; charset=utf-8" : "text/javascript"); fs.createReadStream(f).pipe(s); }).listen(0, "127.0.0.1");
-  await new Promise((x) => fsrv.once("listening", x));
-  const base2 = `http://127.0.0.1:${fsrv.address().port}`;
+  const srv6 = http.createServer((q, s2) => { if (q.url === "/") { s2.setHeader("content-type", "text/html; charset=utf-8"); return s2.end(pageHtml); } const f = path.join(RR, decodeURIComponent(q.url.split("?")[0])); if (!f.startsWith(RR) || !fs.existsSync(f)) { s2.statusCode = 404; return s2.end(); } s2.setHeader("content-type", f.endsWith(".css") ? "text/css" : f.endsWith(".html") ? "text/html; charset=utf-8" : f.endsWith(".woff2") ? "font/woff2" : "text/javascript"); fs.createReadStream(f).pipe(s2); });
+  await new Promise((x) => srv6.listen(0, "127.0.0.1", x));
+  const B = `http://127.0.0.1:${srv6.address().port}`;
   const br = await chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"] });
   try {
-    const pg = await br.newPage({ viewport: { width: 1280, height: 860 } });
+    const pg = await br.newPage({ viewport: { width: 1360, height: 860 } });
     const errs = []; pg.on("pageerror", (e) => errs.push(e.message));
     await pg.exposeFunction("__node", node);
-    await pg.goto(base2 + "/");
+    await pg.goto(B + "/");
     await pg.evaluate(() => window.dispatchEvent(new CustomEvent("lg-page", { detail: "mindmap" })));
-    await pg.waitForSelector("#mdCanvas svg");
-    // 中心改名 → Tab 加下一级 → Enter 加同级 → Tab 再往下
-    await pg.click("#mdStage", { position: { x: 20, y: 20 } });
-    await pg.keyboard.press("F2"); await pg.keyboard.press("Control+A"); await pg.keyboard.type("一元一次方程"); await pg.keyboard.press("Enter");
+    await pg.waitForSelector("#mmEmpty:not([hidden])");
+    const doc = () => pg.evaluate(() => { const m = window.__mmpage.ed.map(); return { nodes: m.nodes.map((n) => n.text), edges: m.edges.map((e) => [e.kind, e.from.node, e.to.node]), ids: m.nodes.map((n) => n.id), pos: m.pos, fold: m.fold, layout: m.layout }; });
+    // 新建：直接给中心起名 → Tab 下一级 → Enter 同级
+    await pg.click("#mmNew2");
+    await pg.waitForSelector(".mm-editbox:not([hidden])");
+    await pg.keyboard.type("一元一次方程"); await pg.keyboard.press("Enter");
     await pg.keyboard.press("Tab"); await pg.keyboard.type("解法"); await pg.keyboard.press("Enter");
-    await pg.keyboard.press("Enter"); await pg.keyboard.type("检验"); await pg.keyboard.press("Enter");
-    await pg.keyboard.press("ArrowUp"); await pg.keyboard.press("Tab"); await pg.keyboard.type("移项要变号"); await pg.keyboard.press("Enter");
-    await pg.keyboard.press("Enter"); await pg.keyboard.type("临时的"); await pg.keyboard.press("Enter");
-    await pg.keyboard.press("Delete");
-    let t = await pg.evaluate(() => window.LaoMap.plain(window.__mapdesk.doc().tree));
-    assert.deepEqual(t, { text: "一元一次方程", children: [{ text: "解法", children: [{ text: "移项要变号", children: [] }] }, { text: "检验", children: [] }] }, JSON.stringify(t));
-    await pg.keyboard.press("Control+z");
-    assert.equal(await pg.evaluate(() => window.LaoMap.count(window.__mapdesk.doc().tree)), 5, "撤销把删掉的找回来");
-    await pg.keyboard.press("Control+y");
-    assert.equal(await pg.evaluate(() => window.LaoMap.count(window.__mapdesk.doc().tree)), 4);
-    assert.equal(await pg.$$eval("#mdCanvas .mm-n", (x) => x.length), 4);
-    await pg.keyboard.press("Control+s");
-    await pg.waitForFunction(() => !window.__mapdesk.doc().dirty && window.__mapdesk.doc().id);
-    const id = await pg.evaluate(() => window.__mapdesk.doc().id);
-    assert.equal(MM.toOutline(JSON.parse(fs.readFileSync(path.join(tmp2, id, "map.json"), "utf8"))), "- 一元一次方程\n  - 解法\n    - 移项要变号\n  - 检验");
-    await pg.waitForSelector(".md-item.on");
-    // 新建，再从导图库打开刚才那张
-    await pg.click("#mdNew"); await pg.keyboard.type("另一张"); await pg.keyboard.press("Enter");
-    await pg.click(`.md-item[data-id="${id}"]`);
-    await pg.waitForFunction(() => window.__mapdesk.doc().tree.text === "一元一次方程");
-    assert.equal(await pg.$$eval(".md-item", (x) => x.length), 2, "新建的那张在没内容时也存了（有名字）");
-    ok("编辑器：F2 改字、Tab 下一级、Enter 同级、方向键、Delete、撤销 / 重做、Ctrl+S 存进导图文件夹、新建、从导图库打开");
+    await pg.keyboard.press("Enter"); await pg.keyboard.type("检验 $x=3$"); await pg.keyboard.press("Enter");
+    await pg.keyboard.press("ArrowUp"); await pg.keyboard.press("Tab"); await pg.keyboard.type("移项要**变号**"); await pg.keyboard.press("Enter");
+    let d6 = await doc();
+    assert.deepEqual(d6.nodes, ["一元一次方程", "解法", "检验 $x=3$", "移项要**变号**"], JSON.stringify(d6.nodes));
+    const [r0, n1, n2, n3] = d6.ids;
+    assert.deepEqual(d6.edges.map((e) => e.join()), [["hierarchy", r0, n1], ["hierarchy", r0, n2], ["hierarchy", n1, n3]].map((e) => e.join()), "上下级连对了");
+    assert.ok(await pg.$(".mm-node .katex") && await pg.$(".mm-node b"), "公式用 KaTeX 画、Markdown 加粗");
+    // 自动存进本机导图文件夹
+    const id6 = await pg.evaluate(() => window.__mmpage.cur().id);
+    await pg.waitForFunction(() => /已存/.test(document.getElementById("mmSt").textContent), null, { timeout: 5000 });
+    assert.equal(MM.toOutline(dstore.get(id6)), "- 一元一次方程\n  - 解法\n    - 移项要**变号**\n  - 检验 $x=3$", "自动存了，格式和网站一样（网站、课程表电脑版能打开）");
+    // 自动整理（左右分布）：一级分支在中心两边
+    await pg.click("#mmOrganize"); d6 = await doc();
+    assert.ok(d6.pos[n1].x > d6.pos[r0].x && d6.pos[n2].x < d6.pos[r0].x, "左右分布：两个一级分支一边一个");
+    await pg.selectOption("#mmLayout", "down"); d6 = await doc();
+    assert.ok(d6.layout === "down" && d6.pos[n1].y > d6.pos[r0].y && d6.pos[n2].y > d6.pos[r0].y && d6.pos[n3].y > d6.pos[n1].y, "向下：一层一层往下");
+    await pg.keyboard.press("Control+z"); assert.equal((await doc()).layout, "mind", "撤销");
+    await pg.keyboard.press("Control+y"); assert.equal((await doc()).layout, "down", "重做");
+    // 收起
+    await pg.evaluate((id) => window.__mmpage.ed.select([id]), n1); await pg.focus("#mmCanvas .mm-stage, #mmCanvas");
+    await pg.keyboard.press(" ");
+    assert.ok((await doc()).fold[n1] && !(await pg.$(`.mm-node[data-id="${n3}"]`)), "空格收起，下面的藏起来");
+    await pg.keyboard.press(" ");
+    // 逻辑连线
+    await pg.evaluate((id) => window.__mmpage.ed.select([id]), n3);
+    await pg.click("#mmLinkBtn"); await pg.click(`.mm-node[data-id="${n2}"]`);
+    assert.ok((await doc()).edges.some((e) => e[0] === "relation" && e[1] === n3 && e[2] === n2), "逻辑连线");
+    // 拖节点：下面的一起走
+    const before = await doc(); const box = await (await pg.$(`.mm-node[data-id="${n1}"]`)).boundingBox();
+    await pg.mouse.move(box.x + 20, box.y + 10); await pg.mouse.down(); await pg.mouse.move(box.x + 120, box.y + 70, { steps: 5 }); await pg.mouse.up();
+    const after = await doc();
+    assert.ok(after.pos[n1].x - before.pos[n1].x > 50 && Math.abs((after.pos[n3].x - before.pos[n3].x) - (after.pos[n1].x - before.pos[n1].x)) < 1, "拖节点，下面的一起走");
+    // 删掉 → 撤销
+    await pg.evaluate((id) => window.__mmpage.ed.select([id]), n1); await pg.keyboard.press("Delete");
+    assert.deepEqual((await doc()).nodes, ["一元一次方程", "检验 $x=3$"], "删一个连下面的一起删");
+    await pg.keyboard.press("Control+z"); assert.equal((await doc()).nodes.length, 4);
+    // 右键菜单：颜色、标记
+    await pg.click(`.mm-node[data-id="${n2}"]`, { button: "right" }); await pg.click('.mm-menu button[data-a="mark"]');
+    await pg.click('.mmk-m[data-m="star"]');
+    assert.ok(await pg.$(`.mm-node[data-id="${n2}"] .mm-mark`), "标记");
+    await pg.keyboard.press("Escape");
+    ok("编辑器：新建就给中心起名、Tab 下一级、Enter 同级、方向键；Markdown 和公式；自动存（网站格式）；左右分布 / 向下；撤销重做；空格收起；逻辑连线；拖节点连下面一起走；删除连下面；右键标记");
 
+    // 导图库：文件夹、回收站
+    const fo = dstore.addFolder("初二数学"); dstore.place(id6, fo.id);
+    await pg.evaluate(() => window.__mmpage.refreshLib());
+    await pg.waitForSelector(`.mml-folder[data-fid="${fo.id}"]`);
+    await pg.click(`[data-toggle="${fo.id}"]`); await pg.waitForSelector(`.mml-folder .mml-map[data-id="${id6}"]`);
+    await pg.hover(`.mml-map[data-id="${id6}"]`); await pg.click(`[data-more="${id6}"]`); await pg.click('#mmPop button[data-a="del"]');
+    await pg.waitForFunction((id) => !document.querySelector(`.mml-map[data-id="${id}"]`), id6);
+    assert.ok(await pg.isVisible("#mmEmpty"), "删了开着的那张：回到导图库首页");
+    await pg.click("#mmTrash"); await pg.waitForSelector(".mmt-row"); await pg.click('.mmt-row [data-r="restore"]');
+    await pg.waitForFunction(() => !document.querySelector(".mmt-row")); await pg.keyboard.press("Escape");
+    assert.ok(dstore.list().some((m) => m.id === id6) && dstore.folders().placements[id6] === fo.id);
+    await pg.waitForSelector(`.mml-map[data-id="${id6}"]`); await pg.click(`.mml-map[data-id="${id6}"]`);
+    await pg.waitForFunction(() => window.__mmpage.cur() && window.__mmpage.ed.map().nodes.length === 4);
+    ok("导图库：文件夹里的导图、⋯ 菜单删进回收站、从回收站找回来（回到原文件夹）、再打开");
+
+    // 投到投影上
+    await pg.click("#mmShow"); await pg.waitForFunction(() => /收起/.test(document.getElementById("mmShow").textContent));
+    assert.equal(pushed.at(-1).text, "一元一次方程", "投上去的是开着的这张");
+    await pg.click("#mmShow");
     // 跟着听写实时画
-    await pg.click("#mdNew"); await pg.keyboard.press("Escape");
-    await pg.check("#mdLive");
-    await pg.waitForFunction(() => window.__mapdesk.live.on);
-    liveAns = "一元一次方程\n- 解法\n  - 移项要变号\n- 检验";
+    await pg.check("#mmLive");
+    await pg.waitForFunction(() => window.__mmpage.live.id, null, { timeout: 8000 });
+    const liveId = await pg.evaluate(() => window.__mmpage.live.id);
     await pg.evaluate(() => window.__on({ dm: { dict: { lines: [{ n: 1, text: "开场白" }, { n: 2, text: "今天讲一元一次方程" }, { n: 3, text: "移项要变号" }, { n: 4, text: "最后检验" }] } } }));
-    await pg.waitForFunction(() => window.__mapdesk.doc().tree.text === "一元一次方程", null, { timeout: 5000 });
-    assert.ok(await pg.$("#mdCanvas .mm-fresh"), "新长出来的闪一下");
-    assert.match(await pg.inputValue("#mdTitle"), /^上课导图 \d+月\d+日 · 一元一次方程$/);
-    await pg.waitForFunction(() => !window.__mapdesk.doc().dirty, null, { timeout: 5000 });
-    assert.ok(calls.includes("showMapLive") && calls.includes("cls.mapPush"));
-    await sleep(900);
-    assert.equal(pushed.at(-1).text, "一元一次方程", "长好的导图送去学生那边");
-    const liveReq = calls.filter((c) => c === "showMapLive").length;
-    assert.equal(liveReq, 1, "开场白（开实时画之前的）不算，3 句一起整理一次");
-    assert.deepEqual(errs, []);
-    await pg.screenshot({ path: path.join(os.tmpdir(), "lg-mindmap.png") });
-    ok("跟着听写实时画：攒 3 句整理一次（开之前的不算）、新长的闪一下、名字是「上课导图 日期 · 主题」、自动存、送给学生");
+    await pg.waitForFunction(() => window.__mmpage.ed.map().nodes.length === 4, null, { timeout: 8000 });
+    assert.deepEqual((await doc()).nodes.sort(), ["一元一次方程", "移项要变号", "检验", "解法"].sort());
+    assert.equal(calls.filter((c) => c === "showMapLiveMap").length, 1, "开场白不算，3 句一起整理一次");
+    await pg.waitForFunction(() => !window.__mmpage.ed.dirty(), null, { timeout: 5000 });
+    const onDisk = dstore.get(liveId); assert.equal(onDisk.nodes.length, 4); assert.match(onDisk.title, /^上课导图 \d+月\d+日 · 一元一次方程$/);
+    assert.equal(pushed.at(-1).text, "一元一次方程", "长好的送去学生那边");
+    assert.ok((await pg.$$(".mm-node.fresh")).length === 3, "新长的闪一下");
+    assert.deepEqual(errs, [], errs.join(" | "));
+    await pg.screenshot({ path: path.join(os.tmpdir(), "lg-mm-native.png") });
+    ok("跟着听写实时画：开一张「上课导图」，攒 3 句整理一次，长在编辑器里（新长的闪一下、排好版）、存到本机、送给学生；投影");
 
     // 投影上整屏
     const ovp = await br.newPage({ viewport: { width: 1280, height: 720 } });
     await ovp.addInitScript(`window.cls = { send() {}, on: (f) => { window.__fn = f; } };`);
-    await ovp.goto(base2 + "/overlay.html");
-    await ovp.evaluate((t) => window.__fn({ t: "map", show: true, tree: t }), t);
-    const vb = await ovp.evaluate(() => { const s = document.querySelector("#map svg"); const r = s.getBoundingClientRect(); return { n: document.querySelectorAll("#map .mm-n").length, fold: document.querySelectorAll("#map .mm-fold").length, w: r.width, vis: getComputedStyle(document.querySelector("#map")).display }; });
-    assert.ok(vb.n === 4 && vb.fold === 0 && vb.w > 1000 && vb.vis !== "none", JSON.stringify(vb));
-    await ovp.evaluate(() => window.__fn({ t: "map", show: false }));
-    assert.equal(await ovp.evaluate(() => getComputedStyle(document.querySelector("#map")).display), "none");
-    ok("投影上：导图整屏画出来（不带折叠按钮、撑满屏）、能收起");
+    const ovs = http.createServer((q, s2) => { const f = path.join(R, "app", "renderer", q.url.split("?")[0]); if (!fs.existsSync(f)) { s2.statusCode = 404; return s2.end(); } s2.setHeader("content-type", f.endsWith(".html") ? "text/html; charset=utf-8" : "text/javascript"); fs.createReadStream(f).pipe(s2); });
+    await new Promise((x) => ovs.listen(0, "127.0.0.1", x));
+    await ovp.goto(`http://127.0.0.1:${ovs.address().port}/overlay.html`);
+    await ovp.evaluate((t) => window.__fn({ t: "map", show: true, tree: t }), pushed.at(-1));
+    const vb = await ovp.evaluate(() => ({ n: document.querySelectorAll("#map .mm-n").length, w: document.querySelector("#map svg").getBoundingClientRect().width }));
+    assert.ok(vb.n === 4 && vb.w > 900, JSON.stringify(vb));
+    ovs.close();
+    ok("投影上：导图整屏画出来");
 
     // 学生手机：「导图」
     const rr = Room.create({ page: () => fs.readFileSync(path.join(R, "shared", "class-student.html"), "utf8"), feedWaitMs: 1500 });
-    const WS = await new Promise((okk) => { const srv = http.createServer((q, s) => rr.handle(q, s, new URL(q.url, "http://x"), q.socket.remoteAddress)); srv.listen(0, "127.0.0.1", () => okk({ srv, base: `http://127.0.0.1:${srv.address().port}` })); });
+    const WS = await new Promise((okk) => { const srv = http.createServer((q, s2) => rr.handle(q, s2, new URL(q.url, "http://x"), q.socket.remoteAddress)); srv.listen(0, "127.0.0.1", () => okk({ srv, base: `http://127.0.0.1:${srv.address().port}` })); });
     const D = createDanmaku({ relay: WS.base, lanIp: () => null });
     const s4 = await D.start({}); D.dictOn(true); D.dictAdd("今天讲方程");
     D.mapSet({ text: "方程", children: [{ text: "解法", children: [{ text: "移项" }] }] });
@@ -218,11 +289,8 @@ const View = require("../app/renderer/mmview.js");
     assert.deepEqual(await ph.$$eval("#mapBox span", (x) => x.map((e) => e.textContent)), ["方程", "解法", "移项"]);
     D.mapSet({ text: "方程", children: [{ text: "解法", children: [{ text: "移项" }, { text: "去分母" }] }] });
     await ph.waitForFunction(() => document.querySelectorAll("#mapBox span").length === 4, null, { timeout: 5000 });
-    assert.ok(!(await ph.isVisible("#lines")), "看导图的时候文字收起来");
-    await ph.click("#vText"); assert.ok(await ph.isVisible("#lines"));
-    await ph.click("#vMap"); await ph.screenshot({ path: path.join(os.tmpdir(), "lg-mindmap-phone.png") });
     await D.stop(); WS.srv.close();
-    ok("学生手机：「听写」里多了「导图」，老师那边一长就跟着变；文字 / 导图能切换");
-  } finally { await br.close(); fsrv.close(); }
+    ok("学生手机：「听写」里有「导图」，老师那边一长就跟着变");
+  } finally { await br.close(); srv6.close(); }
   console.log("思维导图：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

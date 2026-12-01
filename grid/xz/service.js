@@ -116,6 +116,9 @@ function createXz(o) {
     showMapOpen: async (id) => show.mapOpen(String(id || "")),
     showMapSave: async (b) => show.mapSave(b && typeof b === "object" ? b : {}),
     showMapLive: async (b) => show.mapLive(b && typeof b === "object" ? b : {}),
+    showMapLiveMap: async (b) => show.mapLiveMap(b && typeof b === "object" ? b : {}),
+    showMapTree: async (m) => show.mapTree(m),
+    showMm: async (op, ...args) => show.mmOp(String(op || ""), args),
     showSpeakFor: async (text) => show.speak(String(text || "").slice(0, 2000), { force: true }),
     showLastPpt: async () => { const l = show.lastPpt(); return l && l.file ? { file: l.file, title: l.title, pages: l.pages } : null; },
     showHear: async (b64) => show.hear(b64),
@@ -141,6 +144,7 @@ function createXz(o) {
     async showPersonaGlb(i) { return show.personaGlb(i); },
     showVoiceTest: async () => show.voiceTest(),
     showApi: async () => show.apiInfo(),
+    showApiEnsure: async () => show.apiEnsure(),
     // Blender：捞小智当中转站（状态 / 打开 / 选 blender.exe / 插件文件 / 给外面的 AI 的接入配置）
     showBlender: async () => show.blenderStatus(),
     showBlenderOpen: async () => show.blenderOpen(),

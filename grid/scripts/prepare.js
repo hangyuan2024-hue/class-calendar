@@ -19,6 +19,8 @@ for (const f of ["chat.js", "cloud.js", "team.js", "files.js", "folder.js", "mod
 for (const f of fs.readdirSync(ppt)) if (/\.(js|py|ps1)$/.test(f)) fs.copyFileSync(path.join(ppt, f), path.join(pout, f));
 // 视频左上角的「AI生成」标识图（media.js 要用；漏了它，讲课视频一合成就报「Error opening input files」）
 fs.cpSync(path.join(ppt, "assets"), path.join(pout, "assets"), { recursive: true });
+// 以前把网站的思维导图整个拷进来（app/mindmap）跑在嵌的页面里；现在是捞小智自己写的（renderer/mm-*.js），不用拷了
+fs.rmSync(path.join(R, "app", "mindmap"), { recursive: true, force: true });
 // 原来嵌在窗口里的 PPT助手界面（app/pptui）不要了：讲课视频是捞小智自己的界面（renderer/lecture.js）
 fs.rmSync(path.join(R, "app", "pptui"), { recursive: true, force: true });
 // 展示里的 PPT 预览（大图 + 缩略图）

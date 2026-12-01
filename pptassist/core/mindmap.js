@@ -165,7 +165,8 @@ function fromEdit(old, t, title) {
     if (!pos[id]) {
       const pp = parent && pos[parent] ? pos[parent] : { x: 0, y: 0 };
       const sibs = parent ? edges.filter((e) => e.from.node === parent && e.to.node !== id && pos[e.to.node]).map((e) => pos[e.to.node].y) : [];
-      pos[id] = { x: parent ? pp.x + 350 : 0, y: sibs.length ? Math.max(...sibs) + 155 : pp.y };
+      const pw = parent && size[parent] && size[parent].w ? size[parent].w : 260;
+      pos[id] = { x: parent ? pp.x + Math.max(350, pw + 90) : 0, y: sibs.length ? Math.max(...sibs) + 155 : pp.y };
       size[id] = size[id] || { w: 260, h: 110 };
     }
     return id;

@@ -784,18 +784,33 @@ function create(o) {
     // 外面的 AI（Cursor、Claude…）走 /mcp：拿到的是 Blender 那一套工具（看场景、跑代码、查接口、快照、渲染…）
     mcp: { tools: () => blender().mcpTools(), call: (n, a, who) => blender().mcpCall(n, a, { permit: permit(), who: who || "外面的 AI" }), instructions: "这是捞小智（捞捞课程表的校园智能体）转接的老师电脑上的 Blender。\n" + PPT("blender.js").RULES },
     touch: () => { try { o.llm.touch && o.llm.touch(); } catch (e) {} },
-    backend: async ({ eyes: e }) => { const s = S(); await s.llm.start(e ? { eyes: true } : {}); return { url, extra: bigNow ? { chat_template_kwargs: { enable_thinking: false } } : null }; } });
+    backend: async ({ eyes: e }) => { if (cloudOn() && !e) return { chat: (ms, opt) => S().llm.chat(ms, opt) };   // 用云端大脑：导图里的提问、生成也走云端
+      const s = S(); await s.llm.start(e ? { eyes: true } : {}); return { url, extra: bigNow ? { chat_template_kwargs: { enable_thinking: false } } : null }; } });
   const mm = () => S().xz.mindmap;
   // 思维导图电脑版（app/mapdesk.js）：导图库和网站 / 课程表电脑版是同一个；上课实时导图问捞小智的大脑
-  let deskInst = null, mmLib = null;
+  let deskInst = null;
   async function ask(messages, opt = {}) {
     const r = await S().llm.chat(messages, { think: false, ...opt });
     return String((r && typeof r === "object" ? (r.content || r.text || "") : r) || "");
   }
-  const desk = () => deskInst || (deskInst = require("./mapdesk").create({ MM: PPT("mindmap.js"), lib: () => mm() || mmLib || (mmLib = PPT("mindmap.js").create()), ask }));
+  // 导图库（app/mmstore.js）：存在这台电脑上，格式和网站 / 课程表电脑版一样
+  let storeInst = null;
+  const store = () => storeInst || (storeInst = require("./mmstore").create(o.mmRoot ? { root: o.mmRoot } : {}));
+  const storeLib = { list: async () => ({ via: "desk", maps: store().list() }), get: async (id) => store().get(id), save: async (m) => { store().save(m); return { via: "desk" }; } };
+  const desk = () => deskInst || (deskInst = require("./mapdesk").create({ MM: PPT("mindmap.js"), lib: () => storeLib, ask }));
+  // 思维导图页（renderer/mm-page.js）用的：只放行这些
+  const MM_OPS = new Set(["list", "get", "save", "folders", "addFolder", "renameFolder", "moveFolder", "removeFolder", "place", "trashList", "remove", "restore", "purge", "duplicate"]);
+  async function mmOp(op, args) {
+    if (op === "media") { const f = store().mediaPath(args[0], args[1]); return { name: path.basename(f), b64: require("fs").readFileSync(f).toString("base64") }; }
+    if (op === "addMedia") return store().addMedia(args[0], args[1], args[2]);
+    if (!MM_OPS.has(op)) throw new Error("不支持的操作：" + op);
+    return store()[op](...args);
+  }
   return {
-    mapList: () => desk().list(), mapOpen: (id) => desk().open(id), mapSave: (b) => desk().save(b), mapLive: (b) => desk().live(b),
+    mapList: () => desk().list(), mapOpen: (id) => desk().open(id), mapSave: (b) => desk().save(b), mapLive: (b) => desk().live(b), mapLiveMap: (b) => desk().liveMap(b), mapTree: (m) => desk().tree(m), mmOp,
     apiInfo: () => api.info(),
+    // 思维导图电脑版的 AI 走这个本机接口（背后是捞小智现在用的大脑：本机模型或云端）
+    apiEnsure: async () => { const p = await api.start(); return { port: p, key: api.key(), model: require("./localapi").MODEL }; },
     // Blender：状态、打开、选 blender.exe、插件文件（想一直用就在 Blender 里从磁盘安装它）、给外面的 AI 的接入配置
     blenderStatus: () => blender().status(),
     // 实时预览：现在截一张（界面上点「刷新」或换角度）

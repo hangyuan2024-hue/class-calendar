@@ -61,6 +61,24 @@ function create(o) {
       const r = await lib().save(map);
       return { id: map.id, title: map.title, nodes: map.nodes.length, via: r.via };
     },
+    // 电脑版思维导图里开着的那张「上课导图」：拿它现在的样子（老师在导图里改过的也算），长上新讲的，存回去；
+    //   原来的节点（备注、公式、图片、位置、连线）都留着，新长的告诉界面选中、闪一下
+    async liveMap(b = {}) {
+      const id = String(b.id || "");
+      if (!id) throw new Error("没有上课导图");
+      const old = b.map && b.map.id === id ? b.map : await lib().get(id);
+      const base = MM.toTree(old);
+      const r = await this.live({ base, text: b.text });
+      if (r.same || !r.tree) return { same: true, warn: r.warn || "", tree: base };
+      let title = old.title || "";
+      if (/^上课导图/.test(title) && r.tree.text && r.tree.text !== "课堂笔记") title = title.replace(/ · .*$/, "") + " · " + r.tree.text;
+      const map = MM.fromEdit(old, r.tree, title);
+      const had = new Set((old.nodes || []).map((n) => String(n.id)));
+      const fresh = map.nodes.map((n) => String(n.id)).filter((x) => !had.has(x));
+      await lib().save(map);
+      return { same: false, map, tree: MM.toTree(map), fresh };
+    },
+    async tree(map) { return MM.toTree(map && typeof map === "object" ? map : await lib().get(String(map))); },
     // 上课实时导图：base 是现在的树，text 是新听写到的话
     async live(b = {}) {
       if (!ask) throw new Error("捞小智的大脑还没准备好");

@@ -188,25 +188,44 @@
         <button class="glass cl-tile" data-go="mindmap"><b>思维导图</b><span class="muted small">老师讲着，捞小智跟着把逻辑结构画成思维导图；学生手机上、投影上都能看</span></button>
       </div>
     </section>
-    <!-- 思维导图电脑版（renderer/mapdesk.js）：导图库和网站、课程表电脑版是同一个；上课时跟着听写实时画 -->
+    <!-- 捞捞思维导图（捞小智自己写的，不嵌网页）：左边导图库，右边编辑器（renderer/mm-core.js、mm-page.js）；导图存在这台电脑上（app/mmstore.js），和网站、课程表电脑版互通 -->
     <section class="page" id="p-mindmap">
-      <h2>思维导图 <small class="muted">和网站、课程表电脑版用同一个导图库；上课时可以跟着听写实时画</small><button class="btn small ghost lv-back" id="mdBack">← 上课</button></h2>
-      <div class="glass sh-card md-bar">
-        <input id="mdTitle" class="md-title" maxlength="80" placeholder="导图名字" aria-label="导图名字">
-        <span class="muted small" id="mdSt"></span><span class="grow"></span>
-        <label class="small cl-tidy"><input type="checkbox" id="mdLive"> 跟着听写实时画</label>
-        <button class="btn small" id="mdShow">投到投影上</button>
-        <button class="btn small" id="mdNew">新建</button>
-        <button class="btn small primary" id="mdSave">保存</button>
-      </div>
-      <div class="md-main">
-        <aside class="glass sh-card md-lib"><div class="sh-card-h"><b>导图库</b><span class="grow"></span><button class="btn small ghost" id="mdRefresh">刷新</button></div><input id="mdFind" placeholder="找导图" aria-label="找导图"><div id="mdList" class="md-list"></div></aside>
-        <div class="md-stage glass" id="mdStage" tabindex="0" aria-label="导图画布：Tab 加下一级，Enter 加同级，F2 改字，Delete 删掉，方向键换节点">
-          <div class="md-canvas" id="mdCanvas"></div>
-          <input class="md-edit" id="mdEdit" hidden aria-label="改节点文字">
-          <div class="md-tools"><button class="btn small ghost" id="mdFit">适应窗口</button><button class="btn small ghost" id="mdZin" aria-label="放大">＋</button><button class="btn small ghost" id="mdZout" aria-label="缩小">－</button><span class="muted small">Tab 下一级，Enter 同级，F2 改字，Delete 删，Ctrl+Z 撤销，Ctrl+S 保存</span></div>
+      <div class="mmp">
+        <aside class="mmp-lib" aria-label="导图库">
+          <div class="mmp-libh"><button class="btn small ghost mmp-ic" id="mmBack" type="button" title="回到「上课」" aria-label="回到上课">←</button><b>思维导图</b><span class="grow"></span><button class="btn small ghost mmp-ic" id="mmNewFolder" type="button" title="新建文件夹" aria-label="新建文件夹">⊞</button><button class="btn small primary" id="mmNew" type="button">新建</button></div>
+          <input id="mmFind" class="mmp-find" placeholder="找导图" aria-label="找导图">
+          <div class="mmp-list" id="mmList" role="tree"></div>
+          <button class="btn small ghost mmp-trash" id="mmTrash" type="button">回收站</button>
+        </aside>
+        <div class="mmp-main">
+          <div class="mmp-bar">
+            <button class="btn small ghost mmp-ic" id="mmHome" type="button" title="导图库首页" aria-label="导图库首页">⌂</button>
+            <input id="mmTitle" class="mmp-title" maxlength="80" aria-label="导图名字" placeholder="导图名字">
+            <span class="muted small mmp-st" id="mmSt" role="status" aria-live="polite"></span>
+            <span class="grow"></span>
+            <button class="btn small ghost mmp-ic" id="mmUndo" type="button" title="撤销（Ctrl+Z）" aria-label="撤销">↶</button>
+            <button class="btn small ghost mmp-ic" id="mmRedo" type="button" title="重做（Ctrl+Y）" aria-label="重做">↷</button>
+            <label class="mmp-sel" title="布局"><select id="mmLayout" aria-label="布局"></select></label>
+            <label class="mmp-sel" title="连线样子"><select id="mmLine" aria-label="连线样子"></select></label>
+            <label class="mmp-sel" title="配色"><select id="mmTheme" aria-label="配色"></select></label>
+            <button class="btn small ghost" id="mmOrganize" type="button" title="按布局重新排一遍">自动整理</button>
+            <button class="btn small ghost" id="mmLinkBtn" type="button" title="在两个节点之间画一条逻辑连线">逻辑连线</button>
+            <button class="btn small ghost" id="mmFit" type="button" title="Ctrl+0">适应窗口</button>
+            <span class="mmp-div" aria-hidden="true"></span>
+            <label class="small mmp-live" title="上课听写来了几句，捞小智就把新讲的要点长到「上课导图」上"><input type="checkbox" id="mmLive"> 跟着听写实时画</label>
+            <button class="btn small" id="mmShow" type="button" title="把开着的导图整屏投到投影上（Ctrl+Alt+M）">投到投影上</button>
+          </div>
+          <div class="mmp-canvas" id="mmCanvas" hidden aria-label="导图画布：Tab 加下一级，Enter 加同级，F2 或直接打字改字，Delete 删，空格收起，方向键换节点，双击空白处加节点"></div>
+          <div class="mmp-empty" id="mmEmpty">
+            <div class="mmh-head"><h3>导图库</h3><p class="muted small">导图存在这台电脑上，和捞捞课程表电脑版、网站上的捞捞思维导图是同一批格式，互相能打开。</p><button class="btn primary" id="mmNew2" type="button">新建导图</button></div>
+            <div class="mmh-cards" id="mmRecent"></div>
+          </div>
         </div>
       </div>
+      <div class="mmp-pop" id="mmPop" hidden role="menu"></div>
+      <div class="mmp-pick" id="mmPick" hidden></div>
+      <dialog class="mmp-dlg" id="mmAsk"><form method="dialog"><b id="mmAskT"></b><input id="mmAskIn"><select id="mmAskSel" hidden></select><div class="mmp-dlg-b"><button class="btn small" value="cancel">取消</button><button class="btn small primary" value="ok">好</button></div></form></dialog>
+      <dialog class="mmp-dlg mmp-trashdlg" id="mmTrashDlg"><form method="dialog"><b>回收站</b><p class="muted small">删掉的导图都在这里，能找回来。</p><div id="mmTrashList"></div><div class="mmp-dlg-b"><button class="btn small" value="ok">关上</button></div></form></dialog>
     </section>
     <!-- 讲课视频（插件）：原来的捞捞PPT助手做讲课视频的那部分，界面是捞小智自己的（renderer/lecture.js） -->
     <section class="page" id="p-lecvid">
@@ -293,7 +312,7 @@
           </div>
                     <div class="glass sh-card" id="mdCard">
             <div class="sh-card-h"><b>思维导图</b><span class="grow"></span><button class="btn small primary" id="mdCardGo">打开思维导图</button></div>
-            <div class="muted small">网站上的捞捞思维导图的电脑版：和网站、课程表电脑版用同一个导图库；上课时跟着听写实时画。</div>
+            <div class="muted small">捞捞思维导图（捞小智版）：导图库、文件夹、公式、自动排版；和网站、课程表电脑版的导图互通；上课时跟着听写实时画。</div>
           </div>
           <div class="glass sh-card" id="lvCard">
             <div class="sh-card-h"><b>讲课视频</b><span class="grow"></span><button class="btn small primary" id="lvCardGo">做讲课视频</button></div>
@@ -345,7 +364,8 @@
 <script src="../../app/renderer/qr.js"></script>
 <script src="../../app/renderer/classroom.js"></script>
 <script src="../../app/renderer/mmview.js"></script>
-<script src="../../app/renderer/mapdesk.js"></script>
+<script src="../../app/renderer/mm-core.js"></script>
+<script src="../../app/renderer/mm-page.js"></script>
 <script src="xz.js"></script>
 </body>
 </html>

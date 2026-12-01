@@ -58,6 +58,8 @@ function create(o) {
     if (be.extra) Object.assign(out, be.extra);
     const data = Buffer.from(JSON.stringify(out));
     served++;
+    // 捞小智用的是云端大脑：不起本机模型，直接问它（导图要流式就一段一段写回去，格式和 OpenAI 一样）
+    if (typeof be.chat === "function") return viaChat(be.chat, body, out.max_tokens, res);
     const up = http.request(be.url.replace(/\/+$/, "") + "/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json", "Content-Length": data.length } }, (r) => {
       res.writeHead(r.statusCode, { "Content-Type": r.headers["content-type"] || "application/json", "Cache-Control": "no-store" });
       r.pipe(res);
@@ -66,6 +68,24 @@ function create(o) {
     up.on("error", (e) => { if (!res.headersSent) err(res, 502, "本机大模型没回应：" + e.message); else res.end(); });
     res.on("close", () => { if (!res.writableEnded) up.destroy(); });
     up.end(data);
+    try { o.touch && o.touch(); } catch (e) {}
+  }
+
+  async function viaChat(chat, body, maxTokens, res) {
+    const id = "chatcmpl-" + crypto.randomBytes(8).toString("hex"), created = Math.floor(Date.now() / 1000), stream = !!body.stream;
+    let closed = false; res.on("close", () => { closed = true; });
+    const chunk = (delta, finish) => "data: " + JSON.stringify({ id, object: "chat.completion.chunk", created, model: MODEL, choices: [{ index: 0, delta, finish_reason: finish || null }] }) + "\n\n";
+    if (stream) { res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" }); res.write(chunk({ role: "assistant" })); }
+    let sent = "";
+    try {
+      const r = await chat(body.messages, { maxTokens, temperature: body.temperature, think: false, ...(stream ? { onDelta: (d) => { if (closed || !d) return; sent += d; res.write(chunk({ content: d })); } } : {}) });
+      const text = String((r && typeof r === "object" ? (r.content || r.text || "") : r) || "");
+      if (stream) { if (!closed) { if (text.startsWith(sent) && text.length > sent.length) res.write(chunk({ content: text.slice(sent.length) })); else if (!sent && text) res.write(chunk({ content: text })); res.write(chunk({}, "stop")); res.end("data: [DONE]\n\n"); } }
+      else json(res, 200, { id, object: "chat.completion", created, model: MODEL, choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }] });
+    } catch (e) {
+      if (stream) { if (!closed) res.end("data: " + JSON.stringify({ error: { message: "捞小智的大脑出错了：" + e.message } }) + "\n\n"); }
+      else err(res, 502, "捞小智的大脑出错了：" + e.message);
+    }
     try { o.touch && o.touch(); } catch (e) {}
   }
 
