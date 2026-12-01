@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>课堂弹幕</title>
+<style>
+  :root { --ink: #16181d; --mut: #6b7280; --line: #e4e6ea; --bg: #f6f7f9; --acc: #1f6feb; --ok: #128a4a; --bad: #c62828; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+  main { max-width: 520px; margin: 0 auto; padding: 20px 16px calc(24px + env(safe-area-inset-bottom)); display: grid; gap: 16px; }
+  header { display: flex; align-items: baseline; gap: 10px; }
+  h1 { font-size: 22px; margin: 0; }
+  header small { color: var(--mut); font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+  .box { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 10px; }
+  .row { display: flex; gap: 8px; }
+  input { font: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 12px; width: 100%; background: #fff; color: inherit; min-width: 0; }
+  input:focus { outline: 2px solid var(--acc); outline-offset: -1px; border-color: transparent; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 12px 16px; background: var(--ink); color: #fff; font-weight: 600; white-space: nowrap; touch-action: manipulation; }
+  button:disabled { opacity: .45; }
+  button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .quick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .quick button { background: #fff; color: var(--ink); border: 1px solid var(--line); font-weight: 500; padding: 14px 8px; }
+  .quick button:active { background: var(--bg); }
+  .count { color: var(--mut); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+  #st { min-height: 1.5em; font-size: 14px; color: var(--mut); }
+  #st.ok { color: var(--ok); } #st.bad { color: var(--bad); }
+  details summary { color: var(--mut); font-size: 14px; cursor: pointer; }
+  details .row { margin-top: 8px; }
+  ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+  ol li { font-size: 14px; color: var(--mut); }
+  .closed main > :not(header):not(#st):not(.note) { opacity: .5; pointer-events: none; }
+  .note { font-size: 13px; color: var(--mut); }
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="title">课堂弹幕</h1><small id="code"></small></header>
+  <div class="box">
+    <div class="row"><input id="t" maxlength="40" placeholder="想说的话，发到大屏幕上" enterkeyhint="send" autocomplete="off"><button id="go">发送</button></div>
+    <div class="count" id="n">0 / 40</div>
+    <div class="quick" role="group" aria-label="一键发">
+      <button data-q="👍 懂了">👍 懂了</button><button data-q="❓ 没听懂">❓ 没听懂</button><button data-q="🐢 慢一点">🐢 慢一点</button><button data-q="🔁 再讲一遍">🔁 再讲一遍</button>
+    </div>
+    <details><summary>署名（不填就是匿名）</summary><div class="row"><input id="nick" maxlength="8" placeholder="最多 8 个字" autocomplete="nickname"></div></details>
+  </div>
+  <div id="st" role="status" aria-live="polite"></div>
+  <ol id="mine" aria-label="我发过的"></ol>
+  <p class="note">弹幕会出现在教室的大屏幕上。老师可以关掉弹幕、挡掉不合适的话。</p>
+</main>
+<script>
+(function () {
+  "use strict";
+  var base = location.pathname.replace(/\/+$/, "");
+  var $ = function (s) { return document.querySelector(s); };
+  var sid = "";
+  try { sid = localStorage.getItem("lg-dm-sid") || ""; } catch (e) {}
+  if (!/^[\w-]{6,40}$/.test(sid)) { var a = new Uint8Array(12); crypto.getRandomValues(a); sid = Array.prototype.map.call(a, function (x) { return ("0" + x.toString(16)).slice(-2); }).join(""); try { localStorage.setItem("lg-dm-sid", sid); } catch (e) {} }
+  try { $("#nick").value = localStorage.getItem("lg-dm-nick") || ""; } catch (e) {}
+  $("#code").textContent = base.split("/").pop().toUpperCase();
+  function st(t, cls) { var e = $("#st"); e.textContent = t; e.className = cls || ""; }
+  function info() {
+    fetch(base + "/info", { cache: "no-store" }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (x) {
+      if (!x.ok) { document.body.classList.add("closed"); st(x.d.error || "这节课已经结束了", "bad"); return; }
+      if (x.d.title) { $("#title").textContent = x.d.title; document.title = x.d.title; }
+      document.body.classList.toggle("closed", !x.d.open);
+      if (!x.d.open) st("老师暂时关了弹幕", "bad"); else if ($("#st").textContent === "老师暂时关了弹幕") st("");
+    }).catch(function () {});
+  }
+  var busy = false;
+  function send(text, kind) {
+    text = String(text || "").trim();
+    if (!text || busy) return;
+    busy = true; $("#go").disabled = true;
+    var nick = $("#nick").value.trim();
+    try { localStorage.setItem("lg-dm-nick", nick); } catch (e) {}
+    fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text, nick: nick, sid: sid, kind: kind || "text" }) })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (x) {
+        if (!x.ok) { st(x.d.error || "没发出去", "bad"); if (/关了/.test(x.d.error || "")) document.body.classList.add("closed"); return; }
+        st("发出去了", "ok");
+        if (kind !== "react") { $("#t").value = ""; $("#n").textContent = "0 / 40"; }
+        var li = document.createElement("li"); li.textContent = text; $("#mine").insertBefore(li, $("#mine").firstChild);
+        while ($("#mine").children.length > 5) $("#mine").lastChild.remove();
+      })
+      .catch(function () { st("没连上：看看是不是还连着网 / 同一个 Wi‑Fi", "bad"); })
+      .then(function () { setTimeout(function () { busy = false; $("#go").disabled = false; }, 2100); });
+  }
+  $("#go").onclick = function () { send($("#t").value, "text"); };
+  $("#t").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); send($("#t").value, "text"); } });
+  $("#t").addEventListener("input", function () { $("#n").textContent = Array.from($("#t").value).length + " / 40"; });
+  document.querySelector(".quick").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) send(b.getAttribute("data-q"), "react"); });
+  info(); setInterval(info, 15000);
+})();
+</script>
+</body>
+</html>

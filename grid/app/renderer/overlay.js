@@ -90,6 +90,31 @@
     }
   }
 
+  // ---------- 弹幕：从右往左飘，上面大半屏分几条道，前一条走开了后一条才进同一条道 ----------
+  const LANE_H = 46, SPEED = 170;   // 每秒多少像素
+  const lanes = [];   // 每条道：什么时候能放下一条（时间戳）
+  function danmaku(m) {
+    const n = Math.max(3, Math.floor((H * 0.62 - 20) / LANE_H));
+    while (lanes.length < n) lanes.push(0);
+    const box = $("#dm");
+    if (box.children.length > 60) box.firstChild.remove();
+    const el = document.createElement("div");
+    el.className = "dm" + (m.kind === "react" ? " react" : "");
+    if (m.nick) { const s = document.createElement("small"); s.textContent = m.nick; el.appendChild(s); }
+    el.appendChild(document.createTextNode(String(m.text || "")));
+    el.style.visibility = "hidden"; box.appendChild(el);
+    const w = el.offsetWidth, now = performance.now();
+    let k = 0; for (let i = 1; i < n; i++) if (lanes[i] < lanes[k]) k = i;
+    for (let i = 0; i < n; i++) if (lanes[i] <= now) { k = i; break; }
+    const start = Math.max(now, lanes[k]);
+    lanes[k] = start + ((w + 40) / SPEED) * 1000;
+    el.style.top = 20 + k * LANE_H + "px";
+    el.style.visibility = "";
+    const dur = ((W + w) / SPEED) * 1000;
+    const a = el.animate([{ transform: `translateX(${W}px)` }, { transform: `translateX(${-w - 10}px)` }], { duration: dur, delay: start - now, easing: "linear", fill: "both" });
+    a.onfinish = () => el.remove();
+  }
+
   // ---------- 主进程来的 ----------
   bridge.on((m) => {
     if (!m || typeof m !== "object") return;
@@ -98,6 +123,16 @@
       document.body.className = tool === "pen" || tool === "highlight" ? "ink" : tool === "eraser" ? "eraser" : "";
     } else if (m.t === "pt") { if (tool === "trail") addPt(m.x, m.y); }
     else if (m.t === "undo") { strokes.pop(); redraw(); }
+    else if (m.t === "dm") danmaku(m);
+    else if (m.t === "dmclear") { for (const e of [...$("#dm").children]) e.remove(); lanes.fill(0); }
+    else if (m.t === "qr") {
+      $("#qr").classList.toggle("on", !!(m.show && m.url));
+      if (m.show && m.url && $("#qr").dataset.url !== m.url) {
+        $("#qr").dataset.url = m.url;
+        try { $("#qrImg").innerHTML = window.LaoQR.svg(m.url, { margin: 2 }); } catch (e) { $("#qrImg").textContent = ""; }
+        $("#qrUrl").textContent = m.url.replace(/^https?:\/\//, "");
+      }
+    }
     else if (m.t === "clear") { strokes.length = 0; cur = null; trail.length = 0; ctx.trail.clearRect(0, 0, W, H); redraw(); }
   });
   window.addEventListener("resize", size);

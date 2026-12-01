@@ -17,6 +17,7 @@ const Gate = require("./dlgate");
 const TtsSrv = require("./tts");
 const Relay = require("./dlrelay");
 const AssistRelay = require("../shared/assist-relay");
+const ClassRoom = require("../shared/class-room");
 const LlmProxy = require("./llmproxy");
 
 function arg(name, d) { const i = process.argv.indexOf("--" + name); return i > 0 ? process.argv[i + 1] : process.env["GRID_" + name.toUpperCase()] || d; }
@@ -327,12 +328,16 @@ function create(opt = {}) {
     "POST /api/admin/geturl": (req, b) => { if (!Store.okKey(b.key)) throw new Error("文件名不对"); return { url: store.url("GET", b.key, 3600) }; },
   };
 
+  // 课堂弹幕：学生扫码打开的网页、学生发、老师电脑取（只转发不存，见 shared/class-room.js）。走 dl 域名的 /dl/class/…（HTTPS 已经通了）
+  const classRooms = ClassRoom.create({ page: () => fs.readFileSync(path.join(__dirname, "..", "shared", "class-student.html"), "utf8") });
+  setInterval(() => classRooms.sweep(), 60e3).unref();
   async function handle(req, res) {
     const u = new URL(req.url, "http://x");
     if (!publicBase) publicBase = `http://${req.headers.host}`;
     try {
       if (req.method === "OPTIONS") { res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, PUT" }); return res.end(); }
       if (u.pathname.startsWith("/blob/")) return blob(req, res, u);
+      if (u.pathname.startsWith("/dl/class/") && await classRooms.handle(req, res, u, Gate.clientIp(req))) return;
       // 捞小智电脑版读的公开发布清单（走 dl 域名的 HTTPS；只给公开发布的模型，不带存储路径和备注）
       if (u.pathname === "/dl/models/manifest.json") return json(res, 200, dlManifest(req));
       const dm = /^\/dl\/models\/([\w.-]{1,60})\/(\d{1,9})\/(\d{1,3})(\.[\w]{1,10})?$/.exec(u.pathname);

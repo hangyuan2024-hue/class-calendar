@@ -4,7 +4,7 @@
 //   · 工具栏（pentools.html）放在老师那块屏上；投影上只有画的东西（以后还有弹幕）
 //   · 只有一块屏（复制模式，投影跟电脑一样）：工具栏贴在屏幕边上，不用的时候缩成一条小边，鼠标碰到才展开
 //   · 上课开始时捞小智的窗口要是在投影屏上，挪回老师屏
-//   快捷键（上课的时候才有）：Ctrl+Alt+1 鼠标 / 2 轨迹笔 / 3 荧光笔 / 4 画笔 / E 橡皮 / Z 撤销 / C 清空
+//   快捷键（上课的时候才有）：Ctrl+Alt+1 鼠标 / 2 轨迹笔 / 3 荧光笔 / 4 画笔 / E 橡皮 / Z 撤销 / C 清空 / Q 弹幕二维码投上去、收起
 "use strict";
 const path = require("path");
 
@@ -28,12 +28,18 @@ function createClassroom(o) {
   let on = null;   // { overlay, bar, scr, tool, color, collapsed, poll }
   let tool = "mouse", color = "#ff3b30", width = 4, wantProj = null, tidy = true;
   const listeners = new Set();
+  // 扫码弹幕（danmaku.js）：弹幕和二维码都画在投影那一层上
+  const dm = require("./danmaku").createDanmaku({
+    relay: o.relay || null, fetch: o.fetch, lanIp: o.lanIp, lanPort: o.lanPort,
+    deliver: (m) => { if (on) send(on.overlay, { t: "dm", text: m.text, nick: m.nick, kind: m.kind }); },
+    onChange: (d) => { if (on) send(on.overlay, { t: "qr", show: !!(d.on && d.qr), url: d.url || "" }); emit(); },
+  });
   const emit = () => { const s = state(); for (const f of listeners) try { f(s); } catch (e) {} };
 
   function state() {
     const d = screen.getAllDisplays(), primary = screen.getPrimaryDisplay();
     return {
-      on: !!on, tool, color, width, single: on ? on.scr.single : d.length <= 1, tidy,
+      on: !!on, tool, color, width, dm: dm.state(), single: on ? on.scr.single : d.length <= 1, tidy,
       proj: on ? on.scr.proj.id : wantProj,
       displays: d.map((x, i) => ({ id: x.id, name: x.label || `屏幕 ${i + 1}`, w: x.size.width, h: x.size.height, primary: x.id === primary.id })),
     };
@@ -73,7 +79,8 @@ function createClassroom(o) {
     return state();
   }
   const KEYS = [["1", () => setTool("mouse")], ["2", () => setTool("trail")], ["3", () => setTool("highlight")], ["4", () => setTool("pen")], ["E", () => setTool("eraser")],
-    ["Z", () => on && send(on.overlay, { t: "undo" })], ["C", () => on && send(on.overlay, { t: "clear" })]];
+    ["Z", () => on && send(on.overlay, { t: "undo" })], ["C", () => on && send(on.overlay, { t: "clear" })],
+    ["Q", () => { const d = dm.state(); if (d.on) dm.set({ qr: !d.qr }); }]];   // 二维码投到投影上 / 收起
 
   function start(opt = {}) {
     if (opt.proj != null) wantProj = opt.proj;
@@ -118,6 +125,7 @@ function createClassroom(o) {
     if (!on) return state();
     const cur = on; on = null;
     if (cur.poll) clearInterval(cur.poll);
+    dm.stop().catch(() => {});   // 下课，弹幕也收
     for (const [k] of KEYS) try { globalShortcut.unregister("CommandOrControl+Alt+" + k); } catch (e) {}
     for (const w of [cur.overlay, cur.bar]) try { if (w && !w.isDestroyed()) w.destroy(); } catch (e) {}
     emit();
@@ -144,7 +152,7 @@ function createClassroom(o) {
       return;
     }
     if (on.overlay && !on.overlay.isDestroyed() && sender === on.overlay.webContents) {
-      if (msg.t === "hello") send(on.overlay, { t: "tool", tool, color, width });
+      if (msg.t === "hello") { send(on.overlay, { t: "tool", tool, color, width }); const d = dm.state(); send(on.overlay, { t: "qr", show: !!(d.on && d.qr), url: d.url || "" }); }
     }
   }
   if (ipcMain) ipcMain.on("cls", (e, msg) => { try { fromWindow(e.sender, msg); } catch (err) {} });
@@ -158,11 +166,16 @@ function createClassroom(o) {
     tool: (t, c, w) => setTool(t, c, w),
     undo: () => { if (on) send(on.overlay, { t: "undo" }); return state(); },
     clear: () => { if (on) send(on.overlay, { t: "clear" }); return state(); },
+    // 扫码弹幕：开弹幕时还没上课就先「开始上课」（弹幕要飘在投影那一层上）
+    dmStart: async (opt) => { if (!on) start({}); await dm.start(opt || {}); return state(); },
+    dmStop: async () => { await dm.stop(); return state(); },
+    dmSet: async (b) => { await dm.set(b && typeof b === "object" ? b : {}); if (b && b.clear && on) send(on.overlay, { t: "dmclear" }); return state(); },
+    dmAct: async (id, what) => { dm.act(id, what); return state(); },
   };
   async function call(m, args) {
     if (!Object.prototype.hasOwnProperty.call(API, m)) throw new Error("不支持的操作：" + m);
     return API[m](...(Array.isArray(args) ? args : []));
   }
-  return { call, start, stop, setTool, state, fromWindow, onChange: (f) => listeners.add(f), overlay: () => on && on.overlay, _on: () => on };
+  return { call, start, stop, setTool, state, fromWindow, dm, onChange: (f) => listeners.add(f), overlay: () => on && on.overlay, _on: () => on };
 }
 module.exports = { createClassroom, pickScreens, TOOLS, COLORS };

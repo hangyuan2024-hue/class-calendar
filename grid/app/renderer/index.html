@@ -247,11 +247,22 @@
         <div class="cl-tools" id="clTools" hidden>
           <button class="btn small" data-tool="mouse">鼠标</button><button class="btn small" data-tool="trail">轨迹笔</button><button class="btn small" data-tool="highlight">荧光笔</button><button class="btn small" data-tool="pen">画笔</button><button class="btn small" data-tool="eraser">橡皮</button><span class="cl-gap"></span><button class="btn small ghost" data-act="undo">撤销</button><button class="btn small ghost" data-act="clear">全擦掉</button>
         </div>
-        <div class="muted small">快捷键（上课时）：Ctrl+Alt+1 鼠标，2 轨迹笔，3 荧光笔，4 画笔，E 橡皮，Z 撤销，C 全擦掉</div>
+        <div class="muted small">快捷键（上课时）：Ctrl+Alt+1 鼠标，2 轨迹笔，3 荧光笔，4 画笔，E 橡皮，Z 撤销，C 全擦掉，Q 弹幕二维码投上去 / 收起</div>
+      </div>
+      <div class="glass sh-card cl-live" id="dmCard">
+        <div class="cl-live-h"><div><b>扫码弹幕</b><div class="muted small" id="dmSt">学生扫码打开网页发弹幕，飘在投影上；老师能暂停、先审后发、挡掉</div></div><span class="grow"></span><button class="btn primary" id="dmGo">开始弹幕</button></div>
+        <div class="dm-body" id="dmBody" hidden>
+          <div class="dm-qr"><div class="dm-qrimg" id="dmQr"></div><div class="small dm-url" id="dmUrl"></div><div class="small muted" id="dmVia"></div><button class="btn small ghost" id="dmSwap" hidden></button></div>
+          <div class="dm-side">
+            <div class="cl-tools"><button class="btn small" id="dmQrShow">二维码投到投影上</button><button class="btn small" id="dmPause">暂停弹幕</button><button class="btn small ghost" id="dmClear">清屏</button></div>
+            <label class="small cl-tidy"><input type="checkbox" id="dmReview"> 先审后发：学生发的先到下面，点「上屏」才飘出去（「懂了」「没听懂」这些一键的不用审）</label>
+            <label class="small dm-words">不让上屏的词 <input id="dmWords" placeholder="空格隔开；常见脏话已经挡了"></label>
+            <div class="dm-list" id="dmList" aria-live="polite"></div>
+          </div>
+        </div>
       </div>
       <div class="cl-grid" id="clGrid">
         <button class="glass cl-tile" data-go="lecvid"><b>讲课视频</b><span class="muted small">给 PPT 每页配上老师形象开讲，放映时自动讲、点问题按钮回答</span></button>
-        <div class="glass cl-tile soon" data-k="danmaku"><b>扫码弹幕</b><span class="muted small">学生扫码进网页发弹幕，飘在投影上；老师能关、能挡</span><em>马上就有</em></div>
         <div class="glass cl-tile soon" data-k="dictate"><b>上课听写</b><span class="muted small">打开就把老师讲的话实时变成文字，学生在自己手机上给文字画重点</span><em>马上就有</em></div>
         <div class="glass cl-tile soon" data-k="mindmap"><b>思维导图</b><span class="muted small">老师讲着，捞小智跟着把逻辑结构画成思维导图</span><em>马上就有</em></div>
       </div>
@@ -573,6 +584,7 @@
 <script src="tasks.js"></script>
 <script src="xset.js"></script>
 <script src="lecture.js"></script>
+<script src="qr.js"></script>
 <script src="classroom.js"></script>
 <script src="avatar-ui.js"></script>
 <script src="models-ui.js"></script>

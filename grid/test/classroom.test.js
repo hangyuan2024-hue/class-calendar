@@ -49,7 +49,7 @@ const D = (id, x, w, h) => ({ id, label: "", bounds: { x, y: 0, width: w, height
   assert.ok(ov.ign === true && ov.fwd, "一开始是鼠标：点得着 PowerPoint");
   assert.ok(bar.b.x >= laptop.bounds.x && bar.b.x + bar.b.width <= laptop.bounds.width && bar.o.focusable === false, "工具栏在老师屏上，也不抢键盘");
   assert.ok(main.b.x < 1536, "捞小智的窗口从投影上挪回老师屏");
-  assert.equal(E.keys.size, 7, "上课时有快捷键");
+  assert.equal(E.keys.size, 8, "上课时有快捷键");
   ok("开始上课：透明层盖在投影屏（点不着、不抢键盘、在放映上面），工具栏和捞小智都在老师屏，快捷键装好");
 
   await C.call("tool", ["pen"]); assert.equal(ov.ign, false, "画笔：这一层接住鼠标");
@@ -91,6 +91,24 @@ const D = (id, x, w, h) => ({ id, label: "", bounds: { x, y: 0, width: w, height
   C2.start({}); E2.screen.getAllDisplays = () => [laptop]; E2.scrEv["display-removed"]();
   assert.ok(!C2.state().on && E2.wins.every((w) => w.dead), "投影拔了自动下课");
   ok("一块屏：工具栏贴右边、不用缩成一小条；透明层被关 / 投影拔掉都自动下课");
+
+  // 扫码弹幕接在这上面：没上课先开课；学生的弹幕、二维码都送到投影那层；下课弹幕也收
+  const E3 = fakeElectron([laptop, proj], 1);
+  const C3 = createClassroom({ ...E3, rendererDir: "/r", preload: "/p.js", relay: null, lanIp: () => "127.0.0.1", lanPort: 0 });
+  st = await C3.call("dmStart", [{}]);
+  const ov3 = E3.wins[0];
+  assert.ok(st.on && st.dm.on && st.dm.mode === "lan" && /^http:\/\/127\.0\.0\.1:\d+\/dl\/class\/[a-z0-9]{6}$/.test(st.dm.url), "没上课先开课，没服务器就局域网：" + st.dm.url);
+  const r3 = await fetch(st.dm.url + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "老师好", sid: "stu-000001" }) });
+  assert.equal(r3.status, 200);
+  assert.deepEqual(ov3.sent.filter((x) => x.m.t === "dm").at(-1).m, { t: "dm", text: "老师好", nick: "", kind: "text" }, "学生的弹幕飘到投影上");
+  await C3.call("dmSet", [{ qr: true }]);
+  assert.deepEqual(ov3.sent.filter((x) => x.m.t === "qr").at(-1).m, { t: "qr", show: true, url: st.dm.url }, "二维码投到投影上");
+  E3.keys.get("CommandOrControl+Alt+Q")(); assert.equal(C3.state().dm.qr, false, "Ctrl+Alt+Q 收起二维码");
+  await C3.call("dmSet", [{ clear: true }]); assert.equal(ov3.sent.at(-1).m.t, "dmclear");
+  await C3.call("stop", []); await sleep(50);
+  assert.ok(!C3.state().dm.on, "下课弹幕也收");
+  await assert.rejects(fetch(st.dm.url + "/info"), "局域网的小服务关了");
+  ok("扫码弹幕接在上课上：没上课先开课；弹幕、二维码送到投影那层；Ctrl+Alt+Q 收放二维码；下课一起收");
 
   // 两个版本都接上了
   for (const f of ["app/main.js", "xz/main.js"]) { const s = fs.readFileSync(path.join(R, f), "utf8"); assert.match(s, /method === "cls"[^\n]*cls\(\)\.call/); assert.match(s, /classroom\.stop\(\)/); }
