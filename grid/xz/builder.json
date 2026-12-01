@@ -84,6 +84,7 @@
     "app/renderer/md.js",
     "app/renderer/titlebar.js",
     "app/renderer/vendor/katex/**",
+    "app/renderer/vendor/pdfjs/**",
     "app/renderer/models-ui.js",
     "app/renderer/avatar-ui.js",
     "app/renderer/checkup.js",

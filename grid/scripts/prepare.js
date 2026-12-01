@@ -38,4 +38,12 @@ fs.copyFileSync(path.join(R, "node_modules", "three", "examples", "js", "loaders
 // 回答里的公式：KaTeX（仓库里思维导图用的同一份，打包时拷过来，不用联网）
 fs.rmSync(path.join(R, "app", "renderer", "vendor", "katex"), { recursive: true, force: true });
 fs.cpSync(path.join(R, "..", "learn", "mindmap", "vendor", "katex"), path.join(R, "app", "renderer", "vendor", "katex"), { recursive: true });
+// 思维导图里的 PDF 节点：PDF.js（仓库里 learn/mindmap 带的那一份）+ 给旧一点的 Chrome 补功能的 pdf-polyfill.js；后台线程先加载补丁再加载 PDF.js
+{
+  const src = path.join(R, "..", "learn", "mindmap"), out = path.join(R, "app", "renderer", "vendor", "pdfjs");
+  fs.rmSync(out, { recursive: true, force: true });
+  for (const d of ["build", "cmaps", "standard_fonts", "wasm"]) fs.cpSync(path.join(src, "vendor", "pdfjs", d), path.join(out, d), { recursive: true });
+  fs.copyFileSync(path.join(src, "js", "pdf-polyfill.js"), path.join(out, "pdf-polyfill.js"));
+  fs.writeFileSync(path.join(out, "build", "pdf.worker.lg.mjs"), 'import "../pdf-polyfill.js";\nimport "./pdf.worker.mjs";\n');
+}
 console.log("成品展示的代码、three.js → app/ppt、app/renderer");

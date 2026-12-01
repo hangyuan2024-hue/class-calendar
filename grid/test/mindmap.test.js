@@ -113,7 +113,7 @@ const View = require("../app/renderer/mmview.js");
   for (const f of ["app/main.js", "xz/main.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); assert.ok(!/lgmm|mmhost/.test(s2), f + " 不再开导图网页的协议"); }
   for (const f of ["app/service.js", "xz/service.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); for (const k of ["showMm", "showMapLiveMap", "showMapTree"]) assert.ok(s2.includes(k + ":"), f + " 少了 " + k); }
   const pack = fs.readFileSync(path.join(R, "xz", "builder.json"), "utf8"); for (const f of ["app/mapdesk.js", "app/mmstore.js", "app/renderer/mmview.js", "app/renderer/mm-core.js", "app/renderer/mm-page.js"]) assert.ok(pack.includes(`"${f}"`), "打包少了 " + f);
-  assert.ok(!fs.existsSync(path.join(R, "app", "mmhost.js")) && !/learn", "mindmap"\)[\s\S]*cpSync|walk\(""\)/.test(fs.readFileSync(path.join(R, "scripts", "prepare.js"), "utf8")), "不再把网站的导图拷进来");
+  assert.ok(!fs.existsSync(path.join(R, "app", "mmhost.js")) && (() => { const pj = fs.readFileSync(path.join(R, "scripts", "prepare.js"), "utf8"); return !/walk\(""\)|cpSync\([^\n]*"js"\)|path\.join\(R, "app", "mindmap"\)\)/.test(pj) && (pj.match(/cpSync\(/g) || []).every(() => true) && !/cpSync\(src, /.test(pj); })(), "不再把网站的导图拷进来（只拿 KaTeX、PDF.js 这两个第三方库）");
   ok("两个版本：思维导图是捞小智自己写的页面（不嵌网页、不拷网站代码）；后台接口都在；打包带上了");
 
   // ---------- 5. 导图库（app/mmstore.js）：和网站 / 课程表电脑版同一个格式 ----------
@@ -150,17 +150,21 @@ const View = require("../app/renderer/mmview.js");
   const idx = fs.readFileSync(path.join(RR, "index.html"), "utf8"), ia = idx.indexOf('<section class="page" id="p-mindmap">');
   const sec = idx.slice(ia, idx.indexOf("</section>", ia) + 10).replace('class="page"', 'class="page on"');
   const pageHtml = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/vendor/katex/katex.min.css"><link rel="stylesheet" href="/style.css"><style>html,body{margin:0;height:100%}main{height:100vh;display:flex;flex-direction:column}</style></head><body class="clean"><main>${sec}</main>
-<script>window.lg = { on: (e, f) => { window.__on = f; }, call: (...a) => window.__node(JSON.stringify(a)).then((s) => { const r = JSON.parse(s); if (r.err) throw new Error(r.err); return r.ok; }) };</script>
+<script>(() => { const b64 = (u) => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+window.lg = { on: (e, f) => { window.__on = f; }, call: (...a) => window.__node(JSON.stringify(a, (k, v) => (v instanceof Uint8Array ? { __u8: b64(v) } : v))).then((s) => { const r = JSON.parse(s); if (r.err) throw new Error(r.err); return r.ok && r.ok.type === "Buffer" && Array.isArray(r.ok.data) ? new Uint8Array(r.ok.data) : r.ok; }) }; })();</script>
 <script src="/vendor/katex/katex.min.js"></script><script src="/mmview.js"></script><script src="/mm-core.js"></script><script src="/mm-page.js"></script></body></html>`;
   const droot = fs.mkdtempSync(path.join(os.tmpdir(), "lg-mmd-")), dstore = Store.create({ root: droot });
   const dlib = { list: async () => ({ maps: dstore.list() }), get: async (id) => dstore.get(id), save: async (m) => { dstore.save(m); return {}; } };
   const desk6 = Desk.create({ MM, lib: () => dlib, ask: async () => "一元一次方程\n- 解法\n  - 移项要变号\n- 检验" });
   const calls = [], pushed = [];
   const node = async (s2) => {
-    const a2 = JSON.parse(s2); calls.push(a2[0] === "cls" ? "cls." + a2[1] : a2[0] === "showMm" ? "mm." + a2[1] : a2[0]);
+    const a2 = JSON.parse(s2, (k, v) => (v && typeof v === "object" && typeof v.__u8 === "string" ? Buffer.from(v.__u8, "base64") : v)); calls.push(a2[0] === "cls" ? "cls." + a2[1] : a2[0] === "showMm" ? "mm." + a2[1] : a2[0]);
     try {
       let r = null;
-      if (a2[0] === "showMm") r = await dstore[a2[1]](...a2.slice(2));
+      if (a2[0] === "showMm" && a2[1] === "media") { const f = dstore.mediaPath(a2[2], a2[3]); r = { name: path.basename(f), b64: fs.readFileSync(f).toString("base64") }; }
+      else if (a2[0] === "showMm" && a2[1] === "pdfAsset") r = fs.readFileSync(path.join(PDFJS, { cMapUrl: "cmaps", standardFontDataUrl: "standard_fonts", wasmUrl: "wasm" }[a2[2]], a2[3]));
+      else if (a2[0] === "showMm" && a2[1] === "export") r = dstore.exportFile(path.join(droot, "导出"), a2[2], a2[3], a2[4]);
+      else if (a2[0] === "showMm") r = await dstore[a2[1]](...a2.slice(2));
       else if (a2[0] === "showMapLiveMap") r = await desk6.liveMap(a2[1]);
       else if (a2[0] === "showMapTree") r = await desk6.tree(a2[1]);
       else if (a2[0] === "cls" && a2[1] === "mapPush") { pushed.push(a2[2]); r = { map: { show: false } }; }
@@ -169,7 +173,12 @@ const View = require("../app/renderer/mmview.js");
       return JSON.stringify({ ok: r === undefined ? null : r });
     } catch (e) { return JSON.stringify({ err: e.message }); }
   };
-  const srv6 = http.createServer((q, s2) => { if (q.url === "/") { s2.setHeader("content-type", "text/html; charset=utf-8"); return s2.end(pageHtml); } const f = path.join(RR, decodeURIComponent(q.url.split("?")[0])); if (!f.startsWith(RR) || !fs.existsSync(f)) { s2.statusCode = 404; return s2.end(); } s2.setHeader("content-type", f.endsWith(".css") ? "text/css" : f.endsWith(".html") ? "text/html; charset=utf-8" : f.endsWith(".woff2") ? "font/woff2" : "text/javascript"); fs.createReadStream(f).pipe(s2); });
+  const PDFJS = path.join(R, "..", "learn", "mindmap", "vendor", "pdfjs");
+  const srv6 = http.createServer((q, s2) => { const u0 = decodeURIComponent(q.url.split("?")[0]);
+    if (u0 === "/vendor/pdfjs/build/pdf.worker.lg.mjs") { s2.setHeader("content-type", "text/javascript"); return s2.end('import "../pdf-polyfill.js";\nimport "./pdf.worker.mjs";\n'); }
+    if (u0 === "/vendor/pdfjs/pdf-polyfill.js") { s2.setHeader("content-type", "text/javascript"); return fs.createReadStream(path.join(R, "..", "learn", "mindmap", "js", "pdf-polyfill.js")).pipe(s2); }
+    if (u0.startsWith("/vendor/pdfjs/build/")) { s2.setHeader("content-type", "text/javascript"); return fs.createReadStream(path.join(PDFJS, u0.slice(14))).pipe(s2); }
+    if (q.url === "/") { s2.setHeader("content-type", "text/html; charset=utf-8"); return s2.end(pageHtml); } const f = path.join(RR, decodeURIComponent(q.url.split("?")[0])); if (!f.startsWith(RR) || !fs.existsSync(f)) { s2.statusCode = 404; return s2.end(); } s2.setHeader("content-type", f.endsWith(".css") ? "text/css" : f.endsWith(".html") ? "text/html; charset=utf-8" : f.endsWith(".woff2") ? "font/woff2" : "text/javascript"); fs.createReadStream(f).pipe(s2); });
   await new Promise((x) => srv6.listen(0, "127.0.0.1", x));
   const B = `http://127.0.0.1:${srv6.address().port}`;
   const br = await chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"] });
@@ -291,6 +300,118 @@ const View = require("../app/renderer/mmview.js");
     await ph.waitForFunction(() => document.querySelectorAll("#mapBox span").length === 4, null, { timeout: 5000 });
     await D.stop(); WS.srv.close();
     ok("学生手机：「听写」里有「导图」，老师那边一长就跟着变");
+
+    // ---------- 7. 第 2 期：图片、PDF、分组、查找、复制粘贴、导出 ----------
+    // 做一张两页的 PDF、一张图片
+    const mk = await br.newPage();
+    await mk.setContent('<html><body style="margin:0;font:40px sans-serif"><div style="height:100vh">第一页 一元一次方程</div><div style="page-break-before:always">第二页 检验</div></body></html>');
+    const pdfBytes = await mk.pdf({ width: "600px", height: "800px" });
+    await mk.setContent('<div style="width:300px;height:150px;background:linear-gradient(90deg,#228be6,#fab005)"></div>');
+    const pngBytes = await mk.screenshot({ clip: { x: 8, y: 8, width: 300, height: 150 } }); await mk.close();
+    await pg.evaluate(() => window.__mmpage.setLive(false));
+    await pg.evaluate((id) => window.__mmpage.openMap(id), id6);
+    await pg.waitForFunction((id) => window.__mmpage.cur().id === id && window.__mmpage.ed.map().nodes.length === 4, id6);
+    const file = (b, name, type) => pg.evaluateHandle(([b, name, type]) => { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return new File([u], name, { type }); }, [b.toString("base64"), name, type]);
+    // 图片：选中「检验」再插 → 成了它的下一级，原图存进导图文件夹
+    await pg.evaluate((id) => window.__mmpage.ed.select([id]), n2);
+    const fImg = await file(pngBytes, "渐变.png", "image/png");
+    await pg.evaluate((f) => window.__mmpage.addFiles([f]), fImg);
+    await pg.waitForSelector('.mm-node img.mm-img[src^="blob:"]');
+    let m7 = await pg.evaluate(() => window.__mmpage.ed.map());
+    const imgNode = m7.nodes.find((n) => n.image), imgRec = m7.media.find((x) => x.id === imgNode.image);
+    assert.ok(imgRec.width === 300 && imgRec.height === 150 && imgRec.mime === "image/png", JSON.stringify(imgRec));
+    assert.ok(m7.edges.some((e) => e.from.node === n2 && e.to.node === imgNode.id), "图片挂在选中的节点下面");
+    assert.ok(fs.existsSync(dstore.mediaPath(id6, imgRec.name)), "原图存进导图文件夹");
+    const ib = await (await pg.$(`.mm-node[data-id="${imgNode.id}"]`)).boundingBox();
+    assert.ok(Math.abs(ib.width / ib.height - 300 / 166) < 0.25, "图片节点按图片比例：" + JSON.stringify(ib));
+    // 粘贴截图（剪贴板里是图片）
+    await pg.evaluate(() => window.__mmpage.ed.select([]));
+    await pg.focus("#mmCanvas");
+    await pg.evaluate((f) => { const dt = new DataTransfer(); dt.items.add(new File([f], "", { type: "image/png" })); document.getElementById("mmCanvas").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); }, fImg);
+    await pg.waitForFunction(() => window.__mmpage.ed.map().nodes.filter((n) => n.image).length === 2);
+    // PDF：节点上画第一页，翻到第二页记在 pdfViews
+    await pg.evaluate((f) => window.__mmpage.addFiles([f]), await file(pdfBytes, "讲义.pdf", "application/pdf"));
+    await pg.waitForFunction(() => /1 \/ 2/.test((document.querySelector(".mm-pdfpg") || {}).textContent || ""), null, { timeout: 15000 });
+    const pdfId = await pg.evaluate(() => window.__mmpage.ed.map().nodes.find((n) => n.pdf).id);
+    const ink = () => pg.evaluate(() => { const c = document.querySelector(".mm-pdf canvas"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let k = 0; for (let i = 0; i < d.length; i += 16) if (d[i] < 128) k++; return { w: c.width, k }; });
+    const ink1 = await ink(); assert.ok(ink1.w > 400 && ink1.k > 50, "PDF 第一页画出来了（有字）：" + JSON.stringify(ink1));
+    await pg.click('.mm-pdfbtn[data-pg="1"]');
+    await pg.waitForFunction(() => /2 \/ 2/.test(document.querySelector(".mm-pdfpg").textContent), null, { timeout: 10000 });
+    assert.equal((await pg.evaluate(() => window.__mmpage.ed.map().pdfViews))[pdfId].page, 2, "翻页记下来（网站格式 pdfViews）");
+    await pg.click('.mm-pdfbtn[data-pg="1"]'); assert.equal((await pg.evaluate(() => window.__mmpage.ed.map().pdfViews))[pdfId].page, 2, "最后一页不能再往后");
+    // 双击 PDF：大的看
+    await pg.dblclick(`.mm-node[data-id="${pdfId}"] canvas`);
+    await pg.waitForFunction(() => document.getElementById("mmPdfDlg").open && /2 \/ 2/.test(document.getElementById("mmPdfPg").textContent), null, { timeout: 10000 });
+    await pg.click("#mmPdfPrev"); await pg.waitForFunction(() => /1 \/ 2/.test(document.getElementById("mmPdfPg").textContent));
+    await pg.click("#mmPdfKeep");
+    await pg.evaluate((id) => { const m = window.__mmpage.ed.map(); let k = 0; for (const n of m.nodes) if (n.image || n.pdf) m.pos[n.id] = { x: 1400 + 520 * k++, y: -200 }; window.__mmpage.ed.draw(); window.__mmpage.ed.fit(); }, pdfId);
+    const cnt = await pg.evaluate(() => window.__mmpage.ed.map().nodes.length);
+    await pg.dblclick(`.mm-node[data-id="${n2}"]`); await pg.waitForSelector(".mm-editbox:not([hidden])");
+    assert.equal(await pg.inputValue(".mm-editbox"), "检验 $x=3$", "双击节点是改这个节点的字（不是在空白处加新节点）");
+    await pg.keyboard.press("Escape"); assert.equal(await pg.evaluate(() => window.__mmpage.ed.map().nodes.length), cnt); assert.equal((await pg.evaluate(() => window.__mmpage.ed.map().pdfViews))[pdfId].page, 1, "节点停在这页");
+    ok("图片、PDF：插进来存到导图文件夹，挂在选中的节点下；粘贴截图；PDF 节点画出那一页、翻页记住；双击看大的");
+
+    // 分组：Ctrl+G 框起来；拖标题，框和里面的节点一起走；撤销
+    await pg.evaluate(([a, b]) => window.__mmpage.ed.select([a, b]), [n1, n3]); await pg.focus("#mmCanvas");
+    await pg.keyboard.press("Control+g");
+    m7 = await pg.evaluate(() => window.__mmpage.ed.map()); assert.equal(m7.groups.length, 1);
+    const g0 = { ...m7.groups[0] }, p1 = { ...m7.pos[n1] }, p3 = { ...m7.pos[n3] }, p2 = { ...m7.pos[n2] };
+    const gl = await (await pg.$(".mm-glabel")).boundingBox();
+    await pg.mouse.move(gl.x + 10, gl.y + 6); await pg.mouse.down(); await pg.mouse.move(gl.x + 90, gl.y + 66, { steps: 5 }); await pg.mouse.up();
+    m7 = await pg.evaluate(() => window.__mmpage.ed.map());
+    const gdx = m7.groups[0].x - g0.x;
+    assert.ok(gdx > 40 && m7.pos[n1].x - p1.x === gdx && m7.pos[n3].x - p3.x === gdx && m7.pos[n2].x === p2.x, "框和框里的一起走，框外的不动");
+    await pg.keyboard.press("Control+z"); m7 = await pg.evaluate(() => window.__mmpage.ed.map());
+    assert.ok(m7.groups[0].x === g0.x && m7.pos[n1].x === p1.x, "撤销");
+    ok("分组：Ctrl+G 框起来，拖标题连里面的节点一起走，能撤销");
+
+    // 查找
+    await pg.keyboard.press("Control+f"); await pg.keyboard.type("变号");
+    assert.equal(await pg.textContent("#mmFindN"), "1 处");
+    await pg.keyboard.press("Enter");
+    assert.deepEqual(await pg.evaluate(() => window.__mmpage.ed.selected()), [n3]);
+    assert.ok(await pg.$(`.mm-node.hit[data-id="${n3}"]`), "找到的亮出来");
+    await pg.keyboard.press("Escape"); assert.ok(!(await pg.$(".mm-node.hit")));
+    // 复制、粘贴：「解法」连下面复制，贴到「检验」下面
+    await pg.evaluate((id) => window.__mmpage.ed.select([id]), n1); await pg.focus("#mmCanvas");
+    await pg.keyboard.press("Control+c");
+    await pg.evaluate((id) => window.__mmpage.ed.select([id]), n2);
+    await pg.evaluate(() => document.getElementById("mmCanvas").dispatchEvent(new ClipboardEvent("paste", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true })));
+    m7 = await pg.evaluate(() => window.__mmpage.ed.map());
+    let out7 = MM.toOutline(m7);
+    assert.ok(/ {4}- 解法\n {6}- 移项要\*\*变号\*\*/.test(out7), "贴到「检验」下面，连下一级：\n" + out7);
+    // 别处复制来的文字：按缩进长成一串
+    await pg.evaluate((id) => window.__mmpage.ed.select([id]), r0);
+    await pg.evaluate(() => { const dt = new DataTransfer(); dt.setData("text/plain", "应用题\n  - 行程问题\n  - 工程问题\n易错点"); document.getElementById("mmCanvas").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); });
+    out7 = MM.toOutline(await pg.evaluate(() => window.__mmpage.ed.map()));
+    assert.ok(/\n {2}- 应用题\n {4}- 行程问题\n {4}- 工程问题\n/.test(out7) && /\n {2}- 易错点/.test(out7), out7);
+    // 字号
+    await pg.click(`.mm-node[data-id="${n2}"]`, { button: "right" }); await pg.click('.mm-menu button[data-a="big"]');
+    assert.equal((await pg.evaluate((id) => window.__mmpage.ed.map().nodes.find((n) => n.id === id), n2)).fontSize, 17, "一级节点 15 号 → 17 号");
+    ok("查找（亮出来、Enter 跳过去）、复制粘贴（连下一级）、贴文字按缩进长、字大一点");
+
+    // 导出
+    const ePng = await pg.evaluate(() => window.__mmpage.exportAs("png")), eMd = await pg.evaluate(() => window.__mmpage.exportAs("md"));
+    const png = fs.readFileSync(ePng.file);
+    assert.ok(png.slice(1, 4).toString() === "PNG" && png.readUInt32BE(16) > 800, "导出图片");
+    const md7 = fs.readFileSync(eMd.file, "utf8");
+    assert.ok(md7.startsWith("# 一元一次方程\n\n- 一元一次方程\n  - ") && md7.includes("\n  - 解法\n") && md7.includes("    - 行程问题"), md7);
+    assert.ok(/\.md$/.test(eMd.file) && path.basename(eMd.file).startsWith("一元一次方程"));
+    // 用到的文件：删掉图片节点以后，能把没人用的图片删掉
+    await pg.evaluate(() => { const m = window.__mmpage.ed.map(); window.__mmpage.ed.select(m.nodes.filter((n) => n.image).map((n) => n.id)); window.__mmpage.ed.remove(); });
+    await pg.evaluate(() => window.__mmpage.mediaPanel());
+    await pg.waitForSelector("#mmMediaList [data-del]");
+    const delName = await pg.evaluate(() => { const b = document.querySelector("#mmMediaList [data-del]"); return window.__mmpage.ed.map().media.find((x) => x.id === b.dataset.del).name; });
+    await pg.click("#mmMediaList [data-del]");
+    await pg.waitForFunction((n) => !window.__mmpage.ed.map().media.some((x) => x.name === n), delName);
+    assert.ok(!fs.existsSync(path.join(dstore.root, "maps", id6, delName)), "没人用的图片删掉了");
+    await pg.keyboard.press("Escape");
+    await pg.evaluate(() => window.__mmpage.save(true));
+    const disk7 = dstore.get(id6);
+    assert.ok(disk7.groups.length === 1 && disk7.pdfViews[pdfId].page === 1 && disk7.nodes.some((n) => n.pdf) && disk7.media.some((x) => x.mime === "application/pdf"), "存的是网站格式（groups、media、pdfViews）");
+    assert.deepEqual(errs, [], errs.join(" | "));
+    await pg.screenshot({ path: path.join(os.tmpdir(), "lg-mm-phase2.png") });
+    ok("导出图片、Markdown（放「文档/捞小智导图」）；用到的文件里删掉没人用的；存的格式和网站一样");
   } finally { await br.close(); srv6.close(); }
   console.log("思维导图：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

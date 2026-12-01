@@ -803,6 +803,35 @@ function create(o) {
   async function mmOp(op, args) {
     if (op === "media") { const f = store().mediaPath(args[0], args[1]); return { name: path.basename(f), b64: require("fs").readFileSync(f).toString("base64") }; }
     if (op === "addMedia") return store().addMedia(args[0], args[1], args[2]);
+    if (op === "copyMedia" || op === "removeMedia") return store()[op](...args);
+    // PDF.js 要的字体、CMap（中文 PDF 要用）：从自带的 vendor/pdfjs 里读，不走网络
+    if (op === "pdfAsset") {
+      const kind = { cMapUrl: "cmaps", standardFontDataUrl: "standard_fonts", wasmUrl: "wasm" }[args[0]], name = String(args[1] || "");
+      if (!kind || !/^[\w.+-]{1,80}$/.test(name)) throw new Error("没有这个文件");
+      return require("fs").readFileSync(path.join(__dirname, "renderer", "vendor", "pdfjs", kind, name));
+    }
+    // 导出：图片、Markdown 直接写；PDF 用一个看不见的窗口把导出的图片打印成 PDF（一页，按导图大小）
+    if (op === "export") {
+      const [title, ext, bytes, w, h] = args, dir = path.join(require("electron").app.getPath("documents"), "捞小智导图");
+      let data = bytes;
+      if (ext === "pdf") {
+        const { BrowserWindow } = require("electron");
+        // 图片先写到临时文件夹里（导图大了 data: 地址装不下），一页纸 = 导图那么大（最长 190 英寸，太大就等比缩）
+        const fs2 = require("fs"), tmp = fs2.mkdtempSync(path.join(require("os").tmpdir(), "lgmm-"));
+        const win = new BrowserWindow({ show: false, webPreferences: { offscreen: true, javascript: false } });
+        try {
+          let W = Math.max(200, Math.round(w || 1200)), H = Math.max(200, Math.round(h || 800));
+          const k = Math.min(1, (190 * 96) / W, (190 * 96) / H); W = Math.round(W * k); H = Math.round(H * k);
+          fs2.writeFileSync(path.join(tmp, "map.png"), Buffer.from(bytes));
+          fs2.writeFileSync(path.join(tmp, "map.html"), `<!doctype html><html><head><style>@page{margin:0}html,body{margin:0}img{width:${W}px;height:${H}px;display:block}</style></head><body><img src="map.png"></body></html>`);
+          await win.loadFile(path.join(tmp, "map.html"));
+          data = await win.webContents.printToPDF({ printBackground: true, margins: { marginType: "none" }, pageSize: { width: W / 96, height: H / 96 } });
+        } finally { win.destroy(); fs2.rmSync(tmp, { recursive: true, force: true }); }
+      }
+      const r = store().exportFile(dir, title, ext, data);
+      try { require("electron").shell.showItemInFolder(r.file); } catch (e) {}
+      return r;
+    }
     if (!MM_OPS.has(op)) throw new Error("不支持的操作：" + op);
     return store()[op](...args);
   }

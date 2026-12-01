@@ -19,7 +19,7 @@
   const MARK_NAMES = { p1: "优先级 1", p2: "优先级 2", p3: "优先级 3", done: "完成", star: "重点", ask: "疑问", warn: "易错", idea: "想法", pin: "记住", book: "要看书", calc: "要练习", heart: "喜欢" };
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const tint = (hex, a) => { const n = parseInt(String(hex).slice(1, 7), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
-  let seq = 0;
+  let seq = 0, CLIP = null;   // CLIP：复制的节点（同一个窗口里的导图之间都能贴）
   const uid = (p = "n") => p + Date.now().toString(36) + (++seq).toString(36) + Math.random().toString(36).slice(2, 6);
 
   // ---------- 节点里的字：Markdown（加粗、斜体、代码、列表、标题）+ 公式（KaTeX） ----------
@@ -79,8 +79,9 @@
   function create(host, o = {}) {
     host.classList.add("mm-stage");
     host.tabIndex = 0;
-    host.innerHTML = `<div class="mm-world"><svg class="mm-edges" aria-hidden="true"></svg><div class="mm-nodes"></div></div><div class="mm-marquee" hidden></div><textarea class="mm-editbox" hidden aria-label="改节点文字"></textarea><div class="mm-menu" hidden role="menu"></div><div class="mm-measure" aria-hidden="true"></div>`;
-    const world = host.querySelector(".mm-world"), svg = host.querySelector(".mm-edges"), layer = host.querySelector(".mm-nodes");
+    host.innerHTML = `<div class="mm-world"><div class="mm-groups"></div><svg class="mm-edges" aria-hidden="true"></svg><div class="mm-nodes"></div></div><div class="mm-marquee" hidden></div><textarea class="mm-editbox" hidden aria-label="改节点文字"></textarea><div class="mm-menu" hidden role="menu"></div><div class="mm-measure" aria-hidden="true"></div>`;
+    const world = host.querySelector(".mm-world"), svg = host.querySelector(".mm-edges"), layer = host.querySelector(".mm-nodes"), glayer = host.querySelector(".mm-groups");
+    let selGroup = null, hits = new Set();
     const editbox = host.querySelector(".mm-editbox"), menu = host.querySelector(".mm-menu"), marq = host.querySelector(".mm-marquee"), meas = host.querySelector(".mm-measure");
     let map = null, ix = null, sel = new Set(), selEdge = null, view = { x: 60, y: 60, k: 1 }, editing = null, linking = null, dirty = false, fresh = new Set();
     const undo = [], redo = [];
@@ -98,7 +99,7 @@
       if (!m.nodes.length) { const id = uid(); m.nodes.push({ id, text: m.title || "中心主题" }); m.pos[id] = { x: 0, y: 0 }; }
       return m;
     }
-    const snapshot = () => JSON.stringify({ nodes: map.nodes, edges: map.edges, pos: map.pos, size: map.size, fold: map.fold, theme: map.theme, line: map.line, layout: map.layout });
+    const snapshot = () => JSON.stringify({ nodes: map.nodes, edges: map.edges, pos: map.pos, size: map.size, fold: map.fold, theme: map.theme, line: map.line, layout: map.layout, groups: map.groups || [], media: map.media || [], pdfViews: map.pdfViews || {} });
     function apply(s) { const d = JSON.parse(s); Object.assign(map, d); }
     function change(fn, opt = {}) {
       undo.push(snapshot()); if (undo.length > 120) undo.shift(); redo.length = 0;
@@ -111,6 +112,8 @@
     // ----- 量节点多大（没存过大小的、改了字的） -----
     function measure(n) {
       const d = ix.depth.get(n.id) || 0;
+      if (n.pdf) return { w: 480, h: 570 };
+      if (n.image) { const m = mediaOf(n.image) || {}, r = m.width && m.height ? m.height / m.width : 0.7, w = 260; return { w, h: Math.round(w * r) + (String(n.text || "").trim() ? 34 : 0) + 16 }; }
       meas.className = "mm-measure mm-node d" + Math.min(d, 2);
       meas.style.fontSize = n.fontSize ? n.fontSize + "px" : "";
       meas.innerHTML = nodeInner(n);
@@ -122,10 +125,13 @@
     }
     const sizeOf = (id) => { let s = map.size[id]; if (!s || !(s.w > 0) || !(s.h > 0)) { s = measure(ix.byId.get(id)); map.size[id] = s; } return s; };
     const posOf = (id) => map.pos[id] || (map.pos[id] = { x: 0, y: 0 });
+    const mediaOf = (mid) => (map.media || []).find((m) => m.id === mid);
     function nodeInner(n) {
+      if (n.pdf) { const m = mediaOf(n.pdf), v = (map.pdfViews || {})[n.id] || {}; return `<div class="mm-pdf" data-pdf="${esc(n.pdf)}" data-page="${v.page || 1}"><div class="mm-pdfh"><span class="mm-pdfname">${esc((m && m.name) || "PDF")}</span><button type="button" class="mm-pdfbtn" data-pg="-1" aria-label="上一页">‹</button><span class="mm-pdfpg">${v.page || 1}</span><button type="button" class="mm-pdfbtn" data-pg="1" aria-label="下一页">›</button></div><canvas></canvas></div>`; }
+      const img = n.image ? `<img class="mm-img" data-media="${esc(n.image)}" alt="${esc(((mediaOf(n.image) || {}).name) || "图片")}" draggable="false">` : "";
       const marks = (Array.isArray(n.marks) ? n.marks : []).map((k) => MARKS[k] ? `<span class="mm-mark" title="${MARK_NAMES[k]}">${MARKS[k]}</span>` : "").join("");
       const note = n.note ? `<span class="mm-note-dot" title="${esc(String(n.note).slice(0, 200))}">✎</span>` : "";
-      return `<div class="mm-text">${marks}${md(n.text || "")}</div>${note}`;
+      return `${img}${n.image && !String(n.text || "").trim() && !marks ? "" : `<div class="mm-text">${marks}${md(n.text || "")}</div>`}${note}`;
     }
 
     // ----- 画 -----
@@ -170,7 +176,7 @@
         let el = have.get(n.id);
         if (!el) { el = document.createElement("div"); el.dataset.id = n.id; el.setAttribute("role", "treeitem"); layer.appendChild(el); }
         const d = ix.depth.get(n.id) || 0, c = colorOf(n.id), p = posOf(n.id), s = sizeOf(n.id);
-        const key = JSON.stringify([n.text, n.marks, n.note, n.bold, n.fontSize, c, d, map.theme]);
+        const key = JSON.stringify([n.text, n.marks, n.note, n.bold, n.fontSize, c, d, map.theme, n.image, n.pdf, n.pdf && ((map.pdfViews || {})[n.id] || {}).page]);
         if (el._key !== key) { el._key = key; el.innerHTML = nodeInner(n) + `<i class="mm-resize" aria-hidden="true"></i>`; }
         el.className = "mm-node d" + Math.min(d, 2) + (sel.has(n.id) ? " sel" : "") + (n.bold ? " bold" : "") + (fresh.has(n.id) ? " fresh" : "") + (linking && linking.from === n.id ? " linking" : "");
         el.style.cssText = `left:${p.x}px;top:${p.y}px;width:${s.w}px;height:${s.h}px;--c:${c};--tint:${tint(c, d === 1 ? 0.14 : 0.08)};` + (d === 0 ? `--rt:${th.rootText};` : `color:${th.text};`) + (n.fontSize ? `font-size:${n.fontSize}px;` : "");
@@ -186,6 +192,11 @@
         } else if (fb) fb.remove();
       }
       for (const [id, el] of have) if (!keep.has(id)) el.remove();
+      for (const im of layer.querySelectorAll("img.mm-img:not([src])")) if (o.mediaUrl) Promise.resolve(o.mediaUrl(im.dataset.media)).then((u) => { if (u) im.src = u; }).catch(() => {});
+      for (const pd of layer.querySelectorAll(".mm-pdf")) { const cv = pd.querySelector("canvas"), want = pd.dataset.pdf + "#" + pd.dataset.page; if (cv._done !== want && o.pdfRender) { cv._done = want; Promise.resolve(o.pdfRender(pd.dataset.pdf, +pd.dataset.page, cv)).then((r) => { if (r && r.pages) { pd.querySelector(".mm-pdfpg").textContent = pd.dataset.page + " / " + r.pages; pd._pages = r.pages; } }).catch(() => { cv._done = null; }); } }
+      for (const el of layer.children) el.classList.toggle("hit", hits.has(el.dataset.id));
+      // 分组框（在节点下面）
+      glayer.innerHTML = (map.groups || []).filter((g) => g && [g.x, g.y, g.w, g.h].every(Number.isFinite)).map((g) => `<div class="mm-group${selGroup === g.id ? " sel" : ""}" data-gid="${esc(g.id)}" style="left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px;--g:${g.color || "#868e96"};--go:${(g.opacity == null ? 6 : g.opacity) / 100}"><span class="mm-glabel" data-gid="${esc(g.id)}">${esc(g.title || "组")}</span></div>`).join("");
       // 连线
       let out = "";
       for (const e of map.edges) {
@@ -355,8 +366,17 @@
       if (e.target === editbox || e.target.closest(".mm-menu")) return;
       hideMenu();
       if (e.button === 2) return;
-      const fold = e.target.closest(".mm-fold"), node = e.target.closest(".mm-node"), edge = e.target.closest(".mm-edge"), rs = e.target.closest(".mm-resize");
+      const fold = e.target.closest(".mm-fold"), node = e.target.closest(".mm-node"), edge = e.target.closest(".mm-edge"), rs = e.target.closest(".mm-resize"), glabel = e.target.closest(".mm-glabel"), pgb = e.target.closest(".mm-pdfbtn");
       host.focus();
+      if (pgb && node) { const id = node.dataset.id, pd = node.querySelector(".mm-pdf"), n = +pd.dataset.page + +pgb.dataset.pg; if (n >= 1 && (!pd._pages || n <= pd._pages)) { map.pdfViews = map.pdfViews || {}; map.pdfViews[id] = { ...(map.pdfViews[id] || {}), page: n }; dirty = true; draw(); emit("Change", { map }); } return; }
+      if (glabel) {   // 拖分组框的标题：框和框里的节点一起走
+        const g = (map.groups || []).find((x) => x.id === glabel.dataset.gid); if (!g) return;
+        selGroup = g.id; sel = new Set(); draw();
+        const inside = map.nodes.filter((n) => { const p = posOf(n.id), s = sizeOf(n.id); return p.x >= g.x && p.y >= g.y && p.x + s.w <= g.x + g.w && p.y + s.h <= g.y + g.h; }).map((n) => n.id);
+        drag = { kind: "group", g, gx: g.x, gy: g.y, sx: e.clientX, sy: e.clientY, start: inside.map((i) => ({ i, x: posOf(i).x, y: posOf(i).y })), snap: snapshot(), moved: false };
+        host.setPointerCapture(e.pointerId); return;
+      }
+      if (selGroup) { selGroup = null; draw(); }
       if (fold && node) { const id = node.dataset.id; change(() => { if (map.fold[id]) delete map.fold[id]; else map.fold[id] = true; }); return; }
       if (node) {
         const id = node.dataset.id;
@@ -381,13 +401,14 @@
       if (!drag) return;
       if (drag.kind === "pan") { view.x = drag.x + e.clientX - drag.sx; view.y = drag.y + e.clientY - drag.sy; drag.moved = true; world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`; host.style.backgroundPosition = `${view.x}px ${view.y}px`; }
       else if (drag.kind === "move") { const dx = (e.clientX - drag.sx) / view.k, dy = (e.clientY - drag.sy) / view.k; if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true; for (const s of drag.start) map.pos[s.i] = { x: Math.round(s.x + dx), y: Math.round(s.y + dy) }; draw(); }
+      else if (drag.kind === "group") { const dx = (e.clientX - drag.sx) / view.k, dy = (e.clientY - drag.sy) / view.k; if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true; drag.g.x = Math.round(drag.gx + dx); drag.g.y = Math.round(drag.gy + dy); for (const s2 of drag.start) map.pos[s2.i] = { x: Math.round(s2.x + dx), y: Math.round(s2.y + dy) }; draw(); }
       else if (drag.kind === "resize") { const w = Math.max(50, drag.w + (e.clientX - drag.sx) / view.k), h = Math.max(30, drag.h + (e.clientY - drag.sy) / view.k); map.size[drag.id] = { w: Math.round(w), h: Math.round(h) }; drag.moved = true; draw(); }
       else if (drag.kind === "marquee") { const r = host.getBoundingClientRect(); const x1 = Math.min(drag.x, e.clientX) - r.left, y1 = Math.min(drag.y, e.clientY) - r.top; marq.hidden = false; Object.assign(marq.style, { left: x1 + "px", top: y1 + "px", width: Math.abs(e.clientX - drag.x) + "px", height: Math.abs(e.clientY - drag.y) + "px" }); drag.to = toWorld(e.clientX, e.clientY); }
     });
     host.addEventListener("pointerup", () => {
       const d = drag; drag = null; host.classList.remove("panning");
       if (!d) return;
-      if ((d.kind === "move" || d.kind === "resize") && d.moved) { undo.push(d.snap); redo.length = 0; dirty = true; emit("Change", { map }); }
+      if ((d.kind === "move" || d.kind === "resize" || d.kind === "group") && d.moved) { undo.push(d.snap); redo.length = 0; dirty = true; emit("Change", { map }); }
       if (d.kind === "pan" && !d.moved) { sel = new Set(); selEdge = null; draw(); emit("Select", []); }
       if (d.kind === "marquee") {
         marq.hidden = true;
@@ -395,7 +416,13 @@
           sel = new Set(map.nodes.filter((n) => { if (hidden(n.id)) return false; const p = posOf(n.id), s = sizeOf(n.id); return p.x >= x1 && p.y >= y1 && p.x + s.w <= x2 && p.y + s.h <= y2; }).map((n) => n.id)); draw(); emit("Select", [...sel]); }
       }
     });
-    host.addEventListener("dblclick", (e) => {
+    host.addEventListener("dblclick", (ev) => {
+      // 按下时抓了指针（拖节点用），双击事件会落在画布上：按鼠标位置找真正点到的东西
+      const real = document.elementFromPoint(ev.clientX, ev.clientY);
+      const e = { target: real && host.contains(real) ? real : ev.target, clientX: ev.clientX, clientY: ev.clientY, preventDefault: () => ev.preventDefault() };
+      const gl = e.target.closest(".mm-glabel");
+      if (gl) { const g = (map.groups || []).find((x) => x.id === gl.dataset.gid); if (g) emit("Ask", { title: "分组的名字", value: g.title || "", set: (t) => change(() => { g.title = String(t || "").slice(0, 40); }) }); return; }
+      if (e.target.closest(".mm-pdf")) { const nd = e.target.closest(".mm-node"); emit("OpenPdf", { id: nd.dataset.id, media: e.target.closest(".mm-pdf").dataset.pdf }); return; }
       const node = e.target.closest(".mm-node"), edge = e.target.closest(".mm-edge");
       if (node && !e.target.closest(".mm-fold")) { sel = new Set([node.dataset.id]); edit(node.dataset.id, false); }
       else if (edge) editEdgeLabel(edge.dataset.edge);
@@ -435,8 +462,8 @@
       if (node) {
         const id = node.dataset.id; if (!sel.has(id)) { sel = new Set([id]); draw(); emit("Select", [...sel]); }
         const n = ix.byId.get(id);
-        items = [["child", "加下一级（Tab）"], ["sibling", "加同级（Enter）"], ["edit", "改字（F2）"], ["-"], ["bold", n.bold ? "取消加粗" : "加粗"], ["color", "颜色"], ["mark", "标记"], ["note", n.note ? "改备注" : "加备注"], ["-"],
-          ["fold", map.fold[id] ? "展开" : "收起下面的"], ["branch", "整理这一支"], ["link", "从这里连到…（逻辑连线）"], ["-"], ["del", "删掉（Delete）", "danger"]];
+        items = [["child", "加下一级（Tab）"], ["sibling", "加同级（Enter）"], ["edit", "改字（F2）"], ["-"], ["bold", n.bold ? "取消加粗" : "加粗"], ["big", "字大一点"], ["small", "字小一点"], ["color", "颜色"], ["mark", "标记"], ["note", n.note ? "改备注" : "加备注"], ["-"],
+          ["fold", map.fold[id] ? "展开" : "收起下面的"], ["branch", "整理这一支"], ["link", "从这里连到…（逻辑连线）"], ["group", "框成一组（Ctrl+G）"], ["-"], ["del", "删掉（Delete）", "danger"]];
       } else if (edge) { selEdge = edge.dataset.edge; draw(); items = [["elabel", "连线上写字"], ["edel", "删掉这条线", "danger"]]; }
       else items = [["root", "在这里加一个节点"], ["organize", "自动整理"], ["fit", "适应窗口"]];
       menu.innerHTML = items.map((it) => it[0] === "-" ? '<hr>' : `<button type="button" role="menuitem" data-a="${it[0]}" class="${it[2] || ""}">${it[1]}</button>`).join("");
@@ -451,6 +478,8 @@
       const a = b.dataset.a, id = [...sel][0]; hideMenu();
       if (a === "child") newChild(id); else if (a === "sibling") newSibling(id); else if (a === "edit") edit(id, false);
       else if (a === "bold") change(() => { const n = ix.byId.get(id); n.bold = !n.bold; delete map.size[id]; });
+      else if (a === "big" || a === "small") change(() => { for (const x of sel) { const n = ix.byId.get(x); const d = ix.depth.get(x) || 0, base = n.fontSize || (d === 0 ? 18 : d === 1 ? 15 : 14); n.fontSize = Math.max(10, Math.min(40, base + (a === "big" ? 2 : -2))); delete map.size[x]; } });
+      else if (a === "group") makeGroup();
       else if (a === "color") emit("Pick", { kind: "color", ids: [...sel] });
       else if (a === "mark") emit("Pick", { kind: "mark", ids: [...sel] });
       else if (a === "note") emit("Pick", { kind: "note", ids: [id] });
@@ -489,6 +518,11 @@
       if (ctrl && (k === "=" || k === "+")) { e.preventDefault(); return zoom(1.15); }
       if (ctrl && k === "-") { e.preventDefault(); return zoom(1 / 1.15); }
       if (ctrl && k === "0") { e.preventDefault(); return fit(); }
+      if (ctrl && k === "c" && sel.size) { e.preventDefault(); return copy(); }
+      if (ctrl && k === "x" && sel.size) { e.preventDefault(); copy(); return change(() => removeNodes([...sel])); }
+      if (ctrl && k === "g") { e.preventDefault(); return makeGroup(); }
+      if (ctrl && k === "f") { e.preventDefault(); return emit("Find"); }
+      if (selGroup && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); const gid = selGroup; selGroup = null; return change(() => { map.groups = (map.groups || []).filter((g) => g.id !== gid); }); }
       if (e.key === "Escape") { if (linking) { linking = null; draw(); emit("Mode", "select"); } else { sel = new Set(); selEdge = null; draw(); emit("Select", []); } return; }
       if (selEdge && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); return change(() => { map.edges = map.edges.filter((x) => x.id !== selEdge); selEdge = null; }); }
       if (!sel.size) { if (e.key.startsWith("Arrow") || e.key === "Tab" || e.key === "Enter") { e.preventDefault(); sel = new Set([ix.roots[0]]); draw(); } return; }
@@ -501,6 +535,112 @@
       else if (e.key.startsWith("Arrow")) { e.preventDefault(); nav(e.key.slice(5).toLowerCase()); }
       else if (e.key.length === 1 && !ctrl && !e.altKey) { edit(id, false); editbox.value = ""; }   // 直接打字就是改字
     });
+    // 框成一组：把选中的节点框起来（数据和网站一样：map.groups，框里有哪些节点按位置算）
+    function makeGroup() {
+      if (!sel.size) return;
+      const b = bounds([...sel]), pad = 28;
+      change(() => { (map.groups = map.groups || []).push({ id: uid("g"), title: "组 " + (map.groups.length + 1), x: Math.round(b.x - pad), y: Math.round(b.y - pad - 14), w: Math.round(b.w + pad * 2), h: Math.round(b.h + pad * 2 + 14), color: "#868e96", opacity: 6, width: 1 }); });
+    }
+    // 复制：选中的节点（连它们之间的线、大小、图片）；粘贴到选中的节点下面，没选就放在旁边
+    function copy() {
+      const ids = new Set([...sel]); for (const id of [...ids]) for (const d of descendants(ix, id)) ids.add(d);
+      const nodes = map.nodes.filter((n) => ids.has(n.id)).map((n) => JSON.parse(JSON.stringify(n)));
+      const edges = map.edges.filter((e) => ids.has(String(e.from.node)) && ids.has(String(e.to.node))).map((e) => JSON.parse(JSON.stringify(e)));
+      const used = new Set(nodes.flatMap((n) => [n.image, n.pdf].filter(Boolean)));
+      CLIP = { from: map.id, nodes, edges, pos: Object.fromEntries([...ids].map((i) => [i, { ...posOf(i) }])), size: Object.fromEntries([...ids].map((i) => [i, { ...sizeOf(i) }])), media: (map.media || []).filter((m) => used.has(m.id)) };
+      emit("Copied", { text: nodes.filter((n) => !ix.parent.has(n.id) || !ids.has(ix.parent.get(n.id))).map((n) => outline(n.id, 0, ids)).join("\n") });
+    }
+    function outline(id, d, only) { const n = ix.byId.get(id); return "  ".repeat(d) + "- " + String(n.text || "").replace(/\n/g, " ") + (ix.kids.get(id) || []).filter((k) => !only || only.has(k)).map((k) => "\n" + outline(k, d + 1, only)).join(""); }
+    async function paste() {
+      if (!CLIP) return false;
+      const c = CLIP, idMap = new Map(c.nodes.map((n) => [n.id, uid()]));
+      let media = c.media;
+      if (c.from !== map.id && media.length && o.copyMedia) { try { media = await o.copyMedia(c.from, map.id, media); } catch (e) { media = []; } }
+      const target = sel.size === 1 ? [...sel][0] : null;
+      const roots = c.nodes.filter((n) => !c.edges.some((e) => e.kind !== "relation" && String(e.to.node) === n.id)).map((n) => n.id);
+      const minX = Math.min(...roots.map((r) => c.pos[r].x)), minY = Math.min(...roots.map((r) => c.pos[r].y));
+      const tp = target ? posOf(target) : null, ts = target ? sizeOf(target) : null;
+      const ox = target ? tp.x + ts.w + 70 - minX : 40, oy = target ? belowKids(target) - minY : 40;
+      change(() => {
+        for (const n of c.nodes) { const nn = { ...JSON.parse(JSON.stringify(n)), id: idMap.get(n.id) }; map.nodes.push(nn); map.pos[nn.id] = { x: c.pos[n.id].x + ox, y: c.pos[n.id].y + oy }; map.size[nn.id] = { ...c.size[n.id] }; }
+        for (const e of c.edges) map.edges.push({ ...JSON.parse(JSON.stringify(e)), id: uid("e"), from: { ...e.from, node: idMap.get(String(e.from.node)) }, to: { ...e.to, node: idMap.get(String(e.to.node)) } });
+        if (target) for (const r of roots) map.edges.push({ id: uid("e"), from: { node: target, side: "e" }, to: { node: idMap.get(r), side: "w" }, dir: "fwd", kind: "hierarchy" });
+        map.media = map.media || []; for (const m of media) if (!map.media.some((x) => x.id === m.id)) map.media.push(m);
+      });
+      sel = new Set(roots.map((r) => idMap.get(r))); draw(); emit("Select", [...sel]);
+      return true;
+    }
+    // 查找：节点文字里有这个词的
+    function find(q) {
+      q = String(q || "").trim().toLowerCase();
+      hits = new Set(q ? map.nodes.filter((n) => String(n.text || "").toLowerCase().includes(q) || String(n.note || "").toLowerCase().includes(q)).map((n) => n.id) : []);
+      for (const id of hits) for (let p = ix.parent.get(id); p; p = ix.parent.get(p)) delete map.fold[p];   // 藏在收起来的分支里也翻出来
+      draw();
+      return map.nodes.filter((n) => hits.has(n.id)).map((n) => n.id).sort((a, b) => posOf(a).y - posOf(b).y || posOf(a).x - posOf(b).x);
+    }
+    // 导出成图片：自己画一遍（白底、连线、节点、图片、PDF 那一页）
+    function exportCanvas(scale = 2) {
+      const b = bounds(), pad = 40, W = Math.ceil(b.w + pad * 2), H = Math.ceil(b.h + pad * 2);
+      const k = Math.min(scale, 8000 / W, 8000 / H), cv = document.createElement("canvas");
+      cv.width = Math.ceil(W * k); cv.height = Math.ceil(H * k);
+      const g = cv.getContext("2d"), th = THEMES[map.theme];
+      g.scale(k, k); g.translate(pad - b.x, pad - b.y);
+      g.fillStyle = th.bg; g.fillRect(b.x - pad, b.y - pad, W, H);
+      for (const gr of map.groups || []) { g.fillStyle = tint(gr.color || "#868e96", 0.08); g.strokeStyle = gr.color || "#868e96"; g.setLineDash([6, 5]); rr(g, gr.x, gr.y, gr.w, gr.h, 12); g.fill(); g.stroke(); g.setLineDash([]); g.fillStyle = gr.color || "#495057"; g.font = "600 13px sans-serif"; g.fillText(gr.title || "组", gr.x + 10, gr.y + 18); }
+      for (const pth of svg.querySelectorAll(".mm-edge path:not(.hit)")) { g.strokeStyle = pth.getAttribute("stroke"); g.lineWidth = +pth.getAttribute("stroke-width") || 2; g.setLineDash(pth.getAttribute("stroke-dasharray") ? [6, 5] : []); g.stroke(new Path2D(pth.getAttribute("d"))); }
+      g.setLineDash([]);
+      for (const el of layer.children) {
+        const id = el.dataset.id, n = ix.byId.get(id); if (!n) continue;
+        const p = posOf(id), s = sizeOf(id), d = ix.depth.get(id) || 0, c = colorOf(id);
+        const media = n.image || n.pdf;
+        g.fillStyle = media ? "#ffffff" : d === 0 ? c : d === 1 ? tint(c, 0.14) : "#ffffff"; g.strokeStyle = c; g.lineWidth = d === 2 ? 1.2 : 1.6;
+        rr(g, p.x, p.y, s.w, s.h, d === 0 ? 13 : 10); g.fill(); g.stroke();
+        const im = el.querySelector("img.mm-img"); if (im && im.complete && im.naturalWidth) try { g.drawImage(im, p.x + 8, p.y + 8, s.w - 16, (s.w - 16) * im.naturalHeight / im.naturalWidth); } catch (e) {}
+        const pc = el.querySelector(".mm-pdf canvas"); if (pc && pc.width) try { g.save(); rr(g, p.x, p.y, s.w, s.h, 10); g.clip(); g.drawImage(pc, p.x + 4, p.y + 34, s.w - 8, (s.w - 8) * pc.height / pc.width); g.restore(); g.fillStyle = th.text; g.font = "600 12.5px sans-serif"; g.textBaseline = "top"; g.fillText(((mediaOf(n.pdf) || {}).name || "PDF").slice(0, 40), p.x + 10, p.y + 10); continue; } catch (e) {}
+        if (n.pdf) continue;
+        const fs = n.fontSize || (d === 0 ? 18 : d === 1 ? 15 : 14);
+        g.fillStyle = d === 0 && !media ? th.rootText : th.text; g.font = `${d <= 1 || n.bold ? 700 : 400} ${fs}px "Microsoft YaHei UI", "PingFang SC", sans-serif`; g.textBaseline = "top";
+        const txt = ((n.marks || []).map((m) => MARKS[m] || "").join("") + String(n.text || "")).replace(/\*\*|==|~~|`/g, "");
+        let y = p.y + (n.image ? s.h - 30 : d === 0 ? 12 : 9);
+        for (const line of wrapText(g, txt, s.w - (d === 0 ? 36 : 24))) { if (y > p.y + s.h - fs) break; g.fillText(line, p.x + (d === 0 ? 18 : 12), y); y += fs * 1.5; }
+      }
+      return { canvas: cv, w: W, h: H };
+    }
+    function rr(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+    function wrapText(g, t, max) { const out = []; for (const para of t.split("\n")) { let cur = ""; for (const ch of para) { if (g.measureText(cur + ch).width > max && cur) { out.push(cur); cur = ch; } else cur += ch; } out.push(cur); } return out; }
+    function addMediaNode(m, kind, at) {
+      const id = uid(), c = at;
+      change(() => {
+        map.media = map.media || []; if (!map.media.some((x) => x.id === m.id)) map.media.push(m);
+        const node = { id, text: "" }; node[kind] = m.id; map.nodes.push(node);
+        const t = !at && sel.size === 1 ? [...sel][0] : null;
+        if (t && kind === "image") { map.edges.push({ id: "e" + id, from: { node: t, side: "e" }, to: { node: id, side: "w" }, dir: "fwd", kind: "hierarchy" }); const tp = posOf(t), ts = sizeOf(t); map.pos[id] = { x: tp.x + ts.w + 70, y: tp.y }; }
+        else { const W = host.clientWidth, H = host.clientHeight; const w = c || { x: (W / 2 - view.x) / view.k - 130, y: (H / 2 - view.y) / view.k - 100 }; map.pos[id] = { x: Math.round(w.x), y: Math.round(w.y) }; }
+        ix = index(map); delete map.size[id];
+      });
+      sel = new Set([id]); draw(); ensureVisible(id); emit("Select", [id]);
+      return id;
+    }
+
+    // 父节点已有的下级（连更下级）最下面再往下一点；没有下级就和父节点齐平
+    function belowKids(id) {
+      const ds = descendants(ix, id).filter((x) => !hidden(x)); if (!ds.length) return posOf(id).y;
+      return Math.max(...ds.map((x) => posOf(x).y + sizeOf(x).h)) + 24;
+    }
+    // 贴进来一段分了层的文字（每行一个，用缩进或「-」分层）：长成选中节点下面的一串
+    function addTree(items, parent) {
+      parent = parent || [...sel][0] || ix.roots[0];
+      if (!items.length || !parent) return [];
+      const made = [];
+      change(() => {
+        const pp = posOf(parent), ps = sizeOf(parent); let y = belowKids(parent);
+        const put = (list, par, x) => { for (const it of list) { const id = uid(); map.nodes.push({ id, text: String(it.text).slice(0, 2000) }); map.edges.push({ id: "e" + id, from: { node: par, side: "e" }, to: { node: id, side: "w" }, dir: "fwd", kind: "hierarchy" }); map.pos[id] = { x, y }; y += 52; made.push(id); delete map.fold[par]; if (it.children && it.children.length) put(it.children, id, x + 220); } };
+        put(items, parent, pp.x + ps.w + 70);
+      });
+      sel = new Set(made.slice(0, 1)); draw(); emit("Select", [...sel]);
+      return made;
+    }
+
     function doUndo() { if (!undo.length) return; redo.push(snapshot()); apply(undo.pop()); dirty = true; draw(); emit("Change", { map }); }
     function doRedo() { if (!redo.length) return; undo.push(snapshot()); apply(redo.pop()); dirty = true; draw(); emit("Change", { map }); }
 
@@ -519,6 +659,8 @@
       remove: () => { if (sel.size) change(() => removeNodes([...sel])); sel = new Set(); },
       link: startLink, undo: doUndo, redo: doRedo, canUndo: () => undo.length > 0, canRedo: () => redo.length > 0,
       measure: (n) => measure(n), md,
+      find, paste, copy, addTree, group: makeGroup, exportCanvas, addMediaNode, refreshMedia: () => { for (const el of layer.children) el._key = null; draw(); },
+      outline: () => ix.roots.map((r) => outline(r, 0)).join("\n"),
     };
   }
   const api = { create, THEMES, LAYOUTS, LINES, MARKS, MARK_NAMES, md, index, uid };

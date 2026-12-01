@@ -60,12 +60,37 @@ function create(o = {}) {
     while (fs.existsSync(path.join(d, file))) { file = name.replace(/(\.[a-z0-9]+)$/i, `-${++k}$1`); }
     fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(path.join(d, file), b);
-    return { id: newId("md"), name: file, bytes: b.length };
+    const item = { id: newId("md"), name: file, mime: /\.pdf$/i.test(file) ? "application/pdf" : "image/" + file.split(".").pop().toLowerCase().replace("jpg", "jpeg"), bytes: b.length, sourceMap: id };
+    // 网站那边有 .media.json 的话，记一笔，网站 / 课程表电脑版打开也认得这个文件
+    const mf = path.join(d, ".media.json");
+    try { if (fs.existsSync(mf)) { const all = JSON.parse(fs.readFileSync(mf, "utf8")) || {}; all[item.id] = item; fs.writeFileSync(mf, JSON.stringify(all)); } } catch (e) {}
+    return item;
   }
   function mediaPath(id, name) {
     const f = path.join(dir(id), String(name || ""));
     if (path.dirname(f) !== dir(id) || !IMG.test(f) || !fs.existsSync(f)) throw fail("没有这个文件", 404);
     return f;
+  }
+
+  // 节点复制到别的导图：图片、PDF 文件跟着拷过去（重名就改个名），返回新的 media 记录
+  function copyMedia(from, to, items) {
+    if (from === to) return items;
+    return (Array.isArray(items) ? items : []).slice(0, 200).map((m) => {
+      const r = addMedia(to, m.name, fs.readFileSync(mediaPath(from, m.name)));
+      return { ...m, name: r.name };
+    });
+  }
+  // 删掉没有节点在用的图片、PDF 文件
+  function removeMedia(id, name) { const f = mediaPath(id, name); fs.rmSync(f, { force: true }); return { ok: true }; }
+  // 导出：放在「文档 / 捞小智导图」里
+  function exportFile(dirOut, title, ext, bytes) {
+    const safe = String(title || "思维导图").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 60) || "思维导图";
+    if (!/^(png|pdf|md)$/.test(ext)) throw fail("不支持这种格式");
+    fs.mkdirSync(dirOut, { recursive: true });
+    let f = path.join(dirOut, `${safe}.${ext}`), k = 1;
+    while (fs.existsSync(f)) f = path.join(dirOut, `${safe}（${++k}）.${ext}`);
+    fs.writeFileSync(f, Buffer.from(bytes || []));
+    return { file: f };
   }
 
   // ---------- 文件夹 ----------
@@ -141,6 +166,6 @@ function create(o = {}) {
     return save({ ...m, id: nid, title: (m.title || "思维导图") + "（副本）" });
   }
 
-  return { root: ROOT, list, get, save, newId, addMedia, mediaPath, folders, addFolder, renameFolder, moveFolder, removeFolder, place, trashList, remove, restore, purge, duplicate, summary };
+  return { root: ROOT, list, get, save, newId, addMedia, mediaPath, copyMedia, removeMedia, exportFile, folders, addFolder, renameFolder, moveFolder, removeFolder, place, trashList, remove, restore, purge, duplicate, summary };
 }
 module.exports = { create, validId, defaultRoot };
