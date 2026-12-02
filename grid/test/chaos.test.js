@@ -59,6 +59,7 @@ let rnd = seed; const rand = () => ((rnd = (rnd * 1103515245 + 12345) % 21474836
 
   // 每 0.6～1.2 秒随机拔一台的电源（至少留一台开着），过 1～2 秒再开机
   let ckptsSeen = 0, resumed = 0;
+  const reboots = new Set();   // 拔了电源、等着重新开机的：混沌结束时要一起取消，不然结束后还会有电脑偷偷开机领任务
   for (const m of machines) m.agent.on("ckpt", () => ckptsSeen++);
   const t0 = Date.now();
   let lastChaos = Date.now();
@@ -74,12 +75,13 @@ let rnd = seed; const rand = () => ((rnd = (rnd * 1103515245 + 12345) % 21474836
         const busy = up.filter((m) => m.agent.current());
         const m = (busy.length ? busy : up)[Math.floor(rand() * (busy.length || up.length))];
         m.agent.crash(); m.up = false; m.crashes++;
-        setTimeout(() => boot(m), 1000 + rand() * 1000);
+        const tm = setTimeout(() => { reboots.delete(tm); boot(m); }, 1000 + rand() * 1000); reboots.add(tm);
       }
     }
     await sleep(100);
   }
-  machines.forEach((m) => m.up && m.agent.stop());
+  for (const tm of reboots) clearTimeout(tm); reboots.clear();   // 还没开机的就别开了（以前漏了：结束后它们开机，抢走了后面「签名测试」的任务）
+  await Promise.all(machines.map((m) => (m.up ? m.agent.stop() : null)));
   const crashes = machines.reduce((a, m) => a + m.crashes, 0);
   const ev = app.core.overview(true).events;
   const lost = app.core.db.prepare("select count(*) as n from events where type='lost'").get().n;
@@ -128,11 +130,13 @@ let rnd = seed; const rand = () => ((rnd = (rnd * 1103515245 + 12345) % 21474836
   // 签名不对的配方不跑
   const bad = Agent.create({ server: url, token: machines[0].cred.token, pubkey: Tools.keypair().pub, workDir: path.join(tmp, "bad"), python: PY });
   const jid = await Tools.plan(admin, (fs.writeFileSync(planFile, JSON.stringify({ jobs: [{ name: "签名测试", kind: "map", recipe: path.join(ROOT, "recipes/demo_avatar.py"), params: { count: 1 } }] })), planFile));
-  const L = await bad.api("/api/lease", { caps: {} });
-  let err = null; const blog = []; bad.on("log", (l) => { blog.push(l.msg); if (l.level === "error" || /签名不对/.test(l.msg)) err = l.msg; });
+  // 让它自己去领（以前测试先替它领一次：这个调度中心租约只有 1.5 秒，没人续就收回，白白多一场竞速）
+  let err = null; const blog = [], T0 = Date.now();
+  bad.on("log", (l) => { blog.push(`[${Date.now() - T0}ms] ${l.msg}`); if (l.level === "error" || /签名不对/.test(l.msg)) err = l.msg; });
+  bad.on("state", (st) => blog.push(`[${Date.now() - T0}ms] 状态：${st.state} ${st.why || ""}`));
   // 等它真的领到、核对完签名（Windows 上第一次查硬盘空间、显卡要调 PowerShell，CI 的机器上偶尔要半分钟以上）：最多等 90 秒
   bad.start(); for (let i = 0; i < 900 && !err; i++) await sleep(100); await bad.stop();
-  if (!err) console.log("没等到签名核对，它的日志：\n" + blog.slice(-20).join("\n"));
+  if (!err) console.log("没等到签名核对，它的日志和状态：\n" + blog.slice(-30).join("\n") + "\n「签名测试」的任务：" + JSON.stringify(app.core.db.prepare("select t.id,t.state,t.device_id,t.error from tasks t where t.job_id=?").all([].concat(jid)[0])));
   ok("签名核对：拿错的公钥（相当于别人冒充管理员发的配方）→ 不跑：" + (err || "").slice(0, 40));
   assert.match(err || "", /签名不对/);
 
