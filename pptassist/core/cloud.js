@@ -428,12 +428,14 @@ function wrap(local, cloud, env = {}) {
   const lookCloud = async (imgs, prompt) => { if (!(cloud.eyesList && cloud.eyesList().length)) throw Object.assign(new Error("云端没接好"), { code: "NOEYES" }); return cloud.look(imgs, prompt); };
   const lookLocal = async (imgs, prompt) => {
     if (env.eyes) return env.eyes.look(imgs, prompt);   // 本机看图引擎（grid/app/eyes.js）：没下载会自动下（带进度）
-    const r = await viaLocal([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 900 }, true);
+    // 没有独立看图引擎（老版本客户端）：让对话大模型自己带上视觉组件看
+    const r = await viaLocal([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 900 }, true)
+      .catch((e) => { throw new Error("这台电脑还看不了图：更新到带看图引擎的新版客户端，或在「设置 → 准备组件 → 看图引擎」里开通，或接一个云端看图模型的 Key"); });
     return r.content || "";
   };
   w.look = async (imgs, prompt) => {
     const hasCloud = !!(cloud.eyesList && cloud.eyesList().length);
-    const hasLocal = !!env.eyes || !!env.describe;
+    const hasLocal = true;   // 本机的对话大模型始终在（没独立引擎时它带视觉组件顶上），所以本机这条路永远可试
     let tierKey = null; try { tierKey = env.eyes && env.eyes.pick ? env.eyes.pick().key : null; } catch (e) {}
     const p = VPLAN.plan({ tierKey, hasLocal, hasCloud, online: env.online ? env.online() : true, forced: (cloud.info && cloud.info().eyes) || "" });
     lastVisionPlan = p;
