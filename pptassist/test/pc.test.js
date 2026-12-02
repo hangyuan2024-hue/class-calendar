@@ -92,16 +92,25 @@ const by = (T, n) => T.find((t) => t.name === n);
 
   // ---------- 3. 执行命令、读写文件 ----------
   asks.length = 0;
-  r = await by(T, "cmd_run").run({ command: "echo 你好 && echo 出错了 1>&2 && exit 3" });
-  assert.equal(r.exit, 3); assert.match(r.output, /你好/); assert.match(r.errors, /出错了/); assert.equal(r.cwd, work);
-  assert.equal(asks.length, 1); assert.equal(asks[0].kind, "cmd"); assert.equal(asks[0].code, "echo 你好 && echo 出错了 1>&2 && exit 3", "命令原文给老师看");
+  // 中文输出用真实程序（node / python / pip 都输出 UTF-8）测：cmd 自己的 echo 在没控制台时按系统编码输出，
+  // 英文 Windows（GitHub 的测试机）上中文在源头就成了 ?，跟我们无关；中文 Windows 上是 GBK，下面单独测解码
+  const NODE = `"${process.execPath}"`;
+  const CMD3 = `echo hello && ${NODE} -e "console.log('你好')" && ${NODE} -e "console.error('出错了')" && exit 3`;
+  r = await by(T, "cmd_run").run({ command: CMD3 });
+  assert.equal(r.exit, 3); assert.match(r.output, /hello/); assert.match(r.output, /你好/); assert.match(r.errors, /出错了/); assert.equal(r.cwd, work);
+  assert.ok(!/chcp|code page|代码页/i.test(r.errors || ""), "切换编码那步不往错误输出里写东西：" + r.errors);
+  assert.equal(asks.length, 1); assert.equal(asks[0].kind, "cmd"); assert.equal(asks[0].code, CMD3, "命令原文给老师看");
+  // 中文 Windows 上 cmd 自己的输出是 GBK：解码认得出来；UTF-8 照常
+  assert.equal(PC.decode(Buffer.from([0xc4, 0xe3, 0xba, 0xc3])), "你好", "GBK（中文 Windows 的 echo / dir / 报错）");
+  assert.equal(PC.decode(Buffer.from("你好", "utf8")), "你好", "UTF-8（python、node、pip）");
   await by(T, "cmd_run").run({ command: "pwd" });
   assert.equal(asks.length, 2, "每条命令都问（没设「这段时间都允许」）");
   await assert.rejects(by(T, "cmd_run").run({ command: "rm -rf /" }), /不执行/);
   assert.equal(asks.length, 2, "会毁系统的：直接拦，连问都不问");
-  r = await by(T, "cmd_run").run({ command: "sleep 5", timeout: 1 });
+  // Windows 的 cmd 没有 sleep、不认分号、没有 cat：用 node 做"跑很久""先打印再一直跑"，两边测的是同一件事
+  r = await by(T, "cmd_run").run({ command: `${NODE} -e "setTimeout(() => {}, 20000)"`, timeout: 1 });   // 超时最短按 5 秒算
   assert.equal(r.exit, null); assert.match(r.note, /停掉了/);
-  r = await by(T, "cmd_run").run({ command: "echo started; sleep 30", background: true });
+  r = await by(T, "cmd_run").run({ command: `${NODE} -e "console.log('started'); setTimeout(() => {}, 30000)"`, background: true });
   assert.match(r.note, /后台/); assert.match(r.output, /started/);
   // 写代码 → 跑起来
   r = await by(T, "file_write").run({ path: "hello/main.py", content: "print('hi')\n" });
@@ -109,7 +118,7 @@ const by = (T, n) => T.find((t) => t.name === n);
   const n0 = asks.length;
   r = await by(T, "file_read").run({ path: "hello/main.py" }); assert.equal(r.text, "print('hi')\n");
   assert.equal(asks.length, n0, "工作区里的文件：读写不用问");
-  r = await by(T, "cmd_run").run({ command: "cat main.py", cwd: "hello" }); assert.match(r.output, /print/);
+  r = await by(T, "cmd_run").run({ command: process.platform === "win32" ? "type main.py" : "cat main.py", cwd: "hello" }); assert.match(r.output, /print/);
   const outside = path.join(dir, "外面.txt");
   await by(T, "file_write").run({ path: outside, content: "x" });
   assert.equal(asks.at(-1).kind, "cmd"); assert.match(asks.at(-1).title, /工作区外面/);

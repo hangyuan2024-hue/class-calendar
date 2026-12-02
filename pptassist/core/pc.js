@@ -343,7 +343,7 @@ function create(o = {}) {
     return new Promise((resolve) => {
       const cwd = a.cwd || workdir();
       const p = isWin
-        ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `chcp 65001>nul & ${command}`], { cwd, windowsHide: true, windowsVerbatimArguments: true, env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" } })
+        ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `chcp 65001>nul 2>nul & ${command}`], { cwd, windowsHide: true, windowsVerbatimArguments: true, env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" } })
         : spawn("/bin/sh", ["-c", command], { cwd, detached: true, env: process.env });
       running.add(p);
       const out = [], err = [];
