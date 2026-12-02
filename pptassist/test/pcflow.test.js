@@ -53,11 +53,20 @@ function makeWorld(opt = {}) {
 }
 
 // "知道答案"的看图模型：挑编号时挑中心落在搜索框里的那个；核对时看那个点在不在搜索框里
-function oracle(world, log) {
-  let cands = [], lastVerify = null;
-  const trace = (e) => { if (e.t === "cands") cands = e.items; if (e.t === "verify") lastVerify = e; };
+//   ground：怎么回答"框出来"——"sloppy" 框得粗（偏了、大了一圈，像小模型那样）/ "none" 说找不到 / "wrong" 框到别处去了
+function oracle(world, log, ground = "sloppy") {
+  let cands = [], lastVerify = null, reg = null, snapped = null;
+  const trace = (e) => { if (e.t === "cands") { cands = e.items; reg = e.reg; } if (e.t === "verify") lastVerify = e; if (e.t === "ground") snapped = e; };
   const look = async (imgs, q) => {
     log.push(q.slice(0, 12));
+    if (/bbox_2d/.test(q)) {
+      if (ground === "none") return '{"found":false}';
+      const R0 = reg || { x: 0, y: 0, w: W, h: H };
+      const b = ground === "wrong" ? { x: WIN.x + 40, y: WIN.y + 400, w: 120, h: 40 }
+        : { x: BOX.x + 18, y: BOX.y - 6, w: BOX.w + 30, h: BOX.h + 14 };   // 偏了、大了一圈
+      const f = (v, o, L) => Math.round(((v - o) / L) * 1000);
+      return `好的，框在这里：{"bbox_2d": [${f(b.x, R0.x, R0.w)}, ${f(b.y, R0.y, R0.h)}, ${f(b.x + b.w, R0.x, R0.w)}, ${f(b.y + b.h, R0.y, R0.h)}]}`;
+    }
     if (/编号/.test(q)) {
       const hit = cands.find((it) => inBox((it.x + it.w / 2) * (W - 1), (it.y + it.h / 2) * (H - 1)));
       return hit ? String(hit.n) : "0";
@@ -65,7 +74,7 @@ function oracle(world, log) {
     if (/红色圆圈/.test(q)) return lastVerify && inBox(lastVerify.x * (W - 1), lastVerify.y * (H - 1)) ? "是" : "不是";
     return "无";
   };
-  return { look, trace, cands: () => cands };
+  return { look, trace, cands: () => cands, snapped: () => snapped };
 }
 const by = (T, n) => T.find((t) => t.name === n);
 
@@ -82,10 +91,61 @@ const by = (T, n) => T.find((t) => t.name === n);
     const d = world.st.downs[world.st.downs.length - 1]; assert.ok(inBox(d.px, d.py), `按下的位置在搜索框里：${Math.round(d.px)},${Math.round(d.py)}`);
     assert.ok(or.cands().length > 0 && or.cands().length <= 30, "候选框最多 30 个（编号不挤）：" + or.cands().length);
     assert.ok(or.cands().every((it) => { const cx = (it.x + it.w / 2) * W, cy = (it.y + it.h / 2) * H; return cx >= WIN.x && cx <= WIN.x + WIN.w && cy >= WIN.y && cy <= WIN.y + WIN.h; }), "只在酷狗窗口里找，任务栏、桌面没框进来");
-    assert.ok(asked.length <= 2, "看图只用了 " + asked.length + " 次（挑一次 + 核对一次）");
+    assert.equal(asked.length, 1, "模型框得粗也没关系：吸到本地框上，看图只用了 1 次：" + asked.join(" / "));
+    assert.match(r.how, /吸到本地框上/);
+    // 点的是本地框的正中间（像素级准），不是模型那个偏了的框的中间
+    assert.ok(Math.abs(d.px - (BOX.x + BOX.w / 2)) <= 3 && Math.abs(d.py - (BOX.y + BOX.h / 2)) <= 3, `点在搜索框正中间：${Math.round(d.px)},${Math.round(d.py)}（框中心 ${BOX.x + BOX.w / 2},${BOX.y + BOX.h / 2}）`);
     const t = await by(T, "pc_type").run({ text: "晴天", enter: true });
     assert.ok(t.ok && world.st.text === "晴天" && world.st.entered, "字打进了搜索框、按了回车：" + JSON.stringify(world.st.text));
-    console.log(`✓ 读不出按钮的酷狗（窗口没全屏）：只在窗口里框，看图 ${asked.length} 次就找准搜索框，点中后画面真的变了，打字、回车都进去了`);
+    console.log(`✓ 读不出按钮的酷狗（窗口没全屏）：模型框得粗，吸到本地框上，看图 ${asked.length} 次就点在搜索框正中间；画面真的变了，打字、回车都进去了`);
+
+    // 模型框不出来 → 自动退回「标号挑 + 核对」，照样点中
+    {
+      const w2 = makeWorld(), a2 = [], or2 = oracle(w2, a2, "none");
+      const pc2 = PC.create({ driver: w2.drv, workdir: require("os").tmpdir(), rng: () => 0.5, trace: or2.trace, debugFind: false });
+      const r2 = await by(pc2.tools({ look: or2.look }), "pc_find").run({ what: "搜索框", click: true });
+      assert.ok(r2.found && r2.clicked && r2.changed && w2.st.focused, JSON.stringify(r2));
+      assert.ok(a2.length <= 3, "看图 " + a2.length + " 次：" + a2.join(" / "));
+    }
+    // 模型认错了、框到别的东西上：点下去画面没变 → 照实说 changed=false，不冒充成功
+    {
+      const w3 = makeWorld(), a3 = [], or3 = oracle(w3, a3, "wrong");
+      const pc3 = PC.create({ driver: w3.drv, workdir: require("os").tmpdir(), rng: () => 0.5, trace: or3.trace, debugFind: false });
+      const r3 = await by(pc3.tools({ look: or3.look }), "pc_find").run({ what: "搜索框", click: true });
+      assert.ok(r3.clicked && r3.changed === false && !w3.st.focused && /别当成已经成功/.test(r3.note), JSON.stringify(r3));
+    }
+    console.log("✓ 模型框不出来：退回标号挑，照样点中；模型认错了：点了画面没变就照实说，不冒充成功");
+
+    // 正常流程（看窗口、切过去、找、看一眼、读按钮、再找）不会被"空转保护"误停；真找不到才停，且不再错说"去开通看图引擎"
+    {
+      const w4 = makeWorld(), a4 = [], or4 = oracle(w4, a4);
+      const pc4 = PC.create({ driver: w4.drv, workdir: require("os").tmpdir(), rng: () => 0.5, trace: or4.trace, debugFind: false });
+      const T4 = pc4.tools({ look: or4.look });
+      await by(T4, "pc_windows").run({}); await by(T4, "pc_focus").run({ id: 7 });
+      await by(T4, "pc_find").run({ what: "搜索框" }); await by(T4, "pc_ui").run({});
+      await by(T4, "pc_windows").run({}); await by(T4, "pc_focus").run({ id: 7 });
+      const r4 = await by(T4, "pc_find").run({ what: "搜索框", click: true });
+      assert.ok(r4.clicked, "第二次找照常执行：" + JSON.stringify(r4));
+      // 真找不到（模型一直说没有、标号也挑不出）：连着 3 次才停，提示里不说"开通看图引擎"
+      const w5 = makeWorld(); const pc5 = PC.create({ driver: w5.drv, workdir: require("os").tmpdir(), rng: () => 0.5, debugFind: false });
+      const T5 = pc5.tools({ look: async (i, q) => (/bbox_2d/.test(q) ? '{"found":false}' : /编号/.test(q) ? "0" : "无") });
+      let halted = null;
+      for (let i = 0; i < 5 && !halted; i++) { try { await by(T5, "pc_find").run({ what: "收藏按钮" }); } catch (e) { halted = e; } }
+      assert.ok(halted && halted.halt && /「收藏按钮」/.test(halted.message) && !/开通/.test(halted.message), "真找不到才停，说清楚：" + (halted && halted.message));
+    }
+    console.log("✓ 空转保护：看窗口、切窗口不算空转，正常流程不误停；真找不到才停，也不再错说「去开通看图引擎」");
+
+    // 调试记录：每次发给看图模型的图和问答存到「捞小智工作区/调试/找位置」；找不到时告诉在哪
+    {
+      const wd = require("fs").mkdtempSync(require("path").join(require("os").tmpdir(), "pcdbg-"));
+      const w6 = makeWorld(); const pc6 = PC.create({ driver: w6.drv, workdir: wd, rng: () => 0.5 });
+      const r6 = await by(pc6.tools({ look: async () => "无" }), "pc_find").run({ what: "收藏按钮" });
+      const dir = require("path").join(wd, "调试", "找位置"), files = require("fs").readdirSync(dir);
+      assert.ok(!r6.found && r6.debug === dir, JSON.stringify(r6));
+      assert.ok(files.some((f) => /ground\.png$/.test(f)) && files.some((f) => /ground\.txt$/.test(f)), files.join(","));
+      assert.match(require("fs").readFileSync(require("path").join(dir, files.find((f) => /ground\.txt$/.test(f))), "utf8"), /问：.*收藏按钮[\s\S]*答：无/);
+    }
+    console.log("✓ 找位置的每一步（发给模型的图、问了什么、怎么答的）都存下来，找不到时告诉老师在哪个文件夹");
   }
 
   // 2) 点了但软件没反应（画面一点没变）：不能当成功
