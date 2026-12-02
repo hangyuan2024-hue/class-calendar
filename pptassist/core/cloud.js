@@ -423,7 +423,7 @@ function wrap(local, cloud, env = {}) {
   // 看图（本地+云端混合）：定位靠本机 CV（在 pc.js 里），"认"这一步按电脑性能智能调——
   //   强显卡全本机、没显卡云端为主、离线纯本机；前面的不成再换后面的。
   const VPLAN = require("./visionplan");
-  let lastVisionPlan = null;
+  let lastVisionPlan = null, lastRouteSay = "", warmingBg = null;
   w.visionPlan = () => lastVisionPlan;
   const lookCloud = async (imgs, prompt) => { if (!(cloud.eyesList && cloud.eyesList().length)) throw Object.assign(new Error("云端没接好"), { code: "NOEYES" }); return cloud.look(imgs, prompt); };
   const lookLocal = async (imgs, prompt) => {
@@ -437,9 +437,17 @@ function wrap(local, cloud, env = {}) {
     const hasCloud = !!(cloud.eyesList && cloud.eyesList().length);
     const hasLocal = true;   // 本机的对话大模型始终在（没独立引擎时它带视觉组件顶上），所以本机这条路永远可试
     let tierKey = null; try { tierKey = env.eyes && env.eyes.pick ? env.eyes.pick().key : null; } catch (e) {}
-    const p = VPLAN.plan({ tierKey, hasLocal, hasCloud, online: env.online ? env.online() : true, forced: (cloud.info && cloud.info().eyes) || "" });
+    // 本机看图模型下好没有：没下好就别"本机为主"让老师干等下载/加载
+    let localReady = true; try { if (env.eyes && env.eyes.ready) localReady = !!env.eyes.ready(); } catch (e) {}
+    const p = VPLAN.plan({ tierKey, hasLocal, hasCloud, localReady, online: env.online ? env.online() : true, forced: (cloud.info && cloud.info().eyes) || "" });
     lastVisionPlan = p;
-    if (env.onRoute) try { env.onRoute({ where: p.order[0] || "none", why: VPLAN.phrase(p), ratio: p.ratio }); } catch (x) {}
+    // 本机没准备好、这次先用云端：本机在后台准备（下载 + 开起来），下次就能本机看了
+    if (!localReady && p.order[0] === "cloud" && env.eyes && env.eyes.warm && !warmingBg) {
+      warmingBg = Promise.resolve().then(() => env.eyes.warm()).catch((e) => { if (env.onRoute) try { env.onRoute({ where: "cloud", why: "本机看图模型没准备成：" + e.message + "（先继续用云端）" }); } catch (x) {} }).finally(() => { warmingBg = null; });
+    }
+    // 同样的调度说明只说一次，不每看一次图就刷一条
+    const say = VPLAN.phrase(p);
+    if (env.onRoute && say !== lastRouteSay) { lastRouteSay = say; try { env.onRoute({ where: p.order[0] || "none", why: say, ratio: p.ratio }); } catch (x) {} }
     if (!p.order.length) throw new Error("这台电脑还看不了图：更新到带看图引擎的新版客户端，或在「设置 → 准备组件 → 看图引擎」里开通，或接一个云端看图模型的 Key");
     let last;
     for (let i = 0; i < p.order.length; i++) {

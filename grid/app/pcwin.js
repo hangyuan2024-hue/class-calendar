@@ -50,8 +50,36 @@ public static class LgPc {
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
 
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out PT p);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr proc, uint access, out IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int cls, out int info, int len, out int ret);
+
   static uint self = 0;
-  public static void Init(int selfPid) { SetProcessDPIAware(); self = (uint)selfPid; }
+  static int selfElev = -1;
+  public static void Init(int selfPid) { SetProcessDPIAware(); self = (uint)selfPid; selfElev = Elev((uint)Process.GetCurrentProcess().Id); }
+
+  // ---------- 动作有没有真的生效：系统拦下（锁屏、管理员确认框、目标软件是管理员身份）时 SendInput 返回 0；光标没到位也记下 ----------
+  static int failed = 0, lastErr = 0, moveMiss = 0;
+  public static void ResetStat() { failed = 0; lastErr = 0; moveMiss = 0; }
+  // 1 管理员身份 / 0 普通 / -1 不知道（打不开那个进程一般就是权限比我们高）
+  static int Elev(uint pid) {
+    IntPtr p = OpenProcess(0x1000, false, pid);
+    if (p == IntPtr.Zero) return -1;
+    try {
+      IntPtr t;
+      if (!OpenProcessToken(p, 0x8, out t)) return -1;
+      try { int v, r; return GetTokenInformation(t, 20, out v, 4, out r) ? (v != 0 ? 1 : 0) : -1; } finally { CloseHandle(t); }
+    } finally { CloseHandle(p); }
+  }
+  static int FgElev() { IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return -1; uint pid; GetWindowThreadProcessId(h, out pid); return Elev(pid); }
+  public static string Stat() {
+    PT c; bool g = GetCursorPos(out c);
+    return "{\\"failed\\":" + failed + ",\\"err\\":" + lastErr + ",\\"moveMiss\\":" + moveMiss +
+      ",\\"cx\\":" + (g ? N((double)c.X / Math.Max(1, SW - 1)) : "null") + ",\\"cy\\":" + (g ? N((double)c.Y / Math.Max(1, SH - 1)) : "null") +
+      ",\\"fgElev\\":" + FgElev() + ",\\"selfElev\\":" + selfElev + "}";
+  }
   static int SW { get { return Math.Max(1, GetSystemMetrics(0)); } }
   static int SH { get { return Math.Max(1, GetSystemMetrics(1)); } }
 
@@ -68,8 +96,22 @@ public static class LgPc {
   static string N(double d) { return d.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture); }
 
   // ---------- 鼠标键盘 ----------
-  static void Send(IN x) { SendInput(1, new IN[] { x }, Marshal.SizeOf(typeof(IN))); }
-  public static void Move(double x, double y) { SetCursorPos((int)Math.Round(Math.Max(0, Math.Min(1, x)) * (SW - 1)), (int)Math.Round(Math.Max(0, Math.Min(1, y)) * (SH - 1))); }
+  static void Send(IN x) { uint r = SendInput(1, new IN[] { x }, Marshal.SizeOf(typeof(IN))); if (r == 0) { failed++; lastErr = Marshal.GetLastWin32Error(); } }
+  // 移动：走真正的输入流（SendInput 绝对坐标，和按键、点击同一条路，软件收到的是正常的鼠标移动），
+  // 移完核对光标位置；没到就用 SetCursorPos 再放一次，还不到就记下（屏幕锁着、系统确认框、光标被别的软件限制住）
+  public static void Move(double x, double y) {
+    int tx = (int)Math.Round(Math.Max(0, Math.Min(1, x)) * (SW - 1)), ty = (int)Math.Round(Math.Max(0, Math.Min(1, y)) * (SH - 1));
+    int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = Math.Max(2, GetSystemMetrics(78)), vh = Math.Max(2, GetSystemMetrics(79));
+    IN m = new IN(); m.type = 0;
+    m.u.mi.dx = (int)Math.Round((tx - vx) * 65535.0 / (vw - 1)); m.u.mi.dy = (int)Math.Round((ty - vy) * 65535.0 / (vh - 1));
+    m.u.mi.dwFlags = 0x1u | 0x4000u | 0x8000u;   // MOVE | VIRTUALDESK | ABSOLUTE
+    Send(m);
+    PT c;
+    if (!GetCursorPos(out c) || Math.Abs(c.X - tx) > 2 || Math.Abs(c.Y - ty) > 2) {
+      SetCursorPos(tx, ty);
+      if (!GetCursorPos(out c) || Math.Abs(c.X - tx) > 2 || Math.Abs(c.Y - ty) > 2) moveMiss++;
+    }
+  }
   public static void Btn(int b, bool down) { uint f = b == 2 ? (down ? 0x8u : 0x10u) : b == 1 ? (down ? 0x20u : 0x40u) : (down ? 0x2u : 0x4u); IN x = new IN(); x.type = 0; x.u.mi.dwFlags = f; Send(x); }
   public static void Wheel(int d) { IN x = new IN(); x.type = 0; x.u.mi.dwFlags = 0x800; x.u.mi.mouseData = d; Send(x); }
   public static void Key(int vk, bool down) {
@@ -124,7 +166,8 @@ public static class LgPc {
   public static string Rect(long id) {
     IntPtr h = id != 0 ? new IntPtr(id) : GetForegroundWindow();
     RC r; if (h == IntPtr.Zero || !GetWindowRect(h, out r)) return "null";
-    return "{\\"x\\":" + r.L + ",\\"y\\":" + r.T + ",\\"w\\":" + (r.R - r.L) + ",\\"h\\":" + (r.B - r.T) + ",\\"title\\":" + J(Title(h)) + "}";
+    uint wpid; GetWindowThreadProcessId(h, out wpid);
+    return "{\\"x\\":" + r.L + ",\\"y\\":" + r.T + ",\\"w\\":" + (r.R - r.L) + ",\\"h\\":" + (r.B - r.T) + ",\\"title\\":" + J(Title(h)) + ",\\"self\\":" + (wpid == self ? "true" : "false") + "}";
   }
   // 这个点上最上面的是谁的窗口：被别的窗口挡住的按钮、图标不算（点下去点到的是挡着的那个）
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
@@ -241,6 +284,7 @@ while ($true) {
       'winrect' { Reply $q.id $true ([LgPc]::Rect([long]$q.hwnd)) }
       'input'   {
         $slept = 0
+        [LgPc]::ResetStat()
         foreach ($e in $q.ev) {
           switch ($e.t) {
             'move'  { [LgPc]::Move([double]$e.x, [double]$e.y) }
@@ -252,7 +296,7 @@ while ($true) {
             'sleep' { if ($slept -lt 8000) { $m = [int]$e.ms; if ($m -gt 0) { Start-Sleep -Milliseconds $m; $slept += $m } } }
           }
         }
-        Reply $q.id $true 'true'
+        Reply $q.id $true ([LgPc]::Stat())
       }
       'apps'    {
         $a = @()
@@ -269,6 +313,14 @@ while ($true) {
 }
 [LgPc]::Release()
 `;
+
+// 注入器的回报 → { sent, failed, err, moveMiss, cursor, fgElev, selfElev }；老版本注入器只回 true，就当不知道（不报错）
+function statOf(r, sent) {
+  if (!r || typeof r !== "object") return { sent, failed: 0, moveMiss: 0, unknown: true };
+  const num = (v) => (Number.isFinite(+v) ? +v : 0);
+  const cur = r.cx != null && r.cy != null && Number.isFinite(+r.cx) && Number.isFinite(+r.cy) ? { x: +r.cx, y: +r.cy } : null;
+  return { sent, failed: num(r.failed), err: num(r.err), moveMiss: num(r.moveMiss), cursor: cur, fgElev: r.fgElev == null ? -1 : num(r.fgElev), selfElev: r.selfElev == null ? -1 : num(r.selfElev) };
+}
 
 // 程序名找最像的：完全一样 > 开头一样 > 包含 > 去掉空格、大小写再比
 function bestApp(list, want) {
@@ -412,18 +464,26 @@ function create(o = {}) {
       if (!src || src.thumbnail.isEmpty()) throw new Error("截不到屏幕");
       let img = src.thumbnail; const sz = img.getSize(); lastSize = sz;
       let rect = null; try { rect = await req("winrect", { hwnd: 0 }); } catch (e) {}
-      let origin = { x: 0, y: 0 }, title = "";
-      if (rect && rect.w > 40 && rect.h > 40) {
+      // win：截下来的这块在整个屏幕上的位置（像素）；screen：整个屏幕多大——模型按这张图报的坐标要靠它换回整屏坐标再点
+      let win = { x: 0, y: 0, w: sz.width, h: sz.height }, title = "";
+      if (rect && !rect.self && rect.w > 40 && rect.h > 40) {
         const x = Math.max(0, Math.min(sz.width - 1, rect.x)), y = Math.max(0, Math.min(sz.height - 1, rect.y));
-        const w = Math.max(1, Math.min(sz.width - x, rect.w)), h = Math.max(1, Math.min(sz.height - y, rect.h));
-        img = img.crop({ x, y, width: w, height: h }); origin = { x, y }; title = rect.title || "";
+        const w = Math.max(1, Math.min(sz.width - x, rect.w + Math.min(0, rect.x))), h = Math.max(1, Math.min(sz.height - y, rect.h + Math.min(0, rect.y)));
+        img = img.crop({ x, y, width: w, height: h }); win = { x, y, w, h }; title = rect.title || "";
       }
       let s2 = img.getSize(); const k = maxEdge / Math.max(s2.width, s2.height);
       if (k < 1) { img = img.resize({ width: Math.round(s2.width * k), height: Math.round(s2.height * k), quality: "good" }); s2 = img.getSize(); }
-      return { url: "data:image/jpeg;base64," + img.toJPEG(92).toString("base64"), w: s2.width, h: s2.height, origin, title, scale: s2.width / (origin.w || img.getSize().width) };
+      return { url: "data:image/jpeg;base64," + img.toJPEG(92).toString("base64"), w: s2.width, h: s2.height, win, screen: { w: sz.width, h: sz.height }, origin: { x: win.x, y: win.y }, title };
     }),
     encode: (im) => { try { const { nativeImage } = require("electron"); return "data:image/jpeg;base64," + nativeImage.createFromBitmap(im.data, { width: im.w, height: im.h }).toJPEG(90).toString("base64"); } catch (e) { return null; } },
-    input: async (ev) => { const c = clean(ev); if (!c.length) return 0; const mouse = c.some((e) => e.t === "down" || e.t === "up" || e.t === "move"); if (mouse) await aside(() => req("input", { ev: c }, 60000)); else await req("input", { ev: c }, 60000); return c.length; },
+    // 回报真实结果：sent 送了几个；failed 系统拦下几个（err 是 Windows 错误码，5 = 没权限）；moveMiss 光标没移到位几次；
+    // cursor 现在光标在哪（0～1）；fgElev / selfElev 前台软件 / 捞小智是不是管理员身份（1 是 0 不是 -1 不知道）
+    input: async (ev) => {
+      const c = clean(ev); if (!c.length) return { sent: 0, failed: 0, moveMiss: 0 };
+      const mouse = c.some((e) => e.t === "down" || e.t === "up" || e.t === "move");
+      const r = mouse ? await aside(() => req("input", { ev: c }, 60000)) : await req("input", { ev: c }, 60000);
+      return statOf(r, c.length);
+    },
     shot: async (maxW) => { const s = await aside(() => capture(maxW || 1280)); return { url: "data:image/jpeg;base64," + s.jpeg.toString("base64"), w: s.w, h: s.h }; },
     apps,
     open: async (target) => {
@@ -443,4 +503,4 @@ function create(o = {}) {
   };
 }
 
-module.exports = { create, bestApp, clean, BUILTIN, CS, PS };
+module.exports = { create, bestApp, clean, statOf, BUILTIN, CS, PS };

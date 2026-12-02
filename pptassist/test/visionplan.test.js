@@ -52,6 +52,24 @@ const { wrap } = require("../core/cloud");
     assert.equal(c, "云端答"); assert.deepEqual(calls, ["cloud"], "没显卡：先走云端，省得本机慢");
 
     console.log("✓ w.look：强显卡全本机、本机坏了自动补云端、没显卡先云端——真按性能走，并记下这次的计划");
+
+    // 本机显卡够强、但看图模型还没下好：这次先用云端（不让老师干等下载），后台把本机准备好；提示只说一次
+    calls.length = 0;
+    let warmed = 0, ready = false; const notes = [];
+    const eyesCold = { pick: () => ({ key: "4b" }), ready: () => ready, warm: async () => { warmed++; ready = true; }, look: async () => { calls.push("local"); return "本机答"; } };
+    const w4 = wrap(local, cloudEyes, { eyes: eyesCold, onRoute: (r) => notes.push(r.why) });
+    const d1 = await w4.look(["data:,x"], "挑一个");
+    assert.equal(d1, "云端答"); assert.deepEqual(calls, ["cloud"], "没下好：先用云端");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(warmed, 1, "后台开始准备本机看图模型");
+    const d2 = await w4.look(["data:,x"], "再挑一个");
+    assert.equal(d2, "本机答", "准备好以后自动换回本机");
+    const notes2 = notes.length; await w4.look(["data:,x"], "第三次"); await w4.look(["data:,x"], "第四次");
+    assert.equal(notes.length, notes2, "同样的调度说明不重复刷屏");
+    // 没下好、也没有云端：只能本机（带下载进度），照实说要先下载
+    const pNo = VPLAN.plan({ tierKey: "4b", hasLocal: true, hasCloud: false, localReady: false });
+    assert.deepEqual(pNo.order, ["local"]); assert.match(pNo.why, /下载/);
+    console.log("✓ 本机看图模型没下好：先用云端、后台准备本机，好了自动换回；调度提示只说一次，不刷屏");
     console.log("看图混合调度：全部通过");
   })().catch((e) => { console.error(e); process.exit(1); });
 }

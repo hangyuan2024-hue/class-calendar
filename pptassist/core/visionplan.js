@@ -31,9 +31,11 @@ function plan(o = {}) {
   // 两边都没有
   if (!hasLocal && !hasCloud) return mk([], 0, tier, "本机没有看图引擎、云端也没接好");
   // 只有一边
-  if (hasLocal && !hasCloud) return mk(["local"], 1, tier, "云端没接，看图全部本机完成");
+  if (hasLocal && !hasCloud) return mk(["local"], 1, tier, tier && o.localReady === false ? "云端没接，看图用本机；第一次要先下载本机看图模型（只下一次，下完就快了）" : "云端没接，看图全部本机完成");
   if (!hasLocal && hasCloud) return mk(["cloud"], 0.1, tier, "本机没有看图引擎，这一步交给云端（定位仍是本机）");
 
+  // 两边都有，但本机看图模型还没准备好（没下载完）：这次先用云端，别让老师干等下载；本机在后台准备，好了自动换回来
+  if (tier && o.localReady === false) return mk(["cloud", "local"], 0.3, tier, "本机看图模型还没准备好（正在后台准备），这次先用云端；好了以后自动换回本机");
   // 两边都有：按本机档位决定"认"这步先走谁、本机参与多少
   switch (tier) {
     case "4b":    return mk(["local", "cloud"], 0.9, tier, "本机显卡够强，看图全部本机完成（又快又不限次、不外传），万一本机出错再用云端");

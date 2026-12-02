@@ -1,0 +1,148 @@
+"use strict";
+// 操作电脑整条链路（core/pc.js）：模拟一个读不出按钮的"酷狗"窗口（没全屏），从找搜索框、点下去、打字、回车走一遍；
+// 屏幕是真画出来的像素（本地 CV 真的在上面框），鼠标键盘动作真的改变"屏幕"；看图模型用"知道答案"的假模型。
+// 重点核对：点的位置对、画面真的变了才算成功、系统拦下时如实报错并停下、窗口截图的坐标换回整屏、看图调用次数少。
+const assert = require("assert");
+const R = require("../core/raster");
+const PC = require("../core/pc");
+
+const W = 1920, H = 1080;
+const WIN = { x: 300, y: 150, w: 1200, h: 750 };                 // 酷狗窗口，没全屏
+const BOX = { x: WIN.x + 420, y: WIN.y + 28, w: 300, h: 36 };   // 顶上的搜索框
+const inBox = (px, py) => px >= BOX.x && px <= BOX.x + BOX.w && py >= BOX.y && py <= BOX.y + BOX.h;
+
+function makeWorld(opt = {}) {
+  const st = { focused: false, text: "", entered: false, cur: { x: 0.5, y: 0.5 }, downs: [], inputs: 0 };
+  function render() {
+    const s = R.make(W, H, [40, 90, 140]);                                   // 桌面
+    R.fill(s, 0, H - 48, W, 48, [30, 30, 30]);                                // 任务栏
+    for (let i = 0; i < 8; i++) R.fill(s, 12 + i * 56, H - 40, 36, 32, [200, 200, 200]);
+    R.fill(s, WIN.x, WIN.y, WIN.w, WIN.h, [245, 245, 245]);                   // 窗口
+    R.fill(s, WIN.x, WIN.y, WIN.w, 92, [30, 120, 220]);                       // 酷狗蓝色顶栏
+    R.fill(s, BOX.x, BOX.y, BOX.w, BOX.h, [255, 255, 255]);                   // 搜索框
+    R.rect(s, BOX.x, BOX.y, BOX.w, BOX.h, st.focused ? [255, 140, 0] : [190, 190, 190], 2);
+    for (let i = 0; i < [...st.text].length; i++) R.fill(s, BOX.x + 12 + i * 16, BOX.y + 10, 11, 16, [20, 20, 20]);
+    for (let i = 0; i < 4; i++) R.fill(s, WIN.x + 900 + i * 52, WIN.y + 32, 28, 28, [255, 255, 255]);   // 顶栏右边几个图标
+    for (let i = 0; i < 8; i++) R.fill(s, WIN.x + 20, WIN.y + 120 + i * 46, 160, 32, [222, 222, 222]); // 左边导航
+    return s;
+  }
+  const drv = {
+    available: () => true,
+    windows: async () => [{ id: 7, title: "酷狗音乐", app: "KuGou", active: true }],
+    focus: async () => true,
+    ui: async () => ({ window: "酷狗音乐", items: [] }),
+    uiAll: async () => ({ window: "酷狗音乐", items: [] }),   // 酷狗：一个按钮都读不出
+    winRect: async () => ({ ...WIN, title: "酷狗音乐", self: false }),
+    grab: async () => render(),
+    aspect: () => W / H,
+    input: async (ev) => {
+      st.inputs++;
+      if (opt.blocked) return { sent: ev.length, failed: 3, err: 5, moveMiss: 0, cursor: st.cur, fgElev: 1, selfElev: 0 };
+      if (opt.stuck) return { sent: ev.length, failed: 0, err: 0, moveMiss: 2, cursor: st.cur, fgElev: 0, selfElev: 0 };
+      for (const e of ev) {
+        if (e.t === "move") st.cur = { x: e.x, y: e.y };
+        else if (e.t === "down") { st.cur = { x: e.x, y: e.y }; const px = e.x * (W - 1), py = e.y * (H - 1); st.downs.push({ px, py }); if (!opt.deaf) st.focused = inBox(px, py); }
+        else if (e.t === "text" && st.focused) st.text += e.s;
+        else if (e.t === "key" && e.vk === 13 && e.down && st.focused) st.entered = true;
+      }
+      return { sent: ev.length, failed: 0, err: 0, moveMiss: 0, cursor: { ...st.cur }, fgElev: 0, selfElev: 0 };
+    },
+    busy: () => {}, idle: () => {},
+  };
+  return { st, drv, render };
+}
+
+// "知道答案"的看图模型：挑编号时挑中心落在搜索框里的那个；核对时看那个点在不在搜索框里
+function oracle(world, log) {
+  let cands = [], lastVerify = null;
+  const trace = (e) => { if (e.t === "cands") cands = e.items; if (e.t === "verify") lastVerify = e; };
+  const look = async (imgs, q) => {
+    log.push(q.slice(0, 12));
+    if (/编号/.test(q)) {
+      const hit = cands.find((it) => inBox((it.x + it.w / 2) * (W - 1), (it.y + it.h / 2) * (H - 1)));
+      return hit ? String(hit.n) : "0";
+    }
+    if (/红色圆圈/.test(q)) return lastVerify && inBox(lastVerify.x * (W - 1), lastVerify.y * (H - 1)) ? "是" : "不是";
+    return "无";
+  };
+  return { look, trace, cands: () => cands };
+}
+const by = (T, n) => T.find((t) => t.name === n);
+
+(async () => {
+  // 1) 整条走通：找搜索框（只在窗口里找）→ 点中 → 画面变了 → 打字 → 回车
+  {
+    const world = makeWorld(), asked = [], or = oracle(world, asked);
+    const pc = PC.create({ driver: world.drv, workdir: require("os").tmpdir(), rng: () => 0.5, trace: or.trace });
+    const T = pc.tools({ look: or.look });
+    const r = await by(T, "pc_find").run({ what: "酷狗音乐顶部带放大镜图标的搜索输入框", click: true });
+    assert.ok(r.found && r.clicked, "找到并点了：" + JSON.stringify(r));
+    assert.equal(r.changed, true, "点完画面真的变了（搜索框亮了）");
+    assert.ok(world.st.focused, "真的点进了搜索框");
+    const d = world.st.downs[world.st.downs.length - 1]; assert.ok(inBox(d.px, d.py), `按下的位置在搜索框里：${Math.round(d.px)},${Math.round(d.py)}`);
+    assert.ok(or.cands().length > 0 && or.cands().length <= 30, "候选框最多 30 个（编号不挤）：" + or.cands().length);
+    assert.ok(or.cands().every((it) => { const cx = (it.x + it.w / 2) * W, cy = (it.y + it.h / 2) * H; return cx >= WIN.x && cx <= WIN.x + WIN.w && cy >= WIN.y && cy <= WIN.y + WIN.h; }), "只在酷狗窗口里找，任务栏、桌面没框进来");
+    assert.ok(asked.length <= 2, "看图只用了 " + asked.length + " 次（挑一次 + 核对一次）");
+    const t = await by(T, "pc_type").run({ text: "晴天", enter: true });
+    assert.ok(t.ok && world.st.text === "晴天" && world.st.entered, "字打进了搜索框、按了回车：" + JSON.stringify(world.st.text));
+    console.log(`✓ 读不出按钮的酷狗（窗口没全屏）：只在窗口里框，看图 ${asked.length} 次就找准搜索框，点中后画面真的变了，打字、回车都进去了`);
+  }
+
+  // 2) 点了但软件没反应（画面一点没变）：不能当成功
+  {
+    const world = makeWorld({ deaf: true }), asked = [], or = oracle(world, asked);
+    const pc = PC.create({ driver: world.drv, workdir: require("os").tmpdir(), rng: () => 0.5, trace: or.trace });
+    const T = pc.tools({ look: or.look });
+    const r = await by(T, "pc_find").run({ what: "搜索框", click: true });
+    assert.ok(r.found && r.clicked && r.changed === false && /没变/.test(r.note), "画面没变就照实说：" + JSON.stringify(r));
+    const c = await by(T, "pc_click").run({ n: r.n });
+    assert.ok(c.changed === false && /别当成已经成功/.test(c.note), "pc_click 也一样");
+    assert.match(pc.RULES, /changed=false/);
+    console.log("✓ 点了但画面一点没变：返回 changed=false，提醒先看一眼、别跟老师说已经成功");
+  }
+
+  // 3) Windows 拦下（目标软件是管理员身份）：如实报错、强停，不再重试
+  {
+    const world = makeWorld({ blocked: true }), asked = [], or = oracle(world, asked);
+    const pc = PC.create({ driver: world.drv, workdir: require("os").tmpdir(), rng: () => 0.5, trace: or.trace });
+    const T = pc.tools({ look: or.look });
+    let err = null; try { await by(T, "pc_click").run({ x: 500, y: 500 }); } catch (e) { err = e; }
+    assert.ok(err && err.code === "INPUT_BLOCKED" && err.halt && /管理员身份/.test(err.message), "说清楚是被管理员身份的软件挡住了：" + (err && err.message));
+    err = null; try { await by(T, "pc_type").run({ text: "你好" }); } catch (e) { err = e; }
+    assert.ok(err && err.code === "INPUT_BLOCKED", "打字被拦也照实报");
+    // 光标挪不过去（锁屏、确认框、被限制住）
+    const w2 = makeWorld({ stuck: true }); const pc2 = PC.create({ driver: w2.drv, workdir: require("os").tmpdir(), rng: () => 0.5 });
+    err = null; try { await by(pc2.tools({ look: or.look }), "pc_click").run({ x: 500, y: 500 }); } catch (e) { err = e; }
+    assert.ok(err && err.code === "INPUT_BLOCKED" && /鼠标没能移到/.test(err.message), "光标没到位：" + (err && err.message));
+    console.log("✓ 系统拦下 / 光标没到位：不再假装成功，报出原因（管理员身份、锁屏、确认框）并强停");
+  }
+
+  // 4) 老版本注入器只回数字：照旧能用，不误报
+  {
+    const world = makeWorld(); const old = { ...world.drv, input: async (ev) => { await world.drv.input(ev); return ev.length; } };
+    const pc = PC.create({ driver: old, workdir: require("os").tmpdir(), rng: () => 0.5 });
+    const c = await by(pc.tools({}), "pc_click").run({ x: Math.round(((BOX.x + 150) / W) * 1000), y: Math.round(((BOX.y + 18) / H) * 1000) });
+    assert.ok(c.ok && c.changed === true && world.st.focused, "老注入器也照常点：" + JSON.stringify(c));
+    console.log("✓ 老版本注入器（只回数字）照常能用");
+  }
+
+  // 5) pc_look 截的是窗口：模型按窗口截图报的坐标要换回整屏，再给 pc_click
+  {
+    const world = makeWorld();
+    // 没有原图截屏能力（grab）时，pc_look find 走"看窗口截图报坐标"这条路
+    const drv = { ...world.drv, grab: null, shotWindow: async () => ({ url: "data:,", w: 1200, h: 750, win: { ...WIN }, screen: { w: W, h: H }, title: "酷狗音乐" }), shot: async () => ({ url: "data:," }) };
+    const pc = PC.create({ driver: drv, workdir: require("os").tmpdir(), rng: () => 0.5 });
+    // 搜索框中心在窗口里的位置（按窗口截图 0～1000）
+    const fx = Math.round(((BOX.x + BOX.w / 2 - WIN.x) / WIN.w) * 1000), fy = Math.round(((BOX.y + BOX.h / 2 - WIN.y) / WIN.h) * 1000);
+    const T = pc.tools({ look: async () => `顶上有搜索框\n{"found":true,"x":${fx},"y":${fy}}` });
+    const r = await by(T, "pc_look").run({ find: "搜索框" });
+    assert.ok(r.found && r.found.x && r.found.y, JSON.stringify(r));
+    const ex = Math.round(((BOX.x + BOX.w / 2) / W) * 1000), ey = Math.round(((BOX.y + BOX.h / 2) / H) * 1000);
+    assert.ok(Math.abs(r.found.x - ex) <= 2 && Math.abs(r.found.y - ey) <= 2, `换回整屏坐标：${r.found.x},${r.found.y}（应为 ${ex},${ey}；原来直接用窗口坐标会是 ${fx},${fy}）`);
+    const c = await by(T, "pc_click").run({ x: r.found.x, y: r.found.y });
+    assert.ok(c.ok && world.st.focused, "按换算后的坐标点，真的点中了搜索框");
+    console.log(`✓ pc_look 截窗口时坐标换回整屏（${fx},${fy} → ${r.found.x},${r.found.y}），按它点能点中`);
+  }
+
+  console.log("操作电脑整条链路：全部通过");
+})().catch((e) => { console.error(e); process.exit(1); });
