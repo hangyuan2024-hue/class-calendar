@@ -13,6 +13,7 @@ const path = require("path");
 const os = require("os");
 const { spawn } = require("child_process");
 const RASTER = require("./raster");
+const UIDETECT = require("./uidetect");
 const HUMAN = require("./humanize");
 
 const STR = { type: "string" }, INT = { type: "integer" }, NUM = { type: "number" };
@@ -154,6 +155,7 @@ function create(o = {}) {
   const enc = (im) => (drv.encode && drv.encode(im)) || RASTER.toDataUrl(im);
   const ask = async (look, im, q) => { try { const r = String((await look([enc(im)], q)) || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim(); if (!r) visionBad = true; return r; } catch (e) { visionBad = true; log("看图没成：" + e.message); return ""; } };
   const ctr = (it, W, H) => ({ x: (it.x + it.w / 2) * W, y: (it.y + it.h / 2) * H });
+  const overlapFrac = (a, b) => { const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y), x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h); if (x1 <= x0 || y1 <= y0) return 0; const inter = (x1 - x0) * (y1 - y0); return inter / Math.min(a.w * a.h, b.w * b.h); };
   // 让看图模型挑编号
   async function pickMark(look, shot, cands, what) {
     const im = RASTER.copy(shot), k = shot.w > 2200 ? 3 : 2;
@@ -222,14 +224,23 @@ function create(o = {}) {
         `${blindWhy}这个软件（${lastUi.window || "当前窗口"}）又读不出按钮，没法自动找「${what}」。${blindWhy ? "请让管理员开通看图引擎，或者你自己点一下。" : "换个说法再找，或 pc_ui 看看都有什么。"}` };
     }
     const shot = await drv.grab();
-    // 2. 框出来标号让它挑（离得近的、名字沾边的排前面；最多 60 个）
-    const cands = vis.filter((it) => it.w * shot.w >= 8 && it.h * shot.h >= 8).sort((p, q) => score(q.name, what) - score(p.name, what)).slice(0, 60);
-    if (cands.length >= 2) {
-      const it = await pickMark(look, shot, cands, what);
-      if (it && (await verify(look, shot, ctr(it, shot.w, shot.h), what))) return pack(it, "框出来标号、看图挑的，核对过");
+    // 定位(纯本地,不用模型):窗口报的按钮 + 本地 CV 框出来的"像能点的东西",合成候选;云端/本机模型只负责从里面挑一个
+    const T0 = now();
+    const cvRaw = UIDETECT.detect(shot, { max: 60 });
+    const cv = cvRaw.filter((b) => !vis.some((it) => RASTER && overlapFrac(b, it) > 0.6))   // 和窗口已报的按钮重合的不重复
+      .map((b, i) => ({ scope: "cv", type: { icon: "图标", button: "按钮", input: "输入框", bar: "条" }[b.kind] || "按钮", name: "", x: b.x, y: b.y, w: b.w, h: b.h, score: b.score }));
+    // 窗口报的(有名字、能按名字排)在前,CV 框(按"像不像能点"排)在后;最多 50 个,重新编号
+    const merged = [...vis.filter((it) => it.w * shot.w >= 8 && it.h * shot.h >= 8).sort((p, q) => score(q.name, what) - score(p.name, what)),
+      ...cv.sort((p, q) => q.score - p.score)].slice(0, 50).map((it, i) => ({ ...it, n: i + 1 }));
+    lastUi = { window: r.window, items: merged };   // pc_click 按 n 找就用这份
+    log(`本地定位：窗口 ${vis.length} 个 + CV ${cv.length} 个 → 候选 ${merged.length} 个（${now() - T0}ms）`);
+    // 挑一个(1 次识别调用)+ 核对(1 次);比原来画格子来回好几次省得多,429 也缓解
+    if (merged.length >= 1) {
+      const it = await pickMark(look, shot, merged, what);
+      if (it && (await verify(look, shot, ctr(it, shot.w, shot.h), what))) return pack(it, it.scope === "cv" ? "本地框出来、看图挑的，核对过" : "框出来标号、看图挑的，核对过");
     }
     if (ranked.length && ranked[0].s >= 50) return pack(ranked[0].it, "名字差不多的", false);
-    // 3. 画格子放大找
+    // 兜底:候选里都没挑中(少见),再画格子放大找一次
     const pt = await gridFind(look, shot, what);
     if (!pt) { failFinds++; return { found: false, blind: visionBad,
       note: visionBad

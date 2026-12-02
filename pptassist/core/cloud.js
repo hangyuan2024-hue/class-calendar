@@ -420,14 +420,32 @@ function wrap(local, cloud, env = {}) {
     // 这一句带图：本机模型（带视觉组件）来看；它的回答没有思考内容，下一句云端会先不开思考（见 thinkFor）
     return viaLocal(messages, opt, true);
   };
-  // 看图：先用云端的看图模型（接上了的话），不行再用本机模型
-  w.look = async (imgs, prompt) => {
-    const hadCloud = cloud.eyesList && cloud.eyesList().length;
-    if (hadCloud) { try { return await cloud.look(imgs, prompt); } catch (e) { if (env.onRoute) try { env.onRoute({ where: "local", why: "云端看图没成功，换本机看：" + e.message }); } catch (x) {} } }
+  // 看图（本地+云端混合）：定位靠本机 CV（在 pc.js 里），"认"这一步按电脑性能智能调——
+  //   强显卡全本机、没显卡云端为主、离线纯本机；前面的不成再换后面的。
+  const VPLAN = require("./visionplan");
+  let lastVisionPlan = null;
+  w.visionPlan = () => lastVisionPlan;
+  const lookCloud = async (imgs, prompt) => { if (!(cloud.eyesList && cloud.eyesList().length)) throw Object.assign(new Error("云端没接好"), { code: "NOEYES" }); return cloud.look(imgs, prompt); };
+  const lookLocal = async (imgs, prompt) => {
     if (env.eyes) return env.eyes.look(imgs, prompt);   // 本机看图引擎（grid/app/eyes.js）：没下载会自动下（带进度）
-    // 没有本机看图引擎（老版本客户端没带），看对话大模型自己带不带视觉组件
-    const r = await viaLocal([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 900 }, true).catch((e) => { throw new Error(hadCloud ? "云端看图没配好，本机也没有看图引擎（更新到带看图引擎的新版客户端，或在「设置 → 准备组件 → 看图引擎」里开通）" : "这台电脑还看不了图：更新到带看图引擎的新版客户端，或在「设置 → 准备组件 → 看图引擎」里开通"); });
+    const r = await viaLocal([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 900 }, true);
     return r.content || "";
+  };
+  w.look = async (imgs, prompt) => {
+    const hasCloud = !!(cloud.eyesList && cloud.eyesList().length);
+    const hasLocal = !!env.eyes || !!env.describe;
+    let tierKey = null; try { tierKey = env.eyes && env.eyes.pick ? env.eyes.pick().key : null; } catch (e) {}
+    const p = VPLAN.plan({ tierKey, hasLocal, hasCloud, online: env.online ? env.online() : true, forced: (cloud.info && cloud.info().eyes) || "" });
+    lastVisionPlan = p;
+    if (env.onRoute) try { env.onRoute({ where: p.order[0] || "none", why: VPLAN.phrase(p), ratio: p.ratio }); } catch (x) {}
+    if (!p.order.length) throw new Error("这台电脑还看不了图：更新到带看图引擎的新版客户端，或在「设置 → 准备组件 → 看图引擎」里开通，或接一个云端看图模型的 Key");
+    let last;
+    for (let i = 0; i < p.order.length; i++) {
+      const who = p.order[i];
+      try { return who === "cloud" ? await lookCloud(imgs, prompt) : await lookLocal(imgs, prompt); }
+      catch (e) { last = e; if (env.onRoute && i + 1 < p.order.length) try { env.onRoute({ where: p.order[i + 1], why: (who === "cloud" ? "云端看图没成功，换本机：" : "本机看图没成功，换云端：") + e.message }); } catch (x) {} }
+    }
+    throw last || new Error("看图没成功");
   };
   w.cloud = cloud;
   w.isCloud = () => cloud.active();

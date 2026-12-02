@@ -3,6 +3,7 @@
 const assert = require("assert"), zlib = require("zlib");
 const PC = require("../core/pc");
 const R = require("../core/raster");
+const UIDETECT = require("../core/uidetect");
 const ok = (m) => console.log("✓ " + m);
 const by = (T, n) => T.find((t) => t.name === n);
 const rgbAt = (im, x, y) => { const i = (y * im.w + x) * 4; return [im.data[i + 2], im.data[i + 1], im.data[i]]; };
@@ -163,6 +164,26 @@ const rgbAt = (im, x, y) => { const i = (y * im.w + x) * 4; return [im.data[i + 
     await by(TR, "pc_keys").run({ keys: "esc" });   // 动手了,清零
     for (let i = 0; i < 4; i++) await by(TR, "pc_windows").run({});   // 不该停
     ok("看不见+读不出:立刻讲清楚给出路;反复空看(找不到 3 次 / 只看不动手 6 次)就强停;看图能用照常找;动手了就清零不误停");
+  }
+
+  // 本地 CV 兜底：窗口一个按钮都读不出（酷狗这类自绘界面），只靠截图里画的方块，本地框出来标号挑
+  {
+    const W = 1280, H = 800;
+    const scr = R.make(W, H, [245, 245, 245]);
+    const draw = (x, y, w, h, bg) => { R.rect(scr, x, y, w, h, [120, 120, 120]); R.fill(scr, x + 2, y + 2, w - 4, h - 4, bg); };
+    draw(520, 360, 140, 52, [70, 140, 240]);   // 一个蓝按钮（中心约 590,386 → 0.461,0.4825）
+    draw(900, 120, 40, 40, [60, 60, 60]);        // 一个小图标
+    const cvBoxes = UIDETECT.detect({ w: W, h: H, data: scr.data });
+    assert.ok(cvBoxes.length >= 2, "本地 CV 能从截图里框出按钮和图标：" + cvBoxes.length);
+    // 窗口读不出任何按钮，但截图能看；标号挑中 1 号、核对通过
+    const drvCv = { ...drv, uiAll: async () => ({ window: "酷狗音乐", items: [] }), ui: async () => ({ window: "酷狗音乐", items: [] }), grab: async () => ({ w: W, h: H, data: scr.data }) };
+    let picks = ["1", "是"]; const lookCv = async (imgs, q) => { askedCv.push(q); return picks.shift(); };
+    const askedCv = [];
+    const pcCv = PC.create({ driver: drvCv, workdir: require("os").tmpdir(), rng: () => 0.5 });
+    const rc = await by(pcCv.tools({ look: lookCv }), "pc_find").run({ what: "播放按钮" });
+    assert.ok(rc.found && /本地框出来/.test(rc.how), "窗口读不出时，本地 CV 框出来标号挑也能找到：" + JSON.stringify(rc));
+    assert.match(askedCv[0], /编号/);
+    ok("读不出按钮的软件：本地 CV 从原图里框出能点的东西，标号让看图模型挑一个（省掉来回画格子）");
   }
 
   // 规矩：不让模型自己估坐标
