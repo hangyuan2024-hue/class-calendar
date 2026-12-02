@@ -21,6 +21,7 @@ const ok = (m) => console.log("✓ " + m);
   assert.ok(ps.includes('if (c == \'"\') b.Append("\\\\\\"");') && ps.includes('return "{\\"window\\":" + J(Title(h))'), "C# 里转义写对了");
   assert.ok(!/\$\{/.test(ps), "模板没漏替换");
   assert.equal((ps.match(/@'/g) || []).length, 1); assert.ok(/\n'@ -ReferencedAssemblies/.test(ps));
+  assert.ok(ps.includes("'sleep' { if ($slept -lt 8000)") && ps.includes("'winrect' { Reply $q.id $true ([LgPc]::Rect([long]$q.hwnd)) }") && ps.includes("GetWindowRect"), "注入器认 sleep、取窗口矩形");
   assert.ok(ps.includes("'uiall'   { Reply $q.id $true ([LgPc]::UiAll([int]$q.max)) }") && ps.includes('FindWindow("Shell_TrayWnd", null)') && ps.includes("SHELLDLL_DefView") && ps.includes('(vis ? "" : ",\\"cover\\":true")'), "前面的窗口 + 任务栏 + 桌面一起读，被挡住的标出来");
   ok("PowerShell 脚本：进程号填进去了、C# 的 JSON 转义写对了、here-string 收尾对；找东西时窗口 + 任务栏 + 桌面图标一起读");
 
@@ -30,7 +31,7 @@ const ok = (m) => console.log("✓ " + m);
     const p = new EventEmitter(); p.stdin = new PassThrough(); p.stdout = new PassThrough(); p.stderr = new PassThrough(); p.kill = () => {};
     let b = "";
     p.stdin.on("data", (d) => { b += d; let i; while ((i = b.indexOf("\n")) >= 0) { const q = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); got.push(q);
-      const data = q.op === "windows" ? '[{"id":1,"title":"记事本","app":"notepad","active":true,"min":false}]' : q.op === "ui" ? '{"window":"记事本","items":[{"n":1,"type":"按钮","name":"保存","x":0.1,"y":0.1,"w":0.1,"h":0.1}]}' : q.op === "apps" ? '[{"Name":"网易云音乐","AppID":"C:\\\\x\\\\网易云音乐.lnk"},{"Name":"计算器","AppID":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}]' : q.op === "focus" ? "true" : q.op === "boom" ? null : "true";
+      const data = q.op === "windows" ? '[{"id":1,"title":"记事本","app":"notepad","active":true,"min":false}]' : q.op === "winrect" ? '{"x":100,"y":80,"w":800,"h":600,"title":"记事本"}' : q.op === "ui" ? '{"window":"记事本","items":[{"n":1,"type":"按钮","name":"保存","x":0.1,"y":0.1,"w":0.1,"h":0.1}]}' : q.op === "apps" ? '[{"Name":"网易云音乐","AppID":"C:\\\\x\\\\网易云音乐.lnk"},{"Name":"计算器","AppID":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}]' : q.op === "focus" ? "true" : q.op === "boom" ? null : "true";
       p.stdout.write(data == null ? `LGPC {"id":${q.id},"ok":false,"err":"坏了"}\n` : `LGPC {"id":${q.id},"ok":true,"data":${data}}\n`); } });
     setTimeout(() => p.stdout.write("一些别的输出\nLGPC_READY\n"), 10);
     return p;

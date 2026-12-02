@@ -1,0 +1,99 @@
+// 让"操作电脑"的鼠标键盘像人在动(core/pc.js 用)：
+//   机器点按的毛病——光标瞬移到目标、按下立刻松开、输入一瞬间全出来、每次分毫不差——是最容易被软件识破的几点。
+//   这里把"点到 (x,y)""打一段字"展开成一串带轨迹、带停顿、带抖动的小动作：
+//     · 鼠标沿一条带点弧度的曲线、缓动着过去(慢-快-慢),每一小步之间歇几毫秒,落点有一两像素的抖
+//     · 到了先停一下(settle)再按下,按住几十毫秒再松开;双击两下之间也有间隔
+//     · 打字一个字一个字出,间隔有快有慢,偶尔多停一下(像在看)
+//   坐标都是 0~1 的比例(对应主屏幕);输出的小动作交给输入后端(SendInput / 以后换驱动)执行,后端只认 move/down/up/key/wheel/text/sleep。
+//   纯函数,随机数可注入(测试用固定序列);全部关掉(humanize:false)就退回原来的瞬移点按。
+"use strict";
+
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);   // ease-in-out,起步和收尾都慢
+
+function create(opt = {}) {
+  const rnd = opt.rng || Math.random;
+  const on = opt.humanize !== false;
+  const R = (a, b) => a + (b - a) * rnd();
+  const jig = (v, amt) => clamp01(v + (rnd() - 0.5) * 2 * amt);
+  let cur = opt.start ? { ...opt.start } : { x: 0.5, y: 0.5 };   // 记着光标现在大概在哪(瞬移时也更新)
+
+  // 从现在的位置到 (x,y) 的一串 move(+ 之间的 sleep)。aspect:屏幕宽高比,让竖直方向的抖动、弧度按真实像素算,不被拉扁
+  function pathTo(x, y, o = {}) {
+    x = clamp01(x); y = clamp01(y);
+    const ev = [];
+    if (!on) { ev.push({ t: "move", x, y }); cur = { x, y }; return ev; }
+    const ar = o.aspect || 16 / 9;
+    const dx = x - cur.x, dy = (y - cur.y) * ar, d = Math.hypot(dx, dy);
+    if (d < 1e-4) { ev.push({ t: "move", x, y }); return ev; }
+    const steps = Math.max(6, Math.min(42, Math.round(d * 46) + 5));
+    // 二次贝塞尔:控制点在中点往垂直方向偏一点(走一条浅弧,不是直线)
+    const mx = (cur.x + x) / 2, my = (cur.y + y) / 2, nx = -dy / d / ar, ny = dx / d, bend = (rnd() - 0.5) * d * R(0.08, 0.2);
+    const cx = mx + nx * bend, cy = my + ny * bend;
+    // 长距离偶尔冲过一点点再拉回来(人常这样)
+    const over = d > 0.25 && rnd() < 0.5 ? R(0.01, 0.03) : 0;
+    const fx = x + dx / d * over, fy = y + dy / d / ar * over;
+    const total = R(90, 150) + d * R(260, 420);   // 走完总共多少毫秒
+    for (let i = 1; i <= steps; i++) {
+      const t = ease(i / steps);
+      let px = (1 - t) * (1 - t) * cur.x + 2 * (1 - t) * t * cx + t * t * fx;
+      let py = (1 - t) * (1 - t) * cur.y + 2 * (1 - t) * t * cy + t * t * fy;
+      if (i < steps) { px = jig(px, 0.0015); py = jig(py, 0.0015); }
+      else { px = x; py = y; }   // 最后一步落在正点上
+      ev.push({ t: "move", x: clamp01(px), y: clamp01(py) });
+      if (i < steps) ev.push({ t: "sleep", ms: Math.round(total / steps * R(0.6, 1.4)) });
+    }
+    if (over) { ev.push({ t: "sleep", ms: Math.round(R(18, 45)) }, { t: "move", x, y });   // 冲过了再拉回来
+    }
+    cur = { x, y };
+    return ev;
+  }
+
+  function moveTo(x, y, o) { return pathTo(x, y, o); }
+
+  function click(x, y, o = {}) {
+    const b = o.b || 0, ev = pathTo(x, y, o);
+    if (!on) { for (let i = 0; i < (o.double ? 2 : 1); i++) ev.push({ t: "down", b, x, y }, { t: "up", b, x, y }); return ev; }
+    ev.push({ t: "sleep", ms: Math.round(R(40, 110)) });   // 到了先停一下再按
+    const hit = () => { const jx = jig(x, 0.001), jy = jig(y, 0.001); ev.push({ t: "down", b, x: jx, y: jy }, { t: "sleep", ms: Math.round(R(45, 110)) }, { t: "up", b, x: jx, y: jy }); };
+    hit();
+    if (o.double) { ev.push({ t: "sleep", ms: Math.round(R(80, 150)) }); hit(); }
+    return ev;
+  }
+
+  function scroll(x, y, d, o = {}) {
+    const ev = pathTo(x, y, o);
+    if (!on) { ev.push({ t: "wheel", d }); return ev; }
+    // 一下滚到位不像人:拆成几段,每段一格多一点,之间歇一下
+    const steps = Math.max(1, Math.min(8, Math.round(Math.abs(d) / 120)));
+    const per = d / steps;
+    for (let i = 0; i < steps; i++) ev.push({ t: "wheel", d: Math.round(per * R(0.8, 1.2)) }, { t: "sleep", ms: Math.round(R(30, 90)) });
+    return ev;
+  }
+
+  function keys(vks) {
+    const ev = [];
+    for (const v of vks) { ev.push({ t: "key", vk: v, down: true }); if (on) ev.push({ t: "sleep", ms: Math.round(R(18, 55)) }); }
+    for (const v of [...vks].reverse()) ev.push({ t: "key", vk: v, down: false });
+    return ev;
+  }
+
+  // 打字:一个字一个字,间隔有快有慢,偶尔停一下(像在想/看);太长了(>60)就整段送,免得太慢
+  function type(s, o = {}) {
+    s = String(s || "");
+    if (!on || s.length > (o.maxPerChar || 60)) return [{ t: "text", s }];
+    const ev = [];
+    for (const ch of s) {
+      ev.push({ t: "text", s: ch });
+      let ms = R(40, 130);
+      if (/\s/.test(ch)) ms += R(20, 80);
+      if (rnd() < 0.06) ms += R(150, 400);
+      ev.push({ t: "sleep", ms: Math.round(ms) });
+    }
+    return ev;
+  }
+
+  return { moveTo, click, scroll, keys, type, current: () => ({ ...cur }), setCurrent: (p) => { cur = { ...p }; }, on };
+}
+
+module.exports = { create, ease };

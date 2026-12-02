@@ -13,6 +13,7 @@ const path = require("path");
 const os = require("os");
 const { spawn } = require("child_process");
 const RASTER = require("./raster");
+const HUMAN = require("./humanize");
 
 const STR = { type: "string" }, INT = { type: "integer" }, NUM = { type: "number" };
 
@@ -94,18 +95,15 @@ function create(o = {}) {
   // 新的一句话：「停下」只管上一件事
   function reset() { stopped = false; }
 
+  // 像人一样动鼠标键盘(core/humanize.js):可整个关掉退回瞬移点按
+  const hm = HUMAN.create({ humanize: o.humanize, rng: o.rng });
+  const aspect = () => { try { return (drv.aspect && drv.aspect()) || 16 / 9; } catch (e) { return 16 / 9; } };
   const ratio = (v) => Math.max(0, Math.min(1, Number(v) / 1000));
   async function clickAt(x, y, a = {}) {
-    const b = a.button === "right" ? 2 : a.button === "middle" ? 1 : 0, ev = [{ t: "move", x, y }];
-    for (let i = 0; i < (a.double ? 2 : 1); i++) ev.push({ t: "down", b, x, y }, { t: "up", b, x, y });
-    await drv.input(ev);
+    const b = a.button === "right" ? 2 : a.button === "middle" ? 1 : 0;
+    await drv.input(hm.click(x, y, { b, double: a.double, aspect: aspect() }));
   }
-  async function keys(combo) {
-    const vks = parseKeys(combo), ev = [];
-    for (const v of vks) ev.push({ t: "key", vk: v, down: true });
-    for (const v of [...vks].reverse()) ev.push({ t: "key", vk: v, down: false });
-    await drv.input(ev);
-  }
+  async function keys(combo) { await drv.input(hm.keys(parseKeys(combo))); }
   async function ui(a = {}) {
     const r = await drv.ui({ max: Math.min(200, a.max || 120), find: a.find ? String(a.find).slice(0, 40) : "" });
     lastUi = r;
@@ -114,10 +112,11 @@ function create(o = {}) {
   }
   // 截屏给能看图的模型看；find 写要找的东西就让它报坐标（0～1000）
   async function lookAt(look, a = {}) {
-    const s = await drv.shot(1280);
+    // 只抓最前面那个窗口的原始像素(清楚、不缩放);没有这个能力就退回整屏
+    const s = drv.shotWindow ? await drv.shotWindow(a.detail ? 1920 : 1600).catch(() => drv.shot(1280)) : await drv.shot(1280);
     lastShot = s;
     if (!look) return { note: "这台电脑没有能看图的模型：用 pc_ui 读窗口里的按钮" };
-    const ask = "这是电脑屏幕的截图。" + (a.question ? "重点回答：" + String(a.question).slice(0, 200) + "。" : "说说屏幕上开着什么软件、在哪个界面、主要内容和能点的按钮。") +
+    const ask = (s.title ? `这是「${s.title}」窗口的截图(原始大小,没缩放)。` : "这是电脑屏幕的截图。") + (a.question ? "重点回答：" + String(a.question).slice(0, 200) + "。" : "说说屏幕上开着什么软件、在哪个界面、主要内容和能点的按钮。") +
       (a.find ? `\n再找出「${String(a.find).slice(0, 60)}」在截图上的位置，最后一行单独写 JSON：{"found":true,"x":横坐标,"y":纵坐标}，坐标按截图宽、高都算 1000 来写（左上角 0,0，右下角 1000,1000）；找不到写 {"found":false}。` : "") + "\n只说看得到的。";
     const seen = String(await look([s.url], ask) || "");
     let found = null;
@@ -316,7 +315,7 @@ function create(o = {}) {
           run: async (a) => {
             const t = String(a.text || "").slice(0, 2000); if (!t) throw new Error("没写要打的字");
             await need(`打字「${t.slice(0, 30)}」，操作电脑上的软件`);
-            busy("打字"); await drv.input([{ t: "text", s: t }]); if (a.enter) { await sleep(150); await keys("enter"); } await sleep(400); return { ok: true };
+            busy("打字"); await drv.input(hm.type(t)); if (a.enter) { await sleep(150); await keys("enter"); } await sleep(400); return { ok: true };
           } },
         { name: "pc_keys", desc: "按键 / 快捷键：比如 enter、esc、tab、ctrl+c、ctrl+v、ctrl+s、alt+tab、alt+f4、win+d、ctrl+l。times 按几次", params: { keys: STR, times: INT }, req: ["keys"],
           say: (a) => `按 ${a.keys}`,
@@ -330,7 +329,7 @@ function create(o = {}) {
           run: async (a) => {
             await need("滚动，操作电脑上的软件"); busy("滚动");
             const n = Math.max(1, Math.min(30, a.amount || 5)), x0 = Number.isFinite(+a.x) ? ratio(a.x) : 0.5, y0 = Number.isFinite(+a.y) ? ratio(a.y) : 0.5;
-            await drv.input([{ t: "move", x: x0, y: y0 }, { t: "wheel", d: (a.dir === "up" ? 1 : -1) * 120 * n }]); await sleep(400); return { ok: true };
+            await drv.input(hm.scroll(x0, y0, (a.dir === "up" ? 1 : -1) * 120 * n, { aspect: aspect() })); await sleep(400); return { ok: true };
           } },
         { name: "pc_look", desc: "截一张屏幕给能看图的模型看：question 写想知道什么（屏幕上开着什么、现在在哪个界面、刚才点对了没有）。要找东西的位置用 pc_find", params: { question: STR, find: STR },
           say: (a) => (a.find ? `在屏幕上找「${a.find}」` : "看一眼屏幕"),

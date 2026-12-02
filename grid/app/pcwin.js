@@ -17,6 +17,7 @@ function clean(evs) {
     else if (e.t === "wheel") out.push({ t: "wheel", d: Math.round(num(e.d, -3600, 3600)) });
     else if (e.t === "key") { const vk = Math.round(num(e.vk, 1, 254)); if (vk) out.push({ t: "key", vk, down: !!e.down }); }
     else if (e.t === "text" && typeof e.s === "string" && e.s) out.push({ t: "text", s: e.s.slice(0, 2000) });
+    else if (e.t === "sleep") out.push({ t: "sleep", ms: Math.round(num(e.ms, 0, 600)) });
   }
   return out;
 }
@@ -118,6 +119,13 @@ public static class LgPc {
     { ControlType.CheckBox.Id, "勾选框" }, { ControlType.RadioButton.Id, "单选" }, { ControlType.TreeItem.Id, "树节点" }, { ControlType.DataItem.Id, "数据项" },
     { ControlType.Slider.Id, "滑块" }, { ControlType.Document.Id, "文档" }, { ControlType.MenuBar.Id, "菜单栏" },
   };
+  [StructLayout(LayoutKind.Sequential)] public struct RC { public int L; public int T; public int R; public int B; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RC r);
+  public static string Rect(long id) {
+    IntPtr h = id != 0 ? new IntPtr(id) : GetForegroundWindow();
+    RC r; if (h == IntPtr.Zero || !GetWindowRect(h, out r)) return "null";
+    return "{\\"x\\":" + r.L + ",\\"y\\":" + r.T + ",\\"w\\":" + (r.R - r.L) + ",\\"h\\":" + (r.B - r.T) + ",\\"title\\":" + J(Title(h)) + "}";
+  }
   // 这个点上最上面的是谁的窗口：被别的窗口挡住的按钮、图标不算（点下去点到的是挡着的那个）
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
@@ -230,15 +238,18 @@ while ($true) {
       'focus'   { Reply $q.id $true ([string]([LgPc]::Focus([long]$q.hwnd))).ToLower() }
       'ui'      { Reply $q.id $true ([LgPc]::Ui([long]$q.hwnd, [int]$q.max, [string]$q.find)) }
       'uiall'   { Reply $q.id $true ([LgPc]::UiAll([int]$q.max)) }
+      'winrect' { Reply $q.id $true ([LgPc]::Rect([long]$q.hwnd)) }
       'input'   {
+        $slept = 0
         foreach ($e in $q.ev) {
           switch ($e.t) {
             'move'  { [LgPc]::Move([double]$e.x, [double]$e.y) }
             'down'  { [LgPc]::Move([double]$e.x, [double]$e.y); [LgPc]::Btn([int]$e.b, $true) }
-            'up'    { [LgPc]::Move([double]$e.x, [double]$e.y); [LgPc]::Btn([int]$e.b, $false); Start-Sleep -Milliseconds 40 }
+            'up'    { [LgPc]::Move([double]$e.x, [double]$e.y); [LgPc]::Btn([int]$e.b, $false); Start-Sleep -Milliseconds 12 }
             'wheel' { [LgPc]::Wheel([int]$e.d) }
-            'key'   { [LgPc]::Key([int]$e.vk, [bool]$e.down); Start-Sleep -Milliseconds 15 }
+            'key'   { [LgPc]::Key([int]$e.vk, [bool]$e.down) }
             'text'  { [LgPc]::Text([string]$e.s) }
+            'sleep' { if ($slept -lt 8000) { $m = [int]$e.ms; if ($m -gt 0) { Start-Sleep -Milliseconds $m; $slept += $m } } }
           }
         }
         Reply $q.id $true 'true'
@@ -281,7 +292,7 @@ const BUILTIN = { 记事本: "notepad.exe", 计算器: "calc.exe", 画图: "mspa
 function create(o = {}) {
   const log = o.log || (() => {});
   const isWin = (o.platform || process.platform) === "win32";
-  let p = null, buf = "", seq = 0, ready = null;
+  let p = null, buf = "", seq = 0, ready = null, lastSize = null;
   const wait = new Map();
   function start() {
     if (ready) return ready;
@@ -387,8 +398,29 @@ function create(o = {}) {
       const srcs = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: W, height: H } });
       const src = srcs.find((x) => x.display_id === String(d.id)) || srcs[0];
       if (!src || src.thumbnail.isEmpty()) throw new Error("截不到屏幕");
-      const sz = src.thumbnail.getSize();
+      const sz = src.thumbnail.getSize(); lastSize = sz;
       return { w: sz.width, h: sz.height, data: src.thumbnail.toBitmap() };
+    }),
+    aspect: () => (lastSize ? lastSize.width / lastSize.height : 16 / 9),
+    winRect: async (id = 0) => req("winrect", { hwnd: Number(id) || 0 }),
+    // 抓"最前面那个窗口"的原始像素(不缩放,除非比 maxEdge 还大):模型看到的就是清清楚楚的真窗口
+    shotWindow: async (maxEdge = 1600) => aside(async () => {
+      const { nativeImage, desktopCapturer, screen } = require("electron");
+      const d = screen.getPrimaryDisplay(), W = Math.round(d.size.width * d.scaleFactor), H = Math.round(d.size.height * d.scaleFactor);
+      const srcs = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: W, height: H } });
+      const src = srcs.find((x) => x.display_id === String(d.id)) || srcs[0];
+      if (!src || src.thumbnail.isEmpty()) throw new Error("截不到屏幕");
+      let img = src.thumbnail; const sz = img.getSize(); lastSize = sz;
+      let rect = null; try { rect = await req("winrect", { hwnd: 0 }); } catch (e) {}
+      let origin = { x: 0, y: 0 }, title = "";
+      if (rect && rect.w > 40 && rect.h > 40) {
+        const x = Math.max(0, Math.min(sz.width - 1, rect.x)), y = Math.max(0, Math.min(sz.height - 1, rect.y));
+        const w = Math.max(1, Math.min(sz.width - x, rect.w)), h = Math.max(1, Math.min(sz.height - y, rect.h));
+        img = img.crop({ x, y, width: w, height: h }); origin = { x, y }; title = rect.title || "";
+      }
+      let s2 = img.getSize(); const k = maxEdge / Math.max(s2.width, s2.height);
+      if (k < 1) { img = img.resize({ width: Math.round(s2.width * k), height: Math.round(s2.height * k), quality: "good" }); s2 = img.getSize(); }
+      return { url: "data:image/jpeg;base64," + img.toJPEG(92).toString("base64"), w: s2.width, h: s2.height, origin, title, scale: s2.width / (origin.w || img.getSize().width) };
     }),
     encode: (im) => { try { const { nativeImage } = require("electron"); return "data:image/jpeg;base64," + nativeImage.createFromBitmap(im.data, { width: im.w, height: im.h }).toJPEG(90).toString("base64"); } catch (e) { return null; } },
     input: async (ev) => { const c = clean(ev); if (!c.length) return 0; const mouse = c.some((e) => e.t === "down" || e.t === "up" || e.t === "move"); if (mouse) await aside(() => req("input", { ev: c }, 60000)); else await req("input", { ev: c }, 60000); return c.length; },

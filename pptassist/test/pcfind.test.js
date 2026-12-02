@@ -39,7 +39,7 @@ const rgbAt = (im, x, y) => { const i = (y * im.w + x) * 4; return [im.data[i + 
     busy: () => {}, idle: () => {},
   };
   const look = async (imgs, q) => { asked.push({ q, img: imgs[0] }); const a = answers.shift(); if (a == null) throw new Error("没准备回答：" + q.slice(0, 40)); return a; };
-  const pc = PC.create({ driver: drv, workdir: require("os").tmpdir() });
+  const pc = PC.create({ driver: drv, workdir: require("os").tmpdir(), rng: () => 0.5 });
   const T = pc.tools({ look });
   const find = by(T, "pc_find");
 
