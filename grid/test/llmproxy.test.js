@@ -12,9 +12,14 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
 (async () => {
   // 假的 DeepSeek：记下收到的密钥和请求，流式回两段 + usage
   const got = [];
+  let flashBusy = false;   // true:免费看图模型(glm-4.6v-flash)挤爆,回 1305
   const ds = http.createServer((q, r) => {
     let s = ""; q.on("data", (c) => (s += c)); q.on("end", () => {
       const j = JSON.parse(s); got.push({ auth: q.headers.authorization, j, path: q.url });
+      if (/\/zp\//.test(q.url) && j.model === "glm-4.6v-flash" && flashBusy) {   // 免费的挤爆了
+        r.writeHead(200, { "content-type": "application/json" }); return r.end(JSON.stringify({ error: { code: "1305", message: "该模型当前访问量过大，请您稍后再试" } }));
+      }
+      if (/\/zp\//.test(q.url)) { r.writeHead(200, { "content-type": "application/json" }); return r.end(JSON.stringify({ choices: [{ message: { content: "屏幕上是记事本，model=" + j.model } }], usage: { total_tokens: 20 } })); }
       if (j.stream) {
         r.writeHead(200, { "content-type": "text/event-stream" });
         r.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "你" } }] })}\n\n`);
@@ -50,11 +55,35 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
   assert.equal(r.status, 400); assert.match((await r.json()).error.message, /只能用/);
   r = await fetch(url + "/api/llm/v1/models", { headers: { authorization: "Bearer " + me.token } });
   assert.deepEqual((await r.json()).data.map((m) => m.id), ["deepseek-flash", "deepseek-v4-pro", "glm-4.6v-flash"]);
-  r = await post("/api/llm/v1/chat/completions", { model: "glm-4.6v-flash", messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }, { type: "text", text: "看图" }] }] }, me.token);
-  assert.equal(r.status, 200); await r.json();
+  const vme = app.core.join({ code: app.core.invite({ maxUses: 3 }).code, name: "看图测试", device: { host: "测试机" } });
+  const vreq = (tok) => post("/api/llm/v1/chat/completions", { model: "glm-4.6v-flash", messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }, { type: "text", text: "看图" }] }] }, tok || me.token);
+  r = await vreq();
+  assert.equal(r.status, 200); assert.equal((await r.json()).choices[0].message.content, "屏幕上是记事本，model=glm-4.6v-flash", "没限流时用免费的 flash");
   assert.equal(got[got.length - 1].auth, "Bearer zp.vision-secret", "看图模型走智谱的 Key");
   assert.equal(got[got.length - 1].path, "/zp/chat/completions");
   ok("加入了的电脑：调度中心用服务器上的密钥转发；只能用允许的模型；回答长度有上限");
+
+  // ---------- 看图：免费的挤爆了(1305)自动降到付费的 glm-4.6v ----------
+  flashBusy = true;
+  const before = got.length;
+  r = await vreq(vme.token);
+  assert.equal(r.status, 200, "降级后照样成功");
+  assert.equal((await r.json()).choices[0].message.content, "屏幕上是记事本，model=glm-4.6v", "自动换成了付费的 glm-4.6v");
+  const tried = got.slice(before).map((x) => x.j.model);
+  assert.deepEqual(tried, ["glm-4.6v-flash", "glm-4.6v"], "先试免费 flash(被限流)→ 再试付费 glm-4.6v");
+  assert.ok(got.slice(before).every((x) => x.j.stream === false), "看图整段收(不流式)");
+  // 对外只报免费的那个,付费兜底不摆出来
+  r = await fetch(url + "/api/llm/v1/models", { headers: { authorization: "Bearer " + me.token } });
+  assert.ok(!(await r.json()).data.some((m) => m.id === "glm-4.6v"), "付费兜底模型不对外列出");
+  // 关掉兜底:免费挤爆就直接把错误回去(不花付费的钱)
+  flashBusy = true;
+  const appF = Server.create({ data: path.join(tmp, "sF"), env: { ...env, LAOLAO_VISION_FALLBACK: "" }, noTick: true });
+  const portF = await appF.listen(0, "127.0.0.1");
+  const meF = appF.core.join({ code: appF.core.invite({ maxUses: 2 }).code, name: "小明", device: { host: "台式" } });
+  r = await fetch(`http://127.0.0.1:${portF}/api/llm/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + meF.token }, body: JSON.stringify({ model: "glm-4.6v-flash", messages: [{ role: "user", content: "看图" }] }) });
+  assert.match(JSON.stringify(await r.json()), /访问量过大|1305/, "关掉兜底:免费挤爆就如实回错,不偷偷花钱");
+  flashBusy = false;
+  ok("看图：免费的 GLM-4.6V-Flash 被限流(1305/1302/429)就自动降到付费的 glm-4.6v；付费兜底不对外摆出；可关掉兜底");
 
   // ---------- 捞小智那边：加入了默认就用捞捞内置，不用填 Key；流式经调度中心走通；密钥不到老师电脑上 ----------
   const cloud = CLOUD.create({ file: path.join(tmp, "me", "cloud.json"), laolao: () => ({ server: url, token: me.token }) });
@@ -83,7 +112,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
   // 看图：捞捞内置的看图模型（图片原样发过去，不像 DeepSeek 那样换成一句话）
   assert.deepEqual(cloud.eyesList(), ["laolao/glm-4.6v-flash"]);
   const seenTxt = await cloud.look(["data:image/png;base64,AAAA"], "屋顶盖住墙了吗");
-  assert.equal(seenTxt, "你好"); const lastReq = got[got.length - 1];
+  assert.equal(seenTxt, "屏幕上是记事本，model=glm-4.6v-flash"); const lastReq = got[got.length - 1];
   assert.equal(lastReq.j.model, "glm-4.6v-flash"); assert.ok(JSON.stringify(lastReq.j.messages).includes("image_url"), "图片原样发给看图模型");
   ok("捞小智：加入了默认就用捞捞内置 DeepSeek（不用填 Key），流式经调度中心一段一段回来；界面上没有密钥");
 

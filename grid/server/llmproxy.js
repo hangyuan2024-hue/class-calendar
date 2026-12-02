@@ -21,9 +21,20 @@ function create(o = {}) {
   const zkey = () => String(env.LAOLAO_ZHIPU_KEY || "").trim();
   const zbase = () => String(env.LAOLAO_ZHIPU_BASE || "https://open.bigmodel.cn/api/paas/v4").replace(/\/+$/, "");
   const VISION = () => String(env.LAOLAO_VISION_MODELS || "glm-4.6v-flash").split(/[,\s]+/).filter(Boolean);
+  // 免费看图模型挤爆（限流）时自动降到的付费模型（便宜：约 1 元 / 3 元每百万 token）；设 LAOLAO_VISION_FALLBACK= 关掉
+  const VISFALL = () => (env.LAOLAO_VISION_FALLBACK != null ? String(env.LAOLAO_VISION_FALLBACK) : "glm-4.6v").split(/[,\s]+/).filter(Boolean);
+  const zModels = () => [...VISION(), ...VISFALL()];   // 这些都转智谱
+  const isVision = (m) => zModels().includes(m);
   const dsModels = () => (key() ? String(env.LAOLAO_LLM_MODELS || "deepseek-flash,deepseek-v4-pro").split(/[,\s]+/).filter(Boolean) : []);
-  const models = () => [...dsModels(), ...(zkey() ? VISION() : [])];
-  const route = (m) => (VISION().includes(m) && zkey() ? { key: zkey(), url: zbase() + "/chat/completions" } : dsModels().includes(m) ? { key: key(), url: base() + "/chat/completions" } : null);
+  const models = () => [...dsModels(), ...(zkey() ? VISION() : [])];   // 对外只报免费的那个，付费兜底不摆出来（客户端不会主动点它）
+  const route = (m) => (isVision(m) && zkey() ? { key: zkey(), url: zbase() + "/chat/completions" } : dsModels().includes(m) ? { key: key(), url: base() + "/chat/completions" } : null);
+  // 智谱限流 / 太忙：1302(频率/并发超限)、1305(访问量过大)、HTTP 429/503/5xx → 换下一个模型再试
+  const overloaded = (status, body) => {
+    if (status === 429 || status === 503 || (status >= 500 && status < 600)) return true;
+    const m = String(body || "").match(/"code"\s*:\s*"?(\d+)"?/);
+    if (m && ["1302", "1305", "1113"].includes(m[1])) return true;
+    return /访问量过大|并发[^"]{0,6}超限|频率[^"]{0,6}超限|请稍后|稍后再试|rate.?limit|overload|too\s*many|try again/i.test(String(body || ""));
+  };
   const dailyReq = () => num(env.LAOLAO_LLM_DAILY_REQ, 3000);
   const dailyTok = () => num(env.LAOLAO_LLM_DAILY_TOKENS, 4000000);
   const maxConc = () => num(env.LAOLAO_LLM_CONCURRENCY, 4);
@@ -61,8 +72,9 @@ function create(o = {}) {
     let j;
     try { j = JSON.parse((await readBody(req, 6e6)).toString("utf8") || "{}"); } catch (e) { return err(res, e.status || 400, e.status ? e.message : "格式不对"); }
     if (!j || !Array.isArray(j.messages) || !j.messages.length) return err(res, 400, "messages 不能是空的");
+    const wantVision = isVision(j.model);
     const up0 = route(j.model);
-    if (!up0) return err(res, VISION().includes(j.model) ? 503 : 400, VISION().includes(j.model) ? "捞捞内置的看图模型还没开通（管理员没在服务器上填智谱的 Key）" : `捞捞内置只能用这几个模型：${models().join("、")}`, VISION().includes(j.model) ? "not_configured" : "laolao_error");
+    if (!up0) return err(res, wantVision ? 503 : 400, wantVision ? "捞捞内置的看图模型还没开通（管理员没在服务器上填智谱的 Key）" : `捞捞内置只能用这几个模型：${models().join("、")}`, wantVision ? "not_configured" : "laolao_error");
     if (j.max_tokens != null) j.max_tokens = Math.min(Math.max(1, +j.max_tokens || 1), maxOut());
     j.n = 1;
     if (j.stream) j.stream_options = { include_usage: true };
@@ -71,6 +83,46 @@ function create(o = {}) {
     s.req++; save();
     running.set(dev.id, (running.get(dev.id) || 0) + 1);
     const done = () => { const n = (running.get(dev.id) || 1) - 1; if (n > 0) running.set(dev.id, n); else running.delete(dev.id); };
+
+    // 看图：免费的挤不进去（限流）就自动降到付费的。回答很短，整段收完再判断，收完才回给老师
+    if (wantVision) { handleVision().catch(() => { done(); if (!res.headersSent) err(res, 502, "看图没成功，稍后再试"); }); return; }
+    async function handleVision() {
+      const wantStream = !!j.stream;
+      const chain = [j.model, ...VISFALL().filter((m) => m !== j.model && route(m))];
+      let good = null, last = null;
+      for (const m of chain) {
+        if (res.writableEnded) { done(); return; }   // 老师按了停
+        const rr = await callUp(m, j);
+        last = rr;
+        if (rr.status < 400 && !overloaded(rr.status, rr.buf)) { good = { ...rr, model: m }; break; }
+        log(`看图 ${m} 没成（${rr.status}${overloaded(rr.status, rr.buf) ? " 限流" : ""}）：${chain.indexOf(m) < chain.length - 1 ? "换下一个" : "没有下一个了"}`);
+      }
+      done();
+      const out = good || last || { status: 502, buf: '{"error":{"message":"看图没成功"}}' };
+      const mt = String(out.buf).match(/"total_tokens"\s*:\s*(\d+)/); if (mt) { s.tok += +mt[1]; save(); }
+      if (res.writableEnded) return;
+      if (wantStream) {
+        res.writeHead(good ? 200 : out.status || 502, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
+        if (good) { let content = ""; try { content = JSON.parse(out.buf).choices[0].message.content || ""; } catch (e) {} res.write("data: " + JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: "stop" }] }) + "\n\n"); res.write("data: " + JSON.stringify({ choices: [], usage: (() => { try { return JSON.parse(out.buf).usage || {}; } catch (e) { return {}; } })() }) + "\n\n"); }
+        else res.write("data: " + JSON.stringify({ error: { message: "看图模型都挺忙的，稍后再试" } }) + "\n\n");
+        res.end("data: [DONE]\n\n");
+      } else { res.writeHead(good ? 200 : out.status || 502, { "content-type": "application/json", "cache-control": "no-store" }); res.end(out.buf); }
+    }
+    // 向上游要一整段（不流式，看图回答短）：返回 { status, buf }
+    function callUp(model, body) {
+      return new Promise((resolve) => {
+        const r = route(model); if (!r) return resolve({ status: 400, buf: '{"error":{"message":"没有这个看图模型"}}' });
+        const b = Buffer.from(JSON.stringify({ ...body, model, stream: false, stream_options: undefined, n: 1 }));
+        const uu = new URL(r.url), L = uu.protocol === "http:" ? http : https;
+        const rq = L.request(uu, { method: "POST", timeout: 120000, ...(o.agent ? { agent: o.agent } : {}), headers: { "content-type": "application/json", "content-length": b.length, authorization: "Bearer " + r.key, accept: "application/json" } }, (rr) => {
+          const cs = []; rr.on("data", (c) => cs.push(c)); rr.on("end", () => resolve({ status: rr.statusCode, buf: Buffer.concat(cs).toString("utf8") })); rr.on("error", () => resolve({ status: 502, buf: '{"error":{"message":"上游出错"}}' }));
+        });
+        rq.on("timeout", () => rq.destroy(new Error("timeout")));
+        rq.on("error", () => resolve({ status: 502, buf: '{"error":{"message":"连不上看图服务"}}' }));
+        rq.end(b);
+      });
+    }
+
     const bodyOut = Buffer.from(JSON.stringify(j));
     const url = new URL(up0.url);
     const lib = url.protocol === "http:" ? http : https;
@@ -98,7 +150,7 @@ function create(o = {}) {
 
   function stats(days = 7) {
     const ks = Object.keys(use).sort().slice(-days);
-    return { configured: !!key(), vision: !!zkey(), keyTail: key() ? key().slice(-4) : "", models: models(), limits: { dailyReq: dailyReq(), dailyTokens: dailyTok(), concurrency: maxConc() },
+    return { configured: !!key(), vision: !!zkey(), visionFallback: zkey() ? VISFALL() : [], keyTail: key() ? key().slice(-4) : "", models: models(), limits: { dailyReq: dailyReq(), dailyTokens: dailyTok(), concurrency: maxConc() },
       days: ks.map((d) => ({ day: d, members: Object.entries(use[d]).map(([name, v]) => ({ name, ...v })).sort((a, b) => b.tok - a.tok) })) };
   }
   return { handle, stats };
