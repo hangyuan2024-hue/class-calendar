@@ -53,7 +53,7 @@ const rgbAt = (im, x, y) => { const i = (y * im.w + x) * 4; return [im.data[i + 
   let r = await find.run({ what: "播放按钮" });
   assert.ok(r.found && r.n === 1 && r.x === 510 && r.y === 915 && r.sure && /按名字/.test(r.how), JSON.stringify(r));
   assert.equal(asked.length, 0, "按名字找到：不用看图");
-  answers = ["0", "无"];
+  answers = ['{"found":false}', "0", "无"];   // 先问"框出来"（找不到），再标号挑、画格子
   r = await find.run({ what: "网易云音乐" });
   assert.ok(!r.found && /win\+d/.test(r.note), "被挡住的桌面图标不能点：" + JSON.stringify(r));
   r = await by(PC.create({ driver: { ...drv, grab: null } }).tools({ look }), "pc_find").run({ what: "网易云音乐" });
@@ -69,27 +69,27 @@ const rgbAt = (im, x, y) => { const i = (y * im.w + x) * 4; return [im.data[i + 
     { scope: "window", type: "按钮", name: "ic_play", x: 0.6, y: 0.5, w: 0.03, h: 0.04 },
     { scope: "window", type: "按钮", name: "ic_next", x: 0.7, y: 0.5, w: 0.03, h: 0.04 },
   ].filter((x) => x.name);
-  asked.length = 0; answers = ["2", "是"];
+  asked.length = 0; answers = ['{"found":false}', "2", "是"];
   r = await find.run({ what: "下一首" });
   assert.ok(r.found && r.name === "ic_next" && /标号/.test(r.how) && r.sure, JSON.stringify(r));
-  assert.match(asked[0].q, /编号/); assert.match(asked[1].q, /红色圆圈/);
-  assert.ok(/^data:image\/png;base64,/.test(asked[0].img), "截图上画了框和编号送去");
+  assert.match(asked[0].q, /bbox_2d/); assert.match(asked[1].q, /编号/); assert.match(asked[2].q, /红色圆圈/);
+  assert.ok(/^data:image\/png;base64,/.test(asked[1].img), "截图上画了框和编号送去");
   // 挑了但核对说不对 → 不信它，画格子放大找
-  asked.length = 0; answers = ["1", "不是", "C2", "B2", "B2", "B2", "是"];
+  asked.length = 0; answers = ['{"found":false}', "1", "不是", "C2", "B2", "B2", "B2", "是"];
   r = await find.run({ what: "下一首" });
   assert.ok(r.found && /格子/.test(r.how) && r.sure, JSON.stringify(r));
   assert.equal(r.x, 374); assert.equal(r.y, 311, "四轮越放越细：C2 → B2 → B2 → B2");
-  assert.match(asked[2].q, /6 列 × 4 行/); assert.match(asked[3].q, /4 列 × 4 行/); assert.match(asked[5].q, /3 列 × 3 行/);
+  assert.match(asked[3].q, /6 列 × 4 行/); assert.match(asked[4].q, /4 列 × 4 行/); assert.match(asked[6].q, /3 列 × 3 行/);
   ok("名字对不上：框出来标号让看图模型挑，再画红圈核对；核对说不对就画格子放大找");
 
   // 读不出按钮的软件：直接画格子；核对不像 → sure=false，不自动点
-  items = []; asked.length = 0; answers = ["A1", "D3", "C3", "B2", "不是"];
+  items = []; asked.length = 0; answers = ['{"found":false}', "A1", "D3", "C3", "B2", "不是"];
   r = await find.run({ what: "发送按钮", click: true });
   assert.ok(r.found && r.sure === false && !r.clicked, "核对不像：不自动点，告诉它不确定");
-  answers = ["无"]; r = await find.run({ what: "不存在的东西" });
+  answers = ['{"found":false}', "无"]; r = await find.run({ what: "不存在的东西" });
   assert.ok(!r.found && /没找到/.test(r.note));
   // 找到、核对过：click=true 直接点
-  answers = ["F4", "D3", "C3", "B2", "是"]; ev.length = 0;
+  answers = ['{"found":false}', "F4", "D3", "C3", "B2", "是"]; ev.length = 0;
   r = await find.run({ what: "右下角的按钮", click: true, double: true });
   assert.ok(r.clicked && ev.filter((e) => e.t === "down").length === 2, "双击");
   ok("读不出按钮的软件：画格子四轮放大找；核对不像就不自动点；没有就说没有；click=true 核对过直接点");
@@ -177,12 +177,12 @@ const rgbAt = (im, x, y) => { const i = (y * im.w + x) * 4; return [im.data[i + 
     assert.ok(cvBoxes.length >= 2, "本地 CV 能从截图里框出按钮和图标：" + cvBoxes.length);
     // 窗口读不出任何按钮，但截图能看；标号挑中 1 号、核对通过
     const drvCv = { ...drv, uiAll: async () => ({ window: "酷狗音乐", items: [] }), ui: async () => ({ window: "酷狗音乐", items: [] }), grab: async () => ({ w: W, h: H, data: scr.data }) };
-    let picks = ["1", "是"]; const lookCv = async (imgs, q) => { askedCv.push(q); return picks.shift(); };
+    let picks = ['{"found":false}', "1", "是"]; const lookCv = async (imgs, q) => { askedCv.push(q); return picks.shift(); };
     const askedCv = [];
     const pcCv = PC.create({ driver: drvCv, workdir: require("os").tmpdir(), rng: () => 0.5 });
     const rc = await by(pcCv.tools({ look: lookCv }), "pc_find").run({ what: "播放按钮" });
     assert.ok(rc.found && /本地框出来/.test(rc.how), "窗口读不出时，本地 CV 框出来标号挑也能找到：" + JSON.stringify(rc));
-    assert.match(askedCv[0], /编号/);
+    assert.match(askedCv[0], /bbox_2d/); assert.match(askedCv[1], /编号/);
     ok("读不出按钮的软件：本地 CV 从原图里框出能点的东西，标号让看图模型挑一个（省掉来回画格子）");
   }
 
