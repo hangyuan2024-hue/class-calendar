@@ -31,7 +31,12 @@
     cur = q.shift();
     bar.querySelector(".pm-t").textContent = (cur.who && cur.who !== "捞小智" ? "" : "捞小智想") + cur.title + (q.length ? `（还有 ${q.length} 个等着）` : "");
     bar.querySelector(".pm-w").textContent = [cur.detail, `这一类：${cur.label}`].filter(Boolean).join(" · ");
-    const c = bar.querySelector(".pm-code"); c.hidden = !cur.code; c.open = false; c.querySelector("pre").textContent = cur.code || "";
+    const c = bar.querySelector(".pm-code"); c.hidden = !cur.code; c.open = cur.kind === "cmd"; c.querySelector("pre").textContent = cur.code || "";   // 命令：原文直接摊开给你看
+    c.querySelector("summary").textContent = cur.kind === "cmd" ? "要执行的命令 / 要写的内容" : "看要执行的代码";
+    // 要小心的（删一大片、改系统）：只能「允许这一次」或「不允许」
+    bar.classList.toggle("pm-strict", !!cur.strict);
+    for (const k of ["session", "always"]) bar.querySelector(`[data-c="${k}"]`).hidden = !!cur.strict;
+    if (cur.strict) bar.querySelector(".pm-w").textContent = "这条会删东西或改系统设置，请看清楚再允许 · " + bar.querySelector(".pm-w").textContent;
     bar.hidden = false;
     // 不抢输入框的焦点；正在打字的话不打断
     const a = document.activeElement;

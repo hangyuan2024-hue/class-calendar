@@ -209,7 +209,8 @@ function create(o) {
     //   上一句在改 Office 的文件、捞小智里又没开着 PPT：「再加粗一点」「标题改红」这种改格式的话接着算 Office 的
     const off = officeTools.length > 0 && (OFFICE.RE.test(text) || (offLive && !cam && !chk && !mm && !bl && !cur) || (!cur && !cam && lastKind.split("+").includes("office") && ppt));
     const br = browserTools.length > 0 && RE_BROWSE.test(text);
-    return [ppt && "ppt", cam && "campus", chk && "check", mm && "mindmap", bl && "blender", off && "office", br && "browse"].filter(Boolean).join("+") || lastKind || (cur ? "ppt" : "campus");
+    const pc = pcTools.length > 0 && PC.RE_PC.test(text), cmd = cmdTools.length > 0 && PC.RE_CMD.test(text);
+    return [ppt && !pc && "ppt", cam && !pc && !cmd && "campus", chk && "check", mm && "mindmap", bl && "blender", off && "office", br && "browse", pc && "pc", cmd && "cmd"].filter(Boolean).join("+") || lastKind || (cur ? "ppt" : "campus");
   }
   const liveOf = (x) => !!(x && x.live && (() => { try { return x.live(); } catch (e) { return false; } })());
   // 按「哪几类事」挑工具
@@ -217,7 +218,7 @@ function create(o) {
     // 联网的工具：搜网页、读网页一直带；新闻、视频、图片这几个只在说到的时候带（少带几个工具，省 token）
     const names = new Set(["make_ppt", "make_file", ...webTools.filter((t) => !t.when || t.when(text)).map((t) => t.name), ...groundTools.map((t) => t.name)]);
     const ks = kind.split("+"), has = (k) => ks.includes(k), only = (k) => kind === k;
-    const other = has("campus") || has("check") || has("blender") || has("office") || has("browse") || has("chat");
+    const other = has("campus") || has("check") || has("blender") || has("office") || has("browse") || has("chat") || has("pc") || has("cmd");
     if (cur && (has("ppt") || !other)) { for (const n of PPT_NAMES) names.add(n); if (imgs && imgs.length) names.add("photo_to_slide"); }
     if (has("campus") || (!cur && !other && !has("ppt") && !has("mindmap") && !has("schedule"))) for (const t of campusTools) names.add(t.name);
     if (has("office")) for (const t of officeTools) names.add(t.name);
@@ -225,6 +226,8 @@ function create(o) {
     if (has("mindmap")) for (const t of mindmapTools) names.add(t.name);
     if (has("blender")) for (const t of blenderTools) names.add(t.name);
     if (has("browse")) for (const t of browserTools) names.add(t.name);
+    if (has("pc")) for (const t of pcTools) names.add(t.name);
+    if (has("pc") || has("cmd")) for (const t of cmdTools) names.add(t.name);   // 操作软件时也可能要执行命令（反过来不带鼠标键盘）
     if (scheduleTools.length && (has("schedule") || SCHED.RE.test(text))) for (const t of scheduleTools) names.add(t.name);
     if (teamMode || has("big") || RE_BIG.test(text) || text.length > 120) names.add("team_work");
     if (folder && folder.root()) for (const t of folderTools) names.add(t.name);
@@ -249,13 +252,15 @@ function create(o) {
     blender: "在 Blender 里建模、改模型、渲染、动画",
     browse: "上网查资料、打开某个网站、在网页上找东西或操作（用浏览器）",
     schedule: "定时、提醒、每天 / 每周到点做某件事",
+    pc: "操作电脑上的软件：打开程序、放音乐 / 视频、切歌、调音量、切窗口、在别的软件里点按钮和打字（模拟人用鼠标键盘）",
+    cmd: "在电脑上执行命令：装环境（Python、Node、库）、写代码并运行、查电脑信息（IP、显卡、磁盘）",
     big: "很大的任务：要分好几块、对比好几样、写整套方案报告",
     chat: "闲聊、讲题、问常识、写一段文字，不用上面任何一样",
   };
   async function routeKinds(text, imgs, fallback) {
     const model = o.router === false ? null : rcloud();
     if (!model || !o.llm || !o.llm.chat) return null;
-    const avail = Object.keys(ROUTE_KINDS).filter((k) => ({ office: officeTools.length, blender: blenderTools.length, browse: browserTools.length, mindmap: mindmapTools.length, schedule: scheduleTools.length }[k] ?? 1));
+    const avail = Object.keys(ROUTE_KINDS).filter((k) => ({ office: officeTools.length, blender: blenderTools.length, browse: browserTools.length, mindmap: mindmapTools.length, schedule: scheduleTools.length, pc: pcTools.length, cmd: cmdTools.length }[k] ?? 1));
     let offNow = "";
     if (officeTools.length && liveOf(o.office) && o.office.summary) offNow = await Promise.race([o.office.summary(1500).catch(() => ""), new Promise((r) => setTimeout(() => r(""), 1600))]);
     const ctx = [
@@ -266,7 +271,7 @@ function create(o) {
       lastUser ? `上一句：「${lastUser}」（当时判断是 ${lastKind || "?"}）` : "",
     ].filter(Boolean).join("\n");
     const sys = "你是分类器：判断老师这句话要做哪几类事，只输出 JSON，如 {\"kinds\":[\"office\"]}。可选：\n" + avail.map((k) => `${k}：${ROUTE_KINDS[k]}`).join("\n") +
-      "\n规则：按意思判断，不看有没有某个词（「表格」可能是 PPT 里的表格、Excel 表格、也可能只是闲聊）；同时开着几样东西时，看说的是哪一个；只是接着上一句（「再大一点」「好的」「继续」）就沿用上一句的类别；可以多选，最多 3 个。";
+      (pcTools.length ? "\n要真的去动电脑上的软件才算 pc（「放首歌」「打开微信」「帮我把音量调小」是 pc；「怎么用微信」「推荐几首歌」只是 chat）；要真的执行命令、装东西、写代码跑起来才算 cmd（「讲讲 Python 的 for 循环」是 chat）。" : "") + "\n规则：按意思判断，不看有没有某个词（「表格」可能是 PPT 里的表格、Excel 表格、也可能只是闲聊）；同时开着几样东西时，看说的是哪一个；只是接着上一句（「再大一点」「好的」「继续」）就沿用上一句的类别；可以多选，最多 3 个。";
     const ask = o.llm.chat([{ role: "system", content: sys }, { role: "user", content: ctx + "\n\n这一句：「" + String(text || "").slice(0, 400) + "」" }], { model, think: false, maxTokens: 40, temperature: 0 });
     const r = await Promise.race([ask, new Promise((_, j) => setTimeout(() => j(new Error("分类超时")), o.routerTimeout || 3500))]);
     const out = String((r && typeof r === "object" ? (r.content || r.text || "") : r) || "");
@@ -294,6 +299,7 @@ function create(o) {
     const hasBlender = names ? names.has("blender_run") : blenderTools.length > 0;
     const hasOffice = names ? names.has("office_edit") : officeTools.length > 0;
     const hasBrowser = names ? names.has("browser_open") : browserTools.length > 0;
+    const hasPc = names ? (names.has("pc_ui") || names.has("cmd_run")) : pcAll.length > 0;
     return `你是「捞小智」，捞捞课程表的校园智能体：会讲题、会做 PPT 和改 PPT、会帮师生办教务的事。
 
 你会${hasCheck ? "四" : "三"}类事，按对方说的挑：
@@ -331,6 +337,8 @@ ${names && names.has("schedule_add") ? `定时任务：对方说「每天 / 每�
    · Blender 的代码只写在 blender_run 里，回答里不要贴代码，用一句话说做了什么。
 ` : ""}${hasOffice ? `六、${officeNow ? "（现在电脑上：" + officeNow + "。）\n" : ""}${OFFICE.RULES}
 ` : ""}${hasBrowser ? `七、${BROWSE.RULES}
+` : ""}${hasPc ? `八、${o.pc.RULES}${names && !names.has("pc_ui") ? "\n（这一句只带了执行命令的工具；要操作软件的话告诉对方说清楚要操作哪个软件。）" : ""}
+（命令默认在「${o.pc.workdir()}」里执行，你写的文件也放这里。）
 ` : ""}回答用简体中文，口语化；不要输出 JSON 和代码（公式的 LaTeX、讲题时的代码除外）。
 回答要有内容：讲题、讲知识至少讲清楚一个完整的点——是什么、为什么、举一个具体的例子（五到八句话）。对方说了想学什么就直接讲下去，不要只说一两句就反问「你从哪一步开始」；讲完一个点，最后再问一句要不要接着讲下一步。办事、闲聊照常简短。${hasTeam ? `
 大任务（要分别查好几样再对比、分几部分写、出一整套题、整理一学期的安排…）→ 用 team_work 拆成几件互不依赖的小事，交给几个助手同时做，拿到结果再汇总成一个完整的回答；${teamMode ? "对方打开了「多个助手一起做」，能拆就拆。" : "一步就能答的、闲聊、讲一道题不要拆。"}办事（请假、调课、审批）你自己来，不要交给助手。` : ""}
@@ -443,6 +451,10 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   // 定时任务（core/schedule.js）：说「每天 7 点提醒我…」「每周五做一份本周小结」就建一个；后台到点跑（捞捞算力 / 捞小智的 show.js）
   const SCHED = require("./schedule");
   const scheduleTools = o.schedule ? o.schedule.tools() : [];
+  // 操作电脑（core/pc.js）：模拟鼠标键盘用电脑上的软件（pc_*，要有 driver：电脑版 Windows 上才有）、执行命令写代码（cmd_run、file_*）
+  const PC = require("./pc");
+  const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look }) : [];
+  const pcTools = pcAll.filter((t) => t.name.startsWith("pc_")), cmdTools = pcAll.filter((t) => !t.name.startsWith("pc_"));
   const tools = [
     { name: "make_ppt", desc: "按要求从头做一份新的 PPT（.pptx）。title 整份的标题，subtitle 副标题（课程、章节），theme 配色（" + Object.entries(DECK.THEMES).map(([k, v]) => `${k} ${v.name}`).join(" / ") + "，不写用 blue），slides 每一页（封面不用写，会自动加）",
       params: { title: { type: "string" }, subtitle: { type: "string" }, theme: { type: "string", enum: Object.keys(DECK.THEMES) }, slides: { type: "array", items: { type: "object", properties: AGENT.PAGE } } }, req: ["title", "slides"], changes: true,
@@ -471,10 +483,11 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
     ...officeTools,
     ...browserTools,
     ...scheduleTools,
+    ...pcAll,
   ];
   const isPpt = new Set(PPT_NAMES);
   let tap = null;       // 考试的时候看它调了哪些工具
-  const agent = AGENT.create({ llm: o.llm, deck: () => (cur ? cur.d : null), tools, system: async (names) => { if (names && names.has("office_edit") && o.office && o.office.summary) officeNow = await o.office.summary(4000); return SYS(names); }, pick: pickSmart, onEvent: (e) => { if (tap) try { tap(e); } catch (x) {} if (o.onEvent) o.onEvent(e); }, maxRounds: (names) => (names && names.has("blender_run") ? o.blenderRounds || 60 : o.maxRounds || 10), maxResult: o.maxResult || 3500,
+  const agent = AGENT.create({ llm: o.llm, deck: () => (cur ? cur.d : null), tools, system: async (names) => { if (names && names.has("office_edit") && o.office && o.office.summary) officeNow = await o.office.summary(4000); return SYS(names); }, pick: pickSmart, onEvent: (e) => { if (tap) try { tap(e); } catch (x) {} if (o.onEvent) o.onEvent(e); }, maxRounds: (names) => (names && names.has("blender_run") ? o.blenderRounds || 60 : names && (names.has("pc_ui") || names.has("cmd_run")) ? o.pcRounds || 40 : o.maxRounds || 10), maxResult: o.maxResult || 3500,
     // 改了手上这份 PPT：马上存盘（界面上的预览跟着变）
     onChanged: async (name) => (isPpt.has(name) && cur ? saveCur() : null) });
 
@@ -540,11 +553,12 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
       await boot; lastImgs = Array.isArray(images) ? images.slice(0, 6) : [];
       if (rbusy || agent.busy()) throw new Error("上一句还没说完");
       const t = String(text || "").trim();
+      if (o.pc) o.pc.reset();
       const pre = await researchSend(t, images);
       if (pre === true) return;
       return agent.send(pre && pre.hint ? t + "\n\n" + pre.hint : text, images);
     },
-    stop: () => { team.stop(); if (rbusy) { rbusy.stopped = true; return true; } return agent.stop(); },
+    stop: () => { team.stop(); if (o.pc) o.pc.stop(); if (rbusy) { rbusy.stopped = true; return true; } return agent.stop(); },
     // 回答下面的「这个来源不对」：这个网站信誉 -1，用过它的知识卡片作废
     sourceBad: (url) => { reputation.mark(url, false); reputation.flush(); let n = 0; for (const c of cards.list()) if ((c.mats || []).some((m) => m.src === url)) { cards.remove(c.q); n++; } return { ok: true, cards: n, score: reputation.score(url) }; },
     research, reputation, cards, reset: () => agent.reset(), load: (ms) => { lastKind = ""; return agent.load(ms); }, busy: () => !!rbusy || agent.busy(), history: () => agent.history(),

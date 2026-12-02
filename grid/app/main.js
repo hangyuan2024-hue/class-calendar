@@ -22,7 +22,11 @@ if (app.isPackaged) {
 }
 // 捞小智的内置浏览器（browser.js）：单独的沙箱窗口，用到才建
 const sandboxBrowser = require("./browser").create({ icon: path.join(__dirname, "renderer", "icon.png"), quitting: () => quitting, log: (m) => console.log(m) });
+// 捞小智操作电脑（app/pcwin.js）：模拟鼠标键盘；动手时捞小智窗口缩下去，屏幕上方一条「停下」
+const pcDriver = require("./pcwin").create({ win: () => win, onStop: () => { try { svc.H.showStop(); } catch (e) {} }, log: (m) => console.log(m) });
+app.on("will-quit", () => { try { pcDriver.close(); } catch (e) {} });
 const svc = createService({
+  pcDriver, documents: () => app.getPath("documents"),
   browserAdapter: sandboxBrowser,
   user: app.getPath("userData"),
   autoDrive: true,

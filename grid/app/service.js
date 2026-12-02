@@ -676,6 +676,7 @@ function createService(o) {
       // 捞捞内置 DeepSeek 先走 HTTPS 域名（443 端口哪儿都通、口令加密）；不通再走调度中心的地址（http://IP:8787，有的网络连不上这个端口）
       llmHttps: () => (EDITION.open ? "" : "https://dl.laolaokechengbiao.cn"), llm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
     captureScreen: o.captureScreen,
+    pcDriver: o.pcDriver, documents: o.documents,
     notify: o.notify, attention: o.attention,
     renderPage: o.renderPage,
     browserAdapter: o.browserAdapter,

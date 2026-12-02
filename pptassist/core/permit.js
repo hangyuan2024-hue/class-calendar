@@ -13,6 +13,8 @@ const KINDS = {
   browser: { label: "在网页上点「付款 / 删除 / 发送 / 提交」", desc: "捞小智用内置浏览器查东西时，点这类会花钱、删东西、替你发东西的按钮", def: "ask" },
   app: { label: "打开电脑上的程序", desc: "比如打开 Blender", def: "ask" },
   mcp: { label: "外面的 AI 经捞小智操作电脑", desc: "Cursor、Claude 这些通过捞小智的 MCP 接口操作 Blender", def: "ask" },
+  pc: { label: "模拟鼠标键盘操作电脑", desc: "看屏幕、切窗口、点按钮、打字、按键、打开程序、放音乐切歌（同意一次，这件事接着做的几步不再问）", def: "ask" },
+  cmd: { label: "在电脑上执行命令", desc: "装环境（pip、npm、winget）、跑代码、写工作区外面的文件；每条命令都给你看原文。删一大片、改注册表、关机这种就算设了「始终允许」也每次问", def: "ask" },
 };
 const POLICIES = ["ask", "always", "never"];
 const SESSION_MS = 30 * 60e3;
@@ -33,21 +35,22 @@ function create(o = {}) {
   async function check(req) {
     const k = req.kind || "blender", pol = policy(k), label = (KINDS[k] || { label: k }).label;
     if (pol === "never") throw Object.assign(new Error(`「${label}」在设置 → 安全里设成了不允许：要用的话去那里改成「每次问我」或「始终允许」`), { code: "DENIED" });
-    if (pol === "always") return "always";
-    if (req.auto) return "auto";   // 老师自己建的定时任务：建的时候就同意了
-    if ((session.get(k) || 0) > now()) return "session";
+    // strict：要小心的（删一大片、改系统）——就算「始终允许」「这段时间都允许」、定时任务，也每次问
+    if (pol === "always" && !req.strict) return "always";
+    if (req.auto && !req.strict) return "auto";   // 老师自己建的定时任务：建的时候就同意了
+    if (!req.strict && (session.get(k) || 0) > now()) return "session";
     if (!o.ask) throw Object.assign(new Error(`要先问一下老师才能「${label}」，可这里没法弹确认框`), { code: "DENIED" });
     const id = "p" + Date.now().toString(36) + (++seq);
     const ans = await new Promise((resolve) => {
       const t = setTimeout(() => { waiting.delete(id); resolve("timeout"); }, o.timeoutMs || 3 * 60e3);
       if (t.unref) t.unref();
       waiting.set(id, { resolve: (c) => { clearTimeout(t); waiting.delete(id); resolve(c); }, req });
-      try { o.ask({ id, kind: k, label, desc: (KINDS[k] || {}).desc || "", title: req.title || label, detail: req.detail || "", code: req.code ? String(req.code).slice(0, 4000) : "", who: req.who || "捞小智" }); }
+      try { o.ask({ id, kind: k, strict: !!req.strict, label, desc: (KINDS[k] || {}).desc || "", title: req.title || label, detail: req.detail || "", code: req.code ? String(req.code).slice(0, 4000) : "", who: req.who || "捞小智" }); }
       catch (e) { waiting.get(id) && waiting.get(id).resolve("deny"); }
     });
     if (ans === "once") return "once";
-    if (ans === "session") { session.set(k, now() + SESSION_MS); return "session"; }
-    if (ans === "always") { st.kinds[k] = "always"; save(); return "always"; }
+    if (ans === "session") { if (!req.strict) session.set(k, now() + SESSION_MS); return "session"; }
+    if (ans === "always") { if (!req.strict) { st.kinds[k] = "always"; save(); } return "always"; }
     throw Object.assign(new Error(ans === "timeout" ? `等了 3 分钟老师没确认，没有「${label}」` : `老师没同意「${label}」，没有做`), { code: "DENIED" });
   }
   // 界面上点了确认框的按钮

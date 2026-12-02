@@ -1459,3 +1459,5 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 .mmp-ghost { position: fixed; left: -12000px; top: 0; width: 1200px; height: 800px; visibility: hidden; pointer-events: none; }
 .mmp-libh { flex-wrap: nowrap; gap: 4px; }
 .mmp-libh b, .mmp-libh .btn { white-space: nowrap; flex-shrink: 0; }
+.pm-bar.pm-strict { border-color: #e03131; box-shadow: 0 0 0 2px rgba(224,49,49,.25); }
+.pm-bar.pm-strict .pm-ico { background: #e03131; }

@@ -13,7 +13,11 @@ const showWin = () => { if (!win) createWindow(); else { if (win.isMinimized()) 
 
 // 捞小智的内置浏览器（app/browser.js）：单独的沙箱窗口，用到才建
 const sandboxBrowser = require("../app/browser").create({ icon: ICON, quitting: () => quitting, log: (m) => console.log(m) });
+// 捞小智操作电脑（app/pcwin.js）：模拟鼠标键盘；动手时捞小智窗口缩下去，屏幕上方一条「停下」
+const pcDriver = require("../app/pcwin").create({ win: () => win, onStop: () => { try { xz.H.showStop(); } catch (e) {} }, log: (m) => console.log(m) });
+app.on("will-quit", () => { try { pcDriver.close(); } catch (e) {} });
 const xz = createXz({
+  pcDriver, documents: () => app.getPath("documents"),
   browserAdapter: sandboxBrowser,
   user: app.getPath("userData"),
   version: app.getVersion(),

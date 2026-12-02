@@ -63,6 +63,7 @@ function createXz(o) {
   const show = (o.showFactory || require(path.join(APP, "show")).create)({
     dir: () => path.join(base(), "show"), server: () => "", llm, log, send: (e) => send("show", e),
     captureScreen: o.captureScreen,
+    pcDriver: o.pcDriver, documents: o.documents,
     notify: o.notify, attention: o.attention,
     renderPage: o.renderPage,
     browserAdapter: o.browserAdapter,
