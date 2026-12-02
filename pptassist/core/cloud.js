@@ -422,9 +422,11 @@ function wrap(local, cloud, env = {}) {
   };
   // 看图：先用云端的看图模型（接上了的话），不行再用本机模型
   w.look = async (imgs, prompt) => {
-    if (cloud.eyesList && cloud.eyesList().length) { try { return await cloud.look(imgs, prompt); } catch (e) { if (env.onRoute) try { env.onRoute({ where: "local", why: "云端看图没成功，换本机看：" + e.message }); } catch (x) {} } }
-    if (env.eyes) return env.eyes.look(imgs, prompt);
-    const r = await viaLocal([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 900 }, true);
+    const hadCloud = cloud.eyesList && cloud.eyesList().length;
+    if (hadCloud) { try { return await cloud.look(imgs, prompt); } catch (e) { if (env.onRoute) try { env.onRoute({ where: "local", why: "云端看图没成功，换本机看：" + e.message }); } catch (x) {} } }
+    if (env.eyes) return env.eyes.look(imgs, prompt);   // 本机看图引擎（grid/app/eyes.js）：没下载会自动下（带进度）
+    // 没有本机看图引擎（老版本客户端没带），看对话大模型自己带不带视觉组件
+    const r = await viaLocal([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 900 }, true).catch((e) => { throw new Error(hadCloud ? "云端看图没配好，本机也没有看图引擎（更新到带看图引擎的新版客户端，或在「设置 → 准备组件 → 看图引擎」里开通）" : "这台电脑还看不了图：更新到带看图引擎的新版客户端，或在「设置 → 准备组件 → 看图引擎」里开通"); });
     return r.content || "";
   };
   w.cloud = cloud;

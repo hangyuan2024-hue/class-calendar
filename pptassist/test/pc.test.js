@@ -165,6 +165,27 @@ const by = (T, n) => T.find((t) => t.name === n);
   assert.equal(asked4.length, 1, "整件事只问了一次");
   assert.match(sys, /操作电脑/); assert.match(sys, /pc_media/); assert.match(sys, /工作区/);
   assert.ok(toolNames.includes("pc_media") && toolNames.includes("cmd_run"));
+  // 看不见屏幕又读不出按钮:别空转到 40 步,几次之后强停,把原因告诉老师(agent 的 halt)
+  {
+    let finds = 0;
+    const loopLlm = { start: async () => {}, chat: async (m, opt) => {
+      if (opt && opt.maxTokens === 40) return { content: "{}" };
+      const n = m.filter((x) => x.role === "tool").length;
+      finds = n;
+      return { content: "", tool_calls: [{ id: "f" + n, type: "function", function: { name: "pc_find", arguments: JSON.stringify({ what: "搜索框" + n }) } }] };
+    } };
+    const permitD = PERMIT.create({ file: path.join(dir, "pd.json"), ask: (q) => setImmediate(() => permitD.answer(q.id, "once")) });
+    const pcDead = PC.create({ driver: { ...drv, uiAll: async () => ({ window: "酷狗音乐", items: [] }), grab: async () => ({ w: 1200, h: 800, data: Buffer.alloc(0) }) }, permit: permitD, workdir: work, rng: () => 0.5 });
+    const events = [];
+    const xD = XZ.create({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "pcxz-")), llm: loopLlm, pc: pcDead, permit: permitD, router: false, onEvent: (e) => events.push(e) });
+    await xD.ready();
+    await xD.send("帮我放首歌");
+    const done = events.find((e) => e.type === "done");
+    assert.ok(done && /停下来/.test(done.note || ""), "强停并给出原因:" + JSON.stringify(done));
+    assert.ok(finds <= 8, "没空转到 40 步,几次就停:" + finds);
+    ok("看不见又读不出:几次之后强停(不再空转到上限),把原因和出路告诉老师");
+  }
+
   // 停下：捞小智的「停」也让鼠标键盘停
   x4.stop();
   await assert.rejects(by(pc4.tools(), "pc_click").run({ x: 1, y: 1 }), /停下/);

@@ -257,8 +257,10 @@ function create(opt) {
           emit({ type: "tool", stage: "start", name, args: a, say: sayOf(name, a) });
           let res, ok = true;
           try { res = await run(name, a); if (changes(name)) { changed++; if (opt.onChanged) { const x = await opt.onChanged(name, res, a); if (x && res && typeof res === "object") res = { ...res, ...x }; } } }
-          catch (e) { ok = false; res = { error: e.message }; }
+          catch (e) { ok = false; res = { error: e.message }; if (e.halt) res.halt = true; }
           emit({ type: "tool", stage: "done", name, args: a, say: sayOf(name, a), ok, result: res, changed: ok && changes(name) });
+          // 工具说"别再试了,停下"(halt):直接收尾,把原因告诉老师,不让模型继续空转
+          if (res && res.halt) { messages.push({ role: "tool", tool_call_id: c.id, name, content: JSON.stringify({ error: res.error }) }); emit({ type: "done", changed, note: res.error }); return; }
           messages.push({ role: "tool", tool_call_id: c.id, name, content: (res && typeof res.forModel === "string" ? res.forModel : JSON.stringify(res)).slice(0, opt.maxResult || 6000) });   // forModel：工具自己写好的给模型看的精简版（界面上的卡片用完整的结果）
           if (ac.aborted) break;
         }

@@ -32,7 +32,7 @@ const imgs = (m) => m.messages.flatMap((x) => (Array.isArray(x.content) ? x.cont
   const big = { main: { name: "Qwen3VL-4B-Instruct-Q4_K_M.gguf" }, mmproj: { name: "mmproj-Qwen3VL-4B-Instruct-F16.gguf" } };
 
   // ---------- 1. 按显卡挑 ----------
-  const mk = (x) => E.create({ llm: fakeLlm, big, ...x });
+  const mk = (x) => E.create({ llm: (x && x.llm) || fakeLlm, big, ...x });
   assert.deepEqual([mk({ vram: () => 0 }).pick()].map((t) => [t.key, t.cpu]), [["2b", true]], "没独显：2B 放 CPU");
   assert.deepEqual([mk({ vram: () => 8, mainGB: () => 0 }).pick()].map((t) => [t.key, t.cpu]), [["4b", false]], "8G、对话走云端（本机没开大模型）：4B 放显卡");
   assert.deepEqual([mk({ vram: () => 8, mainGB: () => 3.9 }).pick()].map((t) => [t.key, t.cpu]), [["2b", false]], "8G、对话 4B 没带视觉：2B 放显卡");
@@ -60,6 +60,19 @@ const imgs = (m) => m.messages.flatMap((x) => (Array.isArray(x.content) ? x.cont
   await eyes.look(["data:image/png;base64,BBB"], "抄题", { detail: true }); assert.equal(resized.at(-1), 1600, "细看：1600");
   assert.ok(eyes.info().running && eyes.info().tier.key === "2b");
   ok("单独开看图引擎（2B + 视觉组件，一张图最多 1024 个 token），开好先热身；开着不重开；图先缩小；不让它想（直接看）");
+
+  // 第一次用(没下载):自动下,并在对话里明确提示"正在下载"(不静默)
+  {
+    let have = false; const notes = [];
+    const dlLlm = { ensure: async () => { have = true; return srv.url; }, running: () => have, stop: () => { have = false; }, hasModel: () => have, prefetch: async () => {} };
+    const e2 = mk({ vram: () => 8, mainGB: () => 3.9, llm: dlLlm, onNote: (m) => notes.push(m) });
+    assert.equal(e2.ready(), false, "还没下载");
+    await e2.warm();
+    assert.ok(notes.some((m) => /第一次用看图/.test(m) && /下载/.test(m) && /1\.9G/.test(m)), "下载前明确告诉老师在下载:" + JSON.stringify(notes));
+    assert.ok(e2.ready(), "下完就能用");
+    notes.length = 0; await e2.warm(); assert.ok(!notes.some((m) => /正在下载|第一次/.test(m)), "下过了不再提示下载");
+    ok("第一次用看图会自动下载,并在对话里明确提示(不静默卡住);下过就不再提示");
+  }
 
   // ---------- 3. 先看后想：图换成文字，同一张图只看一次 ----------
   const before = srv.reqs.length;

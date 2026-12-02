@@ -41,6 +41,7 @@ const DESCRIBE = (q) => `你是「眼睛」：别人看不到这张图，要靠�
 
 function create(o = {}) {
   const log = o.log || (() => {});
+  const note = (m) => { try { (o.onNote || (() => {}))(m); } catch (e) {} log(m); };
   const eyesLlm = o.llm;                         // 第二个 llama-server（app/llmw.js，端口 18300）
   const CHAT = o.chat || PPT("chat.js");
   const now = o.now || (() => Date.now());
@@ -81,7 +82,9 @@ function create(o = {}) {
         await o.doShare(say);
         const b = borrow(); if (!b) { tier = { ...SMALL, cpu: true }; } else { log(`看图借用对话大模型（${((now() - t0) / 1000).toFixed(1)} 秒）`); return b; }
       }
-      url = await eyesLlm.ensure(specOf(tier), say);
+      const prog = (m) => { say && say(m); note(m); };
+      if (!ready()) prog(`第一次用看图：正在下载本机看图模型（${tier.label}，约 1.9G，只下这一次，下完以后就快了）…`);
+      url = await eyesLlm.ensure(specOf(tier), prog);
       try { await CHAT.chatAt(url, [{ role: "user", content: [{ type: "image_url", image_url: { url: WARM_IMG } }, { type: "text", text: "一个字回答：这是什么颜色？" }] }], { maxTokens: 4, temperature: 0 }); } catch (e) { log("看图引擎热身没成：" + e.message); }
       log(`看图引擎开好了（${tier.label}${tier.cpu ? "，CPU" : ""}，${((now() - t0) / 1000).toFixed(1)} 秒）`);
       bump();

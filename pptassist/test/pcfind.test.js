@@ -129,8 +129,44 @@ const rgbAt = (im, x, y) => { const i = (y * im.w + x) * 4; return [im.data[i + 
   assert.equal(hits, spots.length, `24×24 的图标，${spots.length} 个位置命中 ${hits} 个`);
   ok(`画格子放大找真的准：1920×1080 屏幕上 24×24 的小图标（贴边、压格子线），${spots.length} 个位置全部点在图标上`);
 
+  // ---------- 看不见屏幕(看图模型坏/没开通)+ 软件读不出按钮:立刻讲清楚,反复空看就强停 ----------
+  {
+    let dead = true;
+    const blindLook = async () => { if (dead) throw new Error("看图模型没开通（管理员没填 Key）"); return "无"; };
+    // 读不出按钮(uiAll 空) + 看图抛错
+    const pcB = PC.create({ driver: { ...drv, uiAll: async () => ({ window: "酷狗音乐", items: [] }), grab: async () => shot }, workdir: require("os").tmpdir(), rng: () => 0.5 });
+    const TB = pcB.tools({ look: blindLook });
+    const fb = by(TB, "pc_find");
+    let r = await fb.run({ what: "搜索框" });
+    assert.ok(!r.found && r.blind && /看不见屏幕/.test(r.note) && /酷狗音乐/.test(r.note) && /开通看图/.test(r.note), "看不见又读不出:直说,给出路:" + JSON.stringify(r));
+    // 反复找同一个东西:连着没找到 3 次,第 4 次强停(halt)
+    await fb.run({ what: "搜索框" });   // failFinds 2
+    await fb.run({ what: "搜索框输入区域" });   // failFinds 3
+    let halted = null;
+    try { await fb.run({ what: "顶部的搜索" }); } catch (e) { halted = e; }
+    assert.ok(halted && halted.halt && /先停下来/.test(halted.message) && /自己点|开通看图/.test(halted.message), "空转到头:强停,并告诉老师怎么办:" + (halted && halted.message));
+    // 看图好了(有个能用的模型):同样的软件读不出,但画格子能找到→不再 blind
+    dead = false;
+    const pcOk = PC.create({ driver: { ...drv, uiAll: async () => ({ items: [] }), grab: async () => { const g = R.make(1200, 800, [240, 240, 240]); R.fill(g, 580, 40, 40, 30, [20, 200, 60]); return g; } }, workdir: require("os").tmpdir(), rng: () => 0.5 });
+    r = await by(pcOk.tools({ look: smartLook }), "pc_find").run({ what: "绿色的图标" });
+    assert.ok(r.found && !r.blind, "看图能用:照常画格子找到");
+    // 只是没动手看了几次(没失败),到第 6 次也停(别无意义地盯着)
+    const pcP = PC.create({ driver: { ...drv, uiAll: async () => ({ items: [{ scope: "window", type: "按钮", name: "别的", x: 0.1, y: 0.1, w: 0.02, h: 0.02 }] }), grab: async () => shot }, workdir: require("os").tmpdir(), rng: () => 0.5 });
+    const TP = pcP.tools({ look: async () => "无" });
+    let stop2 = null;
+    for (let i = 0; i < 8 && !stop2; i++) try { await by(TP, "pc_windows").run({}); } catch (e) { stop2 = e; }
+    assert.ok(stop2 && stop2.halt, "光看不动手:看几次也强停");
+    // 真点了一下就清零,不会误停
+    const pcR = PC.create({ driver: { ...drv, uiAll: async () => ({ items: [] }), grab: async () => shot }, workdir: require("os").tmpdir(), rng: () => 0.5 });
+    const TR = pcR.tools({ look: async () => "无" });
+    for (let i = 0; i < 4; i++) await by(TR, "pc_windows").run({});
+    await by(TR, "pc_keys").run({ keys: "esc" });   // 动手了,清零
+    for (let i = 0; i < 4; i++) await by(TR, "pc_windows").run({});   // 不该停
+    ok("看不见+读不出:立刻讲清楚给出路;反复空看(找不到 3 次 / 只看不动手 6 次)就强停;看图能用照常找;动手了就清零不误停");
+  }
+
   // 规矩：不让模型自己估坐标
-  assert.match(pc.RULES, /不要自己估坐标/); assert.match(pc.RULES, /pc_find/);
+  assert.match(pc.RULES, /不要自己估坐标/); assert.match(pc.RULES, /pc_find/); assert.match(pc.RULES, /blind=true/); assert.match(pc.RULES, /不要再反复/);
   assert.match(by(T, "pc_click").desc, /不要自己估/);
   console.log("找准位置：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

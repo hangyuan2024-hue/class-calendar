@@ -172,7 +172,7 @@ function create(o) {
   const sysCheck = () => sys.available().then((st) => { sysSt = st; return st; }).catch(() => sysSt);
   // 本机看图引擎（app/eyes.js）：单独一个 llama-server，不和对话大模型抢着重启；「先看后想」
   let mainMm = false;   // 对话大模型这次开着时带没带视觉组件（带了就借它看图，不另外开）
-  const eyesE = o.eyesLlm ? (o.eyesFactory || require("./eyes").create)({ llm: o.eyesLlm, vram: () => (o.vram ? o.vram() : 0), log: (m) => log(m),
+  const eyesE = o.eyesLlm ? (o.eyesFactory || require("./eyes").create)({ llm: o.eyesLlm, vram: () => (o.vram ? o.vram() : 0), log: (m) => log(m), onNote: (m) => emit({ type: "note", text: m }),
     mainGB: () => { try { return o.llm && o.llm.running && o.llm.running() ? +o.llm.loadedGB() || 0 : 0; } catch (e) { return 0; } },
     big: { main: LLM_SPEC, mmproj: MMPROJ_SPEC },
     visionLora: () => { try { const m = cur && cur.models.use("vision-lora"); return m && m.files && m.files.lora ? m.files.lora : null; } catch (e) { return null; } },
