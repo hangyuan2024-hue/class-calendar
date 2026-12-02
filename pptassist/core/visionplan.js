@@ -14,7 +14,9 @@
 //   order 按先后试，前面的不成再换后面的；ratio 是"本机参与比例"的粗略刻度（含定位那一半），给界面显示用。
 function plan(o = {}) {
   const tier = o.tierKey || null;
-  const hasLocal = !!o.hasLocal && !!tier;
+  // 本机能不能看图，看的是有没有本机这条路（对话大模型带视觉组件也算），不取决于有没有独立引擎档位；
+  // tier 只用来细调"认"这步本机参与多少。
+  const hasLocal = !!o.hasLocal;
   const hasCloud = !!o.hasCloud;
   const online = o.online !== false;
   const forced = o.forced || "";
