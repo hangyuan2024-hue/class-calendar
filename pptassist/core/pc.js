@@ -75,7 +75,7 @@ function create(o = {}) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const GRANT_MS = o.grantMs || 10 * 60e3;
   let grantUntil = 0, stopped = false, lastUi = null, lastShot = null, lastTarget = null, steps = 0, idleT = null;
-  let visionBad = false, probes = 0, failFinds = 0, lookRef = null;   // visionBad:看图模型坏了/没开通;probes:没动手只看屏幕看了几次;failFinds:连着没找到几次
+  let visionBad = false, probes = 0, failFinds = 0, lookRef = null, lastWant = "", lastDebug = "";   // visionBad:看图模型坏了/没开通;probes:没动手只看屏幕看了几次;failFinds:连着没找到几次
   const available = () => !!(drv && (!drv.available || drv.available()));
 
   // 动手前：问老师一次，这件事接着做的几步不再问
@@ -208,7 +208,26 @@ function create(o = {}) {
   }
   const SCOPE_BONUS = { window: 4, taskbar: 2, desktop: 0 };
   const enc = (im) => (drv.encode && drv.encode(im)) || RASTER.toDataUrl(im);
-  const ask = async (look, im, q) => { try { const r = String((await look([enc(im)], q)) || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim(); if (!r) visionBad = true; return r; } catch (e) { visionBad = true; log("看图没成：" + e.message); return ""; } };
+  // 找位置时发给看图模型的每张图、问了什么、它怎么答的：存到「捞小智工作区/调试/找位置」（只留最近 40 个文件），找不准时发给开发者看
+  let dbgSeq = 0;
+  function saveDebug(url, tag, q, a) {
+    if (o.debugFind === false) return;
+    try {
+      const m = /^data:image\/(png|jpeg);base64,(.*)$/.exec(url || ""); if (!m) return;
+      const dir = path.join(workdir(), "调试", "找位置"); fs.mkdirSync(dir, { recursive: true });
+      const d = new Date(), pad = (v) => String(v).padStart(2, "0");
+      const base = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${pad(++dbgSeq % 100)}-${tag}`;
+      fs.writeFileSync(path.join(dir, base + (m[1] === "png" ? ".png" : ".jpg")), Buffer.from(m[2], "base64"));
+      fs.writeFileSync(path.join(dir, base + ".txt"), `问：${q}\n答：${a}\n`);
+      const fl = fs.readdirSync(dir).sort(); for (const f of fl.slice(0, Math.max(0, fl.length - 40))) fs.rmSync(path.join(dir, f), { force: true });
+      lastDebug = dir;
+    } catch (e) {}
+  }
+  const ask = async (look, im, q, tag = "look") => {
+    const url = enc(im);
+    try { const r = String((await look([url], q)) || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim(); if (!r) visionBad = true; saveDebug(url, tag, q, r); return r; }
+    catch (e) { visionBad = true; log("看图没成：" + e.message); saveDebug(url, tag, q, "（出错）" + e.message); return ""; }
+  };
   const ctr = (it, W, H) => ({ x: (it.x + it.w / 2) * W, y: (it.y + it.h / 2) * H });
   const overlapFrac = (a, b) => { const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y), x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h); if (x1 <= x0 || y1 <= y0) return 0; const inter = (x1 - x0) * (y1 - y0); return inter / Math.min(a.w * a.h, b.w * b.h); };
   // 让看图模型挑编号
@@ -218,9 +237,43 @@ function create(o = {}) {
     const im = RASTER.crop(shot, R0.x, R0.y, R0.w, R0.h);
     const f = Math.min(1, 1600 / Math.max(im.w, im.h)), k = Math.max(2, Math.min(6, Math.ceil(2 / f)));
     RASTER.marks(im, cands.map((it, i) => ({ n: i + 1, x: it.x * shot.w - R0.x, y: it.y * shot.h - R0.y, w: it.w * shot.w, h: it.h * shot.h })), k);
-    const a = await ask(look, RASTER.fitTo(im, 1600), `图上用彩色框把能点的东西框出来了，每个框的左上角有编号。哪个编号的框是「${what}」？只回答编号数字；都不是就回答 0。`);
+    const a = await ask(look, RASTER.fitTo(im, 1600), `图上用彩色框把能点的东西框出来了，每个框的左上角有编号。哪个编号的框是「${what}」？只回答编号数字；都不是就回答 0。`, "pick");
     const m = a.match(/\d+/), i = m ? +m[0] : 0;
     return i >= 1 && i <= cands.length ? cands[i - 1] : null;
+  }
+  // 看图模型报的框 → 0～1 的框（相对发过去的那张图）。认 {"bbox_2d":[x1,y1,x2,y2]}、[[x1,y1,x2,y2]]、四个数；
+  //   一般是 0～1000 的相对坐标（Qwen3-VL、GLM 都是这样）；万一有数大于 1000，就当成这张图的像素
+  function parseBox(a, W, H) {
+    const s = String(a || "");
+    const m = s.match(/(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)/);
+    if (!m) return null;
+    const v = m.slice(1).map(Number), px = Math.max(...v) > 1000;
+    const fx = (t) => Math.max(0, Math.min(1, px ? t / W : t / 1000)), fy = (t) => Math.max(0, Math.min(1, px ? t / H : t / 1000));
+    const x1 = fx(Math.min(v[0], v[2])), x2 = fx(Math.max(v[0], v[2])), y1 = fy(Math.min(v[1], v[3])), y2 = fy(Math.max(v[1], v[3]));
+    if (x2 - x1 <= 0 || y2 - y1 <= 0 || (x2 - x1) * (y2 - y1) > 0.6) return null;   // 一个点、或者框了大半张图：不算
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+  }
+  const iou = (a, b) => { const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y), x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h); if (x1 <= x0 || y1 <= y0) return 0; const i = (x1 - x0) * (y1 - y0); return i / (a.w * a.h + b.w * b.h - i); };
+  // 模型框、本地吸附：看图模型最拿手的是"把东西框出来"（训练时专门练过），但框得粗；
+  //   本地 CV / 窗口报的框边缘准到像素。两边一合：拿模型的框去吸最贴合的那个本地框
+  async function ground(look, shot, what, reg, cands) {
+    const R0 = reg || { x: 0, y: 0, w: shot.w, h: shot.h };
+    const im = RASTER.fitTo(RASTER.crop(shot, R0.x, R0.y, R0.w, R0.h), 1280);
+    const a = await ask(look, im, `在这张截图里找「${what}」，用一个框把它框出来。只回答 JSON：{"bbox_2d":[左,上,右,下]}，坐标按这张图的宽、高都算 1000（左上角是 0,0，右下角是 1000,1000）。图上没有就回答 {"found":false}。`, "ground");
+    if (/"found"\s*:\s*false/.test(a)) return null;
+    const b = parseBox(a, im.w, im.h); if (!b) return null;
+    const box = { x: R0.x + b.x * R0.w, y: R0.y + b.y * R0.h, w: b.w * R0.w, h: b.h * R0.h };   // 整屏像素
+    const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+    let best = null, bs = 0;
+    for (const it of cands) {
+      const c = { x: it.x * shot.w, y: it.y * shot.h, w: it.w * shot.w, h: it.h * shot.h };
+      const o2 = iou(box, c), inside = cx >= c.x && cx <= c.x + c.w && cy >= c.y && cy <= c.y + c.h;
+      const sizeOk = c.w * c.h <= box.w * box.h * 6 && box.w * box.h <= c.w * c.h * 6;
+      const sc = o2 + (inside && sizeOk ? 0.25 : 0);
+      if (sc > bs) { bs = sc; best = { it, iou: o2, inside: inside && sizeOk }; }
+    }
+    trace({ t: "ground", box: { x: box.x / shot.w, y: box.y / shot.h, w: box.w / shot.w, h: box.h / shot.h }, snap: best && best.it.n, iou: best && best.iou });
+    return { box, snap: best && (best.iou >= 0.3 || best.inside) ? best : null };
   }
   // 画格子、放大，三轮
   async function gridFind(look, shot, what, start) {
@@ -233,7 +286,7 @@ function create(o = {}) {
       im = RASTER.scale(im, (im.w * target) / long, (im.h * target) / long);
       im = RASTER.gridFrame(im, cols, rows);
       const last = String.fromCharCode(64 + cols);
-      const a = await ask(look, im, `图上画了 ${cols} 列 × ${rows} 行的红色格子：上边写着列名 A～${last}，左边写着行号 1～${rows}（像表格，比如第 B 列第 2 行就是 B2）。「${what}」在哪一格？只回答格子名；它跨了几格就回答它正中间所在的那一格；图上没有就回答 无。`);
+      const a = await ask(look, im, `图上画了 ${cols} 列 × ${rows} 行的红色格子：上边写着列名 A～${last}，左边写着行号 1～${rows}（像表格，比如第 B 列第 2 行就是 B2）。「${what}」在哪一格？只回答格子名；它跨了几格就回答它正中间所在的那一格；图上没有就回答 无。`, "grid" + (round + 1));
       const c = RASTER.cellOf(a, cols, rows);
       if (!c) return round === 0 ? null : pt;   // 第一轮就说没有：没找到；后面几轮说不清：用上一轮的
       const cw = reg.w / cols, ch = reg.h / rows;
@@ -250,12 +303,13 @@ function create(o = {}) {
     let im = RASTER.crop(shot, x0, y0, 2 * R, 2 * R); const k = 520 / im.w; im = RASTER.scale(im, im.w * k, im.h * k);
     RASTER.cross(im, (pt.x - x0) * k, (pt.y - y0) * k, 16);
     trace({ t: "verify", x: pt.x / shot.w, y: pt.y / shot.h });
-    const a = await ask(look, im, `红色圆圈加十字标出的那个点，是不是正好落在「${what}」上（在这里点一下，点到的就是它）？只回答 是 或 不是。`);
+    const a = await ask(look, im, `红色圆圈加十字标出的那个点，是不是正好落在「${what}」上（在这里点一下，点到的就是它）？只回答 是 或 不是。`, "verify");
     return /是/.test(a) && !/不是|否/.test(a);
   }
   async function find(look, what, a = {}) {
     what = String(what || "").trim().slice(0, 60);
     if (!what) throw new Error("写要找什么，比如「播放按钮」「网易云音乐的桌面图标」");
+    lastWant = what;
     // 1. 按名字找
     let r = { items: [] };
     try { r = drv.uiAll ? await drv.uiAll({ max: 200 }) : await drv.ui({ max: 200 }); } catch (e) { log("读按钮没成：" + e.message); }
@@ -312,7 +366,20 @@ function create(o = {}) {
     lastUi = { window: r.window, items: merged };   // pc_click 按 n 找就用这份
     trace({ t: "cands", reg, screen: { w: shot.w, h: shot.h }, items: merged.map((it) => ({ n: it.n, scope: it.scope, kind: it.kind, x: it.x, y: it.y, w: it.w, h: it.h })) });
     log(`本地定位：${reg ? "窗口区域" : "整屏"}，窗口报的 ${named.length} 个 + CV ${cv.length} 个 → 候选 ${merged.length} 个（${now() - T0}ms）`);
-    // 挑一个(1 次识别调用)+ 核对(1 次);比原来画格子来回好几次省得多,429 也缓解
+    const packPt = (pt, how, sure) => { failFinds = 0; const c = { x: Math.round((pt.x / shot.w) * 1000), y: Math.round((pt.y / shot.h) * 1000) }; lastTarget = { x: c.x / 1000, y: c.y / 1000, what };
+      return { found: true, x: c.x, y: c.y, how, sure, note: sure ? "用 pc_click 的 x、y 点它" : "核对时不太像：点之前可以换个说法再找一次，或者点完 pc_look 看看对不对" }; };
+    // ① 模型框、本地吸附：两边对得上（重合一半以上）就直接用，1 次看图；对不太上再画红圈核对一次
+    {
+      const g = await ground(look, shot, what, reg, merged);
+      if (g && g.snap) {
+        if (g.snap.iou >= 0.5 || (g.snap.inside && g.snap.iou >= 0.3)) return pack(g.snap.it, "看图模型框出来、吸到本地框上（两边对得上）");
+        if (await verify(look, shot, ctr(g.snap.it, shot.w, shot.h), what)) return pack(g.snap.it, "看图模型框出来、吸到本地框上，核对过");
+      } else if (g) {
+        const pt = { x: g.box.x + g.box.w / 2, y: g.box.y + g.box.h / 2 };
+        if (await verify(look, shot, pt, what)) return packPt(pt, "看图模型直接框出来的，核对过", true);
+      }
+    }
+    // ② 标号挑一个(1 次识别调用)+ 核对(1 次)
     if (merged.length >= 1) {
       const it = await pickMark(look, shot, merged, what, reg);
       if (it && (await verify(look, shot, ctr(it, shot.w, shot.h), what))) return pack(it, it.scope === "cv" ? "本地框出来、看图挑的，核对过" : "框出来标号、看图挑的，核对过");
@@ -320,16 +387,14 @@ function create(o = {}) {
     if (ranked.length && ranked[0].s >= 50) return pack(ranked[0].it, "名字差不多的", false);
     // 兜底:候选里都没挑中(少见),再画格子放大找一次
     const pt = await gridFind(look, shot, what, reg);
-    if (!pt) { failFinds++; return { found: false, blind: visionBad,
+    if (!pt) { failFinds++; return { found: false, blind: visionBad, ...(lastDebug && !visionBad ? { debug: lastDebug } : {}),
       note: visionBad
         ? (items.length ? "看图模型不灵了（没开通或出错）：请管理员开通看图引擎，或你自己点一下"
           : `我看不见屏幕（看图模型没开通），这个软件（${lastUi.window || "当前窗口"}）又读不出按钮，没法自动找「${what}」。请让管理员开通看图引擎，或你自己点一下。`)
         : coveredHit ? `「${coveredHit.name}」被别的窗口挡住了：先 pc_keys win+d 再找`
         : `屏幕上没找到「${what}」：可能被挡住了、要滚动、或者要先打开别的界面` }; }
     const sure = await verify(look, shot, pt, what);
-    const c = { x: Math.round((pt.x / shot.w) * 1000), y: Math.round((pt.y / shot.h) * 1000) };
-    lastTarget = { x: c.x / 1000, y: c.y / 1000, what };
-    return { found: true, x: c.x, y: c.y, how: "画格子放大找的", sure, note: sure ? "用 pc_click 的 x、y 点它" : "核对时不太像：点之前可以换个说法再找一次，或者点完 pc_look 看看对不对" };
+    return packPt(pt, "画格子放大找的", sure);
   }
 
   // ---------- 执行命令 ----------
@@ -365,16 +430,23 @@ function create(o = {}) {
   const resolveIn = (p) => { const s = String(p || "").trim().replace(/^["']|["']$/g, ""); if (!s) throw new Error("没写文件路径"); return path.isAbsolute(s) ? path.normalize(s) : path.join(workdir(), s); };
 
   // 没动手、只是一遍遍看屏幕/找东西:看图又坏了的话,很容易空转。盯着次数,超了就强停,把原因讲清楚
-  const INSPECT = new Set(["pc_windows", "pc_focus", "pc_ui", "pc_find", "pc_look"]);   // 只看、不动手的
+  // 只看、不动手的：看窗口列表、切窗口是正常准备步骤，不算空转（以前算进去，正常流程走到第二次「找」就被误停）
+  const INSPECT = new Set(["pc_ui", "pc_find", "pc_look"]);
+  const SETUP = new Set(["pc_windows", "pc_focus"]);   // 准备步骤：单独数，连着 6 次还不动手才算在原地打转
+  let setups = 0;
   const PCACT = new Set(["pc_click", "pc_type", "pc_keys", "pc_scroll", "pc_media", "pc_open", "pc_wait"]);
   function track(name) {
-    if (PCACT.has(name)) { probes = 0; failFinds = 0; return; }   // 真动手了:清零
+    if (PCACT.has(name)) { probes = 0; failFinds = 0; setups = 0; return; }   // 真动手了:清零
+    if (SETUP.has(name) && ++setups >= 6) { setups = 0; throw Object.assign(new Error("我一直在看开着哪些窗口、来回切换，但没真的操作，先停下来，免得空转。告诉我要操作哪个软件、做什么，或者你先把它打开放到最前面。"), { halt: true }); }
     if (!INSPECT.has(name)) return;   // 执行命令、读写文件:跟"看屏幕空转"无关,不算
     probes++;
-    if (probes >= 6 || failFinds >= 3) {
-      const why = (!lookRef || visionBad) ? "看图模型没开通，我看不见屏幕，这个软件又读不出按钮" : "找了几次都没找到能点的地方";
-      probes = 0; failFinds = 0;
-      throw Object.assign(new Error(`我一直在看屏幕、找东西，但没真的点到任何地方，先停下来，免得空转。原因：${why}。你可以自己点一下要操作的地方，或者让管理员开通本机看图引擎（设置 → 准备组件 → 看图引擎）再让我试。`), { halt: true });
+    if (probes >= 8 || failFinds >= 3) {
+      const blind = !lookRef || visionBad;
+      probes = 0; failFinds = 0; setups = 0;
+      const what = lastWant ? `「${lastWant}」` : "要点的地方";
+      throw Object.assign(new Error(blind
+        ? `我一直在看屏幕、找东西，但没真的点到任何地方，先停下来，免得空转。原因：看图模型没开通，我看不见屏幕，这个软件又读不出按钮。你可以自己点一下要操作的地方，或者让管理员开通本机看图引擎（设置 → 准备组件 → 看图引擎）再让我试。`
+        : `我找了几次${what}都没找准，先停下来，免得空转。你可以自己点一下${what}，我接着往下做；或者告诉我它大概在窗口的哪个位置（比如"左上角""顶部中间"）。${lastDebug ? "这几次我看到的图存在：" + lastDebug + "（发给开发者能帮着改进）" : ""}`), { halt: true });
     }
   }
   function tools(x = {}) {
