@@ -744,7 +744,31 @@
     "https://github.com/hangyuan2024-hue/class-calendar/releases/download/mirror-asr/funasr-zh-v2.0.4.tar"
    ],
    "model": "asrZh"
+  },
+  "ai/llm/Qwen3VL-2B-Instruct-Q4_K_M.gguf": {
+   "group": "eyes",
+   "name": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+   "url": "https://dl.laolaokechengbiao.cn/dl/ai/llm/Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+   "src": "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main/Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+   "size": 1107409952,
+   "sha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
+   "gh": [
+    "https://github.com/hangyuan2024-hue/class-calendar/releases/download/mirror-eyes/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
+   ],
+   "model": "eyesMain"
+  },
+  "ai/llm/mmproj-Qwen3VL-2B-Instruct-F16.gguf": {
+   "group": "eyes",
+   "name": "mmproj-Qwen3VL-2B-Instruct-F16.gguf",
+   "url": "https://dl.laolaokechengbiao.cn/dl/ai/llm/mmproj-Qwen3VL-2B-Instruct-F16.gguf",
+   "src": "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-2B-Instruct-F16.gguf",
+   "size": 819394848,
+   "sha256": "c3d5afbef5287953acd57b4043d2269456e5761a4eaccb3b71b062996970aea5",
+   "gh": [
+    "https://github.com/hangyuan2024-hue/class-calendar/releases/download/mirror-eyes/mmproj-Qwen3VL-2B-Instruct-F16.gguf"
+   ],
+   "model": "eyesMmproj"
   }
  },
- "at": "2026-11-21T04:22:51.508Z"
+ "at": "2026-12-02T15:15:05.731Z"
 }
