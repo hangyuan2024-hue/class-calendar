@@ -21,7 +21,8 @@ const ok = (m) => console.log("✓ " + m);
   assert.ok(ps.includes('if (c == \'"\') b.Append("\\\\\\"");') && ps.includes('return "{\\"window\\":" + J(Title(h))'), "C# 里转义写对了");
   assert.ok(!/\$\{/.test(ps), "模板没漏替换");
   assert.equal((ps.match(/@'/g) || []).length, 1); assert.ok(/\n'@ -ReferencedAssemblies/.test(ps));
-  ok("PowerShell 脚本：进程号填进去了、C# 的 JSON 转义写对了、here-string 收尾对");
+  assert.ok(ps.includes("'uiall'   { Reply $q.id $true ([LgPc]::UiAll([int]$q.max)) }") && ps.includes('FindWindow("Shell_TrayWnd", null)') && ps.includes("SHELLDLL_DefView") && ps.includes('(vis ? "" : ",\\"cover\\":true")'), "前面的窗口 + 任务栏 + 桌面一起读，被挡住的标出来");
+  ok("PowerShell 脚本：进程号填进去了、C# 的 JSON 转义写对了、here-string 收尾对；找东西时窗口 + 任务栏 + 桌面图标一起读");
 
   // 假的 PowerShell：一问一答
   const got = [];
@@ -43,6 +44,7 @@ const ok = (m) => console.log("✓ " + m);
   assert.equal(await d.input([{ t: "move", x: 5, y: -1 }, { t: "key", vk: 999, down: true }, { t: "rm", s: "x" }]), 2);
   assert.deepEqual(got.find((q) => q.op === "input").ev, [{ t: "move", x: 1, y: 0 }, { t: "key", vk: 254, down: true }], "送去的操作都夹在范围里，不认得的丢掉");
   assert.deepEqual((await d.apps("音乐")).map((a) => a.name), ["网易云音乐"]);
+  assert.equal(typeof d.grab, "function"); assert.equal(typeof d.uiAll, "function"); assert.equal(d.encode({ w: 1, h: 1, data: Buffer.alloc(4) }), null, "不在 Electron 里：编码交给 core/raster.js 的 PNG");
   assert.deepEqual(await d.open("网易云"), { ok: true, kind: "app", opened: "网易云音乐" }); assert.deepEqual(opened.at(-1), ["path", "C:\\x\\网易云音乐.lnk"]);
   await d.open("https://music.163.com"); assert.deepEqual(opened.at(-1), ["url", "https://music.163.com"]);
   await d.open("设置"); assert.deepEqual(opened.at(-1), ["url", "ms-settings:"]);

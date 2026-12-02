@@ -118,15 +118,38 @@ public static class LgPc {
     { ControlType.CheckBox.Id, "勾选框" }, { ControlType.RadioButton.Id, "单选" }, { ControlType.TreeItem.Id, "树节点" }, { ControlType.DataItem.Id, "数据项" },
     { ControlType.Slider.Id, "滑块" }, { ControlType.Document.Id, "文档" }, { ControlType.MenuBar.Id, "菜单栏" },
   };
-  public static string Ui(long id, int max, string find) {
-    IntPtr h = id != 0 ? new IntPtr(id) : GetForegroundWindow();
-    if (h == IntPtr.Zero) return "{\\"window\\":\\"\\",\\"items\\":[]}";
-    AutomationElement root; try { root = AutomationElement.FromHandle(h); } catch { return "{\\"window\\":" + J(Title(h)) + ",\\"items\\":[]}"; }
+  // 这个点上最上面的是谁的窗口：被别的窗口挡住的按钮、图标不算（点下去点到的是挡着的那个）
+  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  static string Cls(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+  static bool Shows(IntPtr root, double cx, double cy, bool desk) {
+    PT p; p.X = (int)cx; p.Y = (int)cy;
+    IntPtr at = GetAncestor(WindowFromPoint(p), 2);
+    if (at == root) return true;
+    uint pid; GetWindowThreadProcessId(at, out pid); if (pid == self) return true;      // 捞小智自己的提示条不算挡着
+    if (desk) { string c = Cls(at); return c == "Progman" || c == "WorkerW"; }
+    return false;
+  }
+  // 桌面（放图标的那个窗口）、任务栏
+  static IntPtr DesktopWin() {
+    IntPtr p = FindWindow("Progman", null);
+    if (p != IntPtr.Zero && FindWindowEx(p, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return p;
+    IntPtr w = IntPtr.Zero;
+    while ((w = FindWindowEx(IntPtr.Zero, w, "WorkerW", null)) != IntPtr.Zero) if (FindWindowEx(w, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return w;
+    return p;
+  }
+  static int Collect(IntPtr h, string scope, int max, string find, bool desk, StringBuilder sb, int n0) {
+    int n = n0;
+    AutomationElement root; try { root = AutomationElement.FromHandle(h); } catch { return n; }
     var w = TreeWalker.ControlViewWalker; var st = new Stack<KeyValuePair<AutomationElement, int>>();
     st.Push(new KeyValuePair<AutomationElement, int>(root, 0));
-    var sb = new StringBuilder(); int n = 0, seen = 0; var sw = Stopwatch.StartNew(); double W = SW, H = SH;
+    int seen = 0; var sw = Stopwatch.StartNew(); double W = SW, H = SH;
     string f = (find ?? "").ToLowerInvariant();
-    while (st.Count > 0 && n < max && seen < 4000 && sw.ElapsedMilliseconds < 5000) {
+    while (st.Count > 0 && n - n0 < max && seen < 4000 && sw.ElapsedMilliseconds < 5000) {
       var cur = st.Pop(); var el = cur.Key; seen++;
       try {
         var c = el.Current;
@@ -137,14 +160,15 @@ public static class LgPc {
             string val = null;
             if (c.ControlType == ControlType.Edit || c.ControlType == ControlType.ComboBox) {
               if (c.IsPassword) val = "（密码框）";
-              else { object p; if (el.TryGetCurrentPattern(ValuePattern.Pattern, out p)) { val = ((ValuePattern)p).Current.Value ?? ""; if (val.Length > 60) val = val.Substring(0, 60) + "…"; } }
+              else { object pp; if (el.TryGetCurrentPattern(ValuePattern.Pattern, out pp)) { val = ((ValuePattern)pp).Current.Value ?? ""; if (val.Length > 60) val = val.Substring(0, 60) + "…"; } }
             }
             bool keep = name.Length > 0 || val != null || c.ControlType == ControlType.Edit;
             if (keep && f.Length > 0 && !(name.ToLowerInvariant().Contains(f) || (val ?? "").ToLowerInvariant().Contains(f))) keep = false;
             if (keep) {
               n++; if (sb.Length > 0) sb.Append(',');
-              double x = Math.Max(0, r.Left) / W, y = Math.Max(0, r.Top) / H, ww = (Math.Min(W, r.Right) - Math.Max(0, r.Left)) / W, hh = (Math.Min(H, r.Bottom) - Math.Max(0, r.Top)) / H;
-              sb.Append("{\\"n\\":" + n + ",\\"type\\":" + J(kind) + ",\\"name\\":" + J(name) + (val != null ? ",\\"value\\":" + J(val) : "") + ",\\"x\\":" + N(x) + ",\\"y\\":" + N(y) + ",\\"w\\":" + N(ww) + ",\\"h\\":" + N(hh) + "}");
+              double l = Math.Max(0, r.Left), t = Math.Max(0, r.Top), rr = Math.Min(W, r.Right), bb = Math.Min(H, r.Bottom);
+              bool vis = Shows(h, (l + rr) / 2, (t + bb) / 2, desk);
+              sb.Append("{\\"n\\":" + n + ",\\"scope\\":" + J(scope) + ",\\"type\\":" + J(kind) + ",\\"name\\":" + J(name) + (val != null ? ",\\"value\\":" + J(val) : "") + ",\\"x\\":" + N(l / W) + ",\\"y\\":" + N(t / H) + ",\\"w\\":" + N((rr - l) / W) + ",\\"h\\":" + N((bb - t) / H) + (vis ? "" : ",\\"cover\\":true") + "}");
             }
           }
         }
@@ -155,7 +179,23 @@ public static class LgPc {
         }
       } catch { }
     }
+    return n;
+  }
+  public static string Ui(long id, int max, string find) {
+    IntPtr h = id != 0 ? new IntPtr(id) : GetForegroundWindow();
+    if (h == IntPtr.Zero) return "{\\"window\\":\\"\\",\\"items\\":[]}";
+    var sb = new StringBuilder(); Collect(h, "window", max, find, false, sb, 0);
     return "{\\"window\\":" + J(Title(h)) + ",\\"items\\":[" + sb.ToString() + "]}";
+  }
+  // 找东西用：最前面的窗口 + 任务栏 + 桌面图标，一起读（带位置、有没有被挡住）
+  public static string UiAll(int max) {
+    var sb = new StringBuilder(); int n = 0;
+    IntPtr fg = GetForegroundWindow(), tb = FindWindow("Shell_TrayWnd", null), dk = DesktopWin();
+    string fc = fg != IntPtr.Zero ? Cls(fg) : "";
+    if (fg != IntPtr.Zero && fg != tb && fc != "Progman" && fc != "WorkerW") n = Collect(fg, "window", max, "", false, sb, n);
+    if (tb != IntPtr.Zero) n = Collect(tb, "taskbar", 80, "", false, sb, n);
+    if (dk != IntPtr.Zero) n = Collect(dk, "desktop", 120, "", true, sb, n);
+    return "{\\"window\\":" + J(fg != IntPtr.Zero ? Title(fg) : "") + ",\\"items\\":[" + sb.ToString() + "]}";
   }
 }
 `;
@@ -189,6 +229,7 @@ while ($true) {
       'windows' { Reply $q.id $true ([LgPc]::Windows()) }
       'focus'   { Reply $q.id $true ([string]([LgPc]::Focus([long]$q.hwnd))).ToLower() }
       'ui'      { Reply $q.id $true ([LgPc]::Ui([long]$q.hwnd, [int]$q.max, [string]$q.find)) }
+      'uiall'   { Reply $q.id $true ([LgPc]::UiAll([int]$q.max)) }
       'input'   {
         foreach ($e in $q.ev) {
           switch ($e.t) {
@@ -338,6 +379,18 @@ function create(o = {}) {
     windows: async () => { const r = await req("windows"); return (Array.isArray(r) ? r : r ? [r] : []); },
     focus: async (id) => !!(await req("focus", { hwnd: Number(id) || 0 })),
     ui: async (a = {}) => req("ui", { hwnd: 0, max: Math.min(200, a.max || 120), find: String(a.find || "") }, 30000),
+    uiAll: async (a = {}) => req("uiall", { max: Math.min(250, a.max || 200) }, 40000),
+    // 原样大小的截图（BGRA，主屏幕的实际像素）：找位置时在上面裁、画格子、标号（core/raster.js）
+    grab: async () => aside(async () => {
+      const { desktopCapturer, screen } = require("electron");
+      const d = screen.getPrimaryDisplay(), W = Math.round(d.size.width * d.scaleFactor), H = Math.round(d.size.height * d.scaleFactor);
+      const srcs = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: W, height: H } });
+      const src = srcs.find((x) => x.display_id === String(d.id)) || srcs[0];
+      if (!src || src.thumbnail.isEmpty()) throw new Error("截不到屏幕");
+      const sz = src.thumbnail.getSize();
+      return { w: sz.width, h: sz.height, data: src.thumbnail.toBitmap() };
+    }),
+    encode: (im) => { try { const { nativeImage } = require("electron"); return "data:image/jpeg;base64," + nativeImage.createFromBitmap(im.data, { width: im.w, height: im.h }).toJPEG(90).toString("base64"); } catch (e) { return null; } },
     input: async (ev) => { const c = clean(ev); if (!c.length) return 0; const mouse = c.some((e) => e.t === "down" || e.t === "up" || e.t === "move"); if (mouse) await aside(() => req("input", { ev: c }, 60000)); else await req("input", { ev: c }, 60000); return c.length; },
     shot: async (maxW) => { const s = await aside(() => capture(maxW || 1280)); return { url: "data:image/jpeg;base64," + s.jpeg.toString("base64"), w: s.w, h: s.h }; },
     apps,
