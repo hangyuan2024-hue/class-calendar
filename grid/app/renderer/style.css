@@ -1392,3 +1392,70 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 .mmp-mrow { display: flex; align-items: center; gap: 8px; padding: 5px 2px; border-bottom: 1px solid #f1f3f5; }
 .mmp-mrow span { flex: 1; }
 #p-mindmap.ai-open .mmp-canvas { margin-right: min(380px, 42%); }
+
+/* 节点边上的小圆点：拖出去连线 / 长新节点 */
+.mm-lh { position: absolute; --s: min(calc(14px / var(--k, 1)), 60px); width: var(--s); height: var(--s); margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2); box-sizing: border-box; border-radius: 50%; background: #fff; border: min(calc(2px / var(--k, 1)), 8px) solid var(--c, #228be6); opacity: 0; cursor: crosshair; z-index: 3; transition: opacity .12s, transform .12s; }
+.mm-lh[data-side="n"] { left: 50%; top: 0; }
+.mm-lh[data-side="s"] { left: 50%; top: 100%; }
+.mm-lh[data-side="e"] { left: 100%; top: 50%; }
+.mm-lh[data-side="w"] { left: 0; top: 50%; }
+.mm-node:hover .mm-lh, .mm-node.sel .mm-lh { opacity: 1; }
+.mm-lh:hover { transform: scale(1.35); background: var(--c, #228be6); }
+.mm-node:has(.mm-fold[data-side="e"]) .mm-lh[data-side="e"] { left: calc(100% + 11px + var(--s)); }
+.mm-node:has(.mm-fold[data-side="w"]) .mm-lh[data-side="w"] { left: calc(-11px - var(--s)); }
+.mm-node:has(.mm-fold[data-side="s"]) .mm-lh[data-side="s"] { top: calc(100% + 11px + var(--s)); }
+.mm-stage.connecting, .mm-stage.connecting * { cursor: crosshair !important; }
+.mm-stage.connecting .mm-lh { opacity: 0; }
+.mm-tmp { fill: none; stroke: #228be6; stroke-width: 2; stroke-dasharray: 6 5; pointer-events: none; }
+.mm-node.drop { outline: 3px solid #228be6; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .mm-lh { transition: none; } }
+
+/* 顶栏放不下就收进「⋯」 */
+.mmp-bar > .mmp-ov { display: none !important; }
+.mmp-bar > * { flex-shrink: 0; }
+.mmp-bar > .mmp-title { flex-shrink: 1; }
+.mmp-stylepop { position: absolute; z-index: 30; width: 210px; padding: 8px 12px; background: #fff; border: 1px solid #dee2e6; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.12); }
+.mmp-stylepop[hidden] { display: none; }
+.mmp-stylepop select { width: 100%; }
+#mmPop button.off { opacity: .45; pointer-events: none; }
+.mmp.lib-hidden { grid-template-columns: 0 minmax(0, 1fr); }
+.mmp.lib-hidden > :first-child { visibility: hidden; overflow: hidden; }
+.mmp-task { position: relative; }
+.mmp-task span { font-size: 11px; margin-left: 2px; }
+
+/* 第 4 期：分屏、引用卡片、后台任务 */
+#p-mindmap.split-open .mmp-canvas#mmCanvas { margin-right: 50%; }
+#p-mindmap.split-open.ai-open .mmp-canvas#mmCanvas { margin-right: calc(50% + min(380px, 42%) / 2); }
+.mmp-split { position: absolute; top: 47px; bottom: 0; right: 0; width: 50%; display: flex; flex-direction: column; border-left: 2px solid #dee2e6; background: var(--card, #fff); z-index: 4; }
+#p-mindmap.ai-open .mmp-split { right: min(380px, 42%); width: calc((100% - min(380px, 42%)) / 2); }
+.mmp-split[hidden] { display: none; }
+.mmp-splith { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid #f1f3f5; }
+.mmp-splith select { max-width: 60%; font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid #dee2e6; border-radius: 8px; }
+.mmp-split .mmp-canvas { flex: 1; margin: 0 !important; }
+.mmp-split .mm-stage { position: relative; }
+.mm-ref { display: flex; flex-direction: column; height: 100%; padding: 10px 12px; box-sizing: border-box; gap: 4px; text-align: left; }
+.mm-node:has(.mm-ref) { background: #fff; padding: 0; border-style: solid; }
+.mm-refk { font-size: 11.5px; color: #868e96; }
+.mm-ref.gone .mm-refk { color: #e03131; }
+.mm-reft { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-refp { flex: 1; min-height: 0; background: #f8f9fa; border-radius: 8px; }
+.mm-refp svg { width: 100%; height: 100%; display: block; }
+.mm-refb { display: flex; gap: 6px; }
+.mm-refbtn { font: inherit; font-size: 12px; padding: 3px 10px; border: 1px solid #dee2e6; border-radius: 8px; background: #fff; cursor: pointer; }
+.mm-refbtn:hover { background: #e7f5ff; border-color: #a5d8ff; }
+.mmp-reffind { width: 100%; box-sizing: border-box; font: inherit; border: 1px solid #dee2e6; border-radius: 8px; padding: 6px 8px; margin: 4px 0; }
+#mmRefList button { display: flex; width: 100%; justify-content: space-between; gap: 8px; font: inherit; font-size: 13.5px; text-align: left; padding: 8px 6px; border: 0; border-bottom: 1px solid #f1f3f5; background: none; cursor: pointer; }
+#mmRefList button:hover, #mmRefList button:focus { background: #e7f5ff; }
+.mmp-taskpop { position: absolute; z-index: 31; right: 12px; top: 50px; width: min(380px, 90%); max-height: 60%; overflow: auto; background: #fff; border: 1px solid #dee2e6; border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.14); padding: 8px 12px; }
+.mmp-taskpop[hidden] { display: none; }
+.mmp-taskh { display: flex; align-items: center; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid #f1f3f5; }
+.mmp-tk { padding: 8px 0; border-bottom: 1px solid #f1f3f5; font-size: 13px; }
+.mmp-tk b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mmp-tkbar { height: 4px; border-radius: 2px; background: #e9ecef; margin: 5px 0; overflow: hidden; }
+.mmp-tkbar i { display: block; height: 100%; background: #228be6; }
+.mmp-tk.fail { color: #c92a2a; }
+.mmp-tk .mai-acts { margin-top: 4px; }
+.mmp-task.run { color: #1971c2; }
+.mmp-ghost { position: fixed; left: -12000px; top: 0; width: 1200px; height: 800px; visibility: hidden; pointer-events: none; }
+.mmp-libh { flex-wrap: nowrap; gap: 4px; }
+.mmp-libh b, .mmp-libh .btn { white-space: nowrap; flex-shrink: 0; }

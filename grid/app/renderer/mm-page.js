@@ -31,10 +31,21 @@
     onFind: () => openFind(),
     onOpenPdf: (p) => openPdf(p.id, p.media),
     onCopied: (p) => { lastCopied = p.text; try { navigator.clipboard.writeText(p.text).catch(() => {}); } catch (e) {} },
-    mediaUrl: (mid) => mediaUrl(mid),
-    pdfRender: (mid, page, cv) => pdfRender(mid, page, cv, 472),
-    copyMedia: (from, to, items) => mm("copyMedia", from, to, items),
+    ...shared(),
+    onFocus: () => { active = ed; },
   });
+  let active = ed, ed2 = null;   // active：最后点过的那个画布（分屏时）
+  // 两个画布（左边主的、分屏右边的）共用：图片、PDF、复制图片、引用卡片、生成讲解导图
+  function shared() {
+    return {
+      mediaUrl: (mid, mp) => mediaUrl(mid, mp),
+      pdfRender: (mid, page, cv, mp) => pdfRender(mid, page, cv, 472, mp),
+      copyMedia: (from, to, items) => mm("copyMedia", from, to, items),
+      refInfo: (id) => { const m = lib.maps.find((x) => x.id === id); return m ? { title: m.title } : (lib.loaded ? { gone: true } : {}); },
+      onOpenRef: (p) => openRef(p.mapId, p.split),
+      onLecture: (p) => lectureFromNode(p.media),
+    };
+  }
   // 新建的导图还叫「新导图」：给中心起了名，导图就跟着叫这个名
   function autoTitle() {
     const m = ed.map(); if (!cur || !m || cur.title !== "新导图") return;
@@ -47,7 +58,7 @@
   function paintBar() {
     const m = ed.map(); const has = !!(m && cur);
     $("#mmEmpty").hidden = has; $("#mmCanvas").hidden = !has;
-    for (const id of ["mmUndo", "mmRedo", "mmLayout", "mmLine", "mmTheme", "mmOrganize", "mmLinkBtn", "mmFit", "mmTitle", "mmShow"]) $("#" + id).disabled = !has;
+    for (const id of ["mmUndo", "mmRedo", "mmStyleBtn", "mmOrganize", "mmLinkBtn", "mmFit", "mmTitle", "mmShow", "mmInsert", "mmExport", "mmFindBtn"]) $("#" + id).disabled = !has;
     if (!has) return;
     $("#mmUndo").disabled = !ed.canUndo(); $("#mmRedo").disabled = !ed.canRedo();
     $("#mmLayout").value = m.layout; $("#mmLine").value = m.line; $("#mmTheme").value = m.theme;
@@ -68,7 +79,8 @@
     const t = e.target; if (t.closest && t.closest(".mm-stage")) return;
     if (/^(INPUT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable || (t.closest && t.closest("dialog"))) return;
     const k = e.key.toLowerCase();
-    if (k === "z") { e.preventDefault(); e.shiftKey ? ed.redo() : ed.undo(); } else if (k === "y") { e.preventDefault(); ed.redo(); } else if (k === "s") { e.preventDefault(); save(false); }
+    const E = active && active.map() ? active : ed;
+    if (k === "z") { e.preventDefault(); e.shiftKey ? E.redo() : E.undo(); } else if (k === "y") { e.preventDefault(); E.redo(); } else if (k === "s") { e.preventDefault(); E === ed ? save(false) : save2(); }
   });
 
   // ---------- 存（改了 1 秒后自动存） ----------
@@ -92,7 +104,7 @@
   // ---------- 导图库 ----------
   let lib = { maps: [], folders: { folders: [], placements: {} } }, open = new Set(JSON.parse(localStorage.getItem("lg-mm-open") || "[]"));
   async function refreshLib() {
-    try { const [maps, folders] = await Promise.all([mm("list"), mm("folders")]); lib = { maps, folders }; } catch (e) { toast("导图库打不开：" + msg(e)); }
+    try { const [maps, folders] = await Promise.all([mm("list"), mm("folders")]); const ch = lib.maps.map((m) => m.id + m.title).join() !== maps.map((m) => m.id + m.title).join(); lib = { maps, folders, loaded: true }; if (ch) { ed.redraw(); if (ed2) ed2.redraw(); } } catch (e) { toast("导图库打不开：" + msg(e)); }
     paintLib();
   }
   function paintLib() {
@@ -115,6 +127,7 @@
   $("#mmFind").oninput = paintLib;
   async function openMap(id) {
     if (cur && cur.id === id) return;
+    if (split.id === id) await closeSplit();
     if (live.on) return toast("正在跟着听写画：先关掉「跟着听写实时画」再打开别的导图");
     if (cur && ed.dirty()) await save(true);
     try {
@@ -162,6 +175,42 @@
     const f = pop.querySelector("button"); if (f) f.focus();
   }
   document.addEventListener("pointerdown", (e) => { if (!pop.hidden && !e.target.closest("#mmPop")) pop.hidden = true; if (!pk.hidden && !e.target.closest("#mmPick")) pk.hidden = true; });
+  // ---------- 顶栏：窗口窄了，放不下的收进「⋯」；样式（布局、连线、配色）收在一个小面板里；导图库能收起来 ----------
+  const bar = $("#p-mindmap .mmp-bar"), more = $("#mmMore");
+  const ovItems = () => [...bar.querySelectorAll("[data-ov]")].sort((a, b) => +a.dataset.ov - +b.dataset.ov);
+  function fitBar() {
+    for (const el of ovItems()) el.classList.remove("mmp-ov");
+    more.hidden = true;
+    if (bar.scrollWidth <= bar.clientWidth + 1) return;
+    more.hidden = false;
+    for (const el of ovItems()) { if (bar.scrollWidth <= bar.clientWidth + 1) break; el.classList.add("mmp-ov"); }
+  }
+  new ResizeObserver(() => fitBar()).observe(bar);
+  more.onclick = () => {
+    const hid = ovItems().filter((el) => el.classList.contains("mmp-ov") && !el.classList.contains("mmp-div") && !el.hidden);
+    popup(more, hid.map((el) => [el.id || el.querySelector("input").id, (el.dataset.ovt || el.textContent.replace(/\s*▾$/, "").trim()) + (el.querySelector && el.querySelector("input") ? (el.querySelector("input").checked ? "（开着）" : "") : ""), el.disabled ? "off" : ""]), (id) => {
+      const el = $("#" + id); if (!el || el.disabled) return;
+      if (id === "mmStyleBtn") return styleOpen(more);
+      if (id === "mmInsert" || id === "mmExport") return setTimeout(() => el.onclick({ currentTarget: more }), 0);
+      el.click();
+    });
+  };
+  function styleOpen(anchor) {
+    const sp = $("#mmStylePop"), r = anchor.getBoundingClientRect(), pr = $("#p-mindmap").getBoundingClientRect();
+    sp.hidden = false; sp.style.left = Math.min(r.left - pr.left, pr.width - 230) + "px"; sp.style.top = (r.bottom - pr.top + 4) + "px";
+    $("#mmStyleBtn").setAttribute("aria-expanded", "true"); $("#mmLayout").focus();
+  }
+  $("#mmStyleBtn").onclick = (e) => { if (!$("#mmStylePop").hidden) { $("#mmStylePop").hidden = true; return; } styleOpen(e.currentTarget); };
+  document.addEventListener("pointerdown", (e) => { if (!$("#mmStylePop").hidden && !e.target.closest("#mmStylePop, #mmStyleBtn")) { $("#mmStylePop").hidden = true; $("#mmStyleBtn").setAttribute("aria-expanded", "false"); } });
+  $("#mmStylePop").addEventListener("keydown", (e) => { if (e.key === "Escape") { $("#mmStylePop").hidden = true; $("#mmStyleBtn").focus(); } });
+  function libShown(on, keep) {
+    $("#p-mindmap .mmp").classList.toggle("lib-hidden", !on); $("#mmLibShow").hidden = on;
+    if (keep) try { localStorage.setItem("lg-mm-lib", on ? "1" : "0"); } catch (e) {}
+    requestAnimationFrame(fitBar);
+  }
+  $("#mmLibHide").onclick = () => libShown(false, true); $("#mmLibShow").onclick = () => libShown(true, true);
+  try { if (localStorage.getItem("lg-mm-lib") === "0") libShown(false); } catch (e) {}
+
   function mapMenu(id, anchor) {
     const F = lib.folders.folders || [];
     popup(anchor, [["rename", "改名"], ["move", "移到文件夹…"], ["dup", "复制一份"], "-", ["del", "删掉（进回收站）", "danger"]], async (a) => {
@@ -224,36 +273,38 @@
     });
   }
   const pk = $("#mmPick");
-  function pick(p) {
-    const r = $("#mmCanvas").getBoundingClientRect(), pr = $("#p-mindmap").getBoundingClientRect();
+  function pick(p, E = ed) {
+    const r = E.host.getBoundingClientRect(), pr = $("#p-mindmap").getBoundingClientRect();
     if (p.kind === "note") {
-      const n = ed.index().byId.get(p.ids[0]);
-      return ask("备注（只在节点上显示一个小记号，鼠标放上去能看）", n && n.note, 2000).then((v) => { if (v != null) ed.update(p.ids, (x) => { if (v) x.note = v; else delete x.note; }); });
+      const n = E.index().byId.get(p.ids[0]);
+      return ask("备注（只在节点上显示一个小记号，鼠标放上去能看）", n && n.note, 2000).then((v) => { if (v != null) E.update(p.ids, (x) => { if (v) x.note = v; else delete x.note; }); });
     }
-    const th = L.THEMES[ed.map().theme];
+    const th = L.THEMES[E.map().theme];
     pk.innerHTML = p.kind === "color"
       ? `<b>颜色</b><div class="mmk-row">${["", ...th.colors, "#111111", "#868e96"].map((c) => `<button type="button" class="mmk-c" data-c="${c}" style="--c:${c || "transparent"}" aria-label="${c || "跟着分支"}">${c ? "" : "↺"}</button>`).join("")}</div>`
       : `<b>标记</b><div class="mmk-row">${Object.entries(L.MARKS).map(([k, v]) => `<button type="button" class="mmk-m" data-m="${k}" title="${L.MARK_NAMES[k]}">${v}</button>`).join("")}<button type="button" class="mmk-m" data-m="" title="清掉标记">↺</button></div>`;
     pk.hidden = false; pk.style.left = (r.left - pr.left + r.width / 2 - 140) + "px"; pk.style.top = (r.top - pr.top + 60) + "px";
     pk.onclick = (e) => {
       const c = e.target.closest("[data-c]"), m = e.target.closest("[data-m]");
-      if (c) { ed.update(p.ids, (n) => { if (c.dataset.c) n.color = c.dataset.c; else delete n.color; }); pk.hidden = true; }
-      if (m) { ed.update(p.ids, (n) => { const k = m.dataset.m; if (!k) { delete n.marks; return; } const s = new Set(n.marks || []); s.has(k) ? s.delete(k) : s.add(k); n.marks = [...s]; }); }
+      if (c) { E.update(p.ids, (n) => { if (c.dataset.c) n.color = c.dataset.c; else delete n.color; }); pk.hidden = true; }
+      if (m) { E.update(p.ids, (n) => { const k = m.dataset.m; if (!k) { delete n.marks; return; } const s = new Set(n.marks || []); s.has(k) ? s.delete(k) : s.add(k); n.marks = [...s]; }); }
     };
   }
 
   // ---------- 图片、PDF ----------
   const urls = new Map();   // "导图id|文件id" → blob 地址
-  const mediaRec = (mid) => ((ed.map() && ed.map().media) || []).find((m) => m.id === mid);
-  async function mediaBlob(mid) {
-    const m = mediaRec(mid); if (!m || !cur) return null;
-    const r = await mm("media", cur.id, m.name);
+  // 图片、PDF 都按「哪张导图」找（分屏时右边那张也用这些）
+  const mapId = (mp) => (mp && mp.id) || (cur && cur.id);
+  const mediaRec = (mid, mp = ed.map()) => ((mp && mp.media) || []).find((m) => m.id === mid);
+  async function mediaBlob(mid, mp = ed.map()) {
+    const m = mediaRec(mid, mp); if (!m || !mapId(mp)) return null;
+    const r = await mm("media", mapId(mp), m.name);
     const bin = atob(r.b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     return new Blob([u8], { type: m.mime || (/\.pdf$/i.test(m.name) ? "application/pdf" : "image/" + m.name.split(".").pop().replace("jpg", "jpeg")) });
   }
-  function mediaUrl(mid) {
-    const k = (cur && cur.id) + "|" + mid;
-    if (!urls.has(k)) urls.set(k, mediaBlob(mid).then((b) => (b ? URL.createObjectURL(b) : null)).catch(() => { urls.delete(k); return null; }));
+  function mediaUrl(mid, mp = ed.map()) {
+    const k = mapId(mp) + "|" + mid;
+    if (!urls.has(k)) urls.set(k, mediaBlob(mid, mp).then((b) => (b ? URL.createObjectURL(b) : null)).catch(() => { urls.delete(k); return null; }));
     return urls.get(k);
   }
   // PDF.js：用到 PDF 才加载；字体、CMap 从捞小智自带的文件里读（走 showMm，不联网）
@@ -270,16 +321,17 @@
     return pdfLibP;
   }
   const docs = new Map();
-  function pdfDoc(mid) {
-    const k = (cur && cur.id) + "|" + mid;
+  const pdfOpen = async (u8) => (await pdfLib()).getDocument({ data: u8, BinaryDataFactory: LgPdfData, useWorkerFetch: false, cMapUrl: "lg/", cMapPacked: true, standardFontDataUrl: "lg/", wasmUrl: "lg/", isEvalSupported: false, enableXfa: false }).promise;
+  function pdfDoc(mid, mp = ed.map()) {
+    const k = mapId(mp) + "|" + mid;
     if (!docs.has(k)) docs.set(k, (async () => {
-      const [lib, blob] = await Promise.all([pdfLib(), mediaBlob(mid)]); if (!blob) throw new Error("PDF 文件找不到了");
-      return lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), BinaryDataFactory: LgPdfData, useWorkerFetch: false, cMapUrl: "lg/", cMapPacked: true, standardFontDataUrl: "lg/", wasmUrl: "lg/", isEvalSupported: false, enableXfa: false }).promise;
+      const blob = await mediaBlob(mid, mp); if (!blob) throw new Error("PDF 文件找不到了");
+      return pdfOpen(new Uint8Array(await blob.arrayBuffer()));
     })().catch((e) => { docs.delete(k); throw e; }));
     return docs.get(k);
   }
-  async function pdfRender(mid, page, cv, width) {
-    const doc = await pdfDoc(mid), n = Math.max(1, Math.min(doc.numPages, page | 0 || 1));
+  async function pdfRender(mid, page, cv, width, mp) {
+    const doc = await pdfDoc(mid, mp), n = Math.max(1, Math.min(doc.numPages, page | 0 || 1));
     const pg = await doc.getPage(n), v1 = pg.getViewport({ scale: 1 }), k = width / v1.width, dpr = Math.min(2, window.devicePixelRatio || 1);
     const vp = pg.getViewport({ scale: k * dpr });
     cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height); cv.style.width = Math.floor(vp.width / dpr) + "px";
@@ -306,7 +358,9 @@
     if (n) { save(true); $("#mmCanvas").focus(); }
   }
   $("#mmFile").onchange = () => { const fs = $("#mmFile").files; if (fs && fs.length) addFiles(fs); $("#mmFile").value = ""; };
-  $("#mmInsert").onclick = (e) => popup(e.currentTarget, [["img", "图片或 PDF…"], ["media", "这张导图用到的文件"], "-", ["group", "把选中的框成一组（Ctrl+G）"]], (a) => {
+  $("#mmInsert").onclick = (e) => popup(e.currentTarget, [["img", "图片或 PDF…"], ["ref", "别的导图（引用卡片）…"], ["media", "这张导图用到的文件"], "-", ["lecture", "PDF 生成讲解导图…（后台做）"], ["group", "把选中的框成一组（Ctrl+G）"]], (a) => {
+    if (a === "ref") insertRef().catch((err) => toast(msg(err)));
+    if (a === "lecture") $("#mmLectFile").click();
     if (a === "img") $("#mmFile").click();
     if (a === "media") mediaPanel();
     if (a === "group") { if (!ed.selected().length) return toast("先选几个节点（Shift 拖一个框，或者 Ctrl 点）"); ed.group(); }
@@ -365,20 +419,20 @@
   }
   // 看 PDF：大一点、能翻页；「节点停在这页」把节点上显示的那页也换过去
   const pdfv = { id: null, media: null, page: 1, pages: 0 };
-  async function openPdf(id, media) {
-    Object.assign(pdfv, { id, media, page: (((ed.map().pdfViews || {})[id]) || {}).page || 1 });
-    $("#mmPdfName").textContent = (mediaRec(media) || {}).name || "PDF";
+  async function openPdf(id, media, E = ed) {
+    Object.assign(pdfv, { id, media, E, page: (((E.map().pdfViews || {})[id]) || {}).page || 1 });
+    $("#mmPdfName").textContent = (mediaRec(media, E.map()) || {}).name || "PDF";
     $("#mmPdfDlg").showModal(); await pdfPage(0);
   }
   async function pdfPage(dlt) {
     const np = pdfv.page + dlt; if (np < 1 || (pdfv.pages && np > pdfv.pages)) return;
     pdfv.page = np;
-    try { const r = await pdfRender(pdfv.media, np, $("#mmPdfCv"), Math.min(1100, $("#mmPdfDlg").clientWidth - 40)); pdfv.pages = r.pages; $("#mmPdfPg").textContent = `${r.page} / ${r.pages}`; } catch (e) { toast("PDF 打不开：" + msg(e)); }
+    try { const r = await pdfRender(pdfv.media, np, $("#mmPdfCv"), Math.min(1100, $("#mmPdfDlg").clientWidth - 40), pdfv.E.map()); pdfv.pages = r.pages; $("#mmPdfPg").textContent = `${r.page} / ${r.pages}`; } catch (e) { toast("PDF 打不开：" + msg(e)); }
   }
   $("#mmPdfPrev").onclick = () => pdfPage(-1); $("#mmPdfNext").onclick = () => pdfPage(1);
   $("#mmPdfX").onclick = () => $("#mmPdfDlg").close();
   $("#mmPdfDlg").addEventListener("keydown", (e) => { if (e.key === "ArrowLeft" || e.key === "PageUp") pdfPage(-1); if (e.key === "ArrowRight" || e.key === "PageDown") pdfPage(1); });
-  $("#mmPdfKeep").onclick = () => { const m = ed.map(); m.pdfViews = m.pdfViews || {}; m.pdfViews[pdfv.id] = { ...(m.pdfViews[pdfv.id] || {}), page: pdfv.page }; ed.draw(); saveSoon(0); $("#mmPdfDlg").close(); };
+  $("#mmPdfKeep").onclick = () => { const E = pdfv.E || ed, m = E.map(); m.pdfViews = m.pdfViews || {}; m.pdfViews[pdfv.id] = { ...(m.pdfViews[pdfv.id] || {}), page: pdfv.page }; E.draw(); if (E === ed) saveSoon(0); else save2(); $("#mmPdfDlg").close(); };
 
   // ---------- 查找 ----------
   const fnd = { list: [], i: -1 };
@@ -442,10 +496,17 @@
     el.scrollTop = el.scrollHeight;
     $("#mmAiSend").disabled = !!AI.busy; for (const b of document.querySelectorAll("[data-ai]")) b.disabled = !!AI.busy || (!cur && !/^(multi|generate)$/.test(b.dataset.ai));
   }
-  function say(m) { AI.log.push(m); keepLog(); paintLog(); }
+  function say(m) { sayTo(AI.busy && AI.mid ? AI.mid : cur && cur.id, m); }
+  // 对话记到哪张导图：问的时候换了别的导图，回答记回原来那张
+  function sayTo(mid, m) {
+    if (!mid || (cur && cur.id === mid)) { AI.log.push(m); keepLog(); paintLog(); return; }
+    try { const k = "lg-mm-ai-" + mid, l = JSON.parse(localStorage.getItem(k) || "[]"); l.push(m); localStorage.setItem(k, JSON.stringify(l.slice(-60))); } catch (e) {}
+  }
+  // 结果写回发问的那张导图（换了导图也不会写错地方）
+  const into = (mid, fn) => (cur && cur.id === mid ? Promise.resolve(fn(ed)) : writeMap(mid, fn));
   async function run(label, fn) {
     if (AI.busy) return;
-    AI.busy = label; paintLog();
+    AI.busy = label; AI.mid = cur && cur.id; paintLog();
     try { await fn(); } catch (e) { say({ role: "assistant", content: "没做成：" + msg(e), err: true }); }
     finally { AI.busy = false; paintLog(); }
   }
@@ -472,12 +533,6 @@
     const ids = ed.selected();
     run("在看导图", async () => { const r = await aiCall("ask", { map: ed.map(), ids, question: q, history }); say({ role: "assistant", content: r.text, act: { kind: "ask", ids } }); });
   };
-  // 新建一张导图，内容是 children（生成、多张汇总用）
-  async function mapFrom(title, children) {
-    await newMap(null, title, { edit: false });
-    const m = ed.map(), r = ed.index().roots[0]; m.nodes.find((n) => n.id === r).text = title; ed.clean();
-    ed.addTree(children, r, { layout: true }); await save(true); paintBar(); paintCtx(); loadLog();
-  }
   async function tool(k) {
     const sel = ed.selected();
     if (k === "generate") {
@@ -487,17 +542,21 @@
       const text = $("#mmGenIn").value.trim(); if (d.returnValue !== "ok" || !text) return;
       const here = d.querySelector('[name="mmGenTo"]:checked').value === "here" && sel.length === 1 ? sel[0] : null;
       say({ role: "user", content: "把这段文字整理成导图：" + short(text, 60) });
-      return run("在整理", async () => {
-        const r = await aiCall("generate", { text, title: here ? short(nodeOf(here).text, 30) : "" });
-        if (here && cur) { ed.addTree(r.children, here, { layout: here }); say({ role: "assistant", content: `在「${short(nodeOf(here).text)}」下面长了 ${r.count} 个节点（Ctrl+Z 能撤销）`, act: { kind: "done" } }); }
-        else { await mapFrom(r.title, r.children); $("#mmGenIn").value = ""; say({ role: "assistant", content: `新建了导图「${r.title}」，${r.count} 个节点`, act: { kind: "done" } }); }
+      if (here && cur) return run("在整理", async () => {
+        const r = await aiCall("generate", { text, title: short(nodeOf(here).text, 30) });
+        await into(AI.mid, (E) => E.addTree(r.children, here, { layout: here }));
+        say({ role: "assistant", content: `在选中的节点下面长了 ${r.count} 个节点（Ctrl+Z 能撤销）`, act: { kind: "done" } });
       });
+      // 新建一张：放到后台做，不占着这里
+      const mid = cur && cur.id;
+      say({ role: "assistant", content: "在后台整理，好了自动打开（顶栏 ⏳ 能看进度）", act: { kind: "done" } });
+      return bgMap("新导图", () => aiCall("generate", { text }), "文字生成导图：" + short(text, 20)).then((r) => { $("#mmGenIn").value = ""; sayTo(cur && cur.id === r.mapId ? r.mapId : mid, { role: "assistant", content: `新建了导图「${r.title}」，${r.count} 个节点`, act: { kind: "done" } }); }).catch(() => {});
     }
     if (!cur) return;
     if (k === "expand") {
       if (sel.length !== 1) return toast("先点一个要展开的节点");
       say({ role: "user", content: `展开「${short(nodeOf(sel[0]).text)}」` });
-      return run("在想下一级", async () => { const r = await aiCall("expand", { map: ed.map(), ids: sel }); ed.addTree(r.children, r.id, { layout: r.id }); say({ role: "assistant", content: `长出了 ${r.children.length} 个：` + r.children.map((c) => c.text).join("；"), act: { kind: "done" } }); });
+      return run("在想下一级", async () => { const r = await aiCall("expand", { map: ed.map(), ids: sel }); await into(AI.mid, (E) => E.addTree(r.children, r.id, { layout: r.id })); say({ role: "assistant", content: `长出了 ${r.children.length} 个：` + r.children.map((c) => c.text).join("；"), act: { kind: "done" } }); });
     }
     if (k === "summary") {
       say({ role: "user", content: sel.length ? `总结「${short(nodeOf(sel[0]).text)}」这一支` : "总结整张导图" });
@@ -530,7 +589,8 @@
       if (d.returnValue !== "ok") return; if (ids.length < 2 || ids.length > 8) return toast("选 2～8 张");
       if (cur && ed.dirty()) await save(true);
       say({ role: "user", content: `汇总 ${ids.length} 张导图：` + ids.map((id) => "「" + short((lib.maps.find((m) => m.id === id) || {}).title) + "」").join("") });
-      return run("在汇总", async () => { const r = await aiCall("multi", { ids }); await mapFrom(r.title, r.children); say({ role: "assistant", content: `汇总成了新导图「${r.title}」，${r.count} 个节点`, act: { kind: "done" } }); });
+      const mid = cur && cur.id;
+      return bgMap("汇总", () => aiCall("multi", { ids }), `多张汇总（${ids.length} 张）`).then((r) => sayTo(cur && cur.id === r.mapId ? r.mapId : mid, { role: "assistant", content: `汇总成了新导图「${r.title}」，${r.count} 个节点`, act: { kind: "done" } })).catch((e) => sayTo(mid, { role: "assistant", content: "没做成：" + msg(e), err: true }));
     }
   }
   $("#mmAi").querySelector(".mmp-aitools").onclick = (e) => { const b = e.target.closest("[data-ai]"); if (b) tool(b.dataset.ai).catch((err) => toast(msg(err))); };
@@ -551,6 +611,184 @@
     if (b.dataset.act === "go" && it) ed.select([it.id]);
     if (b.dataset.act === "fix" && it && nodeOf(it.id)) { ed.update([it.id], (n) => { n.text = it.fix; }); it.done = true; keepLog(); paintLog(); }
   };
+
+  // ---------- 后台任务（PDF 讲解导图、文字生成、多张汇总）：边做边能干别的；关掉捞小智就停了 ----------
+  const TK = [];
+  const STOP = "STOP";
+  function task(title) { const t = { id: L.uid("t"), title, state: "run", text: "开始…", pct: 0, stop: false, from: cur && cur.id }; TK.unshift(t); paintTasks(); return t; }
+  function tset(t, o) { Object.assign(t, o); paintTasks(); }
+  function paintTasks() {
+    const run = TK.filter((t) => t.state === "run").length, b = $("#mmTaskBtn");
+    b.hidden = !TK.length; b.classList.toggle("run", !!run); $("#mmTaskN").textContent = run ? String(run) : "";
+    b.title = run ? `后台任务：${run} 个在做` : "后台任务：都做完了";
+    $("#mmTaskList").innerHTML = TK.map((t) => `<div class="mmp-tk${t.state === "fail" ? " fail" : ""}"><b>${esc(t.title)}</b><span class="small">${esc(t.text)}</span>${t.state === "run" ? `<div class="mmp-tkbar"><i style="width:${Math.round(t.pct * 100)}%"></i></div>` : ""}<div class="mai-acts">${t.mapId && lib.maps.some((m) => m.id === t.mapId) ? `<button class="btn small ghost" type="button" data-topen="${esc(t.id)}">${t.state === "run" ? "打开看看" : "打开"}</button>` : ""}${t.state === "run" && !t.stop ? `<button class="btn small ghost" type="button" data-tstop="${esc(t.id)}">停下</button>` : ""}</div></div>`).join("") || '<p class="muted small">没有任务</p>';
+    requestAnimationFrame(fitBar);
+  }
+  $("#mmTaskBtn").onclick = () => { $("#mmTaskPop").hidden = !$("#mmTaskPop").hidden; };
+  $("#mmTaskList").onclick = (e) => {
+    const o = e.target.closest("[data-topen]"), st = e.target.closest("[data-tstop]"), tid = o ? o.dataset.topen : st ? st.dataset.tstop : null, t = TK.find((x) => x.id === tid);
+    if (o && t) { $("#mmTaskPop").hidden = true; openMap(t.mapId); }
+    if (st && t) tset(t, { stop: true, text: "在停…（这一段做完就停）" });
+  };
+  $("#mmTaskClear").onclick = () => { for (let i = TK.length - 1; i >= 0; i--) if (TK[i].state !== "run") TK.splice(i, 1); paintTasks(); if (!TK.length) $("#mmTaskPop").hidden = true; };
+  document.addEventListener("pointerdown", (e) => { if (!$("#mmTaskPop").hidden && !e.target.closest("#mmTaskPop, #mmTaskBtn")) $("#mmTaskPop").hidden = true; });
+  window.addEventListener("beforeunload", (e) => { if (TK.some((t) => t.state === "run")) { e.preventDefault(); e.returnValue = ""; } });
+  // 往一张导图里写东西：开着的就直接改（能撤销），没开着的用一个看不见的画布改完存
+  async function writeMap(id, fn) {
+    if (cur && cur.id === id) { const r = fn(ed); await save(true); return r; }
+    if (ed2 && split.id === id) { const r = fn(ed2); await save2(); return r; }
+    const host = document.createElement("div"); host.className = "mmp-ghost"; document.body.appendChild(host);
+    try { const e3 = L.create(host, { ...shared() }); e3.load(await mm("get", id)); const r = fn(e3); const m = e3.map(); m.id = id; await mm("save", m); return r; }
+    finally { host.remove(); }
+  }
+  async function blankMap(title, layout = "mind") {
+    const rid = L.uid();
+    const r = await mm("save", { title, nodes: [{ id: rid, text: title }], edges: [], pos: { [rid]: { x: 0, y: 0 } }, size: {}, theme: "xiaozhi", layout, line: "curve", from: "捞小智" });
+    await refreshLib();
+    return { id: r.id, root: rid };
+  }
+  // 生成的、汇总的：后台建一张新导图；做的时候没换别的导图，做好了就打开
+  async function bgMap(title, job, label) {
+    const t = task(label);
+    try {
+      tset(t, { text: "捞小智在整理…", pct: 0.15 });
+      const r = await job(t);
+      if (t.stop) throw new Error(STOP);
+      tset(t, { text: "建导图…", pct: 0.9 });
+      const b = await blankMap(r.title || title);
+      t.mapId = b.id;
+      await writeMap(b.id, (E) => E.addTree(r.children, b.root, { layout: true }));
+      r.mapId = b.id;
+      tset(t, { state: "done", pct: 1, text: `做好了：「${r.title || title}」，${r.count || ""} 个节点` });
+      if (!cur || cur.id === t.from) await openMap(b.id);
+      else toast(`「${r.title || title}」做好了（⏳ 后台任务里能打开）`, true);
+      return r;
+    } catch (e) { tset(t, msg(e) === STOP ? { state: "stop", text: "停了" } : { state: "fail", text: "没做成：" + msg(e) }); throw e; }
+  }
+
+  // ---------- PDF 生成讲解导图 ----------
+  $("#mmLectFile").onchange = async () => { const f = $("#mmLectFile").files[0]; $("#mmLectFile").value = ""; if (f) lecture(f.name, new Uint8Array(await f.arrayBuffer())).catch(() => {}); };
+  async function lectureFromNode(mid) { const m = mediaRec(mid); const b = await mediaBlob(mid); if (!b) return toast("PDF 文件找不到了"); lecture(m.name, new Uint8Array(await b.arrayBuffer())).catch(() => {}); }
+  async function pdfPagesText(doc, t) {
+    const pages = [], N = Math.min(doc.numPages, 400);
+    for (let i = 1; i <= N; i++) {
+      if (t.stop) throw new Error(STOP);
+      const pg = await doc.getPage(i), tc = await pg.getTextContent();
+      pages.push({ n: i, text: tc.items.map((it) => (it.str || "") + (it.hasEOL ? "\n" : "")).join("").normalize("NFKC").replace(/[ \t\u00a0]+/g, " ").replace(/([\u3400-\u9fff，、；：（])\n(?=[\u3400-\u9fff])/g, "$1").replace(/\n{3,}/g, "\n\n").trim() });   // NFKC：有的 PDF 把「一」存成部首「⼀」；中文句子中间的断行接回去
+      if (i % 5 === 0 || i === N) tset(t, { text: `读第 ${i} / ${N} 页`, pct: 0.1 * i / N });
+    }
+    return pages;
+  }
+  async function lecture(name, u8) {
+    const base = String(name || "讲义").replace(/\.pdf$/i, ""), title = "讲解：" + base.slice(0, 50);
+    const t = task(title);
+    say && !$("#mmAi").hidden && say({ role: "assistant", content: `在后台把《${base}》整理成讲解导图，可以接着干别的；顶栏 ⏳ 能看进度。`, act: { kind: "done" } });
+    try {
+      tset(t, { text: "读 PDF…" });
+      const doc = await pdfOpen(u8.slice());
+      const pages = await pdfPagesText(doc, t);
+      if (!pages.some((p) => p.text.length >= 20)) throw new Error("这个 PDF 里认不出字（可能是扫描的图片）");
+      const b = await blankMap(title, "right"); t.mapId = b.id; paintTasks();
+      const med = await mm("addMedia", b.id, name.endsWith(".pdf") ? name : name + ".pdf", u8);
+      await writeMap(b.id, (E) => { const id = E.addMediaNode({ id: med.id, name: med.name, mime: med.mime, bytes: med.bytes, sourceMap: b.id }, "pdf", { x: -560, y: -40 }); return id; });
+      // 一段几页：字数够了（约 3500 字）或者满 8 页就送去整理
+      const chunks = []; let c = [], len = 0;
+      for (const p of pages) { if (c.length && (len + p.text.length > 3500 || c.length >= 8)) { chunks.push(c); c = []; len = 0; } c.push(p); len += p.text.length; }
+      if (c.length) chunks.push(c);
+      const prev = []; let made = 0, empty = 0;
+      for (const [i, ch] of chunks.entries()) {
+        if (t.stop) throw new Error(STOP);
+        const a = ch[0].n, z = ch[ch.length - 1].n, pgs = a === z ? `第 ${a} 页` : `第 ${a}–${z} 页`;
+        tset(t, { text: `整理${pgs}（${i + 1} / ${chunks.length} 段）`, pct: 0.1 + 0.88 * i / chunks.length });
+        if (!ch.some((p) => p.text.length >= 20)) { empty++; continue; }
+        const r = await aiCall("lecture", { title: base, pages: ch, prev });
+        if (!r.children.length) continue;
+        made += await writeMap(b.id, (E) => {
+          const ids = E.addTree(r.children, b.root, { layout: b.root }), par = E.index().parent, top = ids.filter((x) => par.get(x) === b.root);
+          E.update(top, (n) => { n.note = (n.note ? n.note + "\n" : "") + `来源：PDF ${pgs}`; });
+          return ids.length;
+        });
+        prev.push(...r.children.map((x) => x.text));
+      }
+      tset(t, { state: "done", pct: 1, text: `做好了：${made} 个节点，${pages.length} 页` + (empty ? `（${empty} 段没有字，跳过了）` : "") });
+      toast(`讲解导图「${title}」做好了`, true);
+      if (!cur || cur.id === t.from) await openMap(b.id);
+    } catch (e) {
+      tset(t, msg(e) === STOP ? { state: "stop", text: "停了（已经整理的留在导图里）" } : { state: "fail", text: "没做成：" + msg(e) });
+      if (msg(e) !== STOP) toast(`「${title}」没做成：${msg(e)}`);
+    }
+  }
+
+  // ---------- 引用卡片 ----------
+  function chooseMap(title, hint, exclude) {
+    const d = $("#mmRefDlg"); $("#mmRefDlgT").textContent = title; $("#mmRefDlgP").textContent = hint;
+    const paint = () => { const q = $("#mmRefFind").value.trim(); $("#mmRefList").innerHTML = lib.maps.filter((m) => !exclude.includes(m.id) && (!q || m.title.includes(q))).slice(0, 200).map((m) => `<button type="button" data-id="${esc(m.id)}"><span>${esc(m.title)}</span><small class="muted">${m.nodeCount} 个节点 · ${when(m.updated)}</small></button>`).join("") || '<p class="muted small">没有别的导图</p>'; };
+    $("#mmRefFind").value = ""; paint(); $("#mmRefFind").oninput = paint;
+    d.returnValue = ""; d.showModal(); $("#mmRefFind").focus();
+    return new Promise((ok) => {
+      $("#mmRefList").onclick = (e) => { const b = e.target.closest("[data-id]"); if (b) { d.returnValue = b.dataset.id; d.close(); } };
+      d.onclose = () => ok(d.returnValue && d.returnValue !== "cancel" ? d.returnValue : null);
+    });
+  }
+  async function insertRef(at) {
+    if (!cur) return;
+    const id = await chooseMap("放一张导图进来", "放成一张「引用卡片」：双击或点「打开」就跳过去，点「分屏打开」两张对着看。", [cur.id]); if (!id) return;
+    const m = await mm("get", id);
+    ed.addRef({ mapId: id, title: m.title || "导图", revision: m.revision || 0, preview: L.preview(m) }, at);
+  }
+  function openRef(id, inSplit) {
+    if (!lib.maps.some((m) => m.id === id)) return toast("找不到这张导图了（可能删了，回收站里看看）");
+    if (inSplit) return openSplit(id);
+    if (split.id === id) closeSplit();
+    openMap(id);
+  }
+
+  // ---------- 分屏：右边再开一张，两张对着看；Ctrl+C / Ctrl+V 在两边之间复制（图片跟着走） ----------
+  const split = { id: null };
+  let save2T = null;
+  function ensureEd2() {
+    if (ed2) return ed2;
+    ed2 = L.create($("#mmCanvas2"), {
+      ...shared(),
+      onChange: () => { $("#mmSplitSt").textContent = "改了…"; clearTimeout(save2T); save2T = setTimeout(save2, 1000); },
+      onSave: () => save2(),
+      onFocus: () => { active = ed2; },
+      onPick: (p) => pick(p, ed2),
+      onEdgeLabel: (p) => ask("连线上写什么", p.label, 60).then((v) => { if (v != null) p.set(v); }),
+      onAsk: (p) => ask(p.title, p.value, 40).then((v) => { if (v != null) p.set(v); }),
+      onOpenPdf: (p) => openPdf(p.id, p.media, ed2),
+      onCopied: (p) => { lastCopied = p.text; try { navigator.clipboard.writeText(p.text).catch(() => {}); } catch (e) {} },
+    });
+    $("#mmCanvas2").addEventListener("paste", async (e) => { if (e.target.tagName === "TEXTAREA") return; e.preventDefault(); const t = e.clipboardData && e.clipboardData.getData("text/plain"); if (lastCopied != null && (t === lastCopied || !t)) await ed2.paste(); else if (t) ed2.addTree(textTree(t)); });
+    return ed2;
+  }
+  async function save2() {
+    clearTimeout(save2T); if (!ed2 || !split.id || !ed2.map()) return;
+    try { const m = ed2.map(); m.id = split.id; await mm("save", m); ed2.clean(); $("#mmSplitSt").textContent = "已存"; refreshLib(); } catch (e) { $("#mmSplitSt").textContent = "没存上：" + msg(e); }
+  }
+  async function openSplit(id) {
+    if (!cur) return;
+    if (id === cur.id) return toast("左边开着的就是这张；右边开另一张");
+    if (ed2 && ed2.dirty()) await save2();
+    const E = ensureEd2(), m = await mm("get", id);
+    split.id = id; $("#mmSplit").hidden = false; $("#p-mindmap").classList.add("split-open"); $("#mmSplitBtn").setAttribute("aria-pressed", "true"); $("#mmSplitBtn").classList.add("on");
+    $("#mmSplitSel").innerHTML = lib.maps.filter((x) => x.id !== cur.id).map((x) => `<option value="${esc(x.id)}"${x.id === id ? " selected" : ""}>${esc(x.title)}</option>`).join("");
+    E.load(m); $("#mmSplitSt").textContent = "";
+    setTimeout(() => { E.fit(); ed.draw(); }, 0);
+  }
+  async function closeSplit() {
+    if (ed2 && ed2.dirty()) await save2();
+    split.id = null; $("#mmSplit").hidden = true; $("#p-mindmap").classList.remove("split-open"); $("#mmSplitBtn").setAttribute("aria-pressed", "false"); $("#mmSplitBtn").classList.remove("on");
+    active = ed; setTimeout(() => ed.draw(), 0);
+  }
+  $("#mmSplitBtn").onclick = async () => {
+    if (split.id) return closeSplit();
+    const id = await chooseMap("右边开哪张导图", "两张对着看：选中节点 Ctrl+C，点另一边 Ctrl+V 就复制过去（图片、PDF 跟着走）。", cur ? [cur.id] : []);
+    if (id) openSplit(id).catch((e) => toast(msg(e)));
+  };
+  $("#mmSplitX").onclick = () => closeSplit();
+  $("#mmSplitSel").onchange = () => openSplit($("#mmSplitSel").value).catch((e) => toast(msg(e)));
+  $("#mmSplitSwap").onclick = async () => { const a = cur && cur.id, b = split.id; if (!a || !b) return; if (ed2.dirty()) await save2(); split.id = null; await openMap(b); await openSplit(a); };
 
   // ---------- 投到投影上、学生手机 ----------
   let shown = false, pushT = null;
@@ -623,5 +861,5 @@
   });
   $("#mmBack").onclick = () => window.dispatchEvent(new CustomEvent("lg-go", { detail: "class" }));
   $("#mmHome").onclick = async () => { if (live.on) return toast("正在跟着听写画：先关掉「跟着听写实时画」"); if (cur && ed.dirty()) await save(true); cur = null; paintLib(); paintBar(); };
-  window.__mmpage = { ed, live, tick, setLive, openMap, newMap, save, refreshLib, cur: () => cur, AI, openAi, tool, addFiles, exportAs, openFind, stepFind, textTree, pdfRender, mediaPanel };   // 测试用
+  window.__mmpage = { ed, live, tick, setLive, openMap, newMap, save, refreshLib, cur: () => cur, AI, openAi, tool, TK, lecture, insertRef, openSplit, closeSplit, ed2: () => ed2, split, writeMap, fitBar, addFiles, exportAs, openFind, stepFind, textTree, pdfRender, mediaPanel };   // 测试用
 })();

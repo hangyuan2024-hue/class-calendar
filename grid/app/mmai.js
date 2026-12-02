@@ -39,6 +39,7 @@ function struct(map) {
 }
 const nodeText = (n) => {
   if (!n) return "";
+  if (n.mapLink) return "［导图引用］" + one(n.mapLink.title || n.text).replace(/^#+\s*/, "");
   if (n.pdf) return "［PDF］" + (one(n.text) || "");
   if (n.image) return "［图片］" + (one(n.text) || "");
   return one(n.text) || "（空）";
@@ -110,6 +111,10 @@ const SYS = {
 不要输出别的。`,
   math: `你是数学公式检查员。下面每行是思维导图里一个带公式的节点（[编号] 文字，公式写在 $...$ 里）。逐个检查：公式在数学上对不对、LaTeX 写法对不对、和文字说的一不一致。
 只输出 JSON 数组，每个有问题的节点一项：[{"id":"n3","problem":"问题是什么（一句话）","fix":"改好的整句节点文字（保留原来没问题的部分，公式写在 $...$ 里）"}]。都没问题就输出 []。`,
+  lecture: `你在把一份 PDF（讲义、课本、论文、课件）一段一段整理成「讲解导图」，现在给你其中几页的文字（PDF 里抠出来的，可能有断行、页眉页脚、乱码，忽略它们）。
+输出这几页的讲解大纲：每个一级要点是一个小节（写小节名），下面是要点；要点要「讲」出来：概念说清楚是什么、公式写出来并说每个字母是什么、步骤按顺序、例题写出关键一步；每个节点不超过 60 字，公式用 $...$；最多 3 层。
+接着前面已经整理过的往下写，不要重复前面的小节。这几页如果只是目录、封面、参考文献，就输出一行「- （无）」。
+格式：每行「- 」开头，每深一层多缩进两个空格。只输出大纲，不要解释、不要代码块。`,
   multi: `把下面几张思维导图汇总成一张新的思维导图大纲：合并重复的，按知识的逻辑重新分组，保留每张导图的要点。
 输出格式：第一行是中心主题（不缩进、不加「- 」），下面每行「- 」开头，每深一层多缩进两个空格；最多 4 层；公式用 $...$。只输出大纲，不要解释、不要代码块。`,
 };
@@ -210,6 +215,17 @@ function create(o) {
       const items = jsonList(out).filter((x) => x && real.has(String(x.id)) && x.problem).slice(0, 40).map((x) => ({ id: real.get(String(x.id)), problem: one(x.problem).slice(0, 300), fix: x.fix ? clean(x.fix).slice(0, 1000) : "" }));
       void s;
       return { items, checked: lines.length };
+    },
+    // PDF 讲解导图：一次几页
+    async lecture(b) {
+      const pages = (Array.isArray(b.pages) ? b.pages : []).slice(0, 12).filter((p) => p && clean(p.text));
+      if (!pages.length) return { children: [] };
+      const prev = (Array.isArray(b.prev) ? b.prev : []).slice(-12).map(one).filter(Boolean);
+      const user = `PDF：《${one(b.title).slice(0, 60) || "讲义"}》\n` + (prev.length ? `前面已经整理过的小节：${prev.join("；")}\n` : "") + pages.map((p) => `=== 第 ${+p.n || "?"} 页 ===\n${clean(p.text).slice(0, 6000)}`).join("\n").slice(0, 14000);
+      const out = await talk("lecture", user, b, { maxTokens: 3000, temperature: 0.2 });
+      const t = parseTree(out, { title: false });
+      const keep = (list) => list.filter((n) => !/^（?无）?$/.test(n.text));
+      return { children: strip(keep(t.children)).slice(0, 20) };
     },
     async multi(b) {
       const ids = (Array.isArray(b.ids) ? b.ids : []).map(String).slice(0, 8);

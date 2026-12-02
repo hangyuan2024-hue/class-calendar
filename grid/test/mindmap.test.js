@@ -184,6 +184,7 @@ window.lg = { on: (e, f) => { window.__on = f; }, call: (...a) => window.__node(
     const sys = ms[0].content, u = ms[ms.length - 1].content; aiAsked.push(ms);
     if (sys.includes("结构检查员")) { const refs = [...u.matchAll(/\[(n\d+)\] ([^\n]*)/g)]; return "建议：\n- [n3] 和 [n2] 不是一个尺度，归到一组\n大纲：\n[n1] " + refs[0][2] + "\n" + "- 全部要点\n" + refs.slice(1).map((r) => "  - [" + r[1] + "] " + r[2]).join("\n") + "\n  - [n99] 编错的号"; }
     if (sys.includes("公式检查员")) { const r = u.match(/\[(n\d+)\] (.*\$x=3\$.*)/); return "好的：\n```json\n" + JSON.stringify(r ? [{ id: r[1], problem: "代回去 2x+1=7 应该是 x=3，写成 x=4 了", fix: "检验 $x=4$" }] : []) + "\n```"; }
+    if (sys.includes("讲解导图")) { await new Promise((r) => setTimeout(r, 400)); return /第 1 页/.test(u) ? "- 一元一次方程\n  - 定义：只含一个未知数，次数是 1\n- 检验\n  - 把解代回原方程" : "- （无）"; }
     if (sys.includes("汇总成一张新的")) return "两张合起来\n- 方程\n  - 移项\n- 应用";
     if (sys.includes("长出下一级")) return "- 去括号\n- 去分母\n  - 两边乘最小公倍数";
     if (sys.includes("整理成思维导图大纲")) return "```\n二次函数\n- 图像\n  - 开口方向\n- 顶点式 $y=a(x-h)^2+k$\n```";
@@ -244,7 +245,7 @@ window.lg = { on: (e, f) => { window.__on = f; }, call: (...a) => window.__node(
     // 自动整理（左右分布）：一级分支在中心两边
     await pg.click("#mmOrganize"); d6 = await doc();
     assert.ok(d6.pos[n1].x > d6.pos[r0].x && d6.pos[n2].x < d6.pos[r0].x, "左右分布：两个一级分支一边一个");
-    await pg.selectOption("#mmLayout", "down"); d6 = await doc();
+    await pg.click("#mmStyleBtn"); await pg.selectOption("#mmLayout", "down"); await pg.keyboard.press("Escape"); d6 = await doc();
     assert.ok(d6.layout === "down" && d6.pos[n1].y > d6.pos[r0].y && d6.pos[n2].y > d6.pos[r0].y && d6.pos[n3].y > d6.pos[n1].y, "向下：一层一层往下");
     await pg.keyboard.press("Control+z"); assert.equal((await doc()).layout, "mind", "撤销");
     await pg.keyboard.press("Control+y"); assert.equal((await doc()).layout, "down", "重做");
@@ -523,6 +524,133 @@ window.lg = { on: (e, f) => { window.__on = f; }, call: (...a) => window.__node(
     assert.deepEqual(errs, [], errs.join(" | "));
     await pg.screenshot({ path: path.join(os.tmpdir(), "lg-mm-phase3.png") });
     ok("检查公式（写法错、数学错，一键改）；文字生成新导图（存好、公式画出来）；多张汇总成新导图");
+
+    // ---------- 9. 窗口窄、拖线、「加到导图」放的位置 ----------
+    await pg.setViewportSize({ width: 900, height: 700 });
+    await pg.waitForFunction(() => !document.getElementById("mmMore").hidden);
+    const bar9 = await pg.evaluate(() => { const b = document.querySelector("#p-mindmap .mmp-bar"); return { sw: b.scrollWidth, cw: b.clientWidth, ov: [...b.querySelectorAll(".mmp-ov")].map((x) => x.id || x.className) }; });
+    assert.ok(bar9.sw <= bar9.cw + 1 && bar9.ov.includes("mmLinkBtn"), "窄窗口：顶栏不溢出，放不下的收进「⋯」：" + JSON.stringify(bar9));
+    assert.ok(await pg.isVisible("#mmAiBtn") && await pg.isVisible("#mmUndo"), "问捞小智、撤销一直在");
+    await pg.click("#mmMore"); assert.ok(await pg.$('#mmPop button[data-a="mmLinkBtn"]'), "「⋯」里有收起来的");
+    await pg.click('#mmPop button[data-a="mmFit"]').catch(() => pg.keyboard.press("Escape"));
+    await pg.click("#mmLibHide"); await pg.waitForFunction(() => document.querySelector("#p-mindmap .mmp").classList.contains("lib-hidden"));
+    await pg.waitForTimeout(200);
+    const freed = await pg.evaluate(() => document.querySelectorAll("#p-mindmap .mmp-bar .mmp-ov").length);
+    assert.ok(freed < bar9.ov.length, "收起导图库，顶栏宽了，收起来的变少");
+    await pg.click("#mmLibShow");
+    await pg.setViewportSize({ width: 1360, height: 860 }); await pg.waitForFunction(() => document.getElementById("mmMore").hidden);
+    ok("窗口窄：顶栏放不下的收进「⋯」（不再被切掉），布局 / 连线 / 配色收在「样式」里；导图库能收起来让出地方");
+
+    // 拖线：从节点边上的小圆点拖到另一个节点 → 逻辑连线；拖到空白处 → 长出新节点，直接打字
+    await pg.evaluate((id) => window.__mmpage.openMap(id), id6);
+    await pg.waitForFunction((id) => window.__mmpage.cur().id === id, id6);
+    await pg.evaluate(() => window.__mmpage.ed.fit());
+    const rel0 = (await pg.evaluate(() => window.__mmpage.ed.map().edges.filter((e) => e.kind === "relation").length));
+    await pg.hover(`.mm-node[data-id="${n2}"]`);
+    let h9 = await (await pg.$(`.mm-node[data-id="${n2}"] .mm-lh[data-side="n"]`)).boundingBox(), t9 = await (await pg.$(`.mm-node[data-id="${n3}"]`)).boundingBox();
+    await pg.mouse.move(h9.x + 6, h9.y + 6); await pg.mouse.down(); await pg.mouse.move(t9.x + t9.width / 2, t9.y + t9.height / 2, { steps: 8 });
+    assert.ok(await pg.$(`.mm-node.drop[data-id="${n3}"]`) && await pg.$(".mm-tmp"), "拖的时候：虚线跟着走，要连的节点亮出来");
+    await pg.mouse.up();
+    m7 = await pg.evaluate(() => window.__mmpage.ed.map());
+    assert.equal(m7.edges.filter((e) => e.kind === "relation").length, rel0 + 1);
+    assert.ok(m7.edges.some((e) => e.kind === "relation" && e.from.node === n2 && e.to.node === n3), "连上了，不用先点「逻辑连线」");
+    const cnt9 = m7.nodes.length, p29 = m7.pos[n2];
+    await pg.hover(`.mm-node[data-id="${n2}"]`);
+    h9 = await (await pg.$(`.mm-node[data-id="${n2}"] .mm-lh[data-side="s"]`)).boundingBox();
+    await pg.mouse.move(h9.x + 6, h9.y + 6); await pg.mouse.down(); await pg.mouse.move(h9.x + 40, h9.y + 120, { steps: 6 }); await pg.mouse.up();
+    await pg.waitForSelector(".mm-editbox:not([hidden])"); await pg.keyboard.type("拖出来的"); await pg.keyboard.press("Enter");
+    m7 = await pg.evaluate(() => window.__mmpage.ed.map());
+    const nn9 = m7.nodes.find((n) => n.text === "拖出来的");
+    assert.ok(nn9 && m7.nodes.length === cnt9 + 1 && m7.edges.some((e) => e.kind === "hierarchy" && e.from.node === n2 && e.to.node === nn9.id) && m7.pos[nn9.id].y > p29.y + 40, "拖到空白处：长出下一级，在松手的地方");
+    await pg.keyboard.press("Control+z"); await pg.keyboard.press("Control+z");
+    ok("拖线：从节点边上的小圆点拖到别的节点就连上（不用先点按钮），拖到空白处长出新节点马上打字");
+
+    // 「加到导图」：左边的分支往左长，整棵排开，不压着别的
+    await pg.evaluate((id) => window.__mmpage.ed.update([id], (n) => { n.text = "解法"; }), n1);
+    await pg.evaluate(() => { const E = window.__mmpage.ed; E.set("layout", "mind"); E.organize(); });
+    m7 = await pg.evaluate(() => window.__mmpage.ed.map());
+    const leftId = [n1, n2, n3, ...m7.nodes.map((n) => n.id)].find((id) => { const c = m7.edges.find((e) => e.to.node === id && e.kind === "hierarchy"); return c && c.from.node === r0 && m7.pos[id].x < m7.pos[r0].x; });
+    assert.ok(leftId, "有往左长的一级分支");
+    await pg.evaluate((id) => window.__mmpage.ed.select([id]), leftId);
+    const nActs = (await pg.$$(".mai-a .mai-acts")).length;
+    await pg.fill("#mmAiIn", "这一支再补两条"); await pg.press("#mmAiIn", "Enter");
+    await pg.waitForFunction((n) => document.querySelectorAll(".mai-a .mai-acts").length > n, nActs);
+    const had9 = new Set((await pg.evaluate(() => window.__mmpage.ed.map())).nodes.map((n) => n.id));
+    await pg.click('.mai-a:last-of-type [data-act="tree"]');
+    m7 = await pg.evaluate(() => window.__mmpage.ed.map());
+    const sz = await pg.evaluate(() => { const o = {}; for (const el of document.querySelectorAll(".mm-node")) o[el.dataset.id] = [el.offsetWidth, el.offsetHeight]; return o; });
+    const kids9 = m7.edges.filter((e) => e.kind === "hierarchy" && e.from.node === leftId).map((e) => e.to.node).filter((id) => !had9.has(id));
+    assert.equal(kids9.length, 2);
+    for (const k of kids9) assert.ok(m7.pos[k].x + sz[k][0] <= m7.pos[leftId].x, "左边分支的新节点长在它左边");
+    const vis = m7.nodes.filter((n) => !n.image && !n.pdf && sz[n.id]).map((n) => ({ id: n.id, x: m7.pos[n.id].x, y: m7.pos[n.id].y, w: sz[n.id][0], h: sz[n.id][1] }));
+    const tree9 = new Set([r0]); let grow = true; while (grow) { grow = false; for (const e of m7.edges) if (e.kind === "hierarchy" && tree9.has(e.from.node) && !tree9.has(e.to.node)) { tree9.add(e.to.node); grow = true; } }
+    const tv = vis.filter((b) => tree9.has(b.id));
+    for (const a9 of tv) for (const b9 of tv) if (a9.id < b9.id) assert.ok(a9.x + a9.w <= b9.x || b9.x + b9.w <= a9.x || a9.y + a9.h <= b9.y || b9.y + b9.h <= a9.y, "节点不压着：" + JSON.stringify([a9, b9]));
+    ok("「加到导图」：长在选中的节点那一边，整棵重新排开（原来在左的还在左），不压着别的分支");
+
+    // ---------- 10. 第 4 期：引用卡片、分屏、PDF 讲解导图（后台任务） ----------
+    const sumId = (await pg.evaluate(() => window.__mmpage.TK)).length >= 0 && (dstore.list().find((m) => m.title.startsWith("汇总")) || {}).id;
+    const pIns = pg.evaluate(() => window.__mmpage.insertRef());
+    await pg.waitForSelector("#mmRefDlg[open]"); await pg.fill("#mmRefFind", "二次");
+    await pg.click("#mmRefList button"); await pIns;
+    m7 = await pg.evaluate(() => window.__mmpage.ed.map());
+    const card = m7.nodes.find((n) => n.mapLink);
+    assert.ok(card && card.mapLink.mapId === gid && card.text === "# 二次函数" && card.mapLink.preview.nodes.length === 4 && m7.size[card.id].w === 300, "引用卡片（网站格式 mapLink）");
+    assert.match(await pg.textContent(`.mm-node[data-id="${card.id}"] .mm-ref`), /导图引用[\s\S]*二次函数/);
+    assert.ok(await pg.$(`.mm-node[data-id="${card.id}"] .mm-refp svg rect`), "卡片上有缩略图");
+    // 分屏打开：右边是二次函数；右边复制节点，左边贴
+    await pg.click(`.mm-node[data-id="${card.id}"] .mm-refbtn[data-ref="split"]`);
+    await pg.waitForFunction((g) => window.__mmpage.split.id === g && window.__mmpage.ed2().map().nodes.length === 4, gid);
+    assert.ok(await pg.isVisible("#mmCanvas2 .mm-node") && await pg.isVisible("#mmCanvas .mm-node"), "两边都看得见");
+    const w1 = await pg.evaluate(() => document.getElementById("mmCanvas").getBoundingClientRect().width), w2 = await pg.evaluate(() => document.getElementById("mmCanvas2").getBoundingClientRect().width);
+    assert.ok(Math.abs(w1 - w2) < 40, "左右各一半：" + w1 + " / " + w2);
+    const tuxiang = await pg.evaluate(() => window.__mmpage.ed2().map().nodes.find((n) => n.text === "图像").id);
+    await pg.click(`#mmCanvas2 .mm-node[data-id="${tuxiang}"]`); await pg.keyboard.press("Control+c");
+    await pg.click(`#mmCanvas .mm-node[data-id="${r0}"]`);
+    await pg.evaluate(() => document.getElementById("mmCanvas").dispatchEvent(new ClipboardEvent("paste", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true })));
+    assert.ok(/- 图像\n\s+- 开口方向/.test(MM.toOutline(await pg.evaluate(() => window.__mmpage.ed.map()))), "右边复制、左边粘贴（连下一级）");
+    // 右边也能改，自己存
+    await pg.click(`#mmCanvas2 .mm-node[data-id="${tuxiang}"]`); await pg.keyboard.press("Tab"); await pg.keyboard.type("对称轴"); await pg.keyboard.press("Enter");
+    await pg.waitForFunction(() => !window.__mmpage.ed2().dirty(), null, { timeout: 5000 });
+    assert.ok(MM.toOutline(dstore.get(gid)).includes("- 对称轴"), "右边改的存进右边那张");
+    await pg.keyboard.press("Control+z");
+    assert.ok(!(await pg.evaluate(() => window.__mmpage.ed2().map().nodes.some((n) => n.text === "对称轴"))), "Ctrl+Z 撤的是最后点的那边");
+    await pg.click("#mmSplitX"); assert.ok(await pg.isHidden("#mmSplit"));
+    // 双击卡片：打开那张
+    await pg.dblclick(`.mm-node[data-id="${card.id}"] .mm-reft`);
+    await pg.waitForFunction((g) => window.__mmpage.cur().id === g, gid);
+    ok("引用卡片（缩略图、打开、分屏打开）；分屏：两张对着看、两边都能改各自存、右边复制左边贴、Ctrl+Z 管最后点的那边");
+
+    // PDF 讲解导图：后台做；做的时候换到别的导图，做好不打断，写进新导图
+    const mk2 = await br.newPage();
+    await mk2.setContent('<html><body style="margin:40px;font:22px sans-serif"><div style="height:90vh">第一章 一元一次方程。只含有一个未知数，并且未知数的次数是 1 的方程叫一元一次方程。解法：去分母、去括号、移项、合并同类项、系数化为 1。</div><div style="page-break-before:always">练习题答案：1. x=2  2. x=5  3. x=-1。检验：把解代回原方程，左右两边相等。</div></body></html>');
+    const lectPdf = await mk2.pdf({ width: "600px", height: "800px" }); await mk2.close();
+    const before10 = dstore.list().length;
+    const pL = pg.evaluate((b) => { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return window.__mmpage.lecture("一元一次方程讲义.pdf", u); }, lectPdf.toString("base64"));
+    await pg.waitForFunction(() => !document.getElementById("mmTaskBtn").hidden && document.getElementById("mmTaskBtn").classList.contains("run"));
+    await pg.evaluate((id) => window.__mmpage.openMap(id), id6);   // 做的时候去改别的导图
+    await pL;
+    const tk = (await pg.evaluate(() => window.__mmpage.TK))[0];
+    assert.equal(tk.state, "done", JSON.stringify(tk)); assert.match(tk.text, /2 页/);
+    assert.equal(await pg.evaluate(() => window.__mmpage.cur().id), id6, "换了导图：做好不把人拽走");
+    assert.equal(dstore.list().length, before10 + 1);
+    const lm = dstore.get(tk.mapId), lo = MM.toOutline(lm).replace(/\n *（备注：[^\n]*/g, "");
+    assert.equal(lm.title, "讲解：一元一次方程讲义");
+    assert.ok(lo.includes("- 讲解：一元一次方程讲义\n") && /\n {2}- 一元一次方程\n {4}- 定义：只含一个未知数/.test(lo) && lo.includes("    - 把解代回原方程"), lo);
+    assert.ok(lm.nodes.some((n) => n.pdf) && lm.media.some((x) => x.name === "一元一次方程讲义.pdf"), "PDF 节点、原文件跟着放进去");
+    assert.ok(lm.nodes.some((n) => n.text === "一元一次方程" && /来源：PDF 第 1–2 页/.test(n.note)), "记着是哪几页");
+    q = aiAsked.at(-1)[1].content; assert.ok(/=== 第 1 页 ===[\s\S]*只含有一个未知数[\s\S]*=== 第 2 页 ===[\s\S]*代回原方程/.test(q), "PDF 里的字一页一页送去");
+    await pg.click("#mmTaskBtn"); assert.match(await pg.textContent("#mmTaskList"), /讲解：一元一次方程讲义[\s\S]*做好了/);
+    await pg.click("#mmTaskList [data-topen]"); await pg.waitForFunction((id) => window.__mmpage.cur().id === id, tk.mapId);
+    await pg.waitForSelector(".mm-pdf canvas"); await pg.waitForTimeout(300);
+    assert.deepEqual(errs, [], errs.join(" | "));
+    await pg.screenshot({ path: path.join(os.tmpdir(), "lg-mm-phase4.png") });
+    // 扫描件：认不出字就说清楚
+    const blank = await br.newPage(); await blank.setContent("<div style='width:200px;height:200px;background:#333'></div>"); const blankPdf = await blank.pdf({ width: "300px", height: "300px" }); await blank.close();
+    await pg.evaluate((b) => { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return window.__mmpage.lecture("扫描.pdf", u); }, blankPdf.toString("base64"));
+    assert.match((await pg.evaluate(() => window.__mmpage.TK))[0].text, /认不出字/);
+    void sumId;
+    ok("PDF 讲解导图：后台一段一段整理（⏳ 看进度、能停）、换别的导图不打断、带上 PDF 和页码；扫描件说清楚认不出字");
   } finally { await br.close(); srv6.close(); }
   console.log("思维导图：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

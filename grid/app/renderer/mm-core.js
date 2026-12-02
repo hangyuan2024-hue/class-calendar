@@ -19,7 +19,21 @@
   const MARK_NAMES = { p1: "优先级 1", p2: "优先级 2", p3: "优先级 3", done: "完成", star: "重点", ask: "疑问", warn: "易错", idea: "想法", pin: "记住", book: "要看书", calc: "要练习", heart: "喜欢" };
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const tint = (hex, a) => { const n = parseInt(String(hex).slice(1, 7), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
-  let seq = 0, CLIP = null;   // CLIP：复制的节点（同一个窗口里的导图之间都能贴）
+  let seq = 0, CLIP = null;
+  // 引用卡片上的小缩略图（数据和网站一样：mapLink.preview = { nodes:[{id,x,y,w,h,color}], edges:[{from,to}] }）
+  function preview(map) {
+    const ns = (map.nodes || []).slice(0, 240).map((n, i) => { const p = (map.pos || {})[n.id], s = (map.size || {})[n.id]; return { id: n.id, x: Number.isFinite(p && p.x) ? p.x : (i % 5) * 190, y: Number.isFinite(p && p.y) ? p.y : Math.floor(i / 5) * 110, w: Math.max(45, Math.min(800, Number(s && s.w) || 150)), h: Math.max(30, Math.min(1200, Number(s && s.h) || 70)), color: /^#[0-9a-f]{6}$/i.test(n.color || "") ? n.color : "#77885e" }; });
+    const ids = new Set(ns.map((n) => n.id));
+    return { nodes: ns, edges: (map.edges || []).filter((e) => e && e.from && e.to && ids.has(e.from.node) && ids.has(e.to.node)).slice(0, 400).map((e) => ({ from: e.from.node, to: e.to.node })), partial: (map.nodes || []).length > 240 };
+  }
+  function refSvg(v) {
+    const bx = ((v && v.nodes) || []).filter((b) => [b.x, b.y, b.w, b.h].every(Number.isFinite)).slice(0, 240);
+    if (!bx.length) return '<svg viewBox="0 0 300 142" aria-hidden="true"></svg>';
+    const x0 = Math.min(...bx.map((b) => b.x)), y0 = Math.min(...bx.map((b) => b.y)), w = Math.max(...bx.map((b) => b.x + b.w)) - x0, h = Math.max(...bx.map((b) => b.y + b.h)) - y0, k = Math.min(274 / (w + 40), 120 / (h + 30));
+    const X = (x) => ((300 - w * k) / 2 + (x - x0) * k).toFixed(1), Y = (y) => ((142 - h * k) / 2 + (y - y0) * k).toFixed(1), by = new Map(bx.map((b) => [b.id, b]));
+    const ed = ((v && v.edges) || []).map((e) => { const a = by.get(e.from), b = by.get(e.to); return a && b ? `<line x1="${X(a.x + a.w / 2)}" y1="${Y(a.y + a.h / 2)}" x2="${X(b.x + b.w / 2)}" y2="${Y(b.y + b.h / 2)}"/>` : ""; }).join("");
+    return `<svg viewBox="0 0 300 142" aria-hidden="true"><g fill="none" stroke="#adb5bd" stroke-width="1">${ed}</g>${bx.map((b) => `<rect x="${X(b.x)}" y="${Y(b.y)}" width="${Math.max(1, b.w * k).toFixed(1)}" height="${Math.max(1, b.h * k).toFixed(1)}" rx="2" fill="${/^#[0-9a-f]{6}$/i.test(b.color) ? b.color : "#77885e"}" fill-opacity=".35" stroke="#adb5bd" stroke-width=".6"/>`).join("")}</svg>`;
+  }   // CLIP：复制的节点（同一个窗口里的导图之间都能贴）
   const uid = (p = "n") => p + Date.now().toString(36) + (++seq).toString(36) + Math.random().toString(36).slice(2, 6);
 
   // ---------- 节点里的字：Markdown（加粗、斜体、代码、列表、标题）+ 公式（KaTeX） ----------
@@ -113,6 +127,7 @@
     function measure(n) {
       const d = ix.depth.get(n.id) || 0;
       if (n.pdf) return { w: 480, h: 570 };
+      if (n.mapLink) return { w: 300, h: 260 };
       if (n.image) { const m = mediaOf(n.image) || {}, r = m.width && m.height ? m.height / m.width : 0.7, w = 260; return { w, h: Math.round(w * r) + (String(n.text || "").trim() ? 34 : 0) + 16 }; }
       meas.className = "mm-measure mm-node d" + Math.min(d, 2);
       meas.style.fontSize = n.fontSize ? n.fontSize + "px" : "";
@@ -127,6 +142,8 @@
     const posOf = (id) => map.pos[id] || (map.pos[id] = { x: 0, y: 0 });
     const mediaOf = (mid) => (map.media || []).find((m) => m.id === mid);
     function nodeInner(n) {
+      if (n.mapLink) { const r = n.mapLink, info = (o.refInfo && o.refInfo(r.mapId)) || {}, title = info.title || r.title || String(n.text || "").replace(/^#+\s*/, "") || "导图";
+        return `<div class="mm-ref${info.gone ? " gone" : ""}"><div class="mm-refk">导图引用${info.gone ? " · 找不到这张导图了" : ""}</div><b class="mm-reft">${esc(title)}</b><div class="mm-refp">${refSvg(r.preview)}</div><div class="mm-refb">${info.gone ? "" : `<button type="button" class="mm-refbtn" data-ref="open">打开 ↗</button><button type="button" class="mm-refbtn" data-ref="split">分屏打开</button>`}</div></div>`; }
       if (n.pdf) { const m = mediaOf(n.pdf), v = (map.pdfViews || {})[n.id] || {}; return `<div class="mm-pdf" data-pdf="${esc(n.pdf)}" data-page="${v.page || 1}"><div class="mm-pdfh"><span class="mm-pdfname">${esc((m && m.name) || "PDF")}</span><button type="button" class="mm-pdfbtn" data-pg="-1" aria-label="上一页">‹</button><span class="mm-pdfpg">${v.page || 1}</span><button type="button" class="mm-pdfbtn" data-pg="1" aria-label="下一页">›</button></div><canvas></canvas></div>`; }
       const img = n.image ? `<img class="mm-img" data-media="${esc(n.image)}" alt="${esc(((mediaOf(n.image) || {}).name) || "图片")}" draggable="false">` : "";
       const marks = (Array.isArray(n.marks) ? n.marks : []).map((k) => MARKS[k] ? `<span class="mm-mark" title="${MARK_NAMES[k]}">${MARKS[k]}</span>` : "").join("");
@@ -165,7 +182,7 @@
       ix = index(map);
       const th = THEMES[map.theme];
       host.style.setProperty("--mm-bg", th.bg); host.style.setProperty("--mm-grid", th.grid); host.style.setProperty("--mm-fg", th.text);
-      world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+      world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`; world.style.setProperty("--k", Math.max(0.05, view.k));
       host.style.backgroundPosition = `${view.x}px ${view.y}px`; host.style.backgroundSize = `${24 * view.k}px ${24 * view.k}px`;
       // 节点
       const have = new Map([...layer.children].map((el) => [el.dataset.id, el]));
@@ -176,8 +193,8 @@
         let el = have.get(n.id);
         if (!el) { el = document.createElement("div"); el.dataset.id = n.id; el.setAttribute("role", "treeitem"); layer.appendChild(el); }
         const d = ix.depth.get(n.id) || 0, c = colorOf(n.id), p = posOf(n.id), s = sizeOf(n.id);
-        const key = JSON.stringify([n.text, n.marks, n.note, n.bold, n.fontSize, c, d, map.theme, n.image, n.pdf, n.pdf && ((map.pdfViews || {})[n.id] || {}).page]);
-        if (el._key !== key) { el._key = key; el.innerHTML = nodeInner(n) + `<i class="mm-resize" aria-hidden="true"></i>`; }
+        const key = JSON.stringify([n.text, n.marks, n.note, n.bold, n.fontSize, c, d, map.theme, n.image, n.pdf, n.pdf && ((map.pdfViews || {})[n.id] || {}).page, n.mapLink && [n.mapLink.mapId, o.refInfo && o.refInfo(n.mapLink.mapId)]]);
+        if (el._key !== key) { el._key = key; el.innerHTML = nodeInner(n) + `<i class="mm-resize" aria-hidden="true"></i>` + ["n", "e", "s", "w"].map((sd) => `<i class="mm-lh" data-side="${sd}" title="拖到别的节点上：连一条线；拖到空白处：长出一个新节点"></i>`).join(""); }
         el.className = "mm-node d" + Math.min(d, 2) + (sel.has(n.id) ? " sel" : "") + (n.bold ? " bold" : "") + (fresh.has(n.id) ? " fresh" : "") + (linking && linking.from === n.id ? " linking" : "");
         el.style.cssText = `left:${p.x}px;top:${p.y}px;width:${s.w}px;height:${s.h}px;--c:${c};--tint:${tint(c, d === 1 ? 0.14 : 0.08)};` + (d === 0 ? `--rt:${th.rootText};` : `color:${th.text};`) + (n.fontSize ? `font-size:${n.fontSize}px;` : "");
         el.setAttribute("aria-label", String(n.text || "").slice(0, 80)); el.setAttribute("aria-selected", String(sel.has(n.id)));
@@ -192,8 +209,8 @@
         } else if (fb) fb.remove();
       }
       for (const [id, el] of have) if (!keep.has(id)) el.remove();
-      for (const im of layer.querySelectorAll("img.mm-img:not([src])")) if (o.mediaUrl) Promise.resolve(o.mediaUrl(im.dataset.media)).then((u) => { if (u) im.src = u; }).catch(() => {});
-      for (const pd of layer.querySelectorAll(".mm-pdf")) { const cv = pd.querySelector("canvas"), want = pd.dataset.pdf + "#" + pd.dataset.page; if (cv._done !== want && o.pdfRender) { cv._done = want; Promise.resolve(o.pdfRender(pd.dataset.pdf, +pd.dataset.page, cv)).then((r) => { if (r && r.pages) { pd.querySelector(".mm-pdfpg").textContent = pd.dataset.page + " / " + r.pages; pd._pages = r.pages; } }).catch(() => { cv._done = null; }); } }
+      for (const im of layer.querySelectorAll("img.mm-img:not([src])")) if (o.mediaUrl) Promise.resolve(o.mediaUrl(im.dataset.media, map)).then((u) => { if (u) im.src = u; }).catch(() => {});
+      for (const pd of layer.querySelectorAll(".mm-pdf")) { const cv = pd.querySelector("canvas"), want = pd.dataset.pdf + "#" + pd.dataset.page; if (cv._done !== want && o.pdfRender) { cv._done = want; Promise.resolve(o.pdfRender(pd.dataset.pdf, +pd.dataset.page, cv, map)).then((r) => { if (r && r.pages) { pd.querySelector(".mm-pdfpg").textContent = pd.dataset.page + " / " + r.pages; pd._pages = r.pages; } }).catch(() => { cv._done = null; }); } }
       for (const el of layer.children) el.classList.toggle("hit", hits.has(el.dataset.id));
       // 分组框（在节点下面）
       glayer.innerHTML = (map.groups || []).filter((g) => g && [g.x, g.y, g.w, g.h].every(Number.isFinite)).map((g) => `<div class="mm-group${selGroup === g.id ? " sel" : ""}" data-gid="${esc(g.id)}" style="left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px;--g:${g.color || "#868e96"};--go:${(g.opacity == null ? 6 : g.opacity) / 100}"><span class="mm-glabel" data-gid="${esc(g.id)}">${esc(g.title || "组")}</span></div>`).join("");
@@ -243,7 +260,7 @@
       change(() => layout(scope === "branch" && sel.size === 1 ? [...sel][0] : null));
       fit();
     }
-    function layout(onlyId) {
+    function layout(onlyId, keep) {   // keep：{ fresh: Set }，一级分支按现在在左还是在右放（新加的才平衡着放）
       ix = index(map);
       const GAPX = 70, GAPY = 18, lay = map.layout;
       const vis = (id) => (map.fold[id] ? [] : ix.kids.get(id) || []);
@@ -284,7 +301,7 @@
         if (lay === "mind" && d0 === 0 && ks.length > 1) {
           // 一级分支左右分：两边高度差不多
           const right = [], left = []; let hr = 0, hl = 0;
-          for (const k of ks) { const want = k._side || (hr <= hl ? "r" : "l"); if (want === "r") { right.push(k); hr += H.get(k) + GAPY; } else { left.push(k); hl += H.get(k) + GAPY; } }
+          for (const k of ks) { const old = keep && !keep.fresh.has(k) && map.pos[k] ? (posOf(k).x + S(k).w / 2 < p.x + s.w / 2 ? "l" : "r") : null; const want = old || (hr <= hl ? "r" : "l"); if (want === "r") { right.push(k); hr += H.get(k) + GAPY; } else { left.push(k); hl += H.get(k) + GAPY; } }
           putSide(r, right, p.x + s.w + GAPX, null, 1);
           putSide(r, left, p.x - GAPX, null, -1);
           y0 += Math.max(hr, hl, s.h) + 80;
@@ -362,10 +379,20 @@
 
     // ----- 鼠标 -----
     let drag = null;
+    host.addEventListener("focusin", () => emit("Focus"));
     host.addEventListener("pointerdown", (e) => {
       if (e.target === editbox || e.target.closest(".mm-menu")) return;
       hideMenu();
       if (e.button === 2) return;
+      const rb = e.target.closest(".mm-refbtn");
+      if (rb) { const nd = rb.closest(".mm-node"), n = ix.byId.get(nd.dataset.id); if (n && n.mapLink) emit("OpenRef", { mapId: n.mapLink.mapId, split: rb.dataset.ref === "split" }); return; }
+      const lh = e.target.closest(".mm-lh");
+      if (lh) {   // 从节点边上的小圆点拉线
+        const id = lh.closest(".mm-node").dataset.id;
+        const tmp = document.createElementNS("http://www.w3.org/2000/svg", "path"); tmp.setAttribute("class", "mm-tmp"); svg.appendChild(tmp);
+        drag = { kind: "connect", from: id, side: lh.dataset.side, sx: e.clientX, sy: e.clientY, tmp, moved: false };
+        host.setPointerCapture(e.pointerId); host.classList.add("connecting"); return;
+      }
       const fold = e.target.closest(".mm-fold"), node = e.target.closest(".mm-node"), edge = e.target.closest(".mm-edge"), rs = e.target.closest(".mm-resize"), glabel = e.target.closest(".mm-glabel"), pgb = e.target.closest(".mm-pdfbtn");
       host.focus();
       if (pgb && node) { const id = node.dataset.id, pd = node.querySelector(".mm-pdf"), n = +pd.dataset.page + +pgb.dataset.pg; if (n >= 1 && (!pd._pages || n <= pd._pages)) { map.pdfViews = map.pdfViews || {}; map.pdfViews[id] = { ...(map.pdfViews[id] || {}), page: n }; dirty = true; draw(); emit("Change", { map }); } return; }
@@ -403,11 +430,38 @@
       else if (drag.kind === "move") { const dx = (e.clientX - drag.sx) / view.k, dy = (e.clientY - drag.sy) / view.k; if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true; for (const s of drag.start) map.pos[s.i] = { x: Math.round(s.x + dx), y: Math.round(s.y + dy) }; draw(); }
       else if (drag.kind === "group") { const dx = (e.clientX - drag.sx) / view.k, dy = (e.clientY - drag.sy) / view.k; if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true; drag.g.x = Math.round(drag.gx + dx); drag.g.y = Math.round(drag.gy + dy); for (const s2 of drag.start) map.pos[s2.i] = { x: Math.round(s2.x + dx), y: Math.round(s2.y + dy) }; draw(); }
       else if (drag.kind === "resize") { const w = Math.max(50, drag.w + (e.clientX - drag.sx) / view.k), h = Math.max(30, drag.h + (e.clientY - drag.sy) / view.k); map.size[drag.id] = { w: Math.round(w), h: Math.round(h) }; drag.moved = true; draw(); }
+      else if (drag.kind === "connect") {
+        if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 6) drag.moved = true;
+        const p = posOf(drag.from), s = sizeOf(drag.from), sd = drag.side, a = { x: p.x + (sd === "e" ? s.w : sd === "w" ? 0 : s.w / 2), y: p.y + (sd === "s" ? s.h : sd === "n" ? 0 : s.h / 2) }, b = toWorld(e.clientX, e.clientY);
+        drag.tmp.setAttribute("d", `M${a.x},${a.y} L${b.x},${b.y}`);
+        const t = document.elementFromPoint(e.clientX, e.clientY), tn = t && t.closest && t.closest(".mm-node");
+        const tid = tn && host.contains(tn) && tn.dataset.id !== drag.from ? tn.dataset.id : null;
+        if (tid !== drag.over) { for (const x of layer.querySelectorAll(".mm-node.drop")) x.classList.remove("drop"); if (tid) tn.classList.add("drop"); drag.over = tid; }
+      }
       else if (drag.kind === "marquee") { const r = host.getBoundingClientRect(); const x1 = Math.min(drag.x, e.clientX) - r.left, y1 = Math.min(drag.y, e.clientY) - r.top; marq.hidden = false; Object.assign(marq.style, { left: x1 + "px", top: y1 + "px", width: Math.abs(e.clientX - drag.x) + "px", height: Math.abs(e.clientY - drag.y) + "px" }); drag.to = toWorld(e.clientX, e.clientY); }
     });
-    host.addEventListener("pointerup", () => {
+    host.addEventListener("pointerup", (ev) => {
       const d = drag; drag = null; host.classList.remove("panning");
       if (!d) return;
+      if (d.kind === "connect") {
+        d.tmp.remove(); host.classList.remove("connecting"); for (const x of layer.querySelectorAll(".mm-node.drop")) x.classList.remove("drop");
+        if (!d.moved) return;
+        const a = d.from;
+        if (d.over && ix.byId.has(d.over)) {   // 拖到节点上：逻辑连线（已经连着就不重复）
+          const b = d.over;
+          if (!map.edges.some((x) => x.kind === "relation" && ((String(x.from.node) === a && String(x.to.node) === b) || (String(x.from.node) === b && String(x.to.node) === a)))) change(() => map.edges.push({ id: uid("r"), from: { node: a, side: d.side }, to: { node: b }, dir: "fwd", kind: "relation", label: "" }));
+          selEdge = null; sel = new Set([a]); draw(); emit("Select", [a]); return;
+        }
+        // 拖到空白处：在那里长出一个下一级节点，马上能打字
+        const w = toWorld(ev.clientX, ev.clientY), nid = uid();
+        undo.push(snapshot()); redo.length = 0;
+        map.nodes.push({ id: nid, text: "" });
+        map.edges.push({ id: "e" + nid, from: { node: a, side: d.side }, to: { node: nid, side: { e: "w", w: "e", n: "s", s: "n" }[d.side] }, dir: "fwd", kind: "hierarchy" });
+        delete map.fold[a]; ix = index(map);
+        const ns = measure(map.nodes[map.nodes.length - 1]);
+        map.pos[nid] = { x: Math.round(w.x - (d.side === "w" ? ns.w : d.side === "e" ? 0 : ns.w / 2)), y: Math.round(w.y - (d.side === "n" ? ns.h : d.side === "s" ? 0 : ns.h / 2)) };
+        sel = new Set([nid]); dirty = true; draw(); emit("Change", { map }); edit(nid, true); return;
+      }
       if ((d.kind === "move" || d.kind === "resize" || d.kind === "group") && d.moved) { undo.push(d.snap); redo.length = 0; dirty = true; emit("Change", { map }); }
       if (d.kind === "pan" && !d.moved) { sel = new Set(); selEdge = null; draw(); emit("Select", []); }
       if (d.kind === "marquee") {
@@ -422,6 +476,7 @@
       const e = { target: real && host.contains(real) ? real : ev.target, clientX: ev.clientX, clientY: ev.clientY, preventDefault: () => ev.preventDefault() };
       const gl = e.target.closest(".mm-glabel");
       if (gl) { const g = (map.groups || []).find((x) => x.id === gl.dataset.gid); if (g) emit("Ask", { title: "分组的名字", value: g.title || "", set: (t) => change(() => { g.title = String(t || "").slice(0, 40); }) }); return; }
+      if (e.target.closest(".mm-ref")) { const n = ix.byId.get(e.target.closest(".mm-node").dataset.id); if (n && n.mapLink) emit("OpenRef", { mapId: n.mapLink.mapId }); return; }
       if (e.target.closest(".mm-pdf")) { const nd = e.target.closest(".mm-node"); emit("OpenPdf", { id: nd.dataset.id, media: e.target.closest(".mm-pdf").dataset.pdf }); return; }
       const node = e.target.closest(".mm-node"), edge = e.target.closest(".mm-edge");
       if (node && !e.target.closest(".mm-fold")) { sel = new Set([node.dataset.id]); edit(node.dataset.id, false); }
@@ -463,7 +518,7 @@
         const id = node.dataset.id; if (!sel.has(id)) { sel = new Set([id]); draw(); emit("Select", [...sel]); }
         const n = ix.byId.get(id);
         items = [["child", "加下一级（Tab）"], ["sibling", "加同级（Enter）"], ["edit", "改字（F2）"], ["-"], ["bold", n.bold ? "取消加粗" : "加粗"], ["big", "字大一点"], ["small", "字小一点"], ["color", "颜色"], ["mark", "标记"], ["note", n.note ? "改备注" : "加备注"], ["-"],
-          ["fold", map.fold[id] ? "展开" : "收起下面的"], ["branch", "整理这一支"], ["link", "从这里连到…（逻辑连线）"], ["group", "框成一组（Ctrl+G）"], ["-"], ["del", "删掉（Delete）", "danger"]];
+          ["fold", map.fold[id] ? "展开" : "收起下面的"], ["branch", "整理这一支"], ["link", "从这里连到…（逻辑连线）"], ["group", "框成一组（Ctrl+G）"], ["-"]].concat(n.pdf ? [["lecture", "用这个 PDF 生成讲解导图"], ["-"]] : [], n.mapLink ? [["refopen", "打开这张导图"], ["refsplit", "在右边分屏打开"], ["-"]] : [], [["del", "删掉（Delete）", "danger"]]);
       } else if (edge) { selEdge = edge.dataset.edge; draw(); items = [["elabel", "连线上写字"], ["edel", "删掉这条线", "danger"]]; }
       else items = [["root", "在这里加一个节点"], ["organize", "自动整理"], ["fit", "适应窗口"]];
       menu.innerHTML = items.map((it) => it[0] === "-" ? '<hr>' : `<button type="button" role="menuitem" data-a="${it[0]}" class="${it[2] || ""}">${it[1]}</button>`).join("");
@@ -480,6 +535,8 @@
       else if (a === "bold") change(() => { const n = ix.byId.get(id); n.bold = !n.bold; delete map.size[id]; });
       else if (a === "big" || a === "small") change(() => { for (const x of sel) { const n = ix.byId.get(x); const d = ix.depth.get(x) || 0, base = n.fontSize || (d === 0 ? 18 : d === 1 ? 15 : 14); n.fontSize = Math.max(10, Math.min(40, base + (a === "big" ? 2 : -2))); delete map.size[x]; } });
       else if (a === "group") makeGroup();
+      else if (a === "lecture") emit("Lecture", { id, media: ix.byId.get(id).pdf });
+      else if (a === "refopen" || a === "refsplit") emit("OpenRef", { mapId: ix.byId.get(id).mapLink.mapId, split: a === "refsplit" });
       else if (a === "color") emit("Pick", { kind: "color", ids: [...sel] });
       else if (a === "mark") emit("Pick", { kind: "mark", ids: [...sel] });
       else if (a === "note") emit("Pick", { kind: "note", ids: [id] });
@@ -600,7 +657,7 @@
         if (n.pdf) continue;
         const fs = n.fontSize || (d === 0 ? 18 : d === 1 ? 15 : 14);
         g.fillStyle = d === 0 && !media ? th.rootText : th.text; g.font = `${d <= 1 || n.bold ? 700 : 400} ${fs}px "Microsoft YaHei UI", "PingFang SC", sans-serif`; g.textBaseline = "top";
-        const txt = ((n.marks || []).map((m) => MARKS[m] || "").join("") + String(n.text || "")).replace(/\*\*|==|~~|`/g, "");
+        const txt = n.mapLink ? "↗ 导图引用：" + ((o.refInfo && (o.refInfo(n.mapLink.mapId) || {}).title) || n.mapLink.title || "") : ((n.marks || []).map((m) => MARKS[m] || "").join("") + String(n.text || "")).replace(/\*\*|==|~~|`/g, "");
         let y = p.y + (n.image ? s.h - 30 : d === 0 ? 12 : 9);
         for (const line of wrapText(g, txt, s.w - (d === 0 ? 36 : 24))) { if (y > p.y + s.h - fs) break; g.fillText(line, p.x + (d === 0 ? 18 : 12), y); y += fs * 1.5; }
       }
@@ -647,7 +704,7 @@
         } };
         put(plan, rootId);
         for (const id of used) if (!placed.has(id)) map.edges.push({ id: "e" + uid(), from: { node: rootId, side: "e" }, to: { node: id, side: "w" }, dir: "fwd", kind: "hierarchy" });
-        ix = index(map); layout(rootId);
+        ix = index(map); layout(rootId, { fresh: new Set(made) });
       });
       fit();
       return made;
@@ -662,13 +719,24 @@
         const pp = posOf(parent), ps = sizeOf(parent); let y = belowKids(parent);
         const put = (list, par, x) => { for (const it of list) { const id = uid(); map.nodes.push({ id, text: String(it.text).slice(0, 2000) }); map.edges.push({ id: "e" + id, from: { node: par, side: "e" }, to: { node: id, side: "w" }, dir: "fwd", kind: "hierarchy" }); map.pos[id] = { x, y }; y += 52; made.push(id); delete map.fold[par]; if (it.children && it.children.length) put(it.children, id, x + 220); } };
         put(items, parent, pp.x + ps.w + 70);
-        if (opt.layout) { ix = index(map); layout(opt.layout === true ? null : opt.layout); }
+        if (opt.layout) { ix = index(map); let top = opt.layout === true ? null : opt.layout; while (top && ix.parent.get(top)) top = ix.parent.get(top); layout(top, { fresh: new Set(made) }); }   // 整棵重排（原来在左边的还在左边），不会压着别的分支
       });
       if (opt.layout) fit();
       sel = new Set(made.slice(0, 1)); draw(); emit("Select", [...sel]);
       return made;
     }
 
+    // 引用卡片：放一张别的导图进来（双击、点「打开」就过去）
+    function addRef(t, at) {
+      const id = uid();
+      change(() => {
+        map.nodes.push({ id, text: "# " + String(t.title || "导图").slice(0, 80), mapLink: { mapId: t.mapId, title: t.title, revision: t.revision || 0, preview: t.preview } });
+        const W = host.clientWidth, H = host.clientHeight, w = at || { x: (W / 2 - view.x) / view.k - 150, y: (H / 2 - view.y) / view.k - 130 };
+        map.pos[id] = { x: Math.round(w.x), y: Math.round(w.y) }; map.size[id] = { w: 300, h: 260 };
+      });
+      sel = new Set([id]); draw(); ensureVisible(id); emit("Select", [id]);
+      return id;
+    }
     function doUndo() { if (!undo.length) return; redo.push(snapshot()); apply(undo.pop()); dirty = true; draw(); emit("Change", { map }); }
     function doRedo() { if (!redo.length) return; undo.push(snapshot()); apply(redo.pop()); dirty = true; draw(); emit("Change", { map }); }
 
@@ -687,10 +755,10 @@
       remove: () => { if (sel.size) change(() => removeNodes([...sel])); sel = new Set(); },
       link: startLink, undo: doUndo, redo: doRedo, canUndo: () => undo.length > 0, canRedo: () => redo.length > 0,
       measure: (n) => measure(n), md,
-      find, paste, copy, addTree, restructure, group: makeGroup, exportCanvas, addMediaNode, refreshMedia: () => { for (const el of layer.children) el._key = null; draw(); },
+      find, paste, copy, addTree, restructure, addRef, redraw: () => { for (const el of layer.children) el._key = null; draw(); }, host, group: makeGroup, exportCanvas, addMediaNode, refreshMedia: () => { for (const el of layer.children) el._key = null; draw(); },
       outline: () => ix.roots.map((r) => outline(r, 0)).join("\n"),
     };
   }
-  const api = { create, THEMES, LAYOUTS, LINES, MARKS, MARK_NAMES, md, index, uid };
+  const api = { create, THEMES, LAYOUTS, LINES, MARKS, MARK_NAMES, md, index, uid, preview, refSvg };
   if (typeof module === "object" && module.exports) module.exports = api; else root.LaoMM = api;
 })(typeof window !== "undefined" ? window : this);

@@ -280,32 +280,39 @@
     <section class="page" id="p-mindmap">
       <div class="mmp">
         <aside class="mmp-lib" aria-label="导图库">
-          <div class="mmp-libh"><button class="btn small ghost mmp-ic" id="mmBack" type="button" title="回到「上课」" aria-label="回到上课">←</button><b>思维导图</b><span class="grow"></span><button class="btn small ghost mmp-ic" id="mmNewFolder" type="button" title="新建文件夹" aria-label="新建文件夹">⊞</button><button class="btn small primary" id="mmNew" type="button">新建</button></div>
+          <div class="mmp-libh"><button class="btn small ghost mmp-ic" id="mmBack" type="button" title="回到「上课」" aria-label="回到上课">←</button><b>思维导图</b><span class="grow"></span><button class="btn small ghost mmp-ic" id="mmLibHide" type="button" title="收起导图库，画布宽一点" aria-label="收起导图库">«</button><button class="btn small ghost mmp-ic" id="mmNewFolder" type="button" title="新建文件夹" aria-label="新建文件夹">⊞</button><button class="btn small primary" id="mmNew" type="button">新建</button></div>
           <input id="mmFind" class="mmp-find" placeholder="找导图" aria-label="找导图">
           <div class="mmp-list" id="mmList" role="tree"></div>
           <button class="btn small ghost mmp-trash" id="mmTrash" type="button">回收站</button>
         </aside>
         <div class="mmp-main">
           <div class="mmp-bar">
+            <button class="btn small ghost mmp-ic" id="mmLibShow" type="button" title="打开导图库" aria-label="打开导图库" hidden>☰</button>
             <button class="btn small ghost mmp-ic" id="mmHome" type="button" title="导图库首页" aria-label="导图库首页">⌂</button>
             <input id="mmTitle" class="mmp-title" maxlength="80" aria-label="导图名字" placeholder="导图名字">
             <span class="muted small mmp-st" id="mmSt" role="status" aria-live="polite"></span>
             <span class="grow"></span>
             <button class="btn small ghost mmp-ic" id="mmUndo" type="button" title="撤销（Ctrl+Z）" aria-label="撤销">↶</button>
             <button class="btn small ghost mmp-ic" id="mmRedo" type="button" title="重做（Ctrl+Y）" aria-label="重做">↷</button>
-            <label class="mmp-sel" title="布局"><select id="mmLayout" aria-label="布局"></select></label>
-            <label class="mmp-sel" title="连线样子"><select id="mmLine" aria-label="连线样子"></select></label>
-            <label class="mmp-sel" title="配色"><select id="mmTheme" aria-label="配色"></select></label>
-            <button class="btn small ghost" id="mmOrganize" type="button" title="按布局重新排一遍">自动整理</button>
-            <button class="btn small ghost" id="mmLinkBtn" type="button" title="在两个节点之间画一条逻辑连线">逻辑连线</button>
-            <button class="btn small ghost" id="mmFit" type="button" title="Ctrl+0">适应窗口</button>
-            <button class="btn small ghost" id="mmInsert" type="button" title="插入图片、PDF；看这张导图用到的文件" aria-haspopup="menu">插入 ▾</button>
-            <button class="btn small ghost mmp-ic" id="mmFindBtn" type="button" title="查找（Ctrl+F）" aria-label="查找">⌕</button>
-            <button class="btn small ghost" id="mmExport" type="button" title="导出成图片、PDF、Markdown 大纲" aria-haspopup="menu">导出 ▾</button>
+            <button class="btn small ghost" id="mmStyleBtn" type="button" title="布局、连线、配色" aria-haspopup="true" aria-expanded="false" data-ov="8">样式 ▾</button>
+            <button class="btn small ghost" id="mmOrganize" type="button" title="按布局重新排一遍" data-ov="3">自动整理</button>
+            <button class="btn small ghost" id="mmLinkBtn" type="button" title="点起点、再点终点画逻辑连线；也可以直接从节点边上的小圆点拖到另一个节点" data-ov="1">逻辑连线</button>
+            <button class="btn small ghost" id="mmFit" type="button" title="Ctrl+0" data-ov="2">适应窗口</button>
+            <button class="btn small ghost" id="mmInsert" type="button" title="插入图片、PDF、别的导图；看这张导图用到的文件" aria-haspopup="menu" data-ov="7">插入 ▾</button>
+            <button class="btn small ghost mmp-ic" id="mmFindBtn" type="button" title="查找（Ctrl+F）" aria-label="查找" data-ov="5" data-ovt="查找">⌕</button>
+            <button class="btn small ghost" id="mmExport" type="button" title="导出成图片、PDF、Markdown 大纲" aria-haspopup="menu" data-ov="6">导出 ▾</button>
+            <button class="btn small ghost" id="mmSplitBtn" type="button" title="右边再开一张导图，两张对着看、互相复制" aria-pressed="false" data-ov="4">分屏</button>
+            <button class="btn small ghost mmp-ic mmp-task" id="mmTaskBtn" type="button" title="后台任务" aria-label="后台任务" hidden>⏳<span id="mmTaskN"></span></button>
             <button class="btn small mmp-aibtn" id="mmAiBtn" type="button" title="问捞小智、生成导图、检查结构和公式（Ctrl+J）" aria-expanded="false">问捞小智</button>
-            <span class="mmp-div" aria-hidden="true"></span>
-            <label class="small mmp-live" title="上课听写来了几句，捞小智就把新讲的要点长到「上课导图」上"><input type="checkbox" id="mmLive"> 跟着听写实时画</label>
-            <button class="btn small" id="mmShow" type="button" title="把开着的导图整屏投到投影上（Ctrl+Alt+M）">投到投影上</button>
+            <span class="mmp-div" aria-hidden="true" data-ov="9"></span>
+            <label class="small mmp-live" title="上课听写来了几句，捞小智就把新讲的要点长到「上课导图」上" data-ov="4" data-ovt="跟着听写实时画"><input type="checkbox" id="mmLive"> 跟着听写实时画</label>
+            <button class="btn small" id="mmShow" type="button" title="把开着的导图整屏投到投影上（Ctrl+Alt+M）" data-ov="9">投到投影上</button>
+            <button class="btn small ghost mmp-ic" id="mmMore" type="button" title="更多" aria-label="更多" aria-haspopup="menu" hidden>⋯</button>
+          </div>
+          <div class="mmp-stylepop" id="mmStylePop" hidden>
+            <label class="mmp-f">布局<select id="mmLayout"></select></label>
+            <label class="mmp-f">连线<select id="mmLine"></select></label>
+            <label class="mmp-f">配色<select id="mmTheme"></select></label>
           </div>
           <div class="mmp-nfind" id="mmNFind" hidden role="search"><input id="mmFindIn" placeholder="查找节点里的字" aria-label="查找节点里的字"><span class="muted small" id="mmFindN"></span><button class="btn small ghost mmp-ic" id="mmFindPrev" type="button" aria-label="上一个">↑</button><button class="btn small ghost mmp-ic" id="mmFindNext" type="button" aria-label="下一个">↓</button><button class="btn small ghost mmp-ic" id="mmFindX" type="button" aria-label="关上查找">×</button></div>
           <aside class="mmp-ai" id="mmAi" hidden aria-label="捞小智">
@@ -324,6 +331,14 @@
           </aside>
           <input type="file" id="mmFile" hidden accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" multiple>
           <div class="mmp-canvas" id="mmCanvas" hidden aria-label="导图画布：Tab 加下一级，Enter 加同级，F2 或直接打字改字，Delete 删，空格收起，方向键换节点，双击空白处加节点"></div>
+          <div class="mmp-split" id="mmSplit" hidden aria-label="分屏：右边的导图">
+            <div class="mmp-splith"><select id="mmSplitSel" aria-label="右边开哪张导图"></select><span class="muted small" id="mmSplitSt" role="status"></span><span class="grow"></span><button class="btn small ghost" id="mmSplitSwap" type="button" title="把右边这张换到左边来编辑">换到左边</button><button class="btn small ghost mmp-ic" id="mmSplitX" type="button" aria-label="关上分屏">×</button></div>
+            <div class="mmp-canvas" id="mmCanvas2" aria-label="右边的导图画布：选中节点 Ctrl+C，到另一边 Ctrl+V 就能复制过去"></div>
+          </div>
+          <div class="mmp-taskpop" id="mmTaskPop" hidden role="dialog" aria-label="后台任务"><div class="mmp-taskh"><b>后台任务</b><span class="muted small">关掉捞小智就停了</span><span class="grow"></span><button class="btn small ghost" id="mmTaskClear" type="button">清掉做完的</button></div><div id="mmTaskList"></div></div>
+          <input type="file" id="mmLectFile" hidden accept="application/pdf,.pdf">
+          <dialog class="mmp-dlg mmp-multidlg" id="mmRefDlg"><form method="dialog"><b id="mmRefDlgT">放一张导图进来</b><p class="muted small" id="mmRefDlgP">放成一张「引用卡片」：双击或点「打开」就跳过去，点「分屏打开」两张对着看。</p><input id="mmRefFind" placeholder="找导图" aria-label="找导图" class="mmp-reffind"><div id="mmRefList"></div>
+            <div class="mmp-dlg-b"><button class="btn small" value="cancel">取消</button></div></form></dialog>
           <div class="mmp-empty" id="mmEmpty">
             <div class="mmh-head"><h3>导图库</h3><p class="muted small">导图存在这台电脑上，和捞捞课程表电脑版、网站上的捞捞思维导图是同一批格式，互相能打开。</p><button class="btn primary" id="mmNew2" type="button">新建导图</button></div>
             <div class="mmh-cards" id="mmRecent"></div>
