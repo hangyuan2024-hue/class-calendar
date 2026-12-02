@@ -81,6 +81,16 @@ const GROUPS = {
     }
     return out;
   },
+  // 捞小智的看图引擎（grid/app/eyes.js）：通义千问 Qwen3-VL-2B（Apache-2.0），显卡不够放 4B 时用，主模型 + 视觉组件
+  async eyes() {
+    const repo = "Qwen/Qwen3-VL-2B-Instruct-GGUF", files = await hfTree(repo), out = [];
+    for (const [k, test, prefer, key] of [["main", (n) => /\.gguf$/i.test(n) && !/mmproj/i.test(n), ["Q4_K_M"], "eyesMain"], ["mmproj", (n) => /mmproj/i.test(n) && /\.gguf$/i.test(n), ["F16", "Q8_0"], "eyesMmproj"]]) {
+      const c = files.filter((x) => test(x.path)), hit = prefer.map((w) => c.find((x) => x.path.includes(w))).find(Boolean) || c[0];
+      if (!hit) throw new Error(repo + " 里没找到 " + k);
+      out.push({ id: "eyes-" + k, url: `${HF}/${repo}/resolve/main/${hit.path}`, key: `ai/llm/${base(hit.path)}`, name: base(hit.path), size: sizeOf(hit), model: key });
+    }
+    return out;
+  },
   // 捞捞算力「答题数据工厂」的出题老师：通义千问 Qwen3-8B（GGUF Q4_K_M，Apache-2.0）
   async gridllm() {
     const repo = "Qwen/Qwen3-8B-GGUF";

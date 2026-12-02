@@ -19,6 +19,7 @@
     "app/show.js",
     "app/browser.js",
     "app/pcwin.js",
+    "app/eyes.js",
     "app/pcbar-preload.js",
     "app/renderer/pc-bar.html",
     "app/ppthost.js",

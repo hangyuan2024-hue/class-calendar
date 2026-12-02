@@ -55,13 +55,15 @@ function createXz(o) {
   // 捞捞模型仓库：和捞小智（捞捞算力）、PPT 助手共用一份大模型和声音组件（core/modelstore.js）
   const store = o.store || (!o.sharedStore ? null : (() => { try { return require(path.join(APP, "ppt", "modelstore.js")).create({ app: "捞小智电脑版" }); } catch (e) { return null; } })());
   const llm = (o.llmFactory || LLMW.create)({ exe: o.llamaExe, base, store, mirror, region: regionNow, ...(o.llmOpt || {}) });
+  // 看图引擎（app/eyes.js）用的第二个 llama-server：和对话大模型分开，端口 18300
+  const eyesLlm = (o.eyesLlmFactory || LLMW.create)({ exe: o.llamaExe, base, store, mirror, region: regionNow, port: 18300, ...(o.eyesLlmOpt || {}) });
   if (store) { const t = setTimeout(() => { try { if (llm.running && llm.running()) return; store.sweep([path.join(base(), "llm")]); } catch (e) {} }, 20000); t.unref && t.unref(); }
   const gsv = (o.gsvFactory || GSVW.create)({ base, store, get: () => cfg.gsv, set: (v) => { cfg.gsv = { ...(cfg.gsv || {}), ...v }; save(); }, gpuName: () => gpu,
     mirrorOpt: { region: regionNow }, beforeStart: async () => { try { llm.stop(); } catch (e) {} }, ...(o.gsvOpt || {}) });
   // 形象卡片（avatar.js）：照片做 3D、导入 glb、Blender 导入的人物都交给它
   const avatarCard = require(path.join(APP, "avatar")).create({ base, pickFile: o.pickFile, reveal: o.reveal, openPath: o.openPath, blenderLast: () => path.join(base(), "show", "blender", "avatar-from-blender.glb"), gpuName: () => gpu, mirrorOpt: { region: regionNow }, log });
   const show = (o.showFactory || require(path.join(APP, "show")).create)({
-    dir: () => path.join(base(), "show"), server: () => "", llm, log, send: (e) => send("show", e),
+    dir: () => path.join(base(), "show"), server: () => "", llm, eyesLlm, log, send: (e) => send("show", e),
     captureScreen: o.captureScreen,
     pcDriver: o.pcDriver, documents: o.documents,
     notify: o.notify, attention: o.attention,
@@ -141,6 +143,8 @@ function createXz(o) {
     ...require(path.join(APP, "avatar")).handlers(avatarCard, (e) => send("show", e)),
     showPrep: async () => show.prepStatus(),
     showPrepRun: async (opt) => show.prepRun(opt || {}),
+    showEyesWarm: async () => show.eyesWarm(),
+    showEyesInfo: async () => show.eyesInfo(),
     async showVoicePref(v) { return show.setVoicePref(v); },
     async showSpeaker(k) { return show.setSpeaker(k); },
     async showPersonaGlb(i) { return show.personaGlb(i); },

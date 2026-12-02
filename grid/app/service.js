@@ -72,6 +72,8 @@ function createService(o) {
   // 本地大模型（llama.cpp 跟着安装包走）；和 ComfyUI 抢显存：开一个先关另一个
   const llmMirror = (() => { try { return require(path.join(__dirname, "ppt", "mirror.js")).create({ region: regionNow }); } catch (e) { return null; } })();
   const llm = (o.llmFactory || LLMW.create)({ exe: o.llamaExe, base: () => base(), store, mirror: llmMirror, region: regionNow, beforeStart: async () => { try { ai.stop(); } catch (e) {} }, ...(o.llmOpt || {}) });
+  // 看图引擎（app/eyes.js）用的第二个 llama-server：和对话大模型分开，端口 18300（18299 是 CPU 工位的）
+  const eyesLlm = (o.eyesLlmFactory || LLMW.create)({ exe: o.llamaExe, base: () => base(), store, mirror: llmMirror, region: regionNow, port: 18300, beforeStart: async () => { try { ai.stop(); } catch (e) {} }, ...(o.eyesLlmOpt || {}) });
   const comfy = { ...ai, ensure: async () => { llm.stop(); return ai.ensure(); } };
   // 开软件 20 秒后：以前下在自己 llm 文件夹里的大模型收进共用的仓库（别的软件已经有一样的就删掉这份，腾硬盘）
   if (store) { const t = setTimeout(() => { try { if (llm.running && llm.running()) return; const r = store.sweep([path.join(base(), "llm")]); if (r.moved || r.deduped) L(`模型仓库：收进 ${r.moved} 个${r.deduped ? `，删掉重复的 ${r.deduped} 个（腾出 ${(r.freed / 1e9).toFixed(1)}G）` : ""}`, "info", "模型"); } catch (e) {} }, o.sweepMs != null ? o.sweepMs : 20000); t.unref && t.unref(); }
@@ -674,7 +676,7 @@ function createService(o) {
   const show = EDITION.open ? null : (o.showFactory || require("./show").create)({
     dir: () => path.join(work(), "show"), server: () => cfg.server, token: () => cfg.token,
       // 捞捞内置 DeepSeek 先走 HTTPS 域名（443 端口哪儿都通、口令加密）；不通再走调度中心的地址（http://IP:8787，有的网络连不上这个端口）
-      llmHttps: () => (EDITION.open ? "" : "https://dl.laolaokechengbiao.cn"), llm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
+      llmHttps: () => (EDITION.open ? "" : "https://dl.laolaokechengbiao.cn"), llm, eyesLlm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
     captureScreen: o.captureScreen,
     pcDriver: o.pcDriver, documents: o.documents,
     notify: o.notify, attention: o.attention,
@@ -762,6 +764,8 @@ function createService(o) {
     ...(() => { const AV = require("./avatar"); const av = avRef = AV.create({ base: () => base(), pickFile: o.pickFile, keyed: () => !!cfg.token, reveal: o.reveal, openPath: o.openPath, blenderLast: () => path.join(work(), "show", "blender", "avatar-from-blender.glb"), comfy: { ready: async () => (await ai.check()).ready, call: (op, x, ctx) => ai.call(op, x, ctx) } /* 画 Q版立绘优先用 AI 引擎（模型在国内存储） */, gpuName: () => (lastProbe && lastProbe.caps && lastProbe.caps.gpu) || "", mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "形象") }); return AV.handlers(av, (e) => send("show", e)); })(),
     showPrep: async () => show.prepStatus(),
     showPrepRun: async (opt) => show.prepRun(opt || {}),
+    showEyesWarm: async () => show.eyesWarm(),
+    showEyesInfo: async () => show.eyesInfo(),
     async showVoicePref(v) { return show.setVoicePref(v); },
     async showSpeaker(k) { return show.setSpeaker(k); },
     async showPersonaGlb(i) { return show.personaGlb(i); },

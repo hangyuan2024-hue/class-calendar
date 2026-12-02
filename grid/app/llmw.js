@@ -86,20 +86,23 @@ function create(o) {
   let loadedGB = 0;
   function launch(file, spec, lite, dev) {
     const ctx = Math.max(2048, +spec.ctx || 16384), slots = Math.max(1, +spec.slots || 2);
+    const cpuMode = !!(o.cpu || spec.cpu);   // spec.cpu：这一次放在 CPU 上（比如看图引擎：显卡被对话大模型占满了）
     // CPU 版（o.cpu：CPU 工位用）：不放进显卡，线程数按 o.threads()（默认一半核心）
-    const args = ["-m", file, "--host", "127.0.0.1", "--port", String(port), "-ngl", o.cpu ? "0" : "999", "-c", String(lite ? Math.min(ctx, 8192) : ctx), "-np", String(lite ? 1 : slots), "--jinja"];
+    const args = ["-m", file, "--host", "127.0.0.1", "--port", String(port), "-ngl", cpuMode ? "0" : "999", "-c", String(lite ? Math.min(ctx, 8192) : ctx), "-np", String(lite ? 1 : slots), "--jinja"];
     // CPU 版：-ngl 0 还不够（Vulkan 版照样会在显卡上开计算缓冲、把大的矩阵乘法搬上显卡，占掉一两 G 显存，同一台电脑的训练就说「显存不够」）
     //   → 加 --device none 一点都不碰显卡；老版本 llama.cpp 不认得这个参数：第二次（lite）不带它再试
-    if (o.cpu) { args.push("-t", String(Math.max(1, +(o.threads ? o.threads() : 0) || Math.floor(require("os").cpus().length / 2) || 1))); if (!lite) args.push("--device", "none"); }
-    if (!lite) args.push("-ctk", "q8_0", "-ctv", "q8_0");   // 省一半显存（8G 显卡上下文才放得下）；不支持就退回去
-    if (dev && !lite && !o.cpu) args.push("--device", dev);
+    if (cpuMode) { args.push("-t", String(Math.max(1, +(spec.threads || (o.threads ? o.threads() : 0)) || Math.floor(require("os").cpus().length / 2) || 1))); if (!lite) args.push("--device", "none"); }
+    if (!lite && !spec.noKvQuant) args.push("-ctk", "q8_0", "-ctv", "q8_0");   // 省一半显存（8G 显卡上下文才放得下）；不支持就退回去
+    if (dev && !lite && !cpuMode) args.push("--device", dev);
+    // 额外参数（老版本 llama.cpp 可能不认得：只在第一次带，起不来第二次不带）：比如看图引擎限制一张图最多多少个 token
+    if (!lite && Array.isArray(spec.extra)) args.push(...spec.extra.map(String));
     // 底座的永久层（base-stack：合进底座的几个 LoRA，各带比例）：排在最前面，编号 0、1、2…
     for (const x of spec.baseLoras || []) if (x && x.path && fs.existsSync(x.path)) args.push("--lora-scaled", x.path, String(x.scale != null ? x.scale : 1));
     if (spec.lora && fs.existsSync(spec.lora)) args.push("--lora", spec.lora);   // 训练好的 LoRA（考试用）
     // 另外挂着、平时不起作用的 LoRA（比如「先核对再回答」ground-lora）：按请求里的 lora: [{ id, scale }] 临时打开
     for (const x of spec.extraLoras || []) if (x && fs.existsSync(x)) args.push("--lora-scaled", x, "0");
     // 局域网里几台电脑合起来跑（别的电脑开着 rpc-server）：模型按层分到几台的显卡上
-    if (Array.isArray(spec.rpc) && spec.rpc.length && !o.cpu) args.push("--rpc", spec.rpc.map(String).join(","));
+    if (Array.isArray(spec.rpc) && spec.rpc.length && !cpuMode) args.push("--rpc", spec.rpc.map(String).join(","));
     if (spec.mmFile) args.push("--mmproj", spec.mmFile);   // 看图要的视觉组件（spec.mmproj：Qwen3-VL 的 mmproj，约 0.8G；只有要看图时才带）
     const p = doSpawn(exe, args, { cwd: path.dirname(exe), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let tail = "";
@@ -113,19 +116,19 @@ function create(o) {
   async function ensure(spec, say = () => {}) {
     if (!ok()) throw new Error("这台电脑的客户端里没有 llama.cpp（更新到新版客户端）");
     if (starting) await starting.catch(() => {});
-    const key = safe(spec.name) + "|" + (spec.ctx || "") + "|" + (spec.slots || "") + "|" + (spec.baseLoras || []).map((x) => x.path + "@" + x.scale).join(",") + "|" + (spec.lora || "") + "|" + (spec.extraLoras || []).join(",") + "|" + (spec.mmproj ? safe(spec.mmproj.name) : "") + "|" + (Array.isArray(spec.rpc) ? spec.rpc.join(",") : "");
+    const key = safe(spec.name) + "|" + (spec.ctx || "") + "|" + (spec.slots || "") + "|" + (spec.baseLoras || []).map((x) => x.path + "@" + x.scale).join(",") + "|" + (spec.lora || "") + "|" + (spec.extraLoras || []).join(",") + "|" + (spec.mmproj ? safe(spec.mmproj.name) : "") + "|" + (Array.isArray(spec.rpc) ? spec.rpc.join(",") : "") + "|" + (spec.cpu ? "cpu" : "") + "|" + (spec.extra || []).join(" ");
     if (child && cur === key && (await ping(port))) { bump(); return `http://127.0.0.1:${port}`; }
     starting = (async () => {
       const file = await fetchModel(spec, say);
       const mmFile = spec.mmproj ? await fetchModel({ label: "看图组件", ...spec.mmproj }, say) : null;
       stop();
       if (o.beforeStart) await o.beforeStart();   // 关掉 ComfyUI，让出显存
-      const dev = o.cpu ? null : await listDevices();
+      const dev = o.cpu || spec.cpu ? null : await listDevices();
       if (dev) say(`用独立显卡（${dev}）`);
       for (const lite of [false, true]) {
-        say(lite ? "换一种省事的方式再启动一次…" : "启动本地大模型（把模型放进显卡，大约半分钟）");
+        say(lite ? "换一种省事的方式再启动一次…" : spec.startSay || "启动本地大模型（把模型放进显卡，大约半分钟）");
         child = launch(file, { ...spec, mmFile }, lite, dev);
-        loadedGB = o.cpu ? 0 : ((() => { try { return fs.statSync(file).size; } catch (e) { return 0; } })() + (mmFile ? (() => { try { return fs.statSync(mmFile).size; } catch (e) { return 0; } })() : 0)) / 2 ** 30 + 0.8;
+        loadedGB = o.cpu || spec.cpu ? 0 : ((() => { try { return fs.statSync(file).size; } catch (e) { return 0; } })() + (mmFile ? (() => { try { return fs.statSync(mmFile).size; } catch (e) { return 0; } })() : 0)) / 2 ** 30 + 0.8;
         const c = child;
         let dead = false;
         c.on("exit", () => { dead = true; if (child === c) child = null; });

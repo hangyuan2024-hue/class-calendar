@@ -376,7 +376,7 @@ function route(messages, opt = {}, env = {}) {
 
 function wrap(local, cloud, env = {}) {
   const w = Object.create(local);
-  w.start = async (opt) => (cloud.active() && !(opt && opt.eyes) ? cloud.start() : local.start(opt));
+  w.start = async (opt) => (opt && opt.eyes && env.eyes ? env.eyes.warm() : cloud.active() && !(opt && opt.eyes) ? cloud.start() : local.start(opt));
   const viaLocal = (messages, opt, eyes) => {
     let inner = null, stopped = false;
     const { model: _m, ...rest } = opt;
@@ -391,7 +391,23 @@ function wrap(local, cloud, env = {}) {
   };
   let lastTold = "";
   const tell = (r, lastUser) => { const k = r.where + "|" + (lastUser ? JSON.stringify(lastUser.content).slice(0, 200) : ""); if (k === lastTold) return; lastTold = k; if (env.onRoute) try { env.onRoute(r); } catch (e) {} };
+  // 本机有单独的看图引擎（env.eyes，电脑版 grid/app/eyes.js）：
+  //   · 要原样看图的（opt.mode = eyes：还原 PPT、认公仔特征…）→ 直接交给它
+  //   · 对话里带图的 →「先看后想」：env.describe 把图换成看到的文字（返回 null 就是不换，原样走），再按没有图的一句话走（云端 / 本机都行）
+  const later = (fn) => { let inner = null, stopped = false; const p = (async () => { const r = await fn((q) => { inner = q; return q; }, () => stopped); return r; })(); p.abort = () => { stopped = true; if (inner && inner.abort) inner.abort(); }; return p; };
   w.chat = (messages, opt = {}) => {
+    if (env.eyes && opt.mode === "eyes") return later(async (hold) => hold(env.eyes.chat(messages, opt)));
+    if (env.describe && opt.mode !== "eyes" && messages.some(hasImg)) {
+      return later(async (hold, stopped) => {
+        const ms = await env.describe(messages, opt);
+        if (stopped()) return { content: "", tool_calls: [] };
+        if (!ms) return hold(raw(messages, opt));
+        return hold(w.chat(ms, opt));
+      });
+    }
+    return raw(messages, opt);
+  };
+  const raw = (messages, opt = {}) => {
     if (opt.model === "local") return viaLocal(messages, opt, false);
     if (!cloud.active() && !opt.model) return local.chat(messages, opt);
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
@@ -407,6 +423,7 @@ function wrap(local, cloud, env = {}) {
   // 看图：先用云端的看图模型（接上了的话），不行再用本机模型
   w.look = async (imgs, prompt) => {
     if (cloud.eyesList && cloud.eyesList().length) { try { return await cloud.look(imgs, prompt); } catch (e) { if (env.onRoute) try { env.onRoute({ where: "local", why: "云端看图没成功，换本机看：" + e.message }); } catch (x) {} } }
+    if (env.eyes) return env.eyes.look(imgs, prompt);
     const r = await viaLocal([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 900 }, true);
     return r.content || "";
   };

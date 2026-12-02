@@ -548,11 +548,14 @@
     box.hidden = !pend.length;
     box.innerHTML = pend.map((a, i) => `<span class="fchip ${a.err ? "bad" : !a.id ? "up" : ""}${a.url ? " pic" : ""}" title="${esc(a.err || a.note || a.name)}">${a.url ? `<img class="zoom" src="${a.url}" alt="${esc(a.name)}">` : `<i>${esc(fileIco(a.name))}</i>`}<span class="fn">${esc(a.name)}</span><small>${a.err ? "读不了" : !a.id ? "在读…" : kb(a.size)}</small><button data-i="${i}" aria-label="去掉">×</button></span>`).join("");
   }
+  // 看图引擎（app/eyes.js）：要用之前先在后台开好、热身，发出去的时候就不用等它启动
+  let eyesT = 0;
+  function eyesWarm() { if (Date.now() - eyesT < 60e3) return; eyesT = Date.now(); call("showEyesWarm").catch(() => {}); }
   async function addFiles(list) {
     for (const f of [...(list || [])].slice(0, 8)) {
       if (pend.length >= 8) { toast("一次最多带 8 个文件", true); break; }
       const a = { name: f.name || "截图.png", size: f.size };
-      if (/^image\//.test(f.type || "") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(a.name)) { try { a.url = URL.createObjectURL(f); } catch (e) {} }   // 照片预览
+      if (/^image\//.test(f.type || "") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(a.name)) { try { a.url = URL.createObjectURL(f); } catch (e) {} eyesWarm(); }   // 照片预览；看图引擎先在后台开好
       pend.push(a); paintAtts();
       try {
         if (f.size > 30 * 1048576) throw new Error("太大了：最多 30M");
@@ -563,7 +566,7 @@
       paintAtts();
     }
   }
-  if ($("#shScreen")) { try { $("#shScreen").checked = localStorage.getItem("lg-screen") === "1"; } catch (e) {} $("#shScreen").onchange = () => { try { localStorage.setItem("lg-screen", $("#shScreen").checked ? "1" : "0"); } catch (e) {} if ($("#shScreen").checked) toast("看屏幕打开了：每次发话都会截一张屏幕给捞小智看（不保存）"); }; }
+  if ($("#shScreen")) { try { $("#shScreen").checked = localStorage.getItem("lg-screen") === "1"; } catch (e) {} $("#shScreen").onchange = () => { try { localStorage.setItem("lg-screen", $("#shScreen").checked ? "1" : "0"); } catch (e) {} if ($("#shScreen").checked) { toast("看屏幕打开了：每次发话都会截一张屏幕给捞小智看（不保存）"); eyesWarm(); } }; }
   // 本机文件夹：选了以后，捞小智问到资料时自己去里面找、读；× 不用了
   function paintFolder(f) {
     if (!$("#shFolder")) return;
@@ -1035,6 +1038,7 @@
     if (!shown) { if (full) setFull(false); callOff(); spReset(); call("showActive", false).catch(() => {}); return; }
     $("#navShow").hidden = true;
     stage();
+    if ($("#shScreen") && $("#shScreen").checked) setTimeout(eyesWarm, 3000);   // 开着「看屏幕」：看图引擎先开好
     guard(async () => { S = await call("showActive", true); paint(); hello(); if (deck && S.ppt) { await deck.refresh(); showDeck(true); } })();
     timer = setInterval(() => { if (!busy) refresh(); }, 15000);
   });

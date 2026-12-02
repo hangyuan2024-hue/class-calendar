@@ -170,6 +170,17 @@ function create(o) {
   }
   let sysSt = { ok: false, why: "" };
   const sysCheck = () => sys.available().then((st) => { sysSt = st; return st; }).catch(() => sysSt);
+  // 本机看图引擎（app/eyes.js）：单独一个 llama-server，不和对话大模型抢着重启；「先看后想」
+  let mainMm = false;   // 对话大模型这次开着时带没带视觉组件（带了就借它看图，不另外开）
+  const eyesE = o.eyesLlm ? (o.eyesFactory || require("./eyes").create)({ llm: o.eyesLlm, vram: () => (o.vram ? o.vram() : 0), log: (m) => log(m),
+    mainGB: () => { try { return o.llm && o.llm.running && o.llm.running() ? +o.llm.loadedGB() || 0 : 0; } catch (e) { return 0; } },
+    big: { main: LLM_SPEC, mmproj: MMPROJ_SPEC },
+    visionLora: () => { try { const m = cur && cur.models.use("vision-lora"); return m && m.files && m.files.lora ? m.files.lora : null; } catch (e) { return null; } },
+    shared: () => (mainMm && url && !bigNow && o.llm && o.llm.running && o.llm.running() ? url : null),
+    forceCpu: () => !!(o.busy && o.busy()),
+    canShare: () => !cloudOn() && (o.vram ? +o.vram() || 0 : 0) >= 6 && !!(o.llm && o.llm.running && o.llm.running()),
+    doShare: async () => { eyes = true; await S().local.start({}); },
+    ...(o.eyesOpt || {}) }) : null;
   const ear = (o.hearFactory || require("./hear").create)({ log: (m) => log("听写：" + m), ...(o.hearOpt || {}) });
   // ffmpeg：用声音组件自带的那个（安装包里不另外带）
   const ffCmd = () => { const gd = o.gsvDir && o.gsvDir(); return o.ffmpeg || (gd && [path.join(gd, "ffmpeg.exe"), path.join(gd, "runtime", "ffmpeg.exe"), path.join(gd, "ffmpeg")].find((x) => fs.existsSync(x))) || (() => { try { return PPT("media.js").ffmpegPath(); } catch (e) { return "ffmpeg"; } })(); };
@@ -232,7 +243,7 @@ function create(o) {
       // 每一句之前都看一眼：答题 LoRA 换了新版，就带上新版重新启动（llmw 发现 LoRA 路径变了会自己重启）；带上起不来就退回上一版
       start: async (opt) => {
         const say = (m) => emit({ type: "note", text: m });
-        if (opt && opt.eyes) eyes = true;
+        if (opt && opt.eyes && !eyesE) eyes = true;   // 有单独的看图引擎：看图不用把对话大模型重启成带视觉的
         // 显卡 6G 以上：一开始就把看图组件（0.8G）一起带上，第一次发图片不用重启大模型（重启要十几二十秒）
         if (!eyes && o.vram && (+o.vram() || 0) >= 6 && !useBig()) eyes = true;
         // 文件名用组件镜像里的那个（和训练答题大脑时考试用的是同一个文件，不重复下 2.5G）
@@ -254,6 +265,7 @@ function create(o) {
           const ex = big ? [] : EXTRA.map(([k, key, name]) => { const m = absorbed(key) ? null : models.use(key); return m && m.files && m.files.lora ? { k, key, name, path: m.files.lora } : null; }).filter(Boolean);
           const bl = stack ? stack.loras : [], nb = bl.length, nm = lora && !big ? 1 : 0;
           try { url = await o.llm.ensure({ ...spec, ...(nb ? { baseLoras: bl } : {}), ...(lora && !big ? { lora } : {}), ...(ex.length ? { extraLoras: ex.map((x) => x.path) } : {}) }, say);
+            mainMm = !!spec.mmproj;
             loraIds = { base: bl.map((x, j) => ({ id: j, scale: x.scale })), main: nm ? nb : -1, ground: -1, ppt: -1, eyes: -1, chat: -1 };
             ex.forEach((x, j) => { loraIds[x.k] = nb + nm + j; });
             return; }
@@ -280,6 +292,18 @@ function create(o) {
       tier: () => (o.vram && (+o.vram() || 0) >= 7.5 && !o.noBig ? "big" : "small"),
       localOk: () => { try { return !!(o.llm && o.llm.ok()); } catch (e) { return false; } },
       onRoute: (r) => emit({ type: "route", ...r }),
+      ...(eyesE ? {
+        eyes: eyesE,
+        // 「先看后想」：对话大模型自己能看图（本机 4B 带着视觉组件、没开云端）就直接给它看；不然看图引擎先把图写成文字
+        describe: async (ms) => {
+          if (!cloudOn() && mainMm && !bigNow && o.llm && o.llm.running && o.llm.running()) return null;
+          const t0 = Date.now(), say = (m) => emit({ type: "note", text: m });
+          const r = await eyesE.describe(ms, say);
+          const i = eyesE.info();
+          emit({ type: "route", where: "local", why: `本机看图${i.tier ? "（" + i.tier.label + (i.tier.cpu ? "，CPU" : "") + "）" : ""} ${((Date.now() - t0) / 1000).toFixed(1)} 秒，看到的内容交给${cloudOn() ? "云端" : "本机"}大脑回答` });
+          return r;
+        },
+      } : {}),
     });
     // 本机文件夹：选了就让捞小智自己去里面找、读（文件留在原地）
     const folder = PPT("folder.js").create({ file: path.join(dir, "folder.json"), cacheDir: path.join(dir, "foldercache") });
@@ -508,6 +532,7 @@ function create(o) {
     { key: "llm", name: "本地大模型", what: "讲题、做 PPT、办事、联网查资料", size: "约 2.5G（8G 以上显卡用更聪明的 8B，约 5G）", required: true },
     { key: "voice", name: "好听的声音", what: "Kokoro 中文女声，本机合成", size: "约 330M", required: true },
     { key: "gsv", name: "声音组件", what: "打电话的听写、真人感声音（GPT-SoVITS）", size: "约 8G", required: false },
+    { key: "eyes", name: "看图引擎", what: "看屏幕、看照片、操作电脑时找按钮（单独开，不用重启对话大模型）", size: "约 1.9G（显卡够大时直接用对话大模型那个 4B，不另外下）", required: false },
     { key: "ear", name: "听写模型", what: "打电话时把你说的话变成字", size: "约 1G", required: false, after: "gsv" },
     { key: "real", name: "真人感声音的参考录音", what: "公开录音 AISHELL-3 里的一位女声", size: "约 200M", required: false, after: "gsv" },
   ];
@@ -519,6 +544,7 @@ function create(o) {
     if (key === "voice") return kok.ready();
     if (key === "gsv") return !!dir;
     if (key === "ear") return !!(dir && ear.ready(dir));
+    if (key === "eyes") return !eyesE || eyesE.ready();
     if (key === "real") return real.ready();
     return false;
   }
@@ -548,6 +574,7 @@ function create(o) {
             if (p.key === "llm") { if (!o.llm.prefetch) throw new Error("这个版本不能先下载大模型"); await o.llm.prefetch(await llmSpec(), say); }
             else if (p.key === "voice") await kok.ensure(say);
             else if (p.key === "gsv") { if (!o.gsvEnsure) throw new Error("这里装不了声音组件"); await o.gsvEnsure(say); }
+            else if (p.key === "eyes") { if (eyesE) await eyesE.ensureFiles(say); }
             else if (p.key === "ear") { if (!(await ear.warm(dir, say))) throw new Error("听写模型没准备好（检查网络后再试）"); }
             else if (p.key === "real") await real.ensure(say);
             prep.st[p.key] = { state: "ready", pct: 100 };
@@ -907,7 +934,10 @@ function create(o) {
     // 整理知识库：读新放进来的文件，视频、录音听写成带时间的文字稿（慢，点了才做）
     kbImport: async () => { const k = S().xz.kb; const r = await k.refresh({ media: true, say: (m) => emit({ type: "note", text: m }) }); return { ...r, status: k.status() }; },
     // 训练任务要开始了：把显存让出来（声音组件、听写；本地大模型由 service 关）
-    releaseGpu: () => { try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} },
+    releaseGpu: () => { try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} try { eyesE && eyesE.stop(); } catch (e) {} },
+    // 打开「看屏幕」、往对话框里放图片：后台先把看图引擎开好、热身（等老师发出去时就快了）
+    eyesWarm: () => { if (!eyesE || (o.busy && o.busy())) return { on: false }; if (!eyesE.ready()) return { on: true, ready: false, ...eyesE.info() }; eyesE.warm((m) => emit({ type: "note", text: m })).catch((e) => log("看图引擎没开起来：" + e.message)); return { on: true, ready: true, ...eyesE.info() }; },
+    eyesInfo: () => (eyesE ? { on: true, ready: eyesE.ready(), ...eyesE.info() } : { on: false }),
     apiStop: () => api.stop(false),
     stop: () => S().xz.stop(), reset: () => { S().xz.reset(); chatId = null; return true; },
     attach, outFile, web: () => PPT("websearch.js"), sourceBad: (u) => S().xz.sourceBad(u),
@@ -945,7 +975,7 @@ function create(o) {
     pptExam: async () => { const t = o.busy ? o.busy() : null; if (t && !cloudOn()) throw new Error(`这台电脑正在算「${t}」，显卡腾不出来：先点「暂停计算」再考`); return S().xz.pptExam(); },
     slides: (rev) => S().xz.slides(rev), pptTheme: (k) => S().xz.pptTheme(k), pptUndo: () => S().xz.pptUndo(),
     openPpt: async (file) => { if (!/\.pptx$/i.test(String(file || ""))) throw new Error("只能打开 .pptx（老版本的 .ppt 先在 PowerPoint 里另存成 .pptx）"); await S().xz.openPpt(file); return state(); },
-    shutdown: () => { try { permitInst && permitInst.close(); } catch (e) {} try { officeInst && officeInst.stop(); } catch (e) {} try { api.stop(false); } catch (e) {} clearInterval(timer); if (schedTimer) clearInterval(schedTimer); try { kok.stop(); } catch (e) {} try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} if (cur) { try { cur.models.stop(); } catch (e) {} for (const l of Object.values(cur.lites || {})) { try { l.stop(); } catch (e) {} } } tidy(); },
+    shutdown: () => { try { permitInst && permitInst.close(); } catch (e) {} try { officeInst && officeInst.stop(); } catch (e) {} try { api.stop(false); } catch (e) {} clearInterval(timer); if (schedTimer) clearInterval(schedTimer); try { kok.stop(); } catch (e) {} try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} try { eyesE && eyesE.stop(); } catch (e) {} if (cur) { try { cur.models.stop(); } catch (e) {} for (const l of Object.values(cur.lites || {})) { try { l.stop(); } catch (e) {} } } tidy(); },
     LLM_SPEC, MMPROJ_SPEC,
   };
 }
