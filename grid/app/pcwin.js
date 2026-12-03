@@ -167,7 +167,11 @@ public static class LgPc {
     IntPtr h = id != 0 ? new IntPtr(id) : GetForegroundWindow();
     RC r; if (h == IntPtr.Zero || !GetWindowRect(h, out r)) return "null";
     uint wpid; GetWindowThreadProcessId(h, out wpid);
-    return "{\\"x\\":" + r.L + ",\\"y\\":" + r.T + ",\\"w\\":" + (r.R - r.L) + ",\\"h\\":" + (r.B - r.T) + ",\\"title\\":" + J(Title(h)) + ",\\"self\\":" + (wpid == self ? "true" : "false") + "}";
+    // 像素（x/y/w/h）+ 0～1 的比例（fx…：和按钮位置、鼠标同一套 SW/SH 算的，截图怎么缩放都对得上）+ 窗口编号
+    double W = SW, H = SH;
+    return "{\\"x\\":" + r.L + ",\\"y\\":" + r.T + ",\\"w\\":" + (r.R - r.L) + ",\\"h\\":" + (r.B - r.T) +
+      ",\\"fx\\":" + N(r.L / W) + ",\\"fy\\":" + N(r.T / H) + ",\\"fw\\":" + N((r.R - r.L) / W) + ",\\"fh\\":" + N((r.B - r.T) / H) +
+      ",\\"id\\":" + h.ToInt64() + ",\\"title\\":" + J(Title(h)) + ",\\"self\\":" + (wpid == self ? "true" : "false") + "}";
   }
   // 这个点上最上面的是谁的窗口：被别的窗口挡住的按钮、图标不算（点下去点到的是挡着的那个）
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
@@ -466,6 +470,8 @@ function create(o = {}) {
       let rect = null; try { rect = await req("winrect", { hwnd: 0 }); } catch (e) {}
       // win：截下来的这块在整个屏幕上的位置（像素）；screen：整个屏幕多大——模型按这张图报的坐标要靠它换回整屏坐标再点
       let win = { x: 0, y: 0, w: sz.width, h: sz.height }, title = "";
+      // 有比例就按比例换成截图像素（屏幕缩放 125%、150% 时 Windows 报的像素和截图对不上）
+      if (rect && [rect.fx, rect.fy, rect.fw, rect.fh].every((v) => Number.isFinite(+v))) rect = { ...rect, x: Math.round(rect.fx * sz.width), y: Math.round(rect.fy * sz.height), w: Math.round(rect.fw * sz.width), h: Math.round(rect.fh * sz.height) };
       if (rect && !rect.self && rect.w > 40 && rect.h > 40) {
         const x = Math.max(0, Math.min(sz.width - 1, rect.x)), y = Math.max(0, Math.min(sz.height - 1, rect.y));
         const w = Math.max(1, Math.min(sz.width - x, rect.w + Math.min(0, rect.x))), h = Math.max(1, Math.min(sz.height - y, rect.h + Math.min(0, rect.y)));

@@ -12,7 +12,7 @@ const BOX = { x: WIN.x + 420, y: WIN.y + 28, w: 300, h: 36 };   // 顶上的搜�
 const inBox = (px, py) => px >= BOX.x && px <= BOX.x + BOX.w && py >= BOX.y && py <= BOX.y + BOX.h;
 
 function makeWorld(opt = {}) {
-  const st = { focused: false, text: "", entered: false, cur: { x: 0.5, y: 0.5 }, downs: [], inputs: 0 };
+  const st = { focused: false, text: "", entered: false, cur: { x: 0.5, y: 0.5 }, downs: [], inputs: 0, fg: 7, focusCalls: 0, events: [] };
   function render() {
     const s = R.make(W, H, [40, 90, 140]);                                   // 桌面
     R.fill(s, 0, H - 48, W, 48, [30, 30, 30]);                                // 任务栏
@@ -29,14 +29,20 @@ function makeWorld(opt = {}) {
   const drv = {
     available: () => true,
     windows: async () => [{ id: 7, title: "酷狗音乐", app: "KuGou", active: true }],
-    focus: async () => true,
+    focus: async (id) => { st.focusCalls++; st.fg = Number(id); return true; },
     ui: async () => ({ window: "酷狗音乐", items: [] }),
     uiAll: async () => ({ window: "酷狗音乐", items: [] }),   // 酷狗：一个按钮都读不出
-    winRect: async () => ({ ...WIN, title: "酷狗音乐", self: false }),
+    // dpi：模拟"取窗口位置的程序没开高清感知"（屏幕缩放 150%）：报的像素只有实际的 2/3，但比例是对的
+    winRect: async () => {
+      if (st.fg === "self") return { x: 200, y: 100, w: 900, h: 600, fx: 200 / W, fy: 100 / H, fw: 900 / W, fh: 600 / H, id: 99, title: "捞小智", self: true };
+      const k = opt.dpi ? 1 / 1.5 : 1;
+      return { x: Math.round(WIN.x * k), y: Math.round(WIN.y * k), w: Math.round(WIN.w * k), h: Math.round(WIN.h * k), fx: WIN.x / W, fy: WIN.y / H, fw: WIN.w / W, fh: WIN.h / H, id: 7, title: "酷狗音乐", self: false };
+    },
     grab: async () => render(),
     aspect: () => W / H,
     input: async (ev) => {
-      st.inputs++;
+      st.inputs++; st.events.push(...ev);
+      if (st.fg !== 7) return { sent: ev.length, failed: 0, err: 0, moveMiss: 0, cursor: st.cur, fgElev: 0, selfElev: 0 };   // 前台不是酷狗：酷狗什么都收不到
       if (opt.blocked) return { sent: ev.length, failed: 3, err: 5, moveMiss: 0, cursor: st.cur, fgElev: 1, selfElev: 0 };
       if (opt.stuck) return { sent: ev.length, failed: 0, err: 0, moveMiss: 2, cursor: st.cur, fgElev: 0, selfElev: 0 };
       for (const e of ev) {
@@ -74,7 +80,7 @@ function oracle(world, log, ground = "sloppy") {
     if (/红色圆圈/.test(q)) return lastVerify && inBox(lastVerify.x * (W - 1), lastVerify.y * (H - 1)) ? "是" : "不是";
     return "无";
   };
-  return { look, trace, cands: () => cands, snapped: () => snapped };
+  return { look, trace, cands: () => cands, snapped: () => snapped, reg: () => reg };
 }
 const by = (T, n) => T.find((t) => t.name === n);
 
@@ -203,6 +209,56 @@ const by = (T, n) => T.find((t) => t.name === n);
     assert.ok(c.ok && world.st.focused, "按换算后的坐标点，真的点中了搜索框");
     console.log(`✓ pc_look 截窗口时坐标换回整屏（${fx},${fy} → ${r.found.x},${r.found.y}），按它点能点中`);
   }
+
+  // 7) 捞小智自己弹回前台（以前 8 秒没动作就自动恢复）：动手前发现前台是捞小智，切回酷狗再点、再打字
+  {
+    const world = makeWorld(), asked = [], or = oracle(world, asked);
+    const pc = PC.create({ driver: world.drv, workdir: require("os").tmpdir(), rng: () => 0.5, trace: or.trace, debugFind: false });
+    const T = pc.tools({ look: or.look });
+    await by(T, "pc_focus").run({ id: 7 });
+    world.st.fg = "self";   // 模型想下一步的时候，捞小智弹回来了
+    const r = await by(T, "pc_type").run({ text: "强军战歌", into: "搜索框", enter: true });
+    assert.ok(r.ok && r.clickedInto, JSON.stringify(r));
+    assert.equal(world.st.fg, 7, "切回了酷狗"); assert.ok(world.st.focusCalls >= 2, "动手前自己切回去了");
+    assert.ok(world.st.focused && world.st.text === "强军战歌" && world.st.entered, "字打进了酷狗的搜索框，回车也按了：" + JSON.stringify(world.st.text));
+    console.log("✓ 捞小智自己弹回前台：动手前发现了，先切回酷狗，再点进搜索框打字、回车——不再打进捞小智自己");
+  }
+
+  // 8) 不要求像人：鼠标直接移过去、停一下、按下松开（没有曲线轨迹）；pc_find 找到就点（默认），click=false 才只找不点
+  {
+    const world = makeWorld(), asked = [], or = oracle(world, asked);
+    const pc = PC.create({ driver: world.drv, workdir: require("os").tmpdir(), rng: () => 0.5, trace: or.trace, debugFind: false });
+    const T = pc.tools({ look: or.look });
+    const r0 = await by(T, "pc_find").run({ what: "搜索框", click: false });
+    assert.ok(r0.found && !r0.clicked && !world.st.focused, "click=false：只找不点");
+    world.st.events.length = 0;
+    const r = await by(T, "pc_find").run({ what: "搜索框" });
+    assert.ok(r.clicked && world.st.focused, "不写 click 也直接点：" + JSON.stringify(r));
+    const kinds = world.st.events.map((e) => e.t + (e.t === "sleep" ? e.ms : ""));
+    assert.deepEqual(kinds, ["move", "sleep60", "down", "up"], "移过去、停 60 毫秒、按下、松开：" + kinds.join(","));
+    // into 找不到：不打字（以前会打到不知道哪去）
+    const w2 = makeWorld(); const pc2 = PC.create({ driver: w2.drv, workdir: require("os").tmpdir(), rng: () => 0.5, debugFind: false });
+    const r2 = await by(pc2.tools({ look: async (i, q) => (/bbox_2d/.test(q) ? '{"found":false}' : /编号/.test(q) ? "0" : "无") }), "pc_type").run({ text: "你好", into: "评论框" });
+    assert.ok(!r2.ok && r2.typed === false && !w2.st.events.some((e) => e.t === "text"), "找不到输入框：一个字都不打：" + JSON.stringify(r2));
+    assert.match(pc.RULES, /into/); assert.match(pc.RULES, /别猜软件的快捷键/);
+    console.log("✓ 不要求像人：直接移过去点；pc_find 默认找到就点；pc_type 的 into 找不到输入框就不打字");
+  }
+
+  // 9) 屏幕缩放 150%：Windows 报的窗口像素和截图对不上，按比例换算，照样只在酷狗窗口里找、点得准
+  {
+    const world = makeWorld({ dpi: true }), asked = [], or = oracle(world, asked);
+    const pc = PC.create({ driver: world.drv, workdir: require("os").tmpdir(), rng: () => 0.5, trace: or.trace, debugFind: false });
+    const r = await by(pc.tools({ look: or.look }), "pc_find").run({ what: "搜索框" });
+    assert.ok(r.clicked && world.st.focused, JSON.stringify(r));
+    const rg = or.reg();
+    assert.ok(rg && Math.abs(rg.x - WIN.x) <= 2 && Math.abs(rg.y - WIN.y) <= 2 && Math.abs(rg.w - WIN.w) <= 2 && Math.abs(rg.h - WIN.h) <= 2, "裁出来的正好是酷狗窗口：" + JSON.stringify(rg) + " 应为 " + JSON.stringify(WIN));
+    console.log("✓ 屏幕缩放 150%：窗口位置按比例换算，照样只在酷狗窗口里找、点得准");
+  }
+
+  // 10) 只读系统目录的命令放行；删、挪、覆盖系统文件照样拦
+  assert.ok(!PC.fatal('dir /b /ad C:\\WINDOWS\\System32\\DriverStore\\FileRepository') && !PC.fatal('powershell -NoProfile -Command "Get-ChildItem C:\\WINDOWS\\System32\\drivers"'));
+  assert.ok(PC.fatal("del /f C:\\Windows\\System32\\x.dll") && PC.fatal("echo x > C:\\Windows\\System32\\a.txt") && PC.fatal("format c:"));
+  console.log("✓ 命令：只读系统目录（dir、Get-ChildItem）放行；删、挪、覆盖系统文件照样拦");
 
   console.log("操作电脑整条链路：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

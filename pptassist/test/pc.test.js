@@ -172,6 +172,7 @@ const by = (T, n) => T.find((t) => t.name === n);
   assert.deepEqual(calls.find((c) => c[0] === "open"), ["open", "网易云音乐"]);
   assert.ok(ev.some((e) => e.vk === 179 && e.down), "按了播放键");
   assert.equal(asked4.length, 1, "整件事只问了一次");
+  assert.equal(barState, "idle", "整件事做完：捞小智的窗口恢复（做的过程中一直缩着，不再 8 秒就自己弹回来）");
   assert.match(sys, /操作电脑/); assert.match(sys, /pc_media/); assert.match(sys, /工作区/);
   assert.ok(toolNames.includes("pc_media") && toolNames.includes("cmd_run"));
   // 看不见屏幕又读不出按钮:别空转到 40 步,几次之后强停,把原因告诉老师(agent 的 halt)

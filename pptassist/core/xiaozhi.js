@@ -556,7 +556,9 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
       if (o.pc) o.pc.reset();
       const pre = await researchSend(t, images);
       if (pre === true) return;
-      return agent.send(pre && pre.hint ? t + "\n\n" + pre.hint : text, images);
+      // 整件事做完（不管成没成）：捞小智的窗口才恢复（操作电脑时它一直缩着，免得中途弹回来挡住要操作的软件）
+      try { return await agent.send(pre && pre.hint ? t + "\n\n" + pre.hint : text, images); }
+      finally { if (o.pc && o.pc.idle) try { o.pc.idle(); } catch (e) {} }
     },
     stop: () => { team.stop(); if (o.pc) o.pc.stop(); if (rbusy) { rbusy.stopped = true; return true; } return agent.stop(); },
     // 回答下面的「这个来源不对」：这个网站信誉 -1，用过它的知识卡片作废
