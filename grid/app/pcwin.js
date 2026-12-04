@@ -5,6 +5,10 @@
 //   · 截屏用 Electron 的 desktopCapturer（只截主屏幕；坐标都是 0～1 的比例，对应主屏幕，和截图对得上）
 //   · 打开：网址 → 系统浏览器；文件 / 文件夹 → 系统默认程序；程序名 → 开始菜单里找最像的那个
 //   · 动手的时候：捞小智自己的窗口缩下去（不挡住要点的东西），屏幕上方一条「捞小智正在操作电脑 · 停下」；停了 / 一会儿没动作就恢复
+//   · 慧眼（core/sight*.js）用的眼睛（LgEye，单独编译，编不过只是没有这些本事，原来的都照常）：
+//       caps 有哪些本事；frame 截屏 + 方块指纹 + 原始像素；hashes 只要指纹（等画面稳时一直调）；
+//       ocr 用 Windows 自带的 OCR 认一块的字；uifast 一次取回窗口里所有控件（UI Automation 缓存请求）
+//   · C# 编译一次存成 DLL（按源码的指纹起名），下次启动直接加载——低配电脑上每次现编译要好几秒
 "use strict";
 const { spawn } = require("child_process");
 // 只认这几种操作，数值夹在范围里（和远程协助 app/inject.js 的一样；捞小智电脑版不带远程协助，所以这里自己留一份）
@@ -255,19 +259,333 @@ public static class LgPc {
 }
 `;
 
-const PS = (pid) => `
+// 慧眼的眼睛（C#，写成 .cs 文件单独编译）
+const EYE = String.raw`
+using System; using System.Collections.Generic; using System.Text; using System.Diagnostics; using System.Runtime.InteropServices;
+using System.Drawing; using System.Drawing.Imaging; using System.IO; using System.Threading;
+using System.Windows.Automation;
+// 慧眼（core/sight*.js）在 Windows 上的眼睛：快速截屏 + 方块指纹、从截屏里裁一块给 OCR、一次取回窗口里所有控件（UI Automation 缓存请求）
+public static class LgEye {
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+
+  static uint self = 0;
+  static bool ready = false;
+  public static bool Ok() { return ready; }
+  public static void Init(int selfPid) { try { SetProcessDPIAware(); } catch { } self = (uint)selfPid; BuildCond(); ready = true; }
+  static int SW { get { return Math.Max(1, GetSystemMetrics(0)); } }
+  static int SH { get { return Math.Max(1, GetSystemMetrics(1)); } }
+
+  public static string Js(string s) {
+    if (s == null) return "\"\"";
+    var b = new StringBuilder("\"");
+    foreach (char c in s) {
+      if (c == '"') b.Append("\\\""); else if (c == '\\') b.Append("\\\\");
+      else if (c < 32) b.Append("\\u" + ((int)c).ToString("x4"));
+      else b.Append(c);
+    }
+    return b.Append('"').ToString();
+  }
+  static string N(double d) { return d.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture); }
+
+  // ---------- 截屏 + 方块指纹（和 core/sight-frame.js 的 tileHashes 一模一样的算法） ----------
+  static Bitmap bmp; static byte[] buf; static int bw, bh;
+  static void Grab() {
+    int w = SW, h = SH;
+    if (bmp == null || bw != w || bh != h) { if (bmp != null) bmp.Dispose(); bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb); bw = w; bh = h; buf = new byte[w * h * 4]; }
+    using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(0, 0, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
+    var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+    try {
+      if (d.Stride == w * 4) Marshal.Copy(d.Scan0, buf, 0, w * h * 4);
+      else for (int y = 0; y < h; y++) Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), buf, y * w * 4, w * 4);
+    } finally { bmp.UnlockBits(d); }
+  }
+  static int Tile(int t) { return t >= 8 && t <= 256 ? t : 32; }
+  static int Stride(int s) { return s >= 1 && s <= 16 ? s : 2; }
+  static string HashJson(int tile, int stride) {
+    int W = bw, H = bh, cols = (W + tile - 1) / tile, rows = (H + tile - 1) / tile;
+    var hb = new byte[cols * rows * 4];
+    for (int ty = 0; ty < rows; ty++) {
+      int y0 = ty * tile, y1 = Math.Min(H, y0 + tile);
+      for (int tx = 0; tx < cols; tx++) {
+        int x0 = tx * tile, x1 = Math.Min(W, x0 + tile);
+        uint v = 2166136261;
+        for (int y = y0; y < y1; y += stride) {
+          int row = y * W * 4;
+          for (int x = x0; x < x1; x += stride) {
+            int i = row + x * 4;
+            int g = (buf[i] * 29 + buf[i + 1] * 150 + buf[i + 2] * 77) >> 9;
+            v = unchecked((v ^ (uint)g) * 16777619u);
+          }
+        }
+        int k = (ty * cols + tx) * 4;
+        hb[k] = (byte)(v & 0xFF); hb[k + 1] = (byte)((v >> 8) & 0xFF); hb[k + 2] = (byte)((v >> 16) & 0xFF); hb[k + 3] = (byte)((v >> 24) & 0xFF);
+      }
+    }
+    return "{\"w\":" + W + ",\"h\":" + H + ",\"tile\":" + tile + ",\"cols\":" + cols + ",\"rows\":" + rows + ",\"hb\":\"" + Convert.ToBase64String(hb) + "\"}";
+  }
+  // 只要指纹（等画面稳的时候一直调，几十毫秒一次）
+  public static string GrabHashes(int tile, int stride) { Grab(); return HashJson(Tile(tile), Stride(stride)); }
+  // 截屏 + 指纹 + 原始像素（BGRA，写进文件，JS 那边读）
+  public static string Frame(string file, int tile, int stride) {
+    Grab();
+    for (int i = 3; i < buf.Length; i += 4) buf[i] = 255;
+    using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 20)) fs.Write(buf, 0, buf.Length);
+    string hj = HashJson(Tile(tile), Stride(stride));
+    return "{\"file\":" + Js(file) + "," + hj.Substring(1);
+  }
+  // 认字用：从上一次截的屏里裁一块（scale 倍放大，小字认得准），存成 BMP
+  public static void SaveRegion(string file, int x, int y, int w, int h, double scale) {
+    if (bmp == null) Grab();
+    x = Math.Max(0, Math.Min(bw - 1, x)); y = Math.Max(0, Math.Min(bh - 1, y));
+    w = Math.Max(1, Math.Min(bw - x, w)); h = Math.Max(1, Math.Min(bh - y, h));
+    if (!(scale > 0.05 && scale < 8)) scale = 1;
+    int ow = Math.Max(1, (int)Math.Round(w * scale)), oh = Math.Max(1, (int)Math.Round(h * scale));
+    using (var o = new Bitmap(ow, oh, PixelFormat.Format24bppRgb)) {
+      using (var g = Graphics.FromImage(o)) {
+        g.InterpolationMode = scale > 1.01 ? System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic : System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+        g.DrawImage(bmp, new Rectangle(0, 0, ow, oh), new Rectangle(x, y, w, h), GraphicsUnit.Pixel);
+      }
+      o.Save(file, ImageFormat.Bmp);
+    }
+  }
+
+  // ---------- 一次取回窗口里所有控件（缓存请求：一来一回就拿到名字、种类、位置、值；以前是一个一个问） ----------
+  static readonly Dictionary<int, string> KIND = new Dictionary<int, string> {
+    { ControlType.Button.Id, "按钮" }, { ControlType.SplitButton.Id, "按钮" }, { ControlType.Edit.Id, "输入框" }, { ControlType.ComboBox.Id, "下拉框" },
+    { ControlType.Hyperlink.Id, "链接" }, { ControlType.ListItem.Id, "列表项" }, { ControlType.MenuItem.Id, "菜单" }, { ControlType.TabItem.Id, "标签页" },
+    { ControlType.CheckBox.Id, "勾选框" }, { ControlType.RadioButton.Id, "单选" }, { ControlType.TreeItem.Id, "树节点" }, { ControlType.DataItem.Id, "数据项" },
+    { ControlType.Slider.Id, "滑块" }, { ControlType.Document.Id, "文档" }, { ControlType.MenuBar.Id, "菜单栏" },
+  };
+  static Condition COND;
+  static void BuildCond() {
+    var list = new List<Condition>();
+    foreach (var ct in new ControlType[] { ControlType.Button, ControlType.SplitButton, ControlType.Edit, ControlType.ComboBox, ControlType.Hyperlink, ControlType.ListItem, ControlType.MenuItem, ControlType.TabItem, ControlType.CheckBox, ControlType.RadioButton, ControlType.TreeItem, ControlType.DataItem, ControlType.Slider, ControlType.Document, ControlType.MenuBar })
+      list.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, ct));
+    COND = new AndCondition(new OrCondition(list.ToArray()), new PropertyCondition(AutomationElement.IsOffscreenProperty, false));
+  }
+  static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+  static string Cls(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+  static string AppName(uint pid) { try { return Process.GetProcessById((int)pid).ProcessName; } catch { return ""; } }
+  static IntPtr DesktopWin() {
+    IntPtr p = FindWindow("Progman", null);
+    if (p != IntPtr.Zero && FindWindowEx(p, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return p;
+    IntPtr w = IntPtr.Zero;
+    while ((w = FindWindowEx(IntPtr.Zero, w, "WorkerW", null)) != IntPtr.Zero) if (FindWindowEx(w, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return w;
+    return p;
+  }
+  // 被别的窗口挡住的不算（点下去点到的是挡着的那个）
+  static bool Shows(IntPtr root, double cx, double cy, bool desk) {
+    PT p; p.X = (int)cx; p.Y = (int)cy;
+    IntPtr at = GetAncestor(WindowFromPoint(p), 2);
+    if (at == root) return true;
+    uint pid; GetWindowThreadProcessId(at, out pid); if (pid == self) return true;
+    if (desk) { string c = Cls(at); return c == "Progman" || c == "WorkerW"; }
+    return false;
+  }
+  static int Fast(IntPtr h, string scope, int max, bool desk, StringBuilder sb, int n0, int ms, ref bool timedOut) {
+    AutomationElementCollection all = null;
+    // 另开一个线程取：有的软件 UI Automation 卡住不回，等 ms 毫秒就不等了（交给 JS 那边退回原来的做法）
+    var th = new Thread(() => {
+      try {
+        var root = AutomationElement.FromHandle(h);
+        var cr = new CacheRequest();
+        cr.Add(AutomationElement.NameProperty); cr.Add(AutomationElement.ControlTypeProperty); cr.Add(AutomationElement.BoundingRectangleProperty);
+        cr.Add(AutomationElement.IsPasswordProperty); cr.Add(ValuePattern.ValueProperty);
+        cr.AutomationElementMode = AutomationElementMode.None;
+        using (cr.Activate()) { all = root.FindAll(TreeScope.Descendants, COND); }
+      } catch { }
+    });
+    th.IsBackground = true; th.Start();
+    if (!th.Join(Math.Max(300, ms))) { timedOut = true; return n0; }
+    if (all == null) return n0;
+    int n = n0; double W = SW, H = SH;
+    foreach (AutomationElement el in all) {
+      if (n - n0 >= max) break;
+      try {
+        var c = el.Cached;
+        string kind; if (!KIND.TryGetValue(c.ControlType.Id, out kind)) continue;
+        var r = c.BoundingRectangle;
+        if (r.IsEmpty || r.Width <= 3 || r.Height <= 3 || r.Right <= 0 || r.Bottom <= 0 || r.Left >= W || r.Top >= H) continue;
+        string name = (c.Name ?? "").Trim(); if (name.Length > 80) name = name.Substring(0, 80) + "…";
+        string val = null;
+        if (c.ControlType == ControlType.Edit || c.ControlType == ControlType.ComboBox) {
+          if (c.IsPassword) val = "（密码框）";
+          else { object v = el.GetCachedPropertyValue(ValuePattern.ValueProperty, true); if (v != null && v != AutomationElement.NotSupported) { val = Convert.ToString(v) ?? ""; if (val.Length > 60) val = val.Substring(0, 60) + "…"; } }
+        }
+        if (name.Length == 0 && val == null && c.ControlType != ControlType.Edit) continue;
+        double l = Math.Max(0, r.Left), t = Math.Max(0, r.Top), rr = Math.Min(W, r.Right), bb = Math.Min(H, r.Bottom);
+        bool vis = Shows(h, (l + rr) / 2, (t + bb) / 2, desk);
+        n++; if (sb.Length > 0) sb.Append(',');
+        sb.Append("{\"n\":" + n + ",\"scope\":" + Js(scope) + ",\"type\":" + Js(kind) + ",\"name\":" + Js(name) + (val != null ? ",\"value\":" + Js(val) : "") + ",\"x\":" + N(l / W) + ",\"y\":" + N(t / H) + ",\"w\":" + N((rr - l) / W) + ",\"h\":" + N((bb - t) / H) + (vis ? "" : ",\"cover\":true") + "}");
+      } catch { }
+    }
+    return n;
+  }
+  // scopes：1 最前面的窗口，2 任务栏，4 桌面图标（可以加起来）
+  public static string UiFast(long hwnd, int max, int scopes, int ms) {
+    var sw = Stopwatch.StartNew();
+    var sb = new StringBuilder(); int n = 0; bool to = false;
+    IntPtr fg = hwnd != 0 ? new IntPtr(hwnd) : GetForegroundWindow();
+    string title = "", app = ""; bool mine = false;
+    if (fg != IntPtr.Zero) { uint pid; GetWindowThreadProcessId(fg, out pid); mine = pid == self; if (!mine) { title = Title(fg); app = AppName(pid); } }
+    if (max <= 0 || max > 600) max = 300;
+    if ((scopes & 1) != 0 && fg != IntPtr.Zero && !mine) { string fc = Cls(fg); if (fc != "Progman" && fc != "WorkerW" && fc != "Shell_TrayWnd") n = Fast(fg, "window", max, false, sb, n, ms, ref to); }
+    if ((scopes & 2) != 0) { IntPtr tb = FindWindow("Shell_TrayWnd", null); if (tb != IntPtr.Zero) n = Fast(tb, "taskbar", 80, false, sb, n, ms, ref to); }
+    if ((scopes & 4) != 0) { IntPtr dk = DesktopWin(); if (dk != IntPtr.Zero) n = Fast(dk, "desktop", 150, true, sb, n, ms, ref to); }
+    return "{\"window\":" + Js(title) + ",\"app\":" + Js(app) + ",\"ms\":" + sw.ElapsedMilliseconds + (to ? ",\"timeout\":true" : "") + ",\"items\":[" + sb.ToString() + "]}";
+  }
+}
+`;
+// 加载 LgEye、Windows 自带 OCR（PowerShell）；__PID__ / __EYECS__ / __EYEDLL__ 换成实际的
+const PS_EYE_SRC = String.raw`
+# ---------- 慧眼：快速截屏 + 指纹、快速读控件（LgEye，单独编译：它编不过也不影响上面的 LgPc） ----------
+$script:eyeOk = $false; $script:eyeErr = ''
+$eyeCs = '__EYECS__'
+$eyeDll = '__EYEDLL__'
+try {
+  Add-Type -AssemblyName System.Drawing
+  $eyeLoaded = $false
+  if ($eyeDll -and (Test-Path -LiteralPath $eyeDll)) { try { Add-Type -Path $eyeDll; $eyeLoaded = $true } catch { } }
+  if (-not $eyeLoaded) {
+    if (-not ($eyeCs -and (Test-Path -LiteralPath $eyeCs))) { throw 'no eye source' }
+    Add-Type -Path $eyeCs -ReferencedAssemblies ($refs + @([System.Drawing.Bitmap].Assembly.Location)) -IgnoreWarnings
+  }
+  [LgEye]::Init(__PID__)
+  $script:eyeOk = $true
+} catch { $script:eyeErr = 'eye: ' + [string]$_.Exception.Message }
+# ---------- 慧眼：Windows 自带的 OCR（Windows.Media.Ocr，第一次用到时才加载） ----------
+$script:ocr = $null; $script:ocrErr = ''; $script:ocrLang = ''; $script:ocrMax = 0; $script:ocrTried = $false; $script:asTask = $null
+function Lg-Js([string]$s) {
+  if ($script:eyeOk) { return [LgEye]::Js($s) }
+  if ($s -eq $null) { return '""' }
+  $b = New-Object System.Text.StringBuilder
+  [void]$b.Append('"')
+  foreach ($ch in $s.ToCharArray()) {
+    $c = [int]$ch
+    if ($c -eq 34) { [void]$b.Append('\"') } elseif ($c -eq 92) { [void]$b.Append('\\') } elseif ($c -lt 32) { [void]$b.Append(('\u{0:x4}' -f $c)) } else { [void]$b.Append($ch) }
+  }
+  [void]$b.Append('"')
+  return $b.ToString()
+}
+function Init-Ocr {
+  if ($script:ocrTried) { return }
+  $script:ocrTried = $true
+  try {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    try { $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime] } catch { }
+    try { $null = [Windows.Storage.Streams.RandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime] } catch { }
+    try { $null = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Foundation, ContentType = WindowsRuntime] } catch { }
+    try { $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime] } catch { }
+    try { $null = [Windows.Globalization.Language, Windows.Foundation, ContentType = WindowsRuntime] } catch { }
+    $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+    $gen = 'IAsyncOperation' + [char]96 + '1'
+    $script:asTask = @([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq $gen })[0]
+    if ($script:asTask -eq $null) { $script:ocrErr = 'no AsTask'; return }
+    $e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+    if ($e -eq $null) {
+      foreach ($t in @('zh-Hans-CN', 'zh-CN', 'zh-Hans', 'en-US')) {
+        try { $l = [Windows.Globalization.Language]::new($t); if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($l)) { $e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($l); if ($e -ne $null) { break } } } catch { }
+      }
+    }
+    if ($e -eq $null) { $script:ocrErr = 'ocr: no language pack'; return }
+    $script:ocr = $e
+    try { $script:ocrLang = [string]$e.RecognizerLanguage.LanguageTag } catch { }
+    try { $script:ocrMax = [int][Windows.Media.Ocr.OcrEngine]::MaxImageDimension } catch { $script:ocrMax = 0 }
+  } catch { $script:ocrErr = 'ocr: ' + [string]$_.Exception.Message }
+}
+function Lg-Await($op, [Type]$t) {
+  $task = $script:asTask.MakeGenericMethod($t).Invoke($null, @($op))
+  $null = $task.Wait(20000)
+  if (-not $task.IsCompleted) { throw 'ocr timeout' }
+  return $task.Result
+}
+# 认一张图里的字：一行一行，每行带每个词的框（图上的像素坐标）
+function Lg-OcrFile([string]$path) {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $f = Lg-Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
+  $st = Lg-Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+  $w = 0; $h = 0; $res = $null
+  try {
+    $dec = Lg-Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($st)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $bm = Lg-Await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $w = $bm.PixelWidth; $h = $bm.PixelHeight
+    $res = Lg-Await ($script:ocr.RecognizeAsync($bm)) ([Windows.Media.Ocr.OcrResult])
+    try { $bm.Dispose() } catch { }
+  } finally { try { $st.Dispose() } catch { } }
+  $sb = New-Object System.Text.StringBuilder
+  $first = $true
+  foreach ($ln in $res.Lines) {
+    $ws = New-Object System.Text.StringBuilder
+    $x0 = 1e9; $y0 = 1e9; $x1 = -1e9; $y1 = -1e9; $wf = $true
+    foreach ($wd in $ln.Words) {
+      $r = $wd.BoundingRect
+      if ($r.X -lt $x0) { $x0 = $r.X }
+      if ($r.Y -lt $y0) { $y0 = $r.Y }
+      if (($r.X + $r.Width) -gt $x1) { $x1 = $r.X + $r.Width }
+      if (($r.Y + $r.Height) -gt $y1) { $y1 = $r.Y + $r.Height }
+      if (-not $wf) { [void]$ws.Append(',') }
+      $wf = $false
+      [void]$ws.Append('[' + (Lg-Js ([string]$wd.Text)) + ',' + [int]$r.X + ',' + [int]$r.Y + ',' + [int]$r.Width + ',' + [int]$r.Height + ']')
+    }
+    if ($x1 -lt $x0) { continue }
+    if (-not $first) { [void]$sb.Append(',') }
+    $first = $false
+    [void]$sb.Append('{"t":' + (Lg-Js ([string]$ln.Text)) + ',"x":' + [int]$x0 + ',"y":' + [int]$y0 + ',"w":' + [int]($x1 - $x0) + ',"h":' + [int]($y1 - $y0) + ',"ws":[' + $ws.ToString() + ']}')
+  }
+  return '{"w":' + $w + ',"h":' + $h + ',"ms":' + $sw.ElapsedMilliseconds + ',"lines":[' + $sb.ToString() + ']}'
+}
+# 有 x/y/w/h：先从 LgEye 上一次截的屏里裁那一块（放大 scale 倍）存成 BMP 再认；没有：认 JS 写好的那张图
+function Lg-Ocr($q) {
+  Init-Ocr
+  if ($script:ocr -eq $null) { throw ('ocr unavailable: ' + $script:ocrErr) }
+  $file = [string]$q.file
+  if ($q.w -ne $null) {
+    if (-not $script:eyeOk) { throw 'eye unavailable' }
+    [LgEye]::SaveRegion($file, [int]$q.x, [int]$q.y, [int]$q.w, [int]$q.h, [double]$q.scale)
+  }
+  return (Lg-OcrFile $file)
+}
+function Lg-Caps {
+  Init-Ocr
+  $e = 'false'; if ($script:eyeOk) { $e = 'true' }
+  $o = 'false'; if ($script:ocr -ne $null) { $o = 'true' }
+  return '{"eye":' + $e + ',"ocr":' + $o + ',"lang":' + (Lg-Js $script:ocrLang) + ',"max":' + [int]$script:ocrMax + ',"err":' + (Lg-Js (($script:eyeErr + ' ' + $script:ocrErr).Trim())) + '}'
+}
+`;
+const psq = (v) => String(v == null ? "" : v).replace(/'/g, "''");
+const PS_EYE = (pid, f = {}) => PS_EYE_SRC.replace("__PID__", String(Number(pid) || 0)).replace("__EYECS__", psq(f.eyeCs)).replace("__EYEDLL__", psq(f.eyeDll));
+
+const PS = (pid, f = {}) => `
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
 $refs = @([System.Windows.Automation.AutomationElement].Assembly.Location, [System.Windows.Automation.ControlType].Assembly.Location, [System.Windows.Rect].Assembly.Location)
+$pcDll = '${psq(f.pcDll)}'
+$lgpcLoaded = $false
+if ($pcDll -and (Test-Path -LiteralPath $pcDll)) { try { Add-Type -Path $pcDll; $lgpcLoaded = $true } catch { } }
+if (-not $lgpcLoaded) {
 Add-Type -TypeDefinition @'
 ${CS}
 '@ -ReferencedAssemblies $refs
+}
 [LgPc]::Init(${pid})
+${PS_EYE(pid, f)}
 $ErrorActionPreference = 'Continue'
 [Console]::Out.WriteLine('LGPC_READY')
 $parent = ${pid}
+$lastChk = [Environment]::TickCount
 function Reply($id, $ok, $data) {
   if ($ok) { [Console]::Out.WriteLine('LGPC ' + '{"id":' + $id + ',"ok":true,"data":' + $data + '}') }
   else { $m = ([string]$data) -replace '\\\\', '\\\\' -replace '"', '\\"' -replace "[\\r\\n\\t]", ' '; [Console]::Out.WriteLine('LGPC ' + '{"id":' + $id + ',"ok":false,"err":"' + $m + '"}') }
@@ -276,7 +594,8 @@ function Reply($id, $ok, $data) {
 while ($true) {
   $line = [Console]::In.ReadLine()
   if ($line -eq $null) { break }
-  if (-not (Get-Process -Id $parent -ErrorAction SilentlyContinue)) { break }
+  $tk = [Environment]::TickCount
+  if ([Math]::Abs($tk - $lastChk) -gt 2000) { $lastChk = $tk; if (-not (Get-Process -Id $parent -ErrorAction SilentlyContinue)) { break } }
   $q = $null
   try { $q = ConvertFrom-Json -InputObject $line } catch { continue }
   try {
@@ -286,6 +605,11 @@ while ($true) {
       'ui'      { Reply $q.id $true ([LgPc]::Ui([long]$q.hwnd, [int]$q.max, [string]$q.find)) }
       'uiall'   { Reply $q.id $true ([LgPc]::UiAll([int]$q.max)) }
       'winrect' { Reply $q.id $true ([LgPc]::Rect([long]$q.hwnd)) }
+      'caps'    { Reply $q.id $true (Lg-Caps) }
+      'frame'   { Reply $q.id $true ([LgEye]::Frame([string]$q.file, [int]$q.tile, [int]$q.stride)) }
+      'hashes'  { Reply $q.id $true ([LgEye]::GrabHashes([int]$q.tile, [int]$q.stride)) }
+      'ocr'     { Reply $q.id $true (Lg-Ocr $q) }
+      'uifast'  { Reply $q.id $true ([LgEye]::UiFast([long]$q.hwnd, [int]$q.max, [int]$q.scopes, [int]$q.ms)) }
       'input'   {
         $slept = 0
         [LgPc]::ResetStat()
@@ -345,26 +669,66 @@ function bestApp(list, want) {
 // 说的是系统自带的：直接用 Windows 的叫法打开
 const BUILTIN = { 记事本: "notepad.exe", 计算器: "calc.exe", 画图: "mspaint.exe", 命令提示符: "cmd.exe", 终端: "wt.exe", 任务管理器: "taskmgr.exe", 资源管理器: "explorer.exe", 文件资源管理器: "explorer.exe", 控制面板: "control.exe", 设置: "ms-settings:", 截图工具: "ms-screenclip:", 声音设置: "ms-settings:sound", 蓝牙: "ms-settings:bluetooth", wifi: "ms-settings:network-wifi", 显示设置: "ms-settings:display" };
 
+// 编译缓存：C# 源码写成 .cs（带 BOM：中文系统上编译器才按 UTF-8 读），按源码指纹起名；DLL 编好以后下次直接加载
+function cachePaths(dir) {
+  const fs = require("fs"), path = require("path"), crypto = require("crypto");
+  const H = (t) => crypto.createHash("sha1").update(t).digest("hex").slice(0, 12);
+  const hp = H(CS), he = H(EYE);
+  const f = { dir, pcCs: path.join(dir, `lgpc-${hp}.cs`), pcDll: path.join(dir, `lgpc-${hp}.dll`), eyeCs: path.join(dir, `lgeye-${he}.cs`), eyeDll: path.join(dir, `lgeye-${he}.dll`) };
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
+  for (const [k, src] of [["pcCs", CS], ["eyeCs", EYE]]) { try { if (!fs.existsSync(f[k])) fs.writeFileSync(f[k], "\ufeff" + src, "utf8"); } catch (e) {} }
+  return f;
+}
+// 后台把 C# 编成 DLL（另开一个 PowerShell，编到临时名字，JS 等它退出再改成正式名字：编到一半断了也不会留下坏的 DLL）
+function buildScript(jobs) {
+  const lines = ["$ErrorActionPreference = 'Stop'", "Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Drawing",
+    "$refs = @([System.Windows.Automation.AutomationElement].Assembly.Location, [System.Windows.Automation.ControlType].Assembly.Location, [System.Windows.Rect].Assembly.Location)"];
+  for (const j of jobs) lines.push(`try { Add-Type -Path '${psq(j.cs)}' -ReferencedAssemblies ($refs${j.drawing ? " + @([System.Drawing.Bitmap].Assembly.Location)" : ""}) -OutputAssembly '${psq(j.tmp)}' -OutputType Library -IgnoreWarnings } catch { }`);
+  return lines.join("\r\n") + "\r\n";
+}
+
 function create(o = {}) {
   const log = o.log || (() => {});
   const isWin = (o.platform || process.platform) === "win32";
-  let p = null, buf = "", seq = 0, ready = null, lastSize = null;
+  let p = null, buf = "", seq = 0, ready = null, lastSize = null, cache = null, capsP = null, frameSeq = 0, ocrSeq = 0;
   const wait = new Map();
+  const later = (fn, ms) => { const t = setTimeout(() => { try { fn(); } catch (e) {} }, ms); if (t.unref) t.unref(); };
+  const fsx = require("fs"), pathx = require("path"), osx = require("os");
+  const paths = () => cache || (cache = cachePaths(o.cacheDir || pathx.join(process.env.LOCALAPPDATA || osx.tmpdir(), "LaoXiaoZhi", "pc-cache")));
+  // 临时文件放在长路径的临时文件夹（8.3 短路径有的 Windows 接口不认）
+  const tmp = () => { try { return fsx.realpathSync.native(osx.tmpdir()); } catch (e) { return osx.tmpdir(); } };
+  function buildCache() {
+    if (o.cacheDll === false || o.spawn || !isWin) return;   // 测试里（假的 PowerShell）不编
+    const f = paths(), jobs = [];
+    if (!fsx.existsSync(f.pcDll)) jobs.push({ cs: f.pcCs, dll: f.pcDll, tmp: f.pcDll + "." + process.pid + ".tmp.dll" });
+    if (!fsx.existsSync(f.eyeDll)) jobs.push({ cs: f.eyeCs, dll: f.eyeDll, tmp: f.eyeDll + "." + process.pid + ".tmp.dll", drawing: true });
+    if (!jobs.length) return;
+    const ps1 = pathx.join(tmp(), `lgbuild-${process.pid}.ps1`);
+    try { fsx.writeFileSync(ps1, "\ufeff" + buildScript(jobs), "utf8"); } catch (e) { return; }
+    let b; try { b = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1], { windowsHide: true, stdio: "ignore" }); } catch (e) { return; }
+    b.on("error", () => {});
+    b.on("exit", () => {
+      for (const j of jobs) { try { if (fsx.existsSync(j.tmp) && fsx.statSync(j.tmp).size > 2048) fsx.renameSync(j.tmp, j.dll); else fsx.rmSync(j.tmp, { force: true }); } catch (e) { try { fsx.rmSync(j.tmp, { force: true }); } catch (x) {} } }
+      try { fsx.rmSync(ps1, { force: true }); } catch (e) {}
+      log("操作电脑：编译缓存" + (jobs.every((j) => fsx.existsSync(j.dll)) ? "好了，下次启动更快" : "没编成（不影响使用）"));
+    });
+  }
   function start() {
     if (ready) return ready;
     ready = new Promise((resolve, reject) => {
       // 脚本写成临时 .ps1（带 BOM：Windows PowerShell 5.1 才按 UTF-8 读里面的中文），标准输入留给一行一行的请求
       const fs = require("fs"), path = require("path"), os = require("os");
       const file = path.join(os.tmpdir(), `lgpc-${process.pid}.ps1`);
-      try { fs.writeFileSync(file, "\ufeff" + PS(process.pid), "utf8"); } catch (e) { reject(e); return; }
+      try { fs.writeFileSync(file, "\ufeff" + PS(process.pid, paths()), "utf8"); } catch (e) { reject(e); return; }
       p = (o.spawn || spawn)("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-      const t = setTimeout(() => reject(new Error("操作电脑的小程序 25 秒没启动起来")), 25000);
+      // 第一次启动要现编译两段 C#（低配电脑上十几秒）；编好存成 DLL 以后，下次一两秒就起来
+      const t = setTimeout(() => reject(new Error("操作电脑的小程序 45 秒没启动起来")), 45000);
       p.stdout.on("data", (d) => {
         buf += d.toString("utf8");
         let i;
         while ((i = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-          if (line === "LGPC_READY") { clearTimeout(t); resolve(); continue; }
+          if (line === "LGPC_READY") { clearTimeout(t); resolve(); later(buildCache, 8000); continue; }
           if (!line.startsWith("LGPC ")) continue;
           let r; try { r = JSON.parse(line.slice(5)); } catch (e) { continue; }
           const w = wait.get(r.id); if (!w) continue;
@@ -459,6 +823,27 @@ function create(o = {}) {
     }),
     aspect: () => (lastSize ? lastSize.width / lastSize.height : 16 / 9),
     winRect: async (id = 0) => req("winrect", { hwnd: Number(id) || 0 }),
+    // ---------- 慧眼 ----------
+    caps: () => capsP || (capsP = req("caps", {}, 45000).catch((e) => { capsP = null; return { eye: false, ocr: false, err: String(e.message || e) }; })),
+    frame: async (a = {}) => {
+      const file = pathx.join(tmp(), `lgframe-${process.pid}-${frameSeq++ % 2}.raw`);
+      const r = await req("frame", { file, tile: a.tile || 32, stride: a.stride || 2 }, 15000);
+      const data = fsx.readFileSync(r.file || file);
+      if (data.length < r.w * r.h * 4) throw new Error("截屏文件不完整");
+      return { ...r, data };
+    },
+    hashes: async (a = {}) => req("hashes", { tile: a.tile || 32, stride: a.stride || 2 }, 8000),
+    ocr: async (rect, scale = 1) => req("ocr", { file: pathx.join(tmp(), `lgocr-${process.pid}-${ocrSeq++ % 2}.bmp`), x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h), scale: Number(scale) || 1 }, 30000),
+    ocrFile: async (file) => req("ocr", { file: String(file) }, 30000),
+    uiFast: async (a = {}) => { const ms = Math.max(500, Math.min(8000, a.ms || 2500)); return req("uifast", { hwnd: Number(a.hwnd) || 0, max: Math.min(600, a.max || 300), scopes: a.scopes || 1, ms }, ms + 8000); },
+    // 屏幕上不看的地方：「捞小智正在操作电脑」提示条（0～1，对应主屏幕）
+    mask: () => {
+      try {
+        if (!barWin || barWin.isDestroyed()) return [];
+        const d = require("electron").screen.getPrimaryDisplay(), B = d.bounds, b = barWin.getBounds();
+        return [{ x: (b.x - B.x) / B.width, y: (b.y - B.y) / B.height, w: b.width / B.width, h: b.height / B.height }];
+      } catch (e) { return []; }
+    },
     // 抓"最前面那个窗口"的原始像素(不缩放,除非比 maxEdge 还大):模型看到的就是清清楚楚的真窗口
     shotWindow: async (maxEdge = 1600) => aside(async () => {
       const { nativeImage, desktopCapturer, screen } = require("electron");
@@ -505,8 +890,11 @@ function create(o = {}) {
       return { ok: true, kind: "app", opened: a.name };
     },
     busy, idle,
-    close() { idle(); if (p) { try { p.stdin.end(); } catch (e) {} const q = p; setTimeout(() => { try { q.kill(); } catch (e) {} }, 1500); } },
+    close() {
+      idle(); if (p) { try { p.stdin.end(); } catch (e) {} const q = p; setTimeout(() => { try { q.kill(); } catch (e) {} }, 1500); }
+      for (const n of [0, 1]) for (const f of [`lgframe-${process.pid}-${n}.raw`, `lgocr-${process.pid}-${n}.bmp`]) { try { fsx.rmSync(pathx.join(tmp(), f), { force: true }); } catch (e) {} }
+    },
   };
 }
 
-module.exports = { create, bestApp, clean, statOf, BUILTIN, CS, PS };
+module.exports = { create, bestApp, clean, statOf, BUILTIN, CS, PS, EYE, PS_EYE, cachePaths, buildScript };

@@ -1,0 +1,376 @@
+// 慧眼 · 总入口（core/pc.js 用它）：截屏 → 只看变了的地方 → 认字 + 框东西 + 端口 → 世界模型 → 找东西 / 等画面稳 / 说给大模型听
+//   ┌──────────── 每一步 ────────────┐
+//   │ 截屏 + 方块指纹（Windows 小程序 LgEye，几十毫秒）            │
+//   │   ↓ 和上一张比：哪几块变了                                    │
+//   │ 只对变了的几块：认字（Windows 自带 OCR）、框东西（本地 CV）     │
+//   │   + 端口（UI Automation 一次取回所有控件，有就用）             │
+//   │   ↓ 合成世界模型（元素表，编号稳定）                           │
+//   │ 找「第二首歌的播放按钮」：按字、种类、位置关系、第几个打分       │
+//   │   拿得准 → 直接给坐标（不用看图模型）                          │
+//   │   拿不准 → 只把那一小块（标好号）给看图模型看一眼               │
+//   │   认出来的图标记进图标词典，下次本机直接认                      │
+//   └──────────────────────────────┘
+//   所有新本事都是「检测到才用」：Windows 小程序没编译成、OCR 没装中文语言包……就退回 core/pc.js 原来的做法
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const os = require("os");
+const FRAME = require("./sight-frame");
+const WORLD = require("./sight-world");
+const RELATE = require("./sight-relate");
+const TXT = require("./sight-text");
+const LEX = require("./sight-lexicon");
+const GAZE = require("./sight-gaze");
+const GOV = require("./sight-governor");
+const SKILLS = require("./sight-skills");
+const UIDETECT = require("./uidetect");
+const RASTER = require("./raster");
+
+const KN = { text: "字", button: "按钮", input: "输入框", icon: "图标", item: "列表项", tab: "标签页", menu: "菜单", link: "链接", check: "勾选框", radio: "单选", combo: "下拉框", slider: "滑块", bar: "条", doc: "文档", menubar: "菜单栏", toggle: "开关" };
+
+// 24 位 BMP（没有 LgEye 时，JS 自己把要认的那块写成图片交给 Windows OCR）
+function bmp24(img) {
+  const rowLen = Math.ceil((img.w * 3) / 4) * 4, size = 54 + rowLen * img.h, b = Buffer.alloc(size);
+  b.write("BM", 0); b.writeUInt32LE(size, 2); b.writeUInt32LE(54, 10); b.writeUInt32LE(40, 14);
+  b.writeInt32LE(img.w, 18); b.writeInt32LE(img.h, 22); b.writeUInt16LE(1, 26); b.writeUInt16LE(24, 28); b.writeUInt32LE(rowLen * img.h, 34);
+  for (let y = 0; y < img.h; y++) {
+    const o = 54 + (img.h - 1 - y) * rowLen;
+    for (let x = 0; x < img.w; x++) { const i = (y * img.w + x) * 4, j = o + x * 3; b[j] = img.data[i]; b[j + 1] = img.data[i + 1]; b[j + 2] = img.data[i + 2]; }
+  }
+  return b;
+}
+// OCR 的一行 → 按字间距切成几段：Windows OCR 会把同一行里挨得近的几个按钮（「播放全部  下载  批量操作」）、
+//   列表的几列（「晴天  周杰伦  叶惠美  04:29」）连成一行；按词和词之间的空隙切开，每段是一个东西
+function segments(lines, r, k) {
+  const out = [];
+  for (const ln of lines || []) {
+    const ws = (ln.ws || []).map((a) => ({ t: String(a[0] == null ? "" : a[0]), x: r.x + a[1] / k, y: r.y + a[2] / k, w: a[3] / k, h: a[4] / k })).filter((w) => w.w > 0 && w.h > 0 && w.t);
+    if (!ws.length) { if (ln.t) out.push({ text: String(ln.t), x: r.x + ln.x / k, y: r.y + ln.y / k, w: ln.w / k, h: ln.h / k }); continue; }
+    ws.sort((a, b) => a.x - b.x);
+    const hs = ws.map((w) => w.h).sort((a, b) => a - b), mh = hs[hs.length >> 1];
+    let cur = [];
+    const flush = () => {
+      if (!cur.length) return;
+      const x0 = Math.min(...cur.map((w) => w.x)), y0 = Math.min(...cur.map((w) => w.y)), x1 = Math.max(...cur.map((w) => w.x + w.w)), y1 = Math.max(...cur.map((w) => w.y + w.h));
+      let text = "";
+      for (const w of cur) text += (text && !(TXT.CJK.test(text.slice(-1)) && TXT.CJK.test(w.t[0])) ? " " : "") + w.t;
+      out.push({ text, x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+      cur = [];
+    };
+    for (let i = 0; i < ws.length; i++) {
+      if (i && ws[i].x - (ws[i - 1].x + ws[i - 1].w) > Math.max(6, mh * 0.9)) flush();
+      cur.push(ws[i]);
+    }
+    flush();
+  }
+  return out;
+}
+const clipR = (r, W, H) => { const x = Math.max(0, Math.round(r.x)), y = Math.max(0, Math.round(r.y)); return { x, y, w: Math.max(1, Math.min(W - x, Math.round(r.w + Math.min(0, r.x)))), h: Math.max(1, Math.min(H - y, Math.round(r.h + Math.min(0, r.y)))) }; };
+
+function create(o = {}) {
+  const drv = o.driver || {};
+  const log = o.log || (() => {});
+  const now = o.now || (() => Date.now());
+  const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const dir = typeof o.dir === "function" ? o.dir : () => o.dir || null;
+  const tmp = typeof o.tmp === "function" ? o.tmp : () => o.tmp || os.tmpdir();
+  const fileIn = (name) => { const d = dir(); return d ? path.join(d, name) : null; };
+  const world = WORLD.create({ now });
+  const gov = GOV.create(o.governor || {});
+  const lex = LEX.create({ file: () => fileIn("图标词典.json"), now });
+  const skills = SKILLS.create({ file: () => fileIn("技能.json"), now });
+  const gaze = GAZE.create({ log, now, encode: o.encode, debug: o.debug, budget: o.budget });
+  let caps = null, capsP = null, frame = null, app = "", title = "", perceiving = null, lastSt = null, ocrSeq = 0, scene = 0;
+  const nothere = new Map();   // 刚找过没有的：画面没变之前再找，直接说没有（不再让看图模型看一遍）
+  const stat = { finds: 0, local: 0, gazed: 0, glanced: 0, fallback: 0, ms: 0 };
+
+  // ---------- 这台电脑有哪些本事 ----------
+  async function getCaps() {
+    if (caps) return caps;
+    if (!capsP) capsP = (async () => {
+      let c = {};
+      if (drv.caps) { try { c = (await drv.caps()) || {}; } catch (e) { c = { err: String(e.message || e) }; } }
+      caps = {
+        eye: !!(c.eye && drv.frame && drv.hashes),                         // LgEye：快速截屏 + 指纹 + 快速读控件
+        ocr: !!(c.ocr && (drv.ocr || drv.ocrFile)),                        // Windows 自带 OCR
+        uia: !!(c.eye && drv.uiFast),
+        max: +c.max > 0 ? +c.max : 4096, lang: c.lang || "", err: c.err || "",
+        grab: !!drv.grab,
+      };
+      if (o.force) { caps.ocr = caps.ocr || !!(drv.ocr || drv.ocrFile); caps.eye = caps.eye || !!(drv.frame && drv.hashes); caps.uia = caps.uia || !!drv.uiFast; }
+      log(`慧眼：快速截屏 ${caps.eye ? "有" : "没有"}，认字 ${caps.ocr ? "有（" + caps.lang + "）" : "没有"}，快速读控件 ${caps.uia ? "有" : "没有"}${caps.err ? "（" + String(caps.err).slice(0, 120) + "）" : ""}`);
+      return caps;
+    })();
+    return capsP;
+  }
+  // 能用慧眼找东西：至少要能认字或快速读控件，还要有截图
+  async function ready() { const c = await getCaps(); return !!((c.ocr || c.uia) && (c.eye || c.grab)); }
+  const canSettle = () => !!(caps && caps.eye);
+
+  // ---------- 截屏 ----------
+  // 快速截屏偶尔失败（锁屏、弹出管理员确认框时截不到）：这一次退回普通截屏；连着失败 3 次才不再用它
+  let eyeFails = 0;
+  const eyeFailed = (e) => { log("慧眼：快速截屏出错：" + e.message); if (++eyeFails >= 3) { caps.eye = false; caps.uia = false; log("慧眼：快速截屏连着出错，这次不再用它"); } };
+  async function capture() {
+    const t0 = now();
+    if (caps.eye) {
+      try {
+        const r = await drv.frame({ tile: 32, stride: 2 });
+        const F = FRAME.fromWire(r) || FRAME.tileHashes(r);
+        gov.record("cap", now() - t0); eyeFails = 0;
+        return { img: { w: r.w, h: r.h, data: r.data }, F };
+      } catch (e) { eyeFailed(e); if (!drv.grab) throw e; }
+    }
+    const img = await drv.grab();
+    const t1 = now(); const F = FRAME.tileHashes(img, 32, 2);
+    gov.record("cap", t1 - t0); gov.record("hash", now() - t1);
+    return { img, F };
+  }
+  async function getHashes() {
+    if (caps && caps.eye) { try { const F = FRAME.fromWire(await drv.hashes({ tile: 32, stride: 2 })); eyeFails = 0; return F; } catch (e) { eyeFailed(e); if (!drv.grab) throw e; } }
+    return FRAME.tileHashes(await drv.grab(), 32, 2);
+  }
+  // 要操作的窗口（像素）、不看的区域（「捞小智正在操作电脑」提示条）
+  async function winPx(W, H) {
+    if (!drv.winRect) return null;
+    let r = null; try { r = await drv.winRect(0); } catch (e) { return null; }
+    if (!r || r.self) return null;
+    title = r.title || title;
+    const px = [r.fx, r.fy, r.fw, r.fh].every((v) => Number.isFinite(+v)) ? { x: r.fx * W, y: r.fy * H, w: r.fw * W, h: r.fh * H } : { x: +r.x, y: +r.y, w: +r.w, h: +r.h };
+    if (!(px.w > 80 && px.h > 60)) return null;
+    const c = clipR(px, W, H);
+    return c.w * c.h >= W * H * 0.97 ? null : c;   // 全屏窗口：就是整屏
+  }
+  async function maskPx(W, H) {
+    let m = []; try { m = (drv.mask && (await drv.mask())) || []; } catch (e) { m = []; }
+    return m.map((r) => ({ x: r.x * W, y: r.y * H, w: r.w * W, h: r.h * H }));
+  }
+
+  // ---------- 认字 ----------
+  async function ocrRect(r) {
+    const area = Math.max(1, r.w * r.h);
+    let k = Math.round(Math.min(2, Math.max(1, Math.sqrt(1.0e6 / area))) * 4) / 4;   // 小块放大认（小字认得准），大块原样
+    k = Math.min(k, (caps.max - 8) / Math.max(r.w, r.h));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        let res;
+        if (caps.eye && drv.ocr) res = await drv.ocr({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) }, Math.round(k * 100) / 100);
+        else {
+          let im = RASTER.crop(frame, r.x, r.y, r.w, r.h); if (k !== 1) im = RASTER.scale(im, im.w * k, im.h * k);
+          const f = path.join(tmp(), `lgocr-${process.pid}-${ocrSeq++ % 2}.bmp`);
+          fs.writeFileSync(f, bmp24(im));
+          res = await drv.ocrFile(f);
+        }
+        return segments((res && res.lines) || [], r, k);
+      } catch (e) {
+        if (attempt || k * Math.max(r.w, r.h) <= 1800) throw e;
+        k = 1800 / Math.max(r.w, r.h);                                   // 图太大认不了：缩小再认一次
+      }
+    }
+    return [];
+  }
+  // ---------- 框东西：在变了的区域周围多留一圈上下文再框（只留中心落在变了的区域里的） ----------
+  function cvRect(img, r) {
+    const W = img.w, H = img.h, plan = gov.plan();
+    const whole = r.w * r.h > W * H * 0.6;
+    const ctx = whole ? { x: 0, y: 0, w: W, h: H } : clipR({ x: r.x - Math.max(160, r.w * 0.5), y: r.y - Math.max(100, r.h * 0.5), w: r.w + 2 * Math.max(160, r.w * 0.5), h: r.h + 2 * Math.max(100, r.h * 0.5) }, W, H);
+    const sub = whole ? img : RASTER.crop(img, ctx.x, ctx.y, ctx.w, ctx.h);
+    const toPx = (b) => ({ x: ctx.x + b.x * ctx.w, y: ctx.y + b.y * ctx.h, w: b.w * ctx.w, h: b.h * ctx.h, kind: b.kind, score: Math.min(100, b.score * 50) });
+    const inR = (b) => { const cx = b.x + b.w / 2, cy = b.y + b.h / 2; return cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h; };
+    const flat = UIDETECT.detect(sub, { max: 120, workWidth: Math.min(plan.cvWorkWidth, ctx.w) }).map(toPx).filter(inR);   // 有底色的：按钮、输入框、卡片
+    for (const b of flat) if (b.kind === "input" && saturated(img, b)) b.kind = "button";   // 扁长、但底色是鲜艳的（橙色「播放全部」）：是按钮不是输入框
+    const thin = UIDETECT.glyphs(sub, { workWidth: Math.min(plan.glyphWidth || 1600, ctx.w) }).map(toPx).filter(inR)        // 只有笔画的小图标
+      .filter((g) => !flat.some((f) => WORLD.iou(f, g) > 0.5));
+    return [...flat, ...thin];
+  }
+  // 框中间一条的平均颜色鲜不鲜艳（输入框一般是白的 / 浅灰 / 深色模式的深灰）
+  function saturated(img, b) {
+    let r = 0, g = 0, bl = 0, n = 0;
+    const y = Math.round(b.y + b.h / 2), x0 = Math.round(b.x + 3), x1 = Math.round(b.x + b.w - 3);
+    for (let x = x0; x < x1; x += 3) { const i = (y * img.w + x) * 4; bl += img.data[i]; g += img.data[i + 1]; r += img.data[i + 2]; n++; }
+    if (!n) return false;
+    r /= n; g /= n; bl /= n;
+    return Math.max(r, g, bl) - Math.min(r, g, bl) > 80;
+  }
+  // 变了的区域往外扩到整行字：和它相交的旧字块整块算进来（不然一行字被切一半，认出来是半截）
+  function expand(r, els) {
+    let x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h;
+    for (const e of els.values()) {
+      if (e.kind !== "text") continue;
+      const b = e.box;
+      if (b.x < x1 && b.x + b.w > x0 && b.y < y1 && b.y + b.h > y0) { x0 = Math.min(x0, b.x - 6); y0 = Math.min(y0, b.y - 4); x1 = Math.max(x1, b.x + b.w + 6); y1 = Math.max(y1, b.y + b.h + 4); }
+    }
+    return clipR({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, frame.w, frame.h);
+  }
+  // 没写字的小图标：查图标词典（本机，几十微秒一个）
+  function lexPass() {
+    for (const e of world.list()) {
+      if (e.kind === "text" || e.sigDone) continue;
+      e.sigDone = true;
+      const prev = e.prev; delete e.prev;
+      if (e.box.w < 10 || e.box.h < 10 || e.box.w > 96 || e.box.h > 96) continue;
+      try { e.sig = LEX.signature(frame, e.box); } catch (x) { continue; }
+      // 重新框出来的老图标：长得和原来一样，接着用原来认出的名字；换了样子（▶ 变 ⏸）就重新认
+      if (prev && prev.sig && LEX.distance(e.sig, prev.sig) < 0.1) { if (prev.lex && !e.label) { world.name(e.id, prev.lex, prev.how, prev.dist); e.lexEntry = prev.entry; } continue; }
+      if (e.label) continue;
+      const hit = lex.lookup(e.sig, app);
+      if (hit) { world.name(e.id, hit.label, "lex", hit.dist); e.lexEntry = hit.entry; }
+    }
+  }
+
+  // ---------- 看一遍屏幕（只看变了的地方） ----------
+  async function perceive(opt = {}) {
+    if (perceiving) return perceiving;
+    perceiving = (async () => {
+      const c = await getCaps();
+      const t0 = now();
+      const fr = await capture();
+      frame = fr.img;
+      const W = frame.w, H = frame.h;
+      const win = await winPx(W, H), mask = await maskPx(W, H);
+      const plan = gov.plan();
+      world.tune({ fullFrac: plan.fullFrac, uiaMaxAge: plan.uiaMaxAge });
+      const st = await world.update({
+        F: fr.F, frame, win, title, mask, full: !!opt.full, expand,
+        clip: plan.ocrScope === "window" && win ? win : null,
+        ocr: c.ocr ? ocrRect : null,
+        cv: cvRect,
+        uia: c.uia ? async () => { const r = await drv.uiFast({ hwnd: 0, max: 300, scopes: 1 }); if (r && r.app) app = r.app; if (r && r.window) title = r.window; return r; } : null,
+      });
+      gov.record("ocr", st.ocrMs, st.ocrPx); gov.record("cv", st.cvMs, st.ocrPx); if (st.uiaMs) gov.record("uia", st.uiaMs);
+      lexPass();
+      st.total = now() - t0; lastSt = st;
+      if (st.mode !== "same") { scene++; nothere.clear(); }
+      st.scene = scene;
+      return st;
+    })();
+    try { return await perceiving; } finally { perceiving = null; }
+  }
+
+  // ---------- 找东西 ----------
+  const W_ = () => (frame ? frame.w : 1), H_ = () => (frame ? frame.h : 1);
+  function relOf(el) { const w = world.win(); if (!w) return null; return { x: Math.round(((el.box.x + el.box.w / 2 - w.x) / w.w) * 1000) / 1000, y: Math.round(((el.box.y + el.box.h / 2 - w.y) / w.h) * 1000) / 1000 }; }
+  function pack(el, how, sure, extra = {}) {
+    const W = W_(), H = H_(), b = el.box;
+    return { found: true, n: el.id, name: el.label || "", kind: el.kind, type: KN[el.kind] || el.kind, x: (b.x + b.w / 2) / W, y: (b.y + b.h / 2) / H,
+      box: { x: b.x / W, y: b.y / H, w: b.w / W, h: b.h / H }, how, sure, el, rel: relOf(el), ...extra };
+  }
+  // hint：做成过的技能里记着上次点的是什么（字、种类、在窗口里的相对位置）——拿不准时用来挑
+  function byHint(r, hint) {
+    if (!hint || !r.cands.length) return null;
+    const sc = r.cands.map((c) => {
+      let s = c.score;
+      if (hint.label && c.el.label && TXT.sim(hint.label, c.el.label) >= 0.9) s += 0.15;
+      if (hint.kind && hint.kind === c.el.kind) s += 0.05;
+      const rel = relOf(c.el);
+      if (hint.rel && rel) s += 0.12 * Math.max(0, 1 - Math.hypot(hint.rel.x - rel.x, hint.rel.y - rel.y) / 0.25);
+      return { c, s };
+    }).sort((a, b) => b.s - a.s);
+    const a = sc[0], b = sc[1];
+    return a.c.score >= 0.6 && (!b || a.s - b.s >= 0.15) ? a.c : null;
+  }
+  async function find(look, what, opt = {}) {
+    stat.finds++;
+    const T0 = now(), P = RELATE.parse(String(what || "").slice(0, 60));
+    const st = await perceive();
+    const key = String(what) + (look ? "|look" : "");
+    if (nothere.has(key)) return { ...nothere.get(key), cached: true, ms: now() - T0 };
+    const r = world.resolve(P, {});
+    const base = { perceiveMs: st.total, tok: 0 };
+    const miss = (o2) => { if (o2.checked === "window") nothere.set(key, o2); return o2; };
+    if (r.confident) { stat.local++; stat.ms += now() - T0; return pack(r.best.el, "本机认出来的（" + r.why + "）", true, { ...base, ms: now() - T0 }); }
+    const h = byHint(r, opt.hint);
+    if (h) { stat.local++; return pack(h.el, "按上次做成时记住的位置认出来的", true, { ...base, ms: now() - T0 }); }
+    if (!look || opt.noLook) return { found: false, why: r.why, cands: r.cands.length, ...base, ms: now() - T0 };
+    // 拿不准：只让看图模型看。先拼「候选拼图」（最便宜），拼图里没有再盯那一小块；连候选都没有就先扫一眼
+    let zone = r.need && r.need.zone, marks = r.need ? r.need.marks : [], tok = 0;
+    const win = world.win() || { x: 0, y: 0, w: W_(), h: H_() };
+    const blank = (e) => e.kind !== "text" && !e.label;
+    if (!marks.length) {
+      const icons = world.list(win).filter(blank);
+      if (icons.length && icons.length <= 16 && (P.iconish || P.kind === "icon" || P.kind === "button" || !TXT.norm(P.target))) { marks = icons; zone = win; }
+      else {
+        // 「一次盯整个窗口」和「先扫一眼、再盯那一格」哪个省时：按这台电脑量出来的看图成本算
+        const tWin = gaze.foveaTokens(win, []), tTwo = gaze.budget("glance") + gaze.foveaTokens({ w: win.w * 0.55, h: win.h * 0.55 }, []);
+        if (gaze.cost(tTwo, 2) < gaze.cost(tWin, 1)) {
+          const g = await gaze.glance(look, frame, what, win);
+          tok += g.tok; stat.glanced++;
+          if (!g.zone) return miss({ found: false, why: "看图模型扫了一眼整个窗口，没看到「" + what + "」", checked: "window", tok, ...base, ms: now() - T0 });
+          zone = g.zone;
+          marks = world.list(zone).filter((e) => blank(e) || (r.cands.some((c) => c.el === e))).slice(0, 16);
+        } else zone = win;
+      }
+    }
+    stat.gazed++;
+    if (marks.length) {
+      // 一模一样的图标（每行一个 ▶）拼图里只放一个
+      const groups = [];
+      for (const e of marks) { const g = e.sig && groups.find((q) => q.rep.sig && LEX.distance(q.rep.sig, e.sig) < 0.08); if (g) g.all.push(e); else groups.push({ rep: e, all: [e] }); }
+      const sh = await gaze.sheet(look, frame, groups.map((g) => g.rep), what);
+      tok += sh.tok;
+      if (sh.el) {
+        const g = groups.find((q) => q.rep === sh.el), el = sh.el;
+        const learn = !el.label && el.sig && TXT.norm(P.target) ? { sig: el.sig, label: P.target } : null;
+        stat.ms += now() - T0;
+        return pack(el, `本机拿不准，把 ${groups.length} 个候选拼成一小张图让看图模型认（${tok} 个视觉 token）` + (g && g.all.length > 1 ? `；一样的图标有 ${g.all.length} 个，点的是第一个` : ""), true, { ...base, tok, ms: now() - T0, learn });
+      }
+    }
+    const f = await gaze.fovea(look, frame, zone || win, marks, what, { noPick: true });
+    tok += f.tok; stat.ms += now() - T0;
+    if (f.el) {
+      const learn = !f.el.label && f.el.sig && TXT.norm(P.target) ? { sig: f.el.sig, label: P.target } : null;
+      return pack(f.el, `看图模型在那一小块里框出来、吸到本地框上（${tok} 个视觉 token）`, true, { ...base, tok, ms: now() - T0, learn });
+    }
+    if (f.box) {
+      const W = W_(), H = H_();
+      return { found: true, x: (f.box.x + f.box.w / 2) / W, y: (f.box.y + f.box.h / 2) / H, box: { x: f.box.x / W, y: f.box.y / H, w: f.box.w / W, h: f.box.h / H }, sure: false, how: "看图模型在一小块里框出来的（没对上本地框）", ...base, tok, ms: now() - T0 };
+    }
+    const whole = !zone || (zone.w * zone.h >= win.w * win.h * 0.9);
+    return miss({ found: false, why: whole ? "看图模型看了整个窗口，没有「" + what + "」" : r.why || "看了那一小块也没找到", checked: whole ? "window" : "zone", tok, ...base, ms: now() - T0 });
+  }
+  // 点完以后：画面变了 → 看图模型认的图标记进词典；没变 → 词典里那条记一次错
+  function confirm(r) {
+    if (!r || !r.found) return;
+    if (r.learn && r.learn.sig) {
+      lex.learn(r.learn.sig, r.learn.label, app); if (r.n) world.name(r.n, r.learn.label, "vlm");
+      for (const e of world.list()) if (!e.label && e.sig) { const hit = lex.lookup(e.sig, app); if (hit) { world.name(e.id, hit.label, "lex", hit.dist); e.lexEntry = hit.entry; } }   // 屏幕上一样的图标一起认上
+    }
+    if (r.el && r.el.lexEntry) lex.praise(r.el.lexEntry);
+  }
+  function reject(r) { if (r && r.el && r.el.lexEntry) lex.blame(r.el.lexEntry); }
+
+  // ---------- 等画面稳 ----------
+  async function settle(opt = {}) {
+    await getCaps();
+    const W = (opt.from && opt.from.w) || W_(), H = (opt.from && opt.from.h) || H_();
+    const mask = await maskPx(W, H);
+    return FRAME.settle(getHashes, { ...gov.plan().settle, ...opt, mask, sleep, now });
+  }
+
+  // ---------- 说给大模型听 ----------
+  function items() {
+    const W = W_(), H = H_();
+    return world.list().filter((e) => !(e.kind === "text" && e.owner && world.get(e.owner))).map((e) => ({ n: e.id, type: KN[e.kind] || e.kind, name: e.label || "", ...(e.value ? { value: e.value } : {}), x: e.box.x / W, y: e.box.y / H, w: e.box.w / W, h: e.box.h / H, scope: "window" }));
+  }
+  async function see(opt = {}) {
+    const st = await perceive({ full: !!opt.full });
+    const scope = opt.scope === "screen" ? { x: 0, y: 0, w: W_(), h: H_() } : undefined;
+    let d = world.describe({ diff: opt.diff !== false, scope, max: opt.max || 80 });
+    if (opt.find) {
+      const hit = world.has(opt.find, scope);
+      d = { ...d, text: hit.length ? `有「${opt.find}」的：` + hit.slice(0, 12).map((e) => `${e.id} [${KN[e.kind] || e.kind}] ${String(e.label || e.value || "").slice(0, 30)} @${Math.round(((e.box.x + e.box.w / 2) / W_()) * 1000)},${Math.round(((e.box.y + e.box.h / 2) / H_()) * 1000)}`).join("；") : `屏幕上没认出「${opt.find}」`, count: hit.length };
+    }
+    return { ...d, ms: st.total, mode: st.mode, items: items() };
+  }
+  async function has(text, opt = {}) { await perceive(); return world.has(text, opt.scope).length > 0; }
+
+  return {
+    ready, caps: getCaps, canSettle, perceive, find, confirm, reject, settle, hashes: getHashes, see, has, items,
+    world, lex, skills, gaze, gov,
+    frame: () => frame, app: () => app, scene: () => scene,
+    stats: () => ({ ...stat, world: world.stats(), gaze: gaze.info(), gov: gov.metrics(), plan: gov.plan(), last: lastSt, caps }),
+    flush: () => { lex.flush(); skills.flush(); },
+  };
+}
+
+module.exports = { create, segments, bmp24, KN };

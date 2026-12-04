@@ -92,6 +92,83 @@ const ok = (m) => console.log("✓ " + m);
     assert.deepEqual(P.statOf(true, 3), { sent: 3, failed: 0, moveMiss: 0, unknown: true }, "老注入器只回 true：当不知道，不误报");
     ok("C# 静态检查（括号、方法、声明）；动作回报真实结果（拦下、光标没到位、管理员身份）");
   }
+  // 慧眼的眼睛（LgEye）：单独编译、编不过不影响 LgPc；OCR 用 Windows 自带的；指纹算法和 JS 那边一模一样；新的几个请求一问一答
+  {
+    const ps = P.PS(77, { pcDll: "C:\\c\\lgpc-1.dll", eyeCs: "C:\\c\\lgeye-1.cs", eyeDll: "C:\\c\\lgeye-1.dll" }), eye = P.EYE, bad = [];
+    // C# 静态检查（和上面 LgPc 一样：括号、PowerShell 调到的方法都有、系统函数都声明了）
+    let st = [], line = 1;
+    for (let i = 0; i < eye.length; i++) {
+      const ch = eye[i];
+      if (ch === "\n") { line++; continue; }
+      if (ch === "/" && eye[i + 1] === "/") { while (i < eye.length && eye[i] !== "\n") i++; line++; continue; }
+      if (ch === '"') { i++; while (i < eye.length && eye[i] !== '"') { if (eye[i] === "\\") i++; i++; } continue; }
+      if (ch === "'") { i++; while (i < eye.length && eye[i] !== "'") { if (eye[i] === "\\") i++; i++; } continue; }
+      if ("({[".includes(ch)) st.push([ch, line]);
+      else if (")}]".includes(ch)) { const o2 = st.pop(); if (!o2 || "({[".indexOf(o2[0]) !== ")}]".indexOf(ch)) bad.push(`LgEye 第 ${line} 行 ${ch} 配不上`); }
+    }
+    if (st.length) bad.push("LgEye 括号没闭合：" + st.map((x) => x[0] + "@" + x[1]).join(" "));
+    for (const m of new Set([...ps.matchAll(/\[LgEye\]::(\w+)\(/g)].map((x) => x[1]))) if (!new RegExp(`public static [\\w<>\\[\\]]+ ${m}\\(`).test(eye)) bad.push("PowerShell 调了 LgEye 里没有的方法：" + m);
+    for (const f of ["GetSystemMetrics", "SetProcessDPIAware", "GetForegroundWindow", "GetWindowThreadProcessId", "GetWindowText", "GetClassName", "FindWindow", "FindWindowEx", "WindowFromPoint", "GetAncestor"]) if (new RegExp(`\\b${f}\\(`).test(eye) && !new RegExp(`static extern \\w+ ${f}\\(`).test(eye)) bad.push("LgEye 用了没声明的系统函数：" + f);
+    assert.deepEqual(bad, [], bad.join("\n"));
+    assert.ok(!/[`]|\$\{/.test(eye), "C# 里没有会弄坏模板的字符");
+    // 单独编译、编不过不影响 LgPc；DLL 缓存
+    const iInit = ps.indexOf("[LgPc]::Init(77)"), iEye = ps.indexOf("Add-Type -Path $eyeCs");
+    assert.ok(iInit > 0 && iEye > iInit && /try \{[\s\S]*Add-Type -Path \$eyeCs[\s\S]*\[LgEye\]::Init\(77\)[\s\S]*\} catch \{ \$script:eyeErr/.test(ps), "LgEye 在 LgPc 之后、自己的 try 里编译");
+    assert.ok(ps.includes("$pcDll = 'C:\\c\\lgpc-1.dll'") && /if \(-not \$lgpcLoaded\) \{\nAdd-Type -TypeDefinition @'/.test(ps), "LgPc 先试编好的 DLL，没有才现编译");
+    assert.equal((P.PS(1).match(/@'/g) || []).length, 1, "还是只有一个 here-string");
+    assert.ok(P.PS(1).includes("$eyeCs = ''") && P.PS(1).includes("$pcDll = ''"), "没给路径：空的（脚本里先判断再 Test-Path）");
+    assert.ok(P.PS(1, { eyeCs: "C:\\it's\\a.cs" }).includes("'C:\\it''s\\a.cs'"), "路径里的单引号转义");
+    // OCR：Windows 自带、用户语言优先、退回中文 / 英文；异步转同步；词带框
+    for (const k of ["TryCreateFromUserProfileLanguages", "'zh-Hans-CN'", "Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime", "[char]96", "GetFileFromPathAsync", "BitmapDecoder]::CreateAsync", "RecognizeAsync", "BoundingRect", "[LgEye]::SaveRegion(", "-IgnoreWarnings"])
+      assert.ok(ps.includes(k), "OCR 少了：" + k);
+    for (const op of ["caps", "frame", "hashes", "ocr", "uifast"]) assert.ok(new RegExp(`'${op}'\\s+\\{ Reply \\$q\\.id \\$true`).test(ps), "少了请求 " + op);
+    assert.ok(/TickCount[\s\S]*-gt 2000\) \{ \$lastChk = \$tk; if \(-not \(Get-Process -Id \$parent/.test(ps), "看父进程还在不在：两秒一次（等画面稳时请求很密）");
+    // 指纹算法：C# 和 core/sight-frame.js 一样（不一样的话 Windows 上永远「全变了」）
+    const fr = fs.readFileSync(path.join(R, "..", "pptassist", "core", "sight-frame.js"), "utf8");
+    assert.ok(eye.includes("uint v = 2166136261;") && eye.includes("(buf[i] * 29 + buf[i + 1] * 150 + buf[i + 2] * 77) >> 9") && eye.includes("v = unchecked((v ^ (uint)g) * 16777619u);"), "C# 指纹");
+    assert.ok(fr.includes("let v = 2166136261 >>> 0;") && fr.includes("(d[i] * 29 + d[i + 1] * 150 + d[i + 2] * 77) >> 9") && fr.includes("v = Math.imul(v ^ g, 16777619) >>> 0;"), "JS 指纹");
+    assert.ok(/hb\[k\] = \(byte\)\(v & 0xFF\); hb\[k \+ 1\] = \(byte\)\(\(v >> 8\) & 0xFF\)/.test(eye) && fr.includes("b.readUInt32LE(i * 4)"), "小端存、小端读");
+    // UI Automation 一次取回：缓存请求、不连活的元素、单独线程有超时
+    assert.ok(/new CacheRequest\(\)/.test(eye) && /AutomationElementMode\.None/.test(eye) && /FindAll\(TreeScope\.Descendants, COND\)/.test(eye) && /th\.Join\(/.test(eye), "快速读控件");
+    // 编译缓存：源码写成带 BOM 的 .cs、按指纹起名；后台编到临时名字
+    const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "pcc-")), f = P.cachePaths(dir);
+    assert.ok(/lgeye-[0-9a-f]{12}\.cs$/.test(f.eyeCs) && /lgpc-[0-9a-f]{12}\.dll$/.test(f.pcDll));
+    assert.equal(fs.readFileSync(f.eyeCs).slice(0, 3).toString("hex"), "efbbbf", ".cs 带 BOM（中文 Windows 上编译器才按 UTF-8 读）");
+    assert.equal(P.cachePaths(dir).eyeCs, f.eyeCs, "源码不变，名字不变");
+    const bs = P.buildScript([{ cs: f.eyeCs, tmp: f.eyeDll + ".9.tmp.dll", drawing: true }]);
+    assert.ok(bs.includes("-OutputAssembly '" + f.eyeDll + ".9.tmp.dll' -OutputType Library -IgnoreWarnings") && bs.includes("System.Drawing.Bitmap") && /try \{ Add-Type -Path/.test(bs), bs);
+    // 一问一答：caps / frame（像素走文件）/ hashes / ocr / uifast
+    const got2 = [], FRAME = require(path.join(R, "..", "pptassist", "core", "sight-frame.js"));
+    const fake2 = () => {
+      const p = new EventEmitter(); p.stdin = new PassThrough(); p.stdout = new PassThrough(); p.stderr = new PassThrough(); p.kill = () => {};
+      let b2 = "";
+      p.stdin.on("data", (d2) => { b2 += d2; let i; while ((i = b2.indexOf("\n")) >= 0) { const q = JSON.parse(b2.slice(0, i)); b2 = b2.slice(i + 1); got2.push(q);
+        let data = "true";
+        const img = { w: 64, h: 32, data: Buffer.alloc(64 * 32 * 4, 200) };
+        const F = FRAME.tileHashes(img, 32, 2), hb = Buffer.alloc(F.hash.length * 4); F.hash.forEach((v, k) => hb.writeUInt32LE(v, k * 4));
+        const H = `{"w":64,"h":32,"tile":32,"cols":${F.cols},"rows":${F.rows},"hb":"${hb.toString("base64")}"}`;
+        if (q.op === "caps") data = '{"eye":true,"ocr":true,"lang":"zh-Hans-CN","max":10000,"err":""}';
+        else if (q.op === "frame") { fs.writeFileSync(q.file, img.data); data = `{"file":${JSON.stringify(q.file)},` + H.slice(1); }
+        else if (q.op === "hashes") data = H;
+        else if (q.op === "ocr") data = '{"w":200,"h":40,"ms":12,"lines":[{"t":"播 放","x":4,"y":6,"w":40,"h":20,"ws":[["播",4,6,20,20],["放",24,6,20,20]]}]}';
+        else if (q.op === "uifast") data = '{"window":"记事本","app":"notepad","ms":9,"items":[{"n":1,"scope":"window","type":"按钮","name":"保存","x":0.1,"y":0.1,"w":0.05,"h":0.03}]}';
+        p.stdout.write(`LGPC {"id":${q.id},"ok":true,"data":${data}}\n`); } });
+      setTimeout(() => p.stdout.write("LGPC_READY\n"), 5);
+      return p;
+    };
+    const d2 = P.create({ platform: "win32", spawn: fake2, cacheDir: dir, bar: () => {}, hideSelf: () => {}, showSelf: () => {} });
+    assert.deepEqual(await d2.caps(), { eye: true, ocr: true, lang: "zh-Hans-CN", max: 10000, err: "" });
+    await d2.caps(); assert.equal(got2.filter((q) => q.op === "caps").length, 1, "本事只问一次");
+    const fr2 = await d2.frame(); assert.ok(fr2.w === 64 && fr2.data.length === 64 * 32 * 4 && FRAME.diff(FRAME.fromWire(fr2), FRAME.tileHashes({ w: 64, h: 32, data: fr2.data })).length === 0, "截屏：像素从文件读回来，指纹对得上");
+    assert.ok(/lgframe-\d+-[01]\.raw$/.test(got2.find((q) => q.op === "frame").file), "截屏文件两个轮着用");
+    assert.ok(FRAME.fromWire(await d2.hashes()).cols === 2);
+    const oc = await d2.ocr({ x: 10.4, y: 20.6, w: 100, h: 20 }, 2); assert.equal(oc.lines[0].ws.length, 2);
+    const oq = got2.find((q) => q.op === "ocr"); assert.ok(oq.x === 10 && oq.y === 21 && oq.scale === 2 && /lgocr-\d+-[01]\.bmp$/.test(oq.file), JSON.stringify(oq));
+    const uf = await d2.uiFast({}); assert.ok(uf.items[0].name === "保存" && got2.find((q) => q.op === "uifast").scopes === 1);
+    assert.deepEqual(d2.mask(), [], "没有提示条：没有不看的地方");
+    d2.close();
+    ok("慧眼的眼睛（LgEye）：C# 静态检查过；单独编译、编不过不影响原来的；LgPc / LgEye 编好的 DLL 下次直接用；Windows 自带 OCR；指纹算法和 JS 一模一样；caps / frame / hashes / ocr / uifast 一问一答");
+  }
   console.log("操作电脑（Windows 那层）：全部通过");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

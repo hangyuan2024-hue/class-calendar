@@ -106,4 +106,59 @@ function iou(a, b) {
   return inter / (a.area + b.area - inter);
 }
 
-module.exports = { detect };
+// 只有笔画、没有底色的小图标（齿轮、放大镜、▶、♡、×、≡…）：detect 找的是「被边围起来的平整块」，这种图标里面没有平整块，找不出来。
+//   换个找法（core/sight.js 用）：颜色突变的点连成一团一团——每团是一笔、一个字或一个图标；同一行里挨得很近的团并起来
+//   （一个字的几笔、一个词的几个字），大小像图标（10～64 像素、不太扁、不太空）的留下。
+//   字也会被找出来，但字有 OCR 认：世界模型（core/sight-world.js）会把落在一段字里的团丢掉，剩下的就是没写字的图标
+function glyphs(img, opt = {}) {
+  if (!img || !img.w || !img.h || !img.data) return [];
+  const k = Math.min(1, (opt.workWidth || 1600) / img.w);
+  const W = Math.max(1, Math.round(img.w * k)), H = Math.max(1, Math.round(img.h * k)), sx = img.w / W, sy = img.h / H, sd = img.data, iw = img.w;
+  const gray = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) { const yy = Math.min(img.h - 1, (y * sy) | 0); for (let x = 0; x < W; x++) { const i = (yy * iw + Math.min(iw - 1, (x * sx) | 0)) * 4; gray[y * W + x] = (sd[i] * 29 + sd[i + 1] * 150 + sd[i + 2] * 77) >> 8; } }
+  const thr = opt.edge || 38, on = new Uint8Array(W * H);
+  for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) { const i = y * W + x, g = gray[i]; if (Math.abs(g - gray[i + 1]) > thr || Math.abs(g - gray[i + W]) > thr) { on[i] = 1; on[i + 1] = 1; on[i + W] = 1; } }
+  // 连成团（8 邻接）；太大的团（面板边框、分割线）不要
+  const maxPx = (opt.maxPx || 72) * k, lab = new Int32Array(W * H).fill(-1), comps = [], st = [];
+  for (let s = 0; s < W * H; s++) {
+    if (!on[s] || lab[s] >= 0) continue;
+    let x0 = s % W, x1 = x0, y0 = (s / W) | 0, y1 = y0, n = 0, big = false;
+    lab[s] = comps.length; st.push(s);
+    while (st.length) {
+      const p = st.pop(), px = p % W, py = (p / W) | 0; n++;
+      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+      if (!big && (x1 - x0 > maxPx * 3 || y1 - y0 > maxPx * 3)) big = true;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = px + dx, ny = py + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const q = ny * W + nx; if (on[q] && lab[q] < 0) { lab[q] = comps.length; st.push(q); }
+      }
+    }
+    comps.push({ x0, y0, x1: x1 + 1, y1: y1 + 1, n, big });
+  }
+  let cs = comps.filter((c) => !c.big && c.x1 - c.x0 <= maxPx && c.y1 - c.y0 <= maxPx && c.n >= 6);
+  // 同一行里挨得很近的并起来（间隙不到矮的那个高度的 0.35）
+  cs.sort((a, b) => a.x0 - b.x0);
+  for (let again = true; again;) {
+    again = false;
+    for (let i = 0; i < cs.length; i++) {
+      const a = cs[i];
+      for (let j = i + 1; j < cs.length; j++) {
+        const b = cs[j];
+        if (b.x0 > a.x1 + maxPx * 0.5) break;
+        const h = Math.min(a.y1 - a.y0, b.y1 - b.y0), vo = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        const gap = Math.max(b.x0 - a.x1, a.x0 - b.x1);
+        const nested = b.x0 >= a.x0 && b.x1 <= a.x1 && b.y0 >= a.y0 && b.y1 <= a.y1;
+        if (nested || (vo > h * 0.5 && gap <= Math.max(2, h * 0.35))) { a.x0 = Math.min(a.x0, b.x0); a.y0 = Math.min(a.y0, b.y0); a.x1 = Math.max(a.x1, b.x1); a.y1 = Math.max(a.y1, b.y1); a.n += b.n; cs.splice(j, 1); again = true; j--; }
+      }
+    }
+  }
+  const out = [];
+  for (const c of cs) {
+    const w = (c.x1 - c.x0) * sx, h = (c.y1 - c.y0) * sy, ar = w / h, dens = c.n / Math.max(1, (c.x1 - c.x0) * (c.y1 - c.y0));
+    if (w < 10 || h < 10 || w > 64 || h > 64 || ar < 0.4 || ar > 2.6 || dens < 0.08) continue;
+    out.push({ x: (c.x0 * sx) / img.w, y: (c.y0 * sy) / img.h, w: w / img.w, h: h / img.h, kind: Math.max(w, h) <= 40 && ar > 0.6 && ar < 1.7 ? "icon" : "button", score: 0.7, glyph: true });
+  }
+  return out.slice(0, opt.max || 400);
+}
+
+module.exports = { detect, glyphs };

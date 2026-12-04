@@ -1,0 +1,152 @@
+// 慧眼 · 小脑：大模型（大脑）一次说清楚要做的几步，小脑在本机一步一步做完、每步自己核对，做完才回报一次
+//   以前：大模型想一步 → 调一个工具 → 等结果 → 再想下一步……一件「在酷狗里搜一首歌放出来」要来回七八轮，
+//         每轮都要大模型重新读一遍前面所有的话，本机 4B 模型一轮就要好几秒到十几秒
+//   现在：大模型写一个小计划（几步、每步要看到什么），小脑照着做：
+//     · 找东西用慧眼（本机认字 + 框 + 端口，拿不准才看一小块图），点完等画面稳了再走下一步（不是固定等）
+//     · 每步可以写「做完应该看到什么」（出现某段字 / 某段字消失 / 画面有变化），没看到就停下，把卡在哪一步、屏幕现在什么样回报给大模型
+//     · 计划里的 {歌名} 这种空，用 vars 填——同一个计划换首歌还能用（见 sight-skills.js：做成过的计划存成「技能」）
+//   计划可以是 JSON 数组，也可以一行一步写中文：
+//     打开 酷狗音乐
+//     点击 搜索框
+//     输入 "{歌名}" 回车
+//     等待 出现 "{歌名}"
+//     双击 第一首歌
+"use strict";
+
+const ACTS = {
+  open: /^(打开|启动|运行|open|launch)$/i, focus: /^(切换到|切换|切到|focus|switch)$/i,
+  click: /^(点击|点|单击|click|tap)$/i, double: /^(双击|double|dblclick)$/i, right: /^(右键|右击|右键点击|rightclick|right)$/i,
+  type: /^(输入|打字|填写|填|type|input)$/i, keys: /^(按键|按|快捷键|keys|key|press)$/i, scroll: /^(滚动|滚|scroll)$/i,
+  wait: /^(等待|等|wait)$/i, check: /^(确认|检查|核对|check|assert)$/i,
+};
+const unq = (s) => String(s || "").trim().replace(/^["“「『]|["”」』]$/g, "");
+
+// 一行中文 → 一步
+function parseLine(line) {
+  let s = String(line || "").trim().replace(/^\d+[.、)）]\s*/, "");
+  if (!s || /^#|^\/\//.test(s)) return null;
+  const m = s.match(/^(\S+)\s*(.*)$/); if (!m) return null;
+  const head = m[1], rest = m[2].trim();
+  const act = Object.keys(ACTS).find((k) => ACTS[k].test(head));
+  if (!act) return { act: "click", target: unq(s) };   // 没写动作：当成点它
+  const step = { act: act === "double" ? "click" : act === "right" ? "click" : act };
+  if (act === "double") step.double = true;
+  if (act === "right") step.button = "right";
+  if (act === "type") {
+    let r = rest;
+    if (/\s*(回车|enter)\s*$/i.test(r)) { step.enter = true; r = r.replace(/\s*(回车|enter)\s*$/i, ""); }
+    const into = r.match(/^(.*?)\s*(?:到|进|在|into|in)\s*(.+)$/);
+    const quoted = r.match(/^["“「『](.*?)["”」』]\s*(?:(?:到|进|在|into|in)\s*(.+))?$/);
+    if (quoted) { step.text = quoted[1]; if (quoted[2]) step.into = unq(quoted[2]); }
+    else if (into && into[1]) { step.text = unq(into[1]); step.into = unq(into[2]); }
+    else step.text = unq(r);
+  } else if (act === "keys") {
+    const t = rest.match(/^(.+?)\s*(\d+)\s*次$/); step.keys = t ? t[1].trim() : rest; if (t) step.times = +t[2];
+  } else if (act === "scroll") {
+    const t = rest.match(/^(上|下|up|down)?\s*(\d+)?\s*(?:格)?\s*(?:在\s*(.+))?$/i) || [];
+    step.dir = /上|up/i.test(t[1] || "") ? "up" : "down"; step.amount = t[2] ? +t[2] : 5; if (t[3]) step.at = unq(t[3]);
+  } else if (act === "wait" || act === "check") {
+    const sec = rest.match(/^(\d+(?:\.\d+)?)\s*(秒|s)$/i);
+    if (sec) { step.act = "wait"; step.seconds = +sec[1]; }
+    else {
+      const t = rest.match(/^(出现|有|显示|消失|没有|不见)\s*(.+?)(?:\s+(\d+(?:\.\d+)?)\s*(秒|s))?$/i);
+      if (t) { step[/消失|没有|不见/.test(t[1]) ? "gone" : "appear"] = unq(t[2]); if (t[3]) step.timeout = +t[3]; }
+      else step.appear = unq(rest);
+    }
+  } else step.target = unq(rest);
+  return step;
+}
+// 计划 → 步骤数组（JSON 数组 / 一行一步的中文 / 混着）
+function parse(plan) {
+  if (Array.isArray(plan)) return plan.map((x) => (typeof x === "string" ? parseLine(x) : normStep(x))).filter(Boolean);
+  if (typeof plan === "string") {
+    const s = plan.trim();
+    if (/^\[/.test(s)) { try { return parse(JSON.parse(s)); } catch (e) {} }
+    return s.split(/\r?\n|[；;](?=(?:[^"“”]*["“”][^"“”]*["“”])*[^"“”]*$)/).map(parseLine).filter(Boolean);   // ；只在引号外面才算分隔
+  }
+  return [];
+}
+function normStep(x) {
+  if (!x || typeof x !== "object") return null;
+  const a = String(x.act || x.action || x.do || "").toLowerCase();
+  const act = { double_click: "click", dblclick: "click", doubleclick: "click", right_click: "click", press: "keys", key: "keys", hotkey: "keys", input: "type", launch: "open", switch: "focus", assert: "check" }[a] || a;
+  if (!["open", "focus", "click", "type", "keys", "scroll", "wait", "check"].includes(act)) return null;
+  const st = { ...x, act };
+  if (/double/.test(a)) st.double = true; if (/right/.test(a)) st.button = "right";
+  if (st.expect && typeof st.expect === "string") { const t = parseLine("等待 " + st.expect); if (t) { if (t.appear) st.expectAppear = t.appear; if (t.gone) st.expectGone = t.gone; } }
+  else if (st.expect && typeof st.expect === "object") { if (st.expect.appear) st.expectAppear = st.expect.appear; if (st.expect.gone || st.expect.disappear) st.expectGone = st.expect.gone || st.expect.disappear; }
+  return st;
+}
+// {歌名} → vars.歌名
+function fill(s, vars) { return typeof s === "string" ? s.replace(/\{([^{}]{1,20})\}/g, (m0, k) => (vars && vars[k] != null ? String(vars[k]) : m0)) : s; }
+const holes = (s) => (typeof s === "string" ? [...s.matchAll(/\{([^{}]{1,20})\}/g)].map((m) => m[1]) : []);
+
+// env：{ find(target, hint)→{found,x,y,why,el,sure}, click(x,y,{double,button})→{changed}, type(text), keys(combo), scroll(dir,n,x,y), open(t), focus(t),
+//        settle(o)→{stable,changed}, has(text)→bool, see()→text, stopped()→bool, sleep(ms), now() }
+async function run(plan, env, o = {}) {
+  const steps = parse(plan), vars = o.vars || {}, now = env.now || (() => Date.now()), sleep = env.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const out = { ok: false, done: 0, total: steps.length, steps: [], ms: 0, trace: [] };
+  const t0 = now();
+  if (!steps.length) { out.error = "计划是空的（或者一步都没看懂）"; return out; }
+  const missing = [...new Set(steps.flatMap((s) => [s.target, s.text, s.into, s.appear, s.gone, s.at, s.expectAppear, s.expectGone].flatMap(holes)))].filter((k) => vars[k] == null);
+  if (missing.length) { out.error = "计划里的空没填：" + missing.map((k) => "{" + k + "}").join("、") + "（写在 vars 里）"; return out; }
+  const waitFor = async (text, gone, ms) => {
+    const end = now() + ms;
+    while (true) {
+      const hit = await env.has(text);
+      if (gone ? !hit : hit) return true;
+      if (now() >= end || (env.stopped && env.stopped())) return false;
+      await sleep(Math.min(400, Math.max(120, ms / 20)));
+    }
+  };
+  for (let i = 0; i < steps.length; i++) {
+    if (env.stopped && env.stopped()) { out.error = "老师点了停下"; break; }
+    const st = Object.fromEntries(Object.entries(steps[i]).map(([k, v]) => [k, fill(v, vars)]));
+    const t1 = now(), rec = { i: i + 1, act: st.act, what: st.target || st.text || st.keys || st.appear || st.gone || "", ok: false };
+    try {
+      if (st.act === "open") { await env.open(st.target); await env.settle({ max: 6000, quiet: 500 }); rec.ok = true; }
+      else if (st.act === "focus") { await env.focus(st.target); await env.settle({ max: 1500 }); rec.ok = true; }
+      else if (st.act === "click" || (st.act === "type" && st.into)) {
+        const target = st.act === "click" ? st.target : st.into;
+        const hint = (o.hints || [])[i] ? Object.fromEntries(Object.entries(o.hints[i]).map(([k, v]) => [k, fill(v, vars)])) : null;
+        let r = await env.find(target, hint);
+        if (!r.found) { await env.settle({ max: 1500 }); r = await env.find(target, hint); }   // 可能界面还没出来：等一下再找一次
+        if (!r.found) throw new Error(`没找到「${target}」：${r.why || r.note || ""}`);
+        if (r.sure === false && !st.risky) throw new Error(`找到一个像「${target}」的，但拿不准，没点（${r.why || ""}）`);
+        const c = await env.click(r.x, r.y, { double: !!st.double, button: st.button, target });
+        rec.at = { x: Math.round(r.x * 1000), y: Math.round(r.y * 1000) }; rec.how = r.how;
+        out.trace[i] = { target, el: r.el ? { label: r.el.label || "", kind: r.el.kind } : null, x: r.x, y: r.y, rel: r.rel || null };
+        if (c && c.changed === false && st.act === "click" && !st.expectAppear && !st.expectGone && !st.nochange) throw new Error(`点了「${target}」，但画面一点没变（多半没点中，或者软件不认模拟点击）`);
+        if (st.act === "type") { await sleep(120); await env.type(st.text); if (st.enter) { await sleep(80); await env.keys("enter"); } await env.settle({ max: 2500 }); }
+        rec.ok = true;
+      } else if (st.act === "type") { await env.type(st.text); if (st.enter) { await sleep(80); await env.keys("enter"); } await env.settle({ max: 2500 }); rec.ok = true; }
+      else if (st.act === "keys") { for (let k = 0; k < Math.max(1, Math.min(20, st.times || 1)); k++) { await env.keys(st.keys); await sleep(90); } await env.settle({ max: 2000 }); rec.ok = true; }
+      else if (st.act === "scroll") {
+        let x = 0.5, y = 0.5;
+        if (st.at) { const r = await env.find(st.at); if (r.found) { x = r.x; y = r.y; } }
+        await env.scroll(st.dir || "down", st.amount || 5, x, y); await env.settle({ max: 1500 }); rec.ok = true;
+      } else if (st.act === "wait") {
+        if (st.seconds) { await sleep(Math.min(30, st.seconds) * 1000); rec.ok = true; }
+        else { const ok = await waitFor(st.appear || st.gone, !!st.gone, (st.timeout || 8) * 1000); if (!ok) throw new Error(st.gone ? `等了 ${st.timeout || 8} 秒「${st.gone}」还在` : `等了 ${st.timeout || 8} 秒没看到「${st.appear}」`); rec.ok = true; }
+      } else if (st.act === "check") {
+        const ok = await waitFor(st.appear || st.gone || st.target, !!st.gone, (st.timeout || 2) * 1000);
+        if (!ok) throw new Error(st.gone ? `「${st.gone}」还在` : `屏幕上没有「${st.appear || st.target}」`); rec.ok = true;
+      }
+      // 这一步做完应该看到的
+      if (st.expectAppear && !(await waitFor(st.expectAppear, false, (st.timeout || 6) * 1000))) throw new Error(`做完以后没看到「${st.expectAppear}」`);
+      if (st.expectGone && !(await waitFor(st.expectGone, true, (st.timeout || 6) * 1000))) throw new Error(`做完以后「${st.expectGone}」还在`);
+    } catch (e) {
+      rec.ok = false; rec.why = String(e.message || e).slice(0, 200); rec.ms = now() - t1; out.steps.push(rec);
+      if (e.halt) out.halt = true;
+      out.failed = { step: i + 1, act: st.act, why: rec.why };
+      break;
+    }
+    rec.ms = now() - t1; out.steps.push(rec); out.done = i + 1;
+  }
+  out.ok = out.done === steps.length && !out.failed && !out.error;
+  out.ms = now() - t0;
+  if (!out.ok && env.see) { try { out.screen = await env.see(); } catch (e) {} }
+  return out;
+}
+
+module.exports = { parse, parseLine, run, fill, holes };
