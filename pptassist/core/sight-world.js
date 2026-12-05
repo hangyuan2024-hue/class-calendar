@@ -282,9 +282,10 @@ function create(o = {}) {
   }
 
   // 字的分：看三个名字（UIA 名、OCR 字、图标词典叫法）取最好的；还试「整句」
-  function textScore(P, e) {
+  //   noWas：只算现在写着的字（不算以前写着的），看一个候选是不是「只因为以前写着这个字」才像
+  function textScore(P, e, noWas) {
     const names = [e.name, e.text, e.lex].filter(Boolean);
-    if (e.was) for (const w of e.was) names.push({ was: w });
+    if (e.was && !noWas) for (const w of e.was) names.push({ was: w });
     if (!names.length) return 0;
     let s = 0;
     const ws = [P.quoted, P.target, P.whole && P.whole !== P.target ? P.whole : null, P.literal && P.literal !== P.target ? P.literal : null].filter(Boolean);
@@ -355,7 +356,9 @@ function create(o = {}) {
     for (const c of scored) { if (cands.some((x) => x.el.id === c.el.owner || c.el.id === x.el.owner)) continue; cands.push(c); if (cands.length >= 8) break; }
     const best = cands[0] || null, second = cands[1] || null;
     const margin = best ? best.score - (second ? second.score : 0) : 0;
-    const confident = !!best && best.score >= (opt.minScore || 0.78) && (margin >= 0.12 || best.score >= 0.97 && (!second || second.score < 0.9));
+    // 第二个只是「以前写着这个字」（列表重新排了序，原来「稻香」那个位置现在写着「告白气球」），而第一个现在就写着它：不算拿不准
+    const onlyWas = (c) => !!(c && hasText && c.el.was && textScore(P, c.el, true) < 0.9);
+    const confident = !!best && best.score >= (opt.minScore || 0.78) && (margin >= 0.12 || best.score >= 0.97 && (!second || second.score < 0.9 || (onlyWas(second) && !onlyWas(best))));
     let need = null;
     if (!confident) {
       // 交给看图模型：看哪一块（锚点附近 / 要的区域 / 候选凑在一起的那片 / 窗口）、挑哪几个（候选 + 那块里没名字的图标）
@@ -381,7 +384,11 @@ function create(o = {}) {
       const want = P.kind || { 按钮: "button", 图标: "icon", 输入框: "input", 菜单: "menu", 菜单项: "menu", 标签: "tab", 标签页: "tab", 链接: "link" }[P.group];
       seq = list(zone).filter((e) => kindFit(want, e.kind) >= 0.99 && !e.cover).map((e) => ({ el: e })); unit = "个" + (P.group || want);
     } else if (hasText && !P.group) {
-      seq = list(zone).map((e) => ({ el: e, t: textScore(P, e) })).filter((c) => c.t >= 0.8 && !(c.el.kind === "text" && c.el.owner && els.has(c.el.owner))); unit = "个「" + P.target + "」";
+      // 数「写着某段字的」：只数现在写着的；一个都没有，才数以前写着的（搜索框打了字以后占位字没了）。
+      // 列表重新排了序，原来写「稻香」的那一格现在写着「晴天」：它不能还算一个「稻香」，不然「第二个稻香」会点到晴天
+      const all = list(zone).map((e) => ({ el: e, t: textScore(P, e) })).filter((c) => c.t >= 0.8 && !(c.el.kind === "text" && c.el.owner && els.has(c.el.owner)));
+      const now = all.filter((c) => !c.el.was || textScore(P, c.el, true) >= 0.8);
+      seq = now.length ? now : all; unit = "个「" + P.target + "」";
     } else {
       const rs = rows(zone);
       seq = rs.map((r) => ({ row: r })); unit = "行";

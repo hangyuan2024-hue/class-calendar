@@ -211,6 +211,36 @@ const by = (T, n) => T.find((t) => t.name === n);
     r = await s.find(null, "根本没有的按钮"); assert.ok(!r.found, "没有就说没有");
     ok("不用看图模型就找到：搜索框、导航文字、关闭（×）、左侧栏的、OCR 认混形近字的「设置」；没有的不乱指");
   }
+  // 2b) 列表里两首歌换了位置：原来写「稻香」的那一格现在写「告白气球」（它还记得以前写着「稻香」），另一格现在就写着「稻香」——
+  //     找「稻香」找现在写着的那一个，不因为「以前写着」就拿不准
+  {
+    const d = FD.create();
+    d.st.page = "results"; d.st.results = FD.SONGS.slice(); await d.waitIdle();
+    const s = SIGHT.create({ driver: d.drv, dir: tmpDir() });
+    await s.perceive();
+    const i1 = d.st.results.findIndex((x) => x[0] === "稻香"), i2 = d.st.results.findIndex((x) => x[0] === "告白气球");
+    const rs = d.st.results.slice(); [rs[i1], rs[i2]] = [rs[i2], rs[i1]]; d.st.results = rs; await d.waitIdle();
+    await s.perceive();
+    const old = s.world.list().find((e) => e.label === "告白气球" && (e.was || []).includes("稻香"));
+    const r = await s.find(null, "稻香"), p = d.where((w) => w.kind === "text" && w.text === "稻香");
+    assert.ok(r.found && r.sure && Math.abs(r.y * 1080 - p.y) <= 10, "找到现在写着「稻香」的那一格：" + JSON.stringify({ r: { found: r.found, sure: r.sure, y: r.y * 1080, how: r.how }, want: p.y, oldRemembers: !!old }));
+    ok("列表里换了位置：原来那一格还记得以前写着「稻香」，也不跟现在写着「稻香」的那一格抢");
+  }
+  // 2c) 「第二个稻香」也只数现在写着的：列表里有两首「稻香」，第一首和「晴天」换了位置——原来那一格现在写「晴天」（还记得以前写着稻香），不算进来
+  {
+    const d = FD.create();
+    d.st.page = "results"; d.st.results = [...FD.SONGS.slice(0, 4), ["稻香", "周杰伦", "演唱会", "03:58"]]; await d.waitIdle();
+    const s = SIGHT.create({ driver: d.drv, dir: tmpDir() });
+    await s.perceive();
+    const rs = d.st.results.slice(), i0 = rs.findIndex((x) => x[0] === "晴天"), i1 = rs.findIndex((x) => x[0] === "稻香");
+    [rs[i0], rs[i1]] = [rs[i1], rs[i0]]; d.st.results = rs; await d.waitIdle();
+    await s.perceive();
+    const ys = d.layout().filter((w) => w.kind === "text" && w.text === "稻香").map((w) => w.y + w.size / 2).sort((a, b) => a - b);
+    const old = s.world.list().find((e) => e.label === "晴天" && (e.was || []).includes("稻香"));
+    const r = await s.find(null, "第二个稻香");
+    assert.ok(ys.length === 2 && r.found && Math.abs(r.y * 1080 - ys[1]) <= 10, "第二个「稻香」是最下面那首：" + JSON.stringify({ r: { found: r.found, y: r.y * 1080, how: r.how }, want: ys, oldRemembers: !!old }));
+    ok("「第二个稻香」只数现在写着稻香的：换了位置、还记得以前写着稻香的那一格不算");
+  }
   // 3) 没写字的图标：拿不准才看图，而且只看「候选拼图」；认过一次记进词典，下次不看
   {
     const d = FD.create();
