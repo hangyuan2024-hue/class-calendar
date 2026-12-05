@@ -26,6 +26,7 @@ const SKILLS = require("./sight-skills");
 const UIDETECT = require("./uidetect");
 const RASTER = require("./raster");
 const EXP = require("./exp");
+const SCENE = require("./sight-scene");
 
 const KN = { text: "字", button: "按钮", input: "输入框", icon: "图标", item: "列表项", tab: "标签页", menu: "菜单", link: "链接", check: "勾选框", radio: "单选", combo: "下拉框", slider: "滑块", bar: "条", doc: "文档", menubar: "菜单栏", toggle: "开关" };
 
@@ -84,7 +85,9 @@ function create(o = {}) {
   const exp = EXP.create({ dir: () => fileIn("经验"), now, log });   // 经验库：边做边学（core/exp.js）
   let caps = null, capsP = null, frame = null, app = "", title = "", perceiving = null, lastSt = null, ocrSeq = 0, scene = 0;
   const nothere = new Map();   // 刚找过没有的：画面没变之前再找，直接说没有（不再让看图模型看一遍）
-  const health = { settles: 0, settleMs: 0, settlePolls: 0, settleMax: 0, uiaCalls: 0, uiaMs: 0, uiaSkips: 0, hungSkips: 0, quickSame: 0, perceives: 0 };
+  const health = { settles: 0, settleMs: 0, settlePolls: 0, settleMax: 0, uiaCalls: 0, uiaMs: 0, uiaSkips: 0, hungSkips: 0, quickSame: 0, perceives: 0, ovSeen: 0, ovClosed: 0, ovKnown: 0 };
+  // 场面（sight-scene.js）：上一眼的亮度格子；现在挡着的弹窗；弹窗出来以前那一眼（判断关没关）；弹窗是从哪一屏弹出来的（关掉回没回去）
+  let luma = null, overlay = null, ovBase = null, ovFrom = null;
 
   // ---------- 读控件（UI Automation）：对软件很重，按软件管着 ----------
   //   读一次控件，软件自己要把整棵界面树交出来；内嵌网页内核的软件被读一次还会打开它整套无障碍功能，越来越慢。
@@ -313,7 +316,10 @@ function create(o = {}) {
       });
       gov.record("ocr", st.ocrMs, st.ocrPx); gov.record("cv", st.cvMs, st.ocrPx); if (st.uiaMs) gov.record("uia", st.uiaMs);
       lexPass();
-      if (app) { try { st.screen = exp.observe({ app, win: world.win(), els: world.list() }); } catch (e) {} }
+      const prevScr = app ? exp.screen(app) : null;
+      try { sceneStep(frame, world.win(), prevScr); } catch (e) { log("慧眼：看场面出错：" + e.message); }
+      if (app) { try { st.screen = exp.observe({ app, win: world.win(), els: world.list(), overlay: ovInfo() }); } catch (e) {} }
+      if (overlay) st.overlay = true;
       st.total = now() - t0; lastSt = st;
       if (st.mode !== "same") { scene++; nothere.clear(); }
       st.scene = scene;
@@ -321,6 +327,43 @@ function create(o = {}) {
     })();
     try { return await perceiving; } finally { perceiving = null; }
   }
+
+  // ---------- 场面：弹窗挡着没有、字是什么颜色（sight-scene.js） ----------
+  function sceneStep(img, win, prevScr) {
+    if (!img || !img.data) return;
+    const g = SCENE.grid(img);
+    if (overlay && overlay.learned) overlay = null;   // 按经验认出来的弹窗：每一眼重新认
+    else if (overlay && !SCENE.still(overlay, g, ovBase)) { overlay = null; health.ovClosed++; }
+    else if (overlay && SCENE.settlePanel(overlay, g)) overlay.panel = SCENE.refine(img, overlay.panel, g.tile);   // 第二眼：弹窗旁边一直在变的剔出去
+    if (!overlay && luma && luma.cols === g.cols && luma.rows === g.rows) {
+      const s = SCENE.scrim(luma, g, win || null);
+      if (s) { if (s.panel) s.panel = SCENE.refine(img, s.panel, g.tile); overlay = { ...s, at: now() }; ovBase = luma; ovFrom = prevScr; health.ovSeen++; }
+    }
+    luma = g;
+    // 没看到变暗的过程（刚开始看、老师刚接手完），但这正是以前见过的那个弹窗：按记下的位置还原
+    if (!overlay && app) {
+      const k = exp.knownOverlay({ app, win, els: world.list() });
+      if (k) { overlay = { ...k, tiles: [], at: now() }; health.ovKnown++; }
+    }
+    markScene(img, win);
+  }
+  function markScene(img, win) {
+    const els = world.list();
+    const inR = (e, r) => !!r && e.box.x + e.box.w / 2 >= r.x && e.box.x + e.box.w / 2 <= r.x + r.w && e.box.y + e.box.h / 2 >= r.y && e.box.y + e.box.h / 2 <= r.y + r.h;
+    for (const e of els) { e.inPanel = !!(overlay && overlay.panel && inR(e, overlay.panel)); e.blocked = !!(overlay && !e.inPanel && inR(e, overlay.rect)); e.closeGuess = false; }
+    if (overlay) {
+      const pe = els.filter((e) => e.inPanel);
+      const c = overlay.panel ? SCENE.closeOf(overlay.panel, pe) : null;
+      if (c) c.closeGuess = true;
+      overlay.close = c ? c.id : 0;
+      // 弹窗说的话：最上面那几行字（标题）
+      const tx = pe.filter((e) => e.label && !e.closeGuess && String(e.label).trim().length >= 2).sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+      overlay.texts = tx.map((e) => String(e.label).slice(0, 30)).slice(0, 6);
+      if (!overlay.learned || !overlay.say) overlay.say = tx.length ? String(tx[0].label).slice(0, 24) : overlay.say || "";
+    }
+    SCENE.tones(img, els, win, (e) => e.blocked);   // 罩子底下的被压暗了，颜色不准：留着以前算的
+  }
+  const ovInfo = () => (overlay ? { rect: overlay.rect, panel: overlay.panel, k: overlay.k, mode: overlay.mode, say: overlay.say || "", texts: overlay.texts || [], close: overlay.close || 0, learned: !!overlay.learned, from: ovFrom } : null);
 
   // ---------- 找东西 ----------
   const W_ = () => (frame ? frame.w : 1), H_ = () => (frame ? frame.h : 1);
@@ -444,18 +487,21 @@ function create(o = {}) {
   async function see(opt = {}) {
     const st = await perceive({ full: !!opt.full });
     const scope = opt.scope === "screen" ? { x: 0, y: 0, w: W_(), h: H_() } : undefined;
-    let d = world.describe({ diff: opt.diff !== false, scope, max: opt.max || 80 });
+    const ov = ovInfo(), xw = world.win();
+    let d = world.describe({ diff: opt.diff !== false, scope, max: opt.max || 80, overlay: ov,
+      note: app ? (e) => { try { return exp.hint({ app, el: e, win: xw }); } catch (x) { return ""; } } : null });
     if (opt.find) {
       const hit = world.has(opt.find, scope);
       d = { ...d, text: hit.length ? `有「${opt.find}」的：` + hit.slice(0, 12).map((e) => `${e.id} [${KN[e.kind] || e.kind}] ${String(e.label || e.value || "").slice(0, 30)} @${Math.round(((e.box.x + e.box.w / 2) / W_()) * 1000)},${Math.round(((e.box.y + e.box.h / 2) / H_()) * 1000)}`).join("；") : `屏幕上没认出「${opt.find}」`, count: hit.length };
     }
-    return { ...d, ms: st.total, mode: st.mode, items: items() };
+    return { ...d, ms: st.total, mode: st.mode, items: items(), ...(ov ? { overlay: ov } : {}) };
   }
   async function has(text, opt = {}) { await perceive(); return world.has(text, opt.scope).length > 0; }
 
   return {
     ready, caps: getCaps, canSettle, perceive, find, confirm, reject, settle, hashes: getHashes, see, has, items,
     uiaAllowed, hung, setUia: (v) => { uiaOn = !!v; }, uiaOn: () => uiaOn, exp, screen: () => (app ? exp.screen(app) : null),
+    overlay: ovInfo,
     health: () => ({ ...health, gov: gov.metrics(), uiaOff: [...uiaWin.values()].filter((x) => x.off).map((x) => ({ app: x.app, why: x.off })), anim: animTiles.length }),
     world, lex, skills, gaze, gov,
     frame: () => frame, app: () => app, scene: () => scene,

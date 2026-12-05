@@ -6,6 +6,8 @@
 //   · 手（core/hand.js）要的：intent（意图层，记下来带时间）/ handCaps / watch / onUser（老师的手）/ clipFiles / cursor
 //   · opt.app="wechat"：换成一个「微信」（会话列表、聊天记录、输入框、发送），d.incoming(谁, 说什么) 模拟别人发来消息
 //   · d.user(e)：模拟老师亲手动鼠标键盘（钩子报上来的是真人的输入；捞小智自己发的模拟输入不报）
+//   · opt.gray：这几首歌「暂无音源」——歌名是灰的，点了弹出「歌曲暂无音源」的框，右边内容区整片压暗（半透明黑罩），
+//     罩子底下点了没用；框上有「查看歌曲评论」和右上角的 ×（Esc 也能关）。正在放的歌歌名是蓝的。opt.extraSongs：曲库里多几首
 "use strict";
 const R = require("../core/raster");
 const FRAME = require("../core/sight-frame");
@@ -18,10 +20,12 @@ const CJK = /[㐀-鿿]/;
 const textW = (s, size) => [...s].reduce((a, c) => a + (CJK.test(c) ? size : Math.round(size * 0.58)), 0);
 
 function create(opt = {}) {
-  const WIN = { ...WIN0, ...(opt.win || {}) };   // opt.win：窗口挪个地方（测经验能不能换个位置照样用）
+  const WIN = { ...WIN0, ...(opt.win || {}) };
+  const CAT = [...SONGS, ...(opt.extraSongs || [])];
+  const GRAY = new Set(opt.gray || []);   // opt.win：窗口挪个地方（测经验能不能换个位置照样用）
   const lag = opt.lag == null ? 90 : opt.lag;
   const st = { page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, frames: 0, hashes: 0, uia: 0, inputs: 0, pending: [],
-    intents: [], inputLog: [], hung: false, hungInputs: 0, aliveCalls: 0, watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false,
+    intents: [], inputLog: [], hung: false, hungInputs: 0, aliveCalls: 0, watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false, modal: null, modals: 0, blockedClicks: 0,
     chat: "张三", chats: { 张三: [{ me: false, text: "在吗" }], 张珊: [{ me: false, text: "明天几点开会" }], 李四: [], 文件传输助手: [] }, unread: {}, inputText: "", inputFiles: [], userClicks: [] };
   const WECHAT = opt.app === "wechat", TITLE = WECHAT ? "微信" : "酷狗音乐";
   const listeners = new Set();
@@ -63,15 +67,16 @@ function create(opt = {}) {
     } else if (st.page === "results") {
       add({ kind: "text", text: "搜索结果", x: mx, y: my, size: 20, color: [30, 30, 30] });
       add({ kind: "text", text: "共 " + st.results.length + " 首", x: mx + 110, y: my + 6, size: 13, color: [140, 140, 140] });
-      add({ kind: "button", x: mx + 800, y: my - 4, w: 96, h: 30, color: [255, 140, 0], click: () => later(() => { st.playing = st.results[0]; st.paused = false; }) });
+      add({ kind: "button", x: mx + 800, y: my - 4, w: 96, h: 30, color: [255, 140, 0], click: () => later(() => { const s0 = st.results.find((x) => !GRAY.has(x[0])); if (s0) { st.playing = s0; st.paused = false; } }) });
       add({ kind: "text", text: "播放全部", x: mx + 816, y: my + 4, size: 14, color: [255, 255, 255] });
       [["歌曲", 50], ["歌手", 290], ["专辑", 450], ["时长", 670]].forEach(([t, dx]) => add({ kind: "text", text: t, x: mx + dx, y: my + 50, size: 13, color: [150, 150, 150] }));
       st.results.forEach((s, i) => {
         const y = my + 80 + i * 44;
-        const play = () => later(() => { st.playing = s; st.paused = false; });
+        const gray = GRAY.has(s[0]), on = st.playing && st.playing[0] === s[0];
+        const play = () => later(() => { if (gray) { st.modal = { title: "歌曲暂无音源", sub: "暂时听不了这首歌", btn: "查看歌曲评论", song: s[0] }; st.modals++; } else { st.playing = s; st.paused = false; } });
         add({ kind: "panel", x: mx - 10, y, w: 1000, h: 40, color: i % 2 ? [242, 242, 242] : [250, 250, 250], dbl: play });
         add({ kind: "text", text: String(i + 1), x: mx + 6, y: y + 12, size: 14, color: [150, 150, 150] });
-        add({ kind: "text", text: s[0], x: mx + 50, y: y + 12, size: 15, color: [30, 30, 30], dbl: play });
+        add({ kind: "text", text: s[0], x: mx + 50, y: y + 12, size: 15, color: gray ? [168, 168, 168] : on ? [40, 120, 230] : [30, 30, 30], dbl: play });
         add({ kind: "text", text: s[1], x: mx + 290, y: y + 12, size: 14, color: [90, 90, 90] });
         add({ kind: "text", text: s[2], x: mx + 450, y: y + 12, size: 14, color: [90, 90, 90] });
         add({ kind: "text", text: s[3], x: mx + 670, y: y + 12, size: 14, color: [130, 130, 130] });
@@ -88,6 +93,20 @@ function create(opt = {}) {
     // 正在放的歌的封面（每首歌颜色不同：换歌时画面真的会变）
     if (st.playing) { const k = Math.max(0, SONGS.findIndex((x) => x[0] === st.playing[0])); add({ kind: "panel", x: WIN.x + 606, y: by + 15, w: 40, h: 40, color: [(k * 67 + 40) % 256, (k * 113 + 90) % 256, (k * 29 + 160) % 256] }); }
     add({ kind: "text", text: st.playing ? "正在播放：" + st.playing[0] + " - " + st.playing[1] : "未在播放", x: WIN.x + 660, y: by + 28, size: 14, color: [235, 235, 235] });
+    // 「歌曲暂无音源」：右边内容区整片压暗（侧边栏、标题栏、播放条不压），中间一个白框；罩子底下点了没用
+    if (st.modal && st.page !== "results") st.modal = null;
+    if (st.modal) {
+      const sx = WIN.x + 180, sy = WIN.y + 60, sw = WIN.w - 180, sh = by - sy;
+      const block = () => { st.blockedClicks++; };
+      add({ kind: "scrim", x: sx, y: sy, w: sw, h: sh, a: opt.scrimA || 0.45, color: opt.scrimColor || [0, 0, 0], click: block, dbl: block });
+      const pw = 440, ph = 200, px = Math.round(sx + (sw - pw) / 2), py = Math.round(sy + (sh - ph) / 2 - 20);
+      add({ kind: "panel", x: px, y: py, w: pw, h: ph, color: [255, 255, 255], click: () => {}, dbl: () => {} });
+      add({ kind: "text", text: st.modal.title, x: px + 36, y: py + 40, size: 18, color: [20, 20, 20] });
+      add({ kind: "text", text: st.modal.sub, x: px + 36, y: py + 76, size: 14, color: [120, 120, 120] });
+      add({ kind: "button", x: px + 36, y: py + 130, w: pw - 72, h: 40, color: [20, 130, 240], click: () => later(() => { st.modal = null; st.page = "comments"; st.pageName = "歌曲评论"; }) });
+      add({ kind: "text", text: st.modal.btn, x: px + pw / 2 - 45, y: py + 141, size: 15, color: [255, 255, 255] });
+      add({ kind: "text", text: "×", x: px + pw - 34, y: py + 14, size: 18, color: [120, 120, 120], click: () => later(() => { st.modal = null; }) });
+    }
     return L;
   }
   // ---------- 假微信 ----------
@@ -147,10 +166,11 @@ function create(opt = {}) {
       else if (vk === 27) st.focused = false;
       return;
     }
+    if (vk === 27 && st.modal && opt.escCloses !== false) { later(() => { st.modal = null; }); return; }
     if (vk === 13 && st.focused && st.search) doSearch();
     else if (vk === 27) st.focused = false;
   }
-  function doSearch() { const q = st.search; st.loadingUntil = now() + (opt.searchMs || 220); later(() => { st.page = "results"; st.results = [...SONGS.filter((s) => s[0].includes(q)), ...SONGS.filter((s) => !s[0].includes(q))]; }, (opt.searchMs || 220) - 5); }
+  function doSearch() { const q = st.search; st.loadingUntil = now() + (opt.searchMs || 220); later(() => { st.page = "results"; st.results = [...CAT.filter((s) => s[0].includes(q)), ...CAT.filter((s) => !s[0].includes(q))]; }, (opt.searchMs || 220) - 5); }
   // 字画成笔画（不是实心块：本地 CV 不会把字框成按钮，和真的字一样）
   function drawText(img, w) {
     let x = w.x;
@@ -174,6 +194,7 @@ function create(opt = {}) {
     const L = layout(), img = R.make(W, H, [0, 0, 0]);
     for (const w of L) {
       if (w.kind === "panel" || w.kind === "button") R.fill(img, w.x, w.y, w.w, w.h, w.color);
+      else if (w.kind === "scrim") R.fill(img, w.x, w.y, w.w, w.h, w.color, w.a);
       else if (w.kind === "input") { R.fill(img, w.x, w.y, w.w, w.h, w.color); R.rect(img, w.x, w.y, w.w, w.h, w.border, 2); }
       else if (w.kind === "icon") drawIcon(img, w);
       else if (w.kind === "text") drawText(img, w);
@@ -186,7 +207,10 @@ function create(opt = {}) {
   const MISREAD = opt.misread || { 设置: "设罝" };
   function ocr(rect, k = 1) {
     st.ocrCalls++; st.ocrPx += rect.w * rect.h;
-    const L = layout().filter((w) => w.kind === "text");
+    // 被后画的不透明东西（弹窗、按钮、输入框、色块）盖住的字认不出来（半透明的罩子盖着照样认得出：只是暗了）
+    const all = layout(), opaque = new Set(["panel", "button", "input"]);
+    const hidden = (w, i) => { const tw = textW(w.text, w.size), cx = w.x + tw / 2, cy = w.y + w.size / 2; for (let j = i + 1; j < all.length; j++) { const o2 = all[j]; if (opaque.has(o2.kind) && cx >= o2.x && cx <= o2.x + o2.w && cy >= o2.y && cy <= o2.y + o2.h) return true; } return false; };
+    const L = all.map((w, i) => (w.kind === "text" && !hidden(w, i) ? w : null)).filter(Boolean);
     const vis = L.filter((w) => { const tw = textW(w.text, w.size), x0 = Math.max(rect.x, w.x), x1 = Math.min(rect.x + rect.w, w.x + tw), y0 = Math.max(rect.y, w.y), y1 = Math.min(rect.y + rect.h, w.y + w.size); return x1 > x0 && y1 > y0 && ((x1 - x0) * (y1 - y0)) / (tw * w.size) >= 0.6; });
     vis.sort((a, b) => a.y - b.y || a.x - b.x);
     const lines = [];

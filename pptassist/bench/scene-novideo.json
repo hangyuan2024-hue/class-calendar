@@ -1,0 +1,42 @@
+{
+  "scrim": {
+    "pairs": 360,
+    "precision": 1,
+    "recall": 1,
+    "modeOk": 1,
+    "kErrMean": 0.004,
+    "rectIoU": 0.949,
+    "panelIoUCoarse": 0.838,
+    "panelIoU": 0.947,
+    "panelIoU2": 0.947,
+    "panelIoU2Median": 1,
+    "stillOk": 1,
+    "msMedian": 0.64,
+    "msP95": 3.63,
+    "falsePositives": {}
+  },
+  "tones": {
+    "rows": 1440,
+    "grayPrecision": 1,
+    "grayRecall": 0.948,
+    "colorRecall": 1,
+    "normalKept": 1,
+    "confusion": {
+      "gray": {
+        "gray": 452,
+        "color": 0,
+        "": 25
+      },
+      "color": {
+        "gray": 0,
+        "color": 202,
+        "": 0
+      },
+      "": {
+        "gray": 0,
+        "color": 0,
+        "": 761
+      }
+    }
+  }
+}

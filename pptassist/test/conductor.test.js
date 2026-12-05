@@ -172,6 +172,28 @@ const T = (app, lane) => [["pc_type", { app, lane }]];
     ok("老师一动鼠标键盘，所有 gui 线停下、老师停手几秒后接着做；老师接手某条线（窗口拿到前面给老师）、还回来接着做；暂停一条、全部停下");
   }
 
+  // ---------------- 老师「我来操作」：看老师做；还回来时学；没还就停了也收尾 ----------------
+  {
+    const mk = () => { const calls = [], f = fakeKit(30, 10); f.kit.teach = async (l, on) => { calls.push([l.id, on]); return on ? true : "看你做了一遍，记下来了：点「×」"; }; return { ...f, calls }; };
+    const scripts = { 甲: Array.from({ length: 12 }, () => G("WPS", "x")).concat(["写好了"]), 乙: ["想好了"] };
+    const two = [{ id: "q", title: "甲", kind: "gui", app: "WPS", todo: "写" }, { id: "w", title: "乙", kind: "think", todo: "想" }];
+    // 1) 我来操作 → 还给捞小智：开始看、结束时学到的告诉操控台
+    let f = mk(), evs = [];
+    let run = CD.create({ llm: fakeLLM(scripts, 40), kit: f.kit, teacherQuietMs: 300, onEvent: (e) => evs.push(e) }).start({ goal: "x", lanes: two });
+    await sleep(150); await run.takeover("q");
+    assert.deepEqual(f.calls, [["q", true]], "我来操作：开始看老师做");
+    run.giveBack();
+    assert.ok(await until(() => evs.some((e) => e.learned && /看你做了一遍/.test(e.say || ""))), "还给捞小智：学到的告诉操控台");
+    assert.deepEqual(f.calls, [["q", true], ["q", false]]);
+    run.stop(); await run.wait();
+    // 2) 我来操作时直接点「全部停下」：看老师做也收尾（不然手一直以为老师还在操作）
+    f = mk();
+    run = CD.create({ llm: fakeLLM(scripts, 40), kit: f.kit, teacherQuietMs: 300 }).start({ goal: "x", lanes: two });
+    await sleep(150); await run.takeover("q"); run.stop(); await run.wait();
+    assert.ok(await until(() => f.calls.length === 2) && f.calls[1][1] === false, "停了也收尾：" + JSON.stringify(f.calls));
+    ok("操控台「我来操作」：开始看老师做；「还给捞小智」时学、学到的告诉操控台；没还就停了也收尾");
+  }
+
   // ---------------- 手：等老师的时候一叫就醒 ----------------
   {
     // 等老师停手是隔一会儿看一眼；老师点「还给捞小智」、暂停的线接着做，要马上醒，不能等满这一下。

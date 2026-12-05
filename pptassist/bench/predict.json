@@ -1,0 +1,50 @@
+{
+  "old": {
+    "requests": 48,
+    "grayRequests": 27,
+    "dialogs": 27,
+    "wastedClicks": 135,
+    "clicks": 145,
+    "refusedBeforeClick": 0,
+    "playedWanted": 21,
+    "wantPlayable": 21,
+    "variantPlayed": 16,
+    "dialogsFirstHalfGray": 12,
+    "dialogsSecondHalfGray": 15,
+    "predChecked": 50,
+    "predMatched": 19,
+    "msPerRequest": 4733
+  },
+  "seeOnly": {
+    "requests": 48,
+    "grayRequests": 27,
+    "dialogs": 27,
+    "wastedClicks": 54,
+    "clicks": 91,
+    "refusedBeforeClick": 0,
+    "playedWanted": 21,
+    "wantPlayable": 21,
+    "variantPlayed": 16,
+    "dialogsFirstHalfGray": 12,
+    "dialogsSecondHalfGray": 15,
+    "predChecked": 47,
+    "predMatched": 42,
+    "msPerRequest": 2936
+  },
+  "ours": {
+    "requests": 48,
+    "grayRequests": 27,
+    "dialogs": 6,
+    "wastedClicks": 12,
+    "clicks": 70,
+    "refusedBeforeClick": 21,
+    "playedWanted": 21,
+    "wantPlayable": 21,
+    "variantPlayed": 16,
+    "dialogsFirstHalfGray": 6,
+    "dialogsSecondHalfGray": 0,
+    "predChecked": 26,
+    "predMatched": 21,
+    "msPerRequest": 2258
+  }
+}

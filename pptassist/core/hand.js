@@ -173,9 +173,10 @@ function create(o = {}) {
     const sig = significant(e);
     if (cd && sig) { clearTimeout(cd.t); const r = cd.resolve, obs = cd.observe; cd = null; r(false); if (!obs) return; }
     if (intr) { record(e); return; }
-    if (!active || !sig) return;
+    if (!active || !sig) return;   // （老师「我来操作」时 intr 早就有了，上面一行就记了）
     const s = sight();
-    intr = { at: now(), intent: cur || last, plan: plan ? plan.slice(Math.max(0, planAt)) : null, events: [], before: texts(), fgBefore: s ? s.world.title() : null };
+    let ov0 = null; try { ov0 = s && s.overlay ? s.overlay() : null; } catch (x) {}
+    intr = { at: now(), intent: cur || last, plan: plan ? plan.slice(Math.max(0, planAt)) : null, events: [], before: texts(), fgBefore: s ? s.world.title() : null, ov0: !!ov0 };
     record(e);
     show({ op: "clear" }); show({ op: "toast", text: "你接手了，我先停下，在旁边看着", tone: "info" });
     log("手：老师接手了");
@@ -188,6 +189,9 @@ function create(o = {}) {
       const prev = [...intr.events].reverse().find((x) => x.k === "d");
       if (prev && t - prev.t < 450 && Math.hypot(prev.x - e.x, prev.y - e.y) < 0.006) { prev.double = true; return; }   // 双击
       ev.el = elementAt(e.x, e.y);
+      // 看老师做：老师点之前在哪个界面、有没有弹窗挡着（点完稳一点再看一遍，就是下一下的「点之前」）
+      const s = sight();
+      if (s) { try { ev.scr = s.screen ? s.screen() : null; const ov = s.overlay ? s.overlay() : null; ev.ov = ov ? { from: ov.from || null, say: ov.say || "" } : null; } catch (x) {} }
       freshen();
     }
     if (e.k === "w" && intr.events.length && intr.events[intr.events.length - 1].k === "w") return;
@@ -205,7 +209,7 @@ function create(o = {}) {
       const a = b.w * b.h * (e.label ? 1 : 4);
       if (a < ba) { ba = a; best = e; }
     }
-    return best ? { id: best.id, label: best.label || "", kind: best.kind, box: { x: best.box.x / F.w, y: best.box.y / F.h, w: best.box.w / F.w, h: best.box.h / F.h } } : null;
+    return best ? { id: best.id, label: best.label || "", kind: best.kind, box: { x: best.box.x / F.w, y: best.box.y / F.h, w: best.box.w / F.w, h: best.box.h / F.h }, tone: best.tone || "", ...(best.closeGuess ? { closeGuess: true } : {}) } : null;
   }
   function texts() { const s = sight(); try { return s ? s.world.list().map((e) => e.label).filter(Boolean) : []; } catch (e) { return []; } }
   // 老师点了以后，画面稳一点再看一遍（下一次点的时候，世界模型是点之前的样子）
@@ -223,6 +227,9 @@ function create(o = {}) {
     if (s) { try { await s.perceive(); after = texts(); fgAfter = s.world.title(); } catch (e) {} }
     const rep = WATCH.analyze({ intent: intr.intent, events: intr.events, before: intr.before, after, fgBefore: intr.fgBefore, fgAfter });
     if (still) { rep.next = "wait"; rep.understood = "你还在忙，我先不动。" + rep.understood.replace(/。?$/, "。") + "忙完了跟我说一声「接着做」"; }
+    // 看老师做：老师点的每一下，点之前在哪个界面、点完到了哪个界面、是不是弹了框 / 关了框（交给经验库记，见 pc.js）
+    if (s && !still) { try { rep.demo = demoSteps(intr.events, s); } catch (x) {} }
+    if (s && intr.ov0) { try { rep.closedOverlay = !(s.overlay && s.overlay()); } catch (x) {} }
     if (rep.correction && !still) {
       // 记下老师点的那个东西在窗口里的位置：同一个名字屏幕上有两处（会话列表里的「张三」、聊天标题的「张三」）时按位置挑
       let rel = null; const F = s && s.frame && s.frame(), wr = s && s.world.win(), b = rep.correction.box;
@@ -233,6 +240,20 @@ function create(o = {}) {
     intr = null;
     show({ op: "toast", text: "我明白了：" + clip(rep.understood, 60), tone: "ok" });
     return rep;
+  }
+
+  function demoSteps(events, s) {
+    const clicks = (events || []).filter((e) => e.k === "d" && e.el);
+    if (!clicks.length) return null;
+    const endScr = s.screen ? s.screen() : null, endOvO = s.overlay ? s.overlay() : null, endOv = endOvO ? { from: endOvO.from || null, say: endOvO.say || "" } : null;
+    return clicks.slice(0, 12).map((c, i) => {
+      const nx = clicks[i + 1], to = nx ? nx.scr || null : endScr, ovA = nx ? nx.ov || null : endOv;
+      let res = null;
+      if (!c.ov && ovA) res = "overlay";
+      else if (c.ov && !ovA) res = to && c.ov.from && to === c.ov.from ? "closed" : "page";
+      else if (to && c.scr && to !== c.scr) res = "page";
+      return { el: c.el, act: c.double ? "double" : "click", from: c.scr || null, to, res, say: res === "overlay" && ovA ? ovA.say : "" };
+    });
   }
 
   // ---------- 纠正记忆（存在本机：慧眼记忆/纠正.json） ----------
@@ -259,6 +280,23 @@ function create(o = {}) {
 
   // ---------- 开始 / 结束替老师做事；计划一览 ----------
   async function start() { await getCaps(); if (!caps.on) return; active = true; await watch(true); }
+  // 老师在操控台上点「我来操作」：开始看老师做（只在这时候听鼠标键盘，老师点「还给捞小智」就停）
+  //   teach(true, 我正要做的) → 开始记；teach(false) → 不用再等老师停手（老师已经点了还回来），整理成和「打断」一样的报告（带 demo）
+  async function teach(on, intent) {
+    await getCaps();
+    if (on) {
+      if (!caps.hooks) return false;
+      const s = sight(); let ov0 = null; try { ov0 = s && s.overlay ? s.overlay() : null; } catch (x) {}
+      intr = { at: now(), intent: intent ? { kind: "click", label: String(intent).slice(0, 40) } : null, plan: null, events: [], before: texts(), fgBefore: s ? s.world.title() : null, ov0: !!ov0, teach: true };
+      await watch(true);
+      return true;
+    }
+    if (!intr || !intr.teach) return null;
+    lastPhys = 0;   // 老师已经点了「还给捞小智」：不再等他停手
+    const rep = await observe();
+    if (!active) await watch(false);
+    return rep;
+  }
   async function stop() {
     active = false; plan = null; planAt = -1;
     if (cd) { clearTimeout(cd.t); const r = cd.resolve; cd = null; r(false); }
@@ -284,7 +322,7 @@ function create(o = {}) {
   function dismiss() { intr = null; clearTimeout(perT); show({ op: "clear" }); }
 
   return {
-    act, countdown, start, stop, user, observe, dismiss, correction, learn, forget, plan: showPlan, step, say, describe,
+    act, countdown, start, stop, user, observe, dismiss, correction, learn, forget, plan: showPlan, step, say, describe, teach,
     caps: getCaps, recheck, interrupted: () => intr, busy: () => active, setFast: (v) => { fast = !!v; }, setSpeed, lead: L,
     // 老师多久没动鼠标键盘了（几条线同时做时，老师一动所有线先停：core/conductor.js）
     idleMs: () => (lastPhys ? now() - lastPhys : Infinity),

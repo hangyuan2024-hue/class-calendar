@@ -16,6 +16,14 @@
 //     新软件第一次用：按同类软件里这个角色通常在哪、什么种类去挑；「列表项要双击」这种脾气也带过去——
 //     只当参考，做成了才记成这个软件自己的经验。
 //
+//   预测下一屏（见 predict()）：点一个东西以前，先按经验猜「点了会怎样」——没反应 / 只是这里变 / 别处变（比如播放条换歌）/
+//     换了一页 / 弹出个框挡住（背后变暗）/ 把框关掉。一个东西点过的按它自己算；没点过的按「长得像的一类」算
+//     （种类 + 颜色：灰字 / 彩色字 / 正常 + 第几列 + 在窗口哪一带）——点过两首灰色的歌都弹「暂无音源」，第三首灰的不用再点就知道。
+//     弹出来的框最后只能关掉（点 ×、取消、按 Esc）、回到原来的界面：这一下就是「走了冤枉路」，记在打开它的那个东西和那一类头上；
+//     猜得准的「冤枉路」点之前先拦一下（大模型确定要点可以 force）。点完再和猜的比：一样就放心往下走，不一样就记下来、看仔细。
+//   看老师做（见 demo()）：老师打断我、自己动手的时候，老师每点一下，点之前在哪个界面、点了什么、点完到了哪个界面都记下来
+//     （老师的证据分量最大）；整串记成一条「路线」，下次在同一个界面就提醒「上次老师在这里是这么做的」。
+//
 //   能分享的只有软件的「结构」：东西的角色和位置、界面地标、路线、脾气；不含屏幕上的内容（歌名、聊天、文件名）、
 //     不含打的字、不含截图（见 share()）。
 "use strict";
@@ -82,6 +90,8 @@ function create(o = {}) {
     let b = null;
     try { const f = fileOf(k); if (f && fs.existsSync(f)) b = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { b = null; }
     if (!b || typeof b !== "object" || !b.els) b = { app: String(app), cat: "", v: 1, n: 0, created: now(), at: now(), els: {}, scr: {}, edges: {}, quirks: { dbl: {} }, seq: 0 };
+    if (!b.cls) b.cls = {};          // 长得像的一类东西点了会怎样（预测用）
+    if (!b.routes) b.routes = [];    // 老师示范过的路线
     books.set(k, b);
     return b;
   }
@@ -108,6 +118,15 @@ function create(o = {}) {
   const cell = (rel) => (rel ? `${Math.min(G - 1, Math.floor((rel.x + rel.w / 2) * G))},${Math.min(G - 1, Math.floor((rel.y + rel.h / 2) * G))}` : "?");
   const nameOf = (el) => TXT.norm((el && (el.label || el.name || el.lex)) || "").slice(0, 24);
   const keyOf = (el, rel) => { const n = nameOf(el); return (n || "?" + ((el && el.kind) || "")) + "@" + cell(rel); };
+  // 长得像的一类（融会贯通用）：种类 + 颜色（灰字 / 彩色字 / 正常）+ 第几列 + 在窗口哪一带（上 / 中 / 下）
+  //   第几列：一行字按左边对齐算（歌名有长有短，按中间算会落到不同的列）；按钮、图标按中间
+  const clsOf = (el, rel) => {
+    const band = rel ? (rel.y + rel.h / 2 < 0.15 ? "t" : rel.y + rel.h / 2 > 0.85 ? "b" : "m") : "?";
+    const kind = (el && el.kind) || "?", cx = rel ? (kind === "text" ? rel.x + Math.min(rel.w, 0.02) / 2 : rel.x + rel.w / 2) : 0;
+    return `${kind}|${(el && el.tone) || "-"}|${rel ? Math.min(G - 1, Math.floor(cx * G)) : "?"}|${band}`;
+  };
+  const TONECN = { gray: "灰色的", color: "彩色的", "-": "" };
+  const clsCn = (ck) => { const [k, t, c, band] = String(ck).split("|"); return `${TONECN[t] || ""}${kcn(k)}（${band === "t" ? "顶上" : band === "b" ? "底下" : ""}第 ${(+c || 0) + 1} 列）`; };
   // 地标：会跟着内容变的字（歌名、聊天、数字）不算
   const anchorish = (el) => { const n = nameOf(el); if (!n || n.length > 8 || /\d/.test(n)) return false; return UI_KINDS.has(el.kind) || (el.kind === "text" && n.length <= 6); };
 
@@ -181,10 +200,15 @@ function create(o = {}) {
     for (const e of els) { const r = relOf(e, win); if (!r) continue; const k = keyOf(e, r); const o2 = b.seen[k] || (b.seen[k] = { name: nameOf(e), kind: e.kind, n: 0 }); o2.rel = { x: +r.x.toFixed(3), y: +r.y.toFixed(3), w: +r.w.toFixed(3), h: +r.h.toFixed(3) }; o2.n++; }
     const ks = Object.keys(b.seen); if (ks.length > 240) ks.sort((p, q) => b.seen[p].n - b.seen[q].n).slice(0, ks.length - 240).forEach((k) => delete b.seen[k]);
   }
-  function observe({ app, win, els } = {}) {
+  function observe({ app, win, els, overlay } = {}) {
     const b = book(app); if (!b || !win) return null;
     const obs = new Map(), anc = [];
-    for (const e of els || []) { if (!anchorish(e)) continue; const r = relOf(e, win); if (!r) continue; const k = keyOf(e, r); if (!obs.has(k)) { obs.set(k, e.kind || "text"); anc.push(e); } if (obs.size >= 60) break; }
+    // 弹窗挡着：背后的东西现在点不了，这一屏只按弹窗里的东西认（再加一个「弹窗」记号，和背后那一页分开记）
+    const panel = overlay && overlay.panel ? overlay.panel : null;
+    const pool = panel ? (els || []).filter((e) => e.inPanel) : els || [];
+    for (const e of pool) { if (!anchorish(e)) continue; const r = relOf(e, win); if (!r) continue; const k = keyOf(e, r); if (!obs.has(k)) { obs.set(k, e.kind || "text"); anc.push(e); } if (obs.size >= 60) break; }
+    const pr = panel ? relOf({ box: panel }, win) : null;
+    if (pr) obs.set("▣弹窗@" + cell(pr), "button");
     if (obs.size < 2) return (cur.get(b.app) || {}).scr || null;
     seenAdd(b, anc, win);
     let best = null, bj = 0;
@@ -192,6 +216,7 @@ function create(o = {}) {
     let s = best && bj >= SAME ? best : null;
     if (!s) { const id = "s" + (++b.seq); s = b.scr[id] = { id, anchors: [], cnt: {}, kind: {}, slot: {}, n: 0, at: now(), created: now() }; stat.screens = (stat.screens || 0) + 1; }
     learnScr(s, obs); s.at = now();
+    if (pr) { const ov = s.ov || { n: 0 }; s.ov = { n: ov.n + 1, k: overlay.k, mode: overlay.mode, panel: pr, rect: relOf({ box: overlay.rect }, win) || ov.rect || null, say: overlay.say ? String(overlay.say).slice(0, 24) : ov.say || "" }; }
     const c = cur.get(b.app) || { scr: null, pending: [] };
     // 上一步点完要去哪：这一眼就知道了
     for (const p of c.pending) if (now() - p.at < 20000 && p.from && p.from !== s.id) {
@@ -203,6 +228,24 @@ function create(o = {}) {
     return s.id;
   }
   const screen = (app) => ((cur.get((book(app) || {}).app) || {}).scr) || null;
+  // 认得出的弹窗：这一眼没看到「罩子变暗」的过程（刚开始看、老师接手以后），但屏幕上正好有以前见过的那个弹窗里的字和按钮
+  //   → 按以前记下的位置还原出弹窗和罩子（像素）。弹窗里的东西至少两样、八成都在原来的格子里才算
+  function knownOverlay({ app, win, els } = {}) {
+    const b = book(app); if (!b || !win) return null;
+    const here = new Set();
+    for (const e of els || []) { if (!anchorish(e)) continue; const r = relOf(e, win); if (r) here.add(keyOf(e, r)); }
+    let best = null, bf = 0;
+    for (const sc of Object.values(b.scr)) {
+      if (!sc.ov || !sc.ov.panel || !sc.ov.rect) continue;
+      const a = sc.anchors.filter((k) => !k.startsWith("▣"));
+      if (a.length < 2) continue;
+      const f = a.filter((k) => here.has(k)).length / a.length;
+      if (f >= 0.8 && f > bf) { bf = f; best = sc; }
+    }
+    if (!best) return null;
+    const px = (r) => ({ x: win.x + r.x * win.w, y: win.y + r.y * win.h, w: r.w * win.w, h: r.h * win.h });
+    return { panel: px(best.ov.panel), rect: px(best.ov.rect), k: best.ov.k, mode: best.ov.mode || "dark", say: best.ov.say || "", learned: true, scr: best.id };
+  }
 
   function upsert(b, el, win) {
     const rel = relOf(el, win) || (el && el.rel) || null;
@@ -219,9 +262,10 @@ function create(o = {}) {
   // ---------- 做完一下：记成败 ----------
   //   el：点的东西（慧眼世界里的元素，或者至少 {label, kind, box}）；changed：画面有没有变；act："click" / "double"
   //   how："user"（老师改过来的）/ "llm"（大模型自己定的坐标）/ 其他（慧眼找的）；ms：画面多久稳下来
-  function outcome({ app, win, el, act = "click", changed, ms, how } = {}) {
+  function outcome({ app, win, el, act = "click", changed, ms, how, res, say } = {}) {
     const b = book(app); if (!b || !el) return null;
     const E = upsert(b, el, win);
+    if (res) learnRes(b, E, el, win, res, say, how === "user" ? 2 : 1);
     if (how === "user") { if (changed === false) E.ev.no++; else E.ev.user++; }
     else if (changed === true) E.ev.ok++;
     else if (changed === false) E.ev.fail++;
@@ -244,11 +288,131 @@ function create(o = {}) {
     touch(b);
     return E;
   }
+  // ---------- 点了以后是什么局面：none 没反应 / local 只是点的地方变了 / away 别处变了 / page 换了一页 / overlay 弹框挡住 / closed 框关掉回到原来那页 ----------
+  const RES = ["none", "local", "away", "page", "overlay", "closed"];
+  const RESCN = { none: "没反应", local: "只是点的地方变了一下", away: "别处变了（比如播放条）", page: "换了一页", overlay: "弹出一个框挡住", closed: "框关掉了" };
+  const CLOSEY = /^(×|x|✕|✖|╳|关闭|取消|知道了|我知道了|以后再说|稍后再说|暂不|不了|close|cancel)$/i;
+  const closey = (E, el) => !!(E && (E.role === "close" || E.role === "cancel" || CLOSEY.test(E.name || ""))) || !!(el && el.closeGuess);
+  function learnRes(b, E, el, win, res, say, wt = 1) {
+    if (!RES.includes(res)) return;
+    const rel = relOf(el, win) || E.rel || null, ck = clsOf(el, rel);
+    const C = b.cls[ck] || (b.cls[ck] = { n: 0, res: {}, ov: 0, detour: 0, at: 0 });
+    E.res = E.res || {}; E.res[res] = (E.res[res] || 0) + wt; E.cls = ck;
+    C.res[res] = (C.res[res] || 0) + wt; C.n += wt; C.at = now();
+    const c = cur.get(b.app) || { scr: null, pending: [] };
+    if (res === "overlay") {
+      E.ovN = (E.ovN || 0) + 1; C.ov = (C.ov || 0) + 1;
+      if (say) { E.say = String(say).slice(0, 24); C.say = E.say; }
+      c.ov = { key: E.key, ck, at: now() };
+    } else if (c.ov && now() - c.ov.at < 120000) {
+      // 框是谁打开的、最后怎么收场：点 × / 取消回到原来那页 = 冤枉路；点了框里别的、去了别处 = 不算
+      if (res === "closed" && closey(E, el)) detourOf(b, c.ov);
+      if (res === "closed" || res === "page") c.ov = null;
+    }
+    cur.set(b.app, c);
+  }
+  function detourOf(b, ov) {
+    const E = b.els[ov.key]; if (E) E.detour = (E.detour || 0) + 1;
+    const C = b.cls[ov.ck]; if (C) C.detour = (C.detour || 0) + 1;
+    stat.detours = (stat.detours || 0) + 1;
+  }
+  // 按 Esc（或者老师点了取消）把框关掉了：打开它的那一下算冤枉路
+  function closed({ app } = {}) {
+    const b = book(app); if (!b) return false;
+    const c = cur.get(b.app); if (!c || !c.ov || now() - c.ov.at > 120000) return false;
+    detourOf(b, c.ov); c.ov = null; touch(b); return true;
+  }
+
+  // ---------- 预测：点这个东西会怎样 ----------
+  //   它自己点过的按它自己的（分量 2），长得像的一类按那一类的（分量 1），别的电脑分享来的打对折；狄利克雷平滑（每种结果先给 0.3）
+  //   返回 { res, sure, seen, local, via, say, detour, to, appear, why }；完全没见过返回 null
+  const sumOf = (o) => Object.values(o || {}).reduce((a, v) => a + v, 0);
+  function predict({ app, el, win } = {}) {
+    const b = book(app); if (!b || !el) return null;
+    const rel = relOf(el, win) || el.rel || null, key = keyOf(el, rel), ck = clsOf(el, rel);
+    const E = b.els[key], C = b.cls[ck], S = C && C.sh;
+    const nE = E && E.res ? sumOf(E.res) : 0, nC = C ? sumOf(C.res) : 0, nS = S ? sumOf(S.res) : 0;
+    if (!nE && !nC && nS < 2) return null;
+    const dist = {};
+    const add = (o, w) => { for (const [r, v] of Object.entries(o || {})) if (RES.includes(r)) dist[r] = (dist[r] || 0) + v * w; };
+    if (nE) add(E.res, 2); if (nC) add(C.res, 1); if (nS) add(S.res, 0.5);
+    const top = Object.entries(dist).sort((p, q) => q[1] - p[1])[0]; if (!top) return null;
+    const tot = sumOf(dist) + 0.3 * RES.length, sure = (top[1] + 0.3) / tot, res = top[0];
+    const ovN = (E ? E.ovN || 0 : 0) * 2 + (C ? C.ov || 0 : 0) + (S ? S.ov || 0 : 0) * 0.5;
+    const dN = (E ? E.detour || 0 : 0) * 2 + (C ? C.detour || 0 : 0) + (S ? S.detour || 0 : 0) * 0.5;
+    const detour = ovN ? Math.min(1, (dN + 0.2) / (ovN + 0.6)) : 0;
+    const via = nE && E.res[res] ? "this" : "class";
+    const say = (E && E.say) || (C && C.say) || (S && S.say) || "";
+    const seen = Math.round((Math.max(nE, nC) + nS * 0.5) * 10) / 10;
+    // 这个界面点它以前到过哪一屏、那一屏上会冒出什么（给人看、给大模型看）
+    let to = null, appear = [];
+    const c = cur.get(b.app);
+    const e = c && c.scr ? b.edges[c.scr + ">" + key] : null;
+    if (e && e.n) {
+      to = Object.entries(e.to).sort((p, q) => q[1] - p[1])[0][0];
+      const A = new Set(((b.scr[c.scr] || {}).anchors) || []);
+      appear = (((b.scr[to] || {}).anchors) || []).filter((k) => !A.has(k) && !k.startsWith("▣")).map((k) => k.split("@")[0]).filter(Boolean).slice(0, 4);
+    }
+    const what = via === "this" ? `点「${(E && E.name) || "它"}」` : `点${clsCn(ck)}`;
+    let why = res === "overlay" ? `以前${what}，多半弹出${say ? "「" + say + "」" : "一个框"}` : `以前${what}，多半${RESCN[res]}`;
+    if (res === "overlay" && detour >= 0.5) why += "，最后只能关掉（白跑一趟）";
+    why += `（${seen} 次里约 ${Math.round(sure * 100)}%）`;
+    // local：本机自己见过几次（只靠别的电脑分享来的，能提醒，拦人至少要本机见过一次：pc.js 的 gate）
+    return { res, sure: Math.round(sure * 100) / 100, seen, local: Math.round(Math.max(nE, nC) * 10) / 10, via, say, detour: Math.round(detour * 100) / 100, to, appear, cls: ck, why };
+  }
+  // 屏幕说明里每个东西后面附的一小句（只说拿得准、又有用的）
+  function hint({ app, el, win } = {}) {
+    const b = book(app); if (!b || !el) return "";
+    const p = predict({ app, el, win }), out = [];
+    if (p && p.seen >= 2 && p.sure >= 0.55) {
+      if (p.res === "overlay") out.push((p.say ? `点了多半弹「${String(p.say).slice(0, 10)}」` : "点了多半弹框") + (p.detour >= 0.5 ? "、白跑" : ""));
+      else if (p.res === "none") out.push("点了多半没反应");
+    }
+    const E = b.els[keyOf(el, relOf(el, win))];
+    if (E && E.tch) out.push("老师点过");
+    return out.join("，");
+  }
+  // ---------- 看老师做 ----------
+  //   steps：[{ el（像素框，至少 {label, kind, box}）, act: "click"|"double", from, to, res, say }]（老师一下一下点的，hand.js 记的）
+  //   intent：老师打断我的时候我要做的（一句话）
+  function demo({ app, win, steps = [], intent } = {}) {
+    const b = book(app); if (!b || !steps.length) return null;
+    const keys = [], names = [];
+    for (const st of steps) {
+      if (!st || !st.el) continue;
+      const E = upsert(b, st.el, win);
+      E.ev.user++; E.tch = (E.tch || 0) + 1; E.at = now();
+      if (st.act === "double") E.dbl.ok++;
+      if (st.res) learnRes(b, E, st.el, win, st.res, st.say, 1);
+      if (st.from && st.to && st.from !== st.to) {
+        const ek = st.from + ">" + E.key, e = b.edges[ek] || (b.edges[ek] = { from: st.from, key: E.key, to: {}, n: 0, ms: 0 });
+        e.to[st.to] = (e.to[st.to] || 0) + 1; e.n++; e.tch = (e.tch || 0) + 1;
+      }
+      keys.push(E.key); names.push((st.act === "double" ? "双击" : "点") + "「" + (E.name || kcn(E.kind)) + "」");
+    }
+    if (!keys.length) return null;
+    const from = steps[0].from || null, to = steps[steps.length - 1].to || null;
+    const same = b.routes.find((r) => r.from === from && r.keys.join("\n") === keys.join("\n"));
+    if (same) { same.n++; same.at = now(); if (to) same.to = to; }
+    else { b.routes.unshift({ from, keys, names, to, intent: intent ? String(intent).slice(0, 30) : "", n: 1, at: now() }); if (b.routes.length > 16) b.routes.length = 16; }
+    stat.demos = (stat.demos || 0) + 1;
+    touch(b);
+    return { steps: keys.length, say: names.join(" → "), from, to };
+  }
+  // 现在这一屏，老师示范过怎么走
+  function routeHere(app) {
+    const b = book(app); const c = b && cur.get(b.app); if (!c || !c.scr) return null;
+    return b.routes.find((r) => r.from === c.scr) || null;
+  }
+
   // 大模型 / 看图模型说「这个就是」：只记一点点（真点下去成没成才算数）
   function llmSaid({ app, win, el } = {}) { const b = book(app); if (!b || !el) return; const E = upsert(b, el, win); E.ev.llm += 1; E.at = now(); touch(b); }
   // 老师在经验地图上点「对 / 不对」：分量最大
   function verdict({ app, key, ok } = {}) {
-    const b = book(app); const E = b && b.els[key]; if (!E) return null;
+    const b = book(app);
+    // 判一类东西的预测（经验地图「点了会怎样」那一栏）：不对 → 这一类的统计整个忘掉（每个东西自己点过的还留着）；对 → 记一笔老师确认过
+    if (b && b.cls && b.cls[key]) { if (ok) b.cls[key].ok = (b.cls[key].ok || 0) + 1; else delete b.cls[key]; touch(b); return { key, cls: true, ok: !!ok }; }
+    const E = b && b.els[key]; if (!E) return null;
     if (ok) E.ev.user++; else E.ev.no++;
     E.at = now(); touch(b); return { key, ...belief(E.ev, E.at, now()) };
   }
@@ -348,11 +512,15 @@ function create(o = {}) {
     const bad = Object.values(b.els).filter((E) => { const B = belief(E.ev, E.at, now()); return B.p <= 0.3 && B.n >= 3; }).slice(0, 2);
     for (const E of bad) out.push(`点「${E.name || "?"}」以前老没反应，换个办法`);
     const c = cur.get(b.app);
+    // 老师示范过：现在就在那条路线开头的界面
+    if (c && c.scr) { const r = b.routes.find((x) => x.from === c.scr); if (r) out.unshift(`上次在这个界面，老师是这么做的：${r.names.join(" → ")}${r.n > 1 ? `（${r.n} 次）` : ""}`); }
+    // 长得像的一类点了只会弹框、只能关掉
+    for (const [ck, C] of Object.entries(b.cls)) if ((C.ov || 0) >= 2 && (C.detour || 0) >= 2 && C.detour >= C.ov * 0.6) { out.push(`这个软件里点${clsCn(ck)}会弹${C.say ? "「" + C.say + "」" : "一个框"}（${C.ov} 次），只能关掉——换不一样的`); break; }
     if (c && c.scr) {
       const nx = Object.values(b.edges).filter((e) => e.from === c.scr && e.n >= 2).sort((p, q) => q.n - p.n).slice(0, 2);
       for (const e of nx) { const E = b.els[e.key]; if (E && E.name) out.push(`在这个界面常点「${E.name}」（做过 ${e.n} 次，画面约 ${e.ms || "?"} 毫秒稳）`); }
     }
-    return out.slice(0, 3);
+    return out.slice(0, 4);
   }
 
   // ---------- 分享：只交出软件的「结构」 ----------
@@ -369,7 +537,10 @@ function create(o = {}) {
     }
     const scr = {}; for (const s of Object.values(b.scr)) { const a = s.anchors.filter((k) => keep.has(k)); if (a.length >= 2) scr[s.id] = { id: s.id, anchors: a, n: s.n }; }
     const edges = {}; for (const [k, e] of Object.entries(b.edges)) if (keep.has(e.key) && scr[e.from]) edges[k] = { from: e.from, key: e.key, to: Object.fromEntries(Object.entries(e.to).filter(([t]) => scr[t])), n: e.n, ms: e.ms };
-    return { app: b.app, cat: b.cat || catOf(b.app), v: 1, els, scr, edges, quirks: { dbl: b.quirks.dbl || {} } };
+    // 长得像的一类点了会怎样：只有种类、颜色、第几列和结果的次数；弹框里写的字只留像界面上固定的短字（「歌曲暂无音源」），别的不交
+    const cls = {};
+    for (const [k, C] of Object.entries(b.cls || {})) if (C.n >= 2) cls[k] = { res: Object.fromEntries(Object.entries(C.res).filter(([r]) => RES.includes(r)).map(([r, v]) => [r, Math.round(v)])), ov: C.ov || 0, detour: C.detour || 0, ...(C.say && /^[一-龥A-Za-z ]{2,8}$/.test(C.say) ? { say: C.say } : {}) };
+    return { app: b.app, cat: b.cat || catOf(b.app), v: 1, els, scr, edges, quirks: { dbl: b.quirks.dbl || {} }, cls };
   }
   // 别的电脑分享来的（调度中心合并过的）：记在单独的 shOk / shFail 里，分量打折；自己的经验永远排前面
   function adopt(shared) {
@@ -384,6 +555,13 @@ function create(o = {}) {
       n++;
     }
     for (const [k, q] of Object.entries((shared.quirks && shared.quirks.dbl) || {})) { const mine = b.quirks.dbl[k] || (b.quirks.dbl[k] = { ok: 0, fail: 0, single: 0 }); mine.shOk = q.ok || 0; }
+    // 别的电脑学到的「这一类点了会怎样」：另外放在 sh 里（预测时打对折），自己的次数不动
+    for (const [k, S] of Object.entries(shared.cls || {})) {
+      if (!S || typeof S !== "object" || !/^[a-z?]+\|[a-z-]+\|[0-7?]\|[tmb?]$/.test(k)) continue;
+      const C = b.cls[k] || (b.cls[k] = { n: 0, res: {}, ov: 0, detour: 0, at: 0 });
+      C.sh = { res: Object.fromEntries(Object.entries(S.res || {}).filter(([r]) => RES.includes(r)).map(([r, v]) => [r, Math.min(30, Math.max(0, +v || 0))])), ov: Math.min(30, +S.ov || 0), detour: Math.min(30, +S.detour || 0), say: typeof S.say === "string" ? S.say.slice(0, 12) : "" };
+      n++;
+    }
     if (!b.cat || b.cat === "other") b.cat = shared.cat || b.cat;
     touch(b);
     return n;
@@ -395,10 +573,14 @@ function create(o = {}) {
     const t = now();
     return {
       app: b.app, cat: b.cat || catOf(b.app), created: b.created, at: b.at,
-      els: Object.values(b.els).map((E) => ({ key: E.key, name: E.name, kind: E.kind, role: E.role, rel: E.rel, ev: E.ev, dbl: E.dbl, single: E.single || 0, shared: !!E.shared, devices: E.devices || 0, ...belief(E.ev, E.at, t), share: shareable(E) })),
+      els: Object.values(b.els).map((E) => ({ key: E.key, name: E.name, kind: E.kind, role: E.role, rel: E.rel, ev: E.ev, dbl: E.dbl, single: E.single || 0, shared: !!E.shared, devices: E.devices || 0, ...belief(E.ev, E.at, t), share: shareable(E),
+        ...(E.res ? { res: E.res, cls: E.cls || "", say: E.say || "", detour: E.detour || 0, ovN: E.ovN || 0 } : {}), ...(E.tch ? { tch: E.tch } : {}) })),
       // 界面叫什么：用它最有区分度的地标（外壳不算），不然每一页都叫「酷狗音乐 · 搜索 · 登录」
-      scr: Object.values(b.scr).map((s) => ({ id: s.id, anchors: s.anchors, n: s.n, at: s.at, label: labelOf(b, s) })),
-      edges: Object.values(b.edges).map((e) => ({ from: e.from, key: e.key, to: e.to, n: e.n, ms: e.ms })),
+      scr: Object.values(b.scr).map((s) => ({ id: s.id, anchors: s.anchors, n: s.n, at: s.at, label: labelOf(b, s), ...(s.ov ? { ov: s.ov } : {}) })),
+      edges: Object.values(b.edges).map((e) => ({ from: e.from, key: e.key, to: e.to, n: e.n, ms: e.ms, ...(e.tch ? { tch: e.tch } : {}) })),
+      // 预测：长得像的一类点了会怎样（自己的 + 别的电脑分享来的）
+      cls: Object.entries(b.cls || {}).map(([k, C]) => ({ key: k, cn: clsCn(k), n: Math.round(C.n * 10) / 10, res: C.res, ov: C.ov || 0, detour: C.detour || 0, say: C.say || "", at: C.at, ...(C.sh ? { sh: C.sh } : {}) })),
+      routes: (b.routes || []).map((r) => ({ ...r })),
       quirks: b.quirks,
       seen: Object.entries(b.seen || {}).filter(([k]) => !b.els[k]).map(([k, v]) => ({ key: k, name: v.name, kind: v.kind, rel: v.rel, n: v.n, shell: shellW(b, k) <= 0.4 })),
     };
@@ -425,12 +607,15 @@ function create(o = {}) {
       if (B.p <= 0.3 && B.n >= 3) push(E, "bad", `点了老没反应（可信度 ${Math.round(B.p * 100)}%）：要是它其实能用，点「对」`, 0.45);
     }
     for (const [k, q] of Object.entries(b.quirks.dbl || {})) if (q.ok === 1 && q.single >= 1) out.push({ key: null, quirk: k, name: k, kind: "quirk", why: `只看到过一次「单击不行、双击才行」：再看几次才算数`, score: 0.3 });
+    // 举一反三学来的（一类东西点了会怎样）：会拦住没点过的东西，学歪了影响大——老师没确认过的放上来
+    for (const [k, C] of Object.entries(b.cls || {})) if (!C.ok && (C.ov || 0) >= 2 && (C.detour || 0) >= C.ov * 0.6) out.push({ key: k, cls: true, name: clsCn(k), kind: "predict", why: `以为点${clsCn(k)}都会弹${C.say ? "「" + C.say + "」" : "一个框"}、只能关掉（${C.ov} 次），没点过的也先拦着：要是不对，点「不对」`, score: 0.55 + 0.05 * Math.min(5, C.ov) });
     const sc = Object.values(b.scr);
     for (let i = 0; i < sc.length; i++) for (let j = i + 1; j < sc.length; j++) { const J = scrSim(b, sc[i], sc[j]); if (J >= 0.3 && J < 0.5) out.push({ key: null, screens: [sc[i].id, sc[j].id], name: [sc[i], sc[j]].map((x) => "「" + labelOf(b, x).slice(0, 2).map((k) => k.split("@")[0]).join("·") + "」").join(" 和 "), kind: "screens", why: `这两个界面很像（地标重合 ${Math.round(J * 100)}%）：可能是同一个界面被认成了两个`, score: 0.35 }); }
     return out.sort((p, q) => q.score - p.score).slice(0, 12);
   }
 
-  return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book };
+  return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book,
+    predict, hint, demo, closed, routeHere, knownOverlay, clsOf, clsCn, RES, RESCN };
 }
 
 module.exports = { create, belief, roleOf, catOf, ROLES, W };

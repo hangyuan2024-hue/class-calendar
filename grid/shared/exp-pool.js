@@ -16,6 +16,7 @@ const int = (v, a = 0, b = 1000) => Math.max(a, Math.min(b, Math.round(+v || 0))
 const f01 = (v) => Math.round(Math.max(0, Math.min(1, +v || 0)) * 1000) / 1000;
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
 const okKey = (k) => typeof k === "string" && k.length <= 40 && !/[\u0000-\u001f]/.test(k);
+const CLS_KEY = /^[a-z]{1,8}\|(gray|color|-)\|[0-7]\|[tmb]$/, RES = ["none", "local", "away", "page", "overlay", "closed"];
 
 // 图标长相签名：只能是数字、数字数组（不能夹带别的）
 function cleanSig(s) {
@@ -60,7 +61,15 @@ function clean(snap) {
   }
   const dbl = {};
   for (const [k, q] of Object.entries((snap.quirks && snap.quirks.dbl) || {}).slice(0, 40)) if (/^\w{1,12}@[\d?]$/.test(k) && q) dbl[k] = { ok: int(q.ok), fail: int(q.fail), single: int(q.single) };
-  return { app, cat: /^(music|chat|office|browser|files|other)$/.test(snap.cat) ? snap.cat : "other", v: 1, els, scr, edges, quirks: { dbl } };
+  // 长得像的一类点了会怎样（预测下一屏用）：键只能是「种类|颜色|第几列|哪一带」；结果只认那六种；弹框里的字只留像界面固定字的短字
+  const cls = {};
+  for (const [k, c] of Object.entries(snap.cls || {}).slice(0, 80)) {
+    if (!c || typeof c !== "object" || !CLS_KEY.test(k) || !KINDS.has(k.split("|")[0])) continue;
+    const res = {}; for (const r of RES) if (c.res && c.res[r]) res[r] = int(c.res[r]);
+    if (!Object.keys(res).length) continue;
+    cls[k] = { res, ov: int(c.ov), detour: Math.min(int(c.detour), int(c.ov)), ...(typeof c.say === "string" && /^[一-龥A-Za-z ]{2,8}$/.test(c.say) ? { say: c.say } : {}) };
+  }
+  return { app, cat: /^(music|chat|office|browser|files|other)$/.test(snap.cat) ? snap.cat : "other", v: 1, els, scr, edges, quirks: { dbl }, cls };
 }
 
 const median = (a) => { const s = [...a].sort((p, q) => p - q), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
@@ -131,8 +140,17 @@ function merge(rows, verdicts = [], o = {}) {
   const dq = new Map();
   for (const { device, snap } of snaps) for (const [k, q] of Object.entries(snap.quirks.dbl)) { const x = dq.get(k) || { ok: 0, fail: 0, single: 0, devs: new Set() }; x.ok += Math.min(CAP, q.ok); x.fail += Math.min(CAP, q.fail); x.single += Math.min(CAP, q.single); if (q.ok) x.devs.add(device); dq.set(k, x); }
   const dbl = {}; for (const [k, x] of dq) if (x.devs.size >= minDev) dbl[k] = { ok: x.ok, fail: x.fail, single: x.single, devices: x.devs.size };
+  // ---- 长得像的一类点了会怎样：每台最多算 CAP 次；两台以上都见过才发；弹框里的字取说得最多的 ----
+  const dc = new Map();
+  for (const { device, snap } of snaps) for (const [k, c] of Object.entries(snap.cls || {})) {
+    const x = dc.get(k) || { res: {}, ov: 0, detour: 0, says: new Map(), devs: new Set() };
+    for (const [r, v] of Object.entries(c.res)) x.res[r] = (x.res[r] || 0) + Math.min(CAP, v);
+    x.ov += Math.min(CAP, c.ov); x.detour += Math.min(CAP, c.detour); if (c.say) x.says.set(c.say, (x.says.get(c.say) || 0) + 1);
+    x.devs.add(device); dc.set(k, x);
+  }
+  const cls = {}; for (const [k, x] of dc) if (verdict.get(k) !== false && (x.devs.size >= minDev || verdict.get(k) === true)) { const say = [...x.says.entries()].sort((p, q) => q[1] - p[1])[0]; cls[k] = { res: x.res, ov: x.ov, detour: x.detour, ...(say ? { say: say[0] } : {}), devices: x.devs.size }; }
   const cats = new Map(); for (const { snap } of snaps) cats.set(snap.cat, (cats.get(snap.cat) || 0) + 1);
-  return { app, cat: [...cats.entries()].sort((p, q) => q[1] - p[1])[0][0], v: 1, devices: new Set(snaps.map((r) => r.device)).size, els, scr, edges, quirks: { dbl }, dropped: dropped.length, ...(o.withDropped ? { droppedList: dropped.slice(0, 300) } : {}) };
+  return { app, cat: [...cats.entries()].sort((p, q) => q[1] - p[1])[0][0], v: 1, devices: new Set(snaps.map((r) => r.device)).size, els, scr, edges, quirks: { dbl }, cls, dropped: dropped.length, ...(o.withDropped ? { droppedList: dropped.slice(0, 300) } : {}) };
 }
 
 module.exports = { clean, merge, CAP, ROLES, KINDS };

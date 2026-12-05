@@ -413,12 +413,28 @@ function create(o = {}) {
     const all = list(base).filter((e) => !(e.kind === "text" && e.owner && els.has(e.owner)) && (e.label || CLICKY.has(e.kind)));
     const zoneOf = (e) => { const fx = (cx(e.box) - base.x) / base.w, fy = (cy(e.box) - base.y) / base.h; return fy < 0.12 ? "顶部栏" : fy > 0.88 ? "底部栏" : fx < 0.2 ? "左侧栏" : fx > 0.8 ? "右侧栏" : "主区域"; };
     const KN = { text: "字", button: "按钮", input: "输入框", icon: "图标", item: "列表项", tab: "标签", menu: "菜单", link: "链接", check: "勾选", radio: "单选", combo: "下拉", slider: "滑块", bar: "条", doc: "文档", menubar: "菜单栏", toggle: "开关" };
-    const fmt = (e) => `${e.id} [${KN[e.kind] || e.kind}]${e.label ? " " + String(e.label).slice(0, 30) : ""}${e.value ? "（值：" + String(e.value).slice(0, 20) + "）" : ""} @${Math.round(cx(e.box) / W * 1000)},${Math.round(cy(e.box) / H * 1000)}`;
-    const zones = {};
-    for (const e of all) (zones[zoneOf(e)] = zones[zoneOf(e)] || []).push(e);
+    // 一个东西后面附的小注：灰字 / 蓝字（同一列里有的灰有的不灰才说）、像是关闭、经验说点了会怎样（opt.note）
+    const tag = (e) => {
+      const t = [];
+      if (e.toneNote && e.tone === "gray") t.push("灰字"); else if (e.toneNote && e.tone === "color") t.push((e.hue || "彩色") + "字");
+      if (e.closeGuess) t.push("像是关闭");
+      if (opt.note) { const n = opt.note(e); if (n) t.push(n); }
+      return t.length ? "（" + t.join("，") + "）" : "";
+    };
+    const fmt = (e) => `${e.id} [${KN[e.kind] || e.kind}]${e.label ? " " + String(e.label).slice(0, 30) : ""}${e.value ? "（值：" + String(e.value).slice(0, 20) + "）" : ""}${tag(e)} @${Math.round(cx(e.box) / W * 1000)},${Math.round(cy(e.box) / H * 1000)}`;
+    const zones = {}, ov = opt.overlay || null;
+    // 弹窗挡着：先说弹窗（里面的东西带编号），背后被挡着的只列字、不给编号（点了也没用），没被挡着的（侧边栏、播放条）照常
+    const pan = ov ? all.filter((e) => e.inPanel) : [], back = ov ? all.filter((e) => e.blocked) : [];
+    for (const e of all) if (!ov || (!e.inPanel && !e.blocked)) (zones[zoneOf(e)] = zones[zoneOf(e)] || []).push(e);
     const max = opt.max || 80;
     let n = 0; const lines = [];
     if (title) lines.push("窗口：" + title);
+    if (ov) {
+      lines.push(`⚠ 有个弹窗挡着（背后${ov.mode === "light" ? "变白" : "变暗"}了）${ov.say ? "：「" + String(ov.say).slice(0, 24) + "」" : ""}——背后的东西现在点不了，先处理弹窗：看清它说什么，不要就关掉${ov.close ? `（关闭是 ${ov.close} 号）` : "（或者按 Esc）"}`);
+      if (pan.length) { lines.push("弹窗里：" + pan.slice(0, 20).map(fmt).join("；")); n += Math.min(20, pan.length); }
+      const bt = back.filter((e) => e.label).map((e) => String(e.label).slice(0, 12));
+      if (bt.length) lines.push(`背后（被挡着，没编号）：${bt.slice(0, 10).join("、")}${bt.length > 10 ? `……一共 ${back.length} 个` : ""}`);
+    }
     for (const z of ["顶部栏", "左侧栏", "主区域", "右侧栏", "底部栏"]) {
       if (!zones[z]) continue;
       const part = zones[z].slice(0, Math.max(4, Math.round((max * zones[z].length) / Math.max(1, all.length))));

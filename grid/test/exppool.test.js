@@ -49,6 +49,23 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
     assert.ok(m.els["下载@1,3"] && m.els["下载@1,3"].verdict === true, "老师说对：一台也算数");
     ok("合并：一台说了不算、两台都做成过才发；一台电脑在一条上最多算 10 次；位置离群的那台不算；老师说不对的压下、说对的一台也算");
   }
+  // ---------- 点了会怎样（长得像的一类）：洗、合并 ----------
+  {
+    const raw = (cls) => ({ app: "KuGou", cat: "music", els: {}, scr: {}, edges: {}, quirks: { dbl: {} }, cls });
+    const A = P.clean(raw({ "text|gray|1|m": { res: { overlay: 50 }, ov: 50, detour: 50, say: "歌曲暂无音源" }, "text|-|1|m": { res: { away: 3 }, ov: 0, detour: 0 },
+      "晴天|gray|1|m": { res: { overlay: 2 } }, "text|gray|1|m<script>": { res: { overlay: 1 } }, "text|color|2|m": { res: { hack: 9, none: 1 }, say: "第 3 首：晴天 2024" } }));
+    assert.deepEqual(Object.keys(A.cls).sort(), ["text|-|1|m", "text|color|2|m", "text|gray|1|m"], "键只认「种类|颜色|第几列|哪一带」：" + JSON.stringify(Object.keys(A.cls)));
+    assert.ok(!A.cls["text|color|2|m"].say && !A.cls["text|color|2|m"].res.hack, "带数字、像屏幕内容的字不收；不认识的结果不收");
+    const B = P.clean(raw({ "text|gray|1|m": { res: { overlay: 2 }, ov: 2, detour: 1, say: "歌曲暂无音源" } }));
+    let m = P.merge([{ device: 1, snap: A }]);
+    assert.ok(!m.cls["text|gray|1|m"], "一台说了不算");
+    m = P.merge([{ device: 1, snap: A }, { device: 2, snap: B }]);
+    const g = m.cls["text|gray|1|m"];
+    assert.ok(g && g.devices === 2 && g.res.overlay === P.CAP + 2 && g.detour === P.CAP + 1 && g.say === "歌曲暂无音源", "两台都见过才发；一台最多算 10 次：" + JSON.stringify(g));
+    m = P.merge([{ device: 1, snap: A }, { device: 2, snap: B }], [{ key: "text|gray|1|m", ok: false }]);
+    assert.ok(!m.cls["text|gray|1|m"], "管理员说不对：这一类不发");
+    ok("点了会怎样（一类）：调度中心只收「种类|颜色|第几列|哪一带」和六种结果，弹框的字只留界面上那种短字；两台都见过才发、一台最多算 10 次、说不对的不发");
+  }
   // ---------- 界面和路线：各台的地标集合归到一起 ----------
   {
     const mk = (anch, extra = []) => P.clean(snap([...["搜索@3,0", "我的音乐@0,1", "最近播放@0,2", "设置@7,0", ...extra].map((k) => el(k, { kind: k.startsWith("搜索") ? "input" : "text", role: k.startsWith("搜索") ? "search" : "" }))], {
@@ -158,11 +175,20 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
       const els = [E2("搜索", "input", 300, 14, 280, 32), E2("我的音乐", "text", 20, 120), E2("播放", "icon", 470, 586, 40, 40), E2("稻香", "text", 220, 200, 160, 24)];
       for (let i = 0; i < 3; i++) { X.observe({ app: "KuGou", win, els }); X.outcome({ app: "KuGou", win, el: els[0], changed: true }); X.outcome({ app: "KuGou", win, el: els[2], changed: true }); }
       for (let i = 0; i < 3; i++) X.llmSaid({ app: "KuGou", win, el: E2("", "icon", 880, 592, 26, 26) });
+      // 点了会怎样：两首灰的歌都弹「歌曲暂无音源」、都被关掉；老师示范过一次
+      const gs = [E2("晴天", "text", 220, 240, 40, 16), E2("夜曲", "text", 220, 280, 40, 16)].map((e) => ({ ...e, tone: "gray" }));
+      const xx = { label: "×", kind: "text", box: { x: 700, y: 300, w: 14, h: 16 }, closeGuess: true };
+      for (const g of gs) { X.outcome({ app: "KuGou", win, el: g, act: "double", changed: true, res: "overlay", say: "歌曲暂无音源" }); X.outcome({ app: "KuGou", win, el: xx, changed: true, res: "closed" }); }
+      X.demo({ app: "KuGou", win, steps: [{ el: xx, act: "click", res: "closed" }, { el: E2("稻香", "text", 220, 200, 160, 24), act: "double" }], intent: "双击「晴天」" });
       const data = { list: { apps: X.list(), share: false, canShare: false }, sm: { ...X.summary("KuGou"), skills: [] }, au: X.audit("KuGou") };
       await pg.addInitScript((d) => { const later = (v) => new Promise((r) => setTimeout(() => r(JSON.parse(JSON.stringify(v))), 5)); window.lgExp = { label: "这台电脑的经验库", local: true, list: () => later(d.list), summary: () => later(d.sm), audit: () => later(d.au), verdict: (a, k, okk) => { window.__v = [a, k, okk]; return later({ ok: true }); }, share: (on) => later({ share: on, canShare: false }), ghost: () => later({ ok: true, app: "KuGou", shown: 3, ms: 12000 }) }; }, data);
       await pg.goto("file://" + path.join(__dirname, "..", "shared", "exp-map.html")); await pg.waitForSelector(".el", { timeout: 8000 });
       assert.ok((await pg.$$(".el")).length === data.sm.els.length && (await pg.textContent("#audit")).includes("大模型说的"), "本机的经验地图：线框里每个学到的东西都在，自查里有「大模型说的」");
       assert.ok(await pg.isDisabled("#share") && await pg.isVisible("#ghost"), "没接调度中心时分享开关是灰的；能在真窗口上对照");
+      const preds = await pg.textContent("#preds"), routes = await pg.textContent("#routes");
+      assert.ok(/点灰色的列表里的字（第 \d 列）/.test(preds) && /弹框挡住「歌曲暂无音源」/.test(preds) && /白跑 2 次/.test(preds), "「点了会怎样」：一类东西点了会弹什么、白跑几次：" + preds);
+      assert.ok(/点「×」 → 双击「稻香」/.test(routes) && /老师 1 次/.test(routes), "「老师示范过」：一下一下列出来：" + routes);
+      assert.ok((await pg.textContent("#audit")).includes("举一反三"), "举一反三学来的也放进「需要你看一眼」");
       await pg.click('.el[data-key^="搜索"]'); await pg.click("#vn"); await pg.waitForTimeout(100);
       assert.deepEqual(await pg.evaluate(() => window.__v), ["KuGou", data.sm.els.find((e) => e.name === "搜索").key, false], "点「不对」交给经验库");
       assert.deepEqual(errs, [], "页面没有报错：" + errs.join("；"));

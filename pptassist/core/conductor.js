@@ -200,6 +200,8 @@ function create(o = {}) {
     let thinking = 0;   // 同时在想的线（云端也别一下开太多）
     const slot = async () => { while (thinking >= conc) await sleep(60); thinking++; };
     // 线在睡（暂停了、在干等）：隔一会儿看一眼；点了「停下」「接着做」马上叫醒，不用等满这一下
+    // 老师「我来操作」没点「还给捞小智」，任务就停了 / 做完了：看老师做也收尾（不然手一直以为老师还在操作）
+    const endTeach = () => { const l = R.takeover ? R.lanes.find((x) => x.id === R.takeover) : null; R.takeover = null; if (l && o.kit && o.kit.teach) Promise.resolve(o.kit.teach(l, false)).catch(() => {}); };
     const naps = new Map();
     const doze = (l, ms) => new Promise((r) => { naps.set(l, r); Promise.resolve(sleep(ms)).then(() => r()); }).then(() => { naps.delete(l); });
     const rouse = (l) => { const w = naps.get(l); if (w) { naps.delete(l); w(); } };
@@ -295,6 +297,7 @@ function create(o = {}) {
             ...(R.notes.length ? { notes: R.notes } : {}),
             note: "几条线做完了：把结果（results 和 board 里交出来的东西）汇总成一段话告诉对方；有没做成的照实说卡在哪",
           };
+          endTeach();   // 老师还在「我来操作」时整个任务就结束了：别让手一直停在「看老师做」
           R.result = res; ev({ stage: "done", ok: res.ok, stats: res.stats, lanes: R.lanes.map(pub) });
           resolve(res);
         }
@@ -308,10 +311,21 @@ function create(o = {}) {
       steps: (laneId) => { const l = byId(laneId); return l ? l.steps.slice() : []; },
       pause: (laneId) => { for (const l of laneId ? [byId(laneId)].filter(Boolean) : R.lanes) { l.paused = true; laneEv(l); } return true; },
       resume: (laneId) => { for (const l of laneId ? [byId(laneId)].filter(Boolean) : R.lanes) { l.paused = false; rouse(l); laneEv(l); } hand.kick(); return true; },
-      stop: (laneId) => { for (const l of laneId ? [byId(laneId)].filter(Boolean) : R.lanes) { if (["done", "fail", "skip"].includes(l.state)) continue; l.stopped = true; rouse(l); hand.drop(l); if (l.state === "wait") { l.state = "stopped"; laneEv(l); } } setTimeout(() => R.tick && R.tick(), 0); return true; },
+      stop: (laneId) => { if (R.takeover && (!laneId || laneId === R.takeover)) endTeach(); for (const l of laneId ? [byId(laneId)].filter(Boolean) : R.lanes) { if (["done", "fail", "skip"].includes(l.state)) continue; l.stopped = true; rouse(l); hand.drop(l); if (l.state === "wait") { l.state = "stopped"; laneEv(l); } } setTimeout(() => R.tick && R.tick(), 0); return true; },
       // 老师要自己操作某条线的软件：所有 gui 线让出手，那个窗口放到前面，老师用完点「还给捞小智」
-      takeover: async (laneId) => { const l = byId(laneId); if (!l) return false; R.takeover = l.id; ev({ stage: "hand", holder: null, teacher: true, takeover: l.id, say: `老师在操作「${l.title}」` }); if (l.app && o.kit && o.kit.front) { try { await o.kit.front(l, { teacher: true }); } catch (e) {} } return true; },
-      giveBack: () => { R.takeover = null; ev({ stage: "hand", holder: null, teacher: false, say: "老师把手还给捞小智了" }); hand.kick(); return true; },
+      takeover: async (laneId) => {
+        const l = byId(laneId); if (!l) return false; R.takeover = l.id; ev({ stage: "hand", holder: null, teacher: true, takeover: l.id, say: `老师在操作「${l.title}」` });
+        if (l.app && o.kit && o.kit.front) { try { await o.kit.front(l, { teacher: true }); } catch (e) {} }
+        // 看老师做（只在老师接手的这段时间听鼠标键盘）
+        if (o.kit && o.kit.teach) { try { await o.kit.teach({ ...l, step: l.steps.length ? l.steps[l.steps.length - 1].say : "" }, true); } catch (e) {} }
+        return true;
+      },
+      giveBack: () => {
+        const l = byId(R.takeover); R.takeover = null; ev({ stage: "hand", holder: null, teacher: false, say: "老师把手还给捞小智了" }); hand.kick();
+        // 看到的整理好记下来（不挡着线接着做）；学到了什么告诉操控台
+        if (l && o.kit && o.kit.teach) Promise.resolve(o.kit.teach(l, false)).then((say) => { if (say) ev({ stage: "hand", holder: null, teacher: false, learned: true, lane: l.id, say }); }, () => {});
+        return true;
+      },
     };
     runs.set(id, api);
     if (runs.size > 8) runs.delete(runs.keys().next().value);

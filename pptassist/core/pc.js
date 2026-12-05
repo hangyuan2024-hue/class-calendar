@@ -22,6 +22,7 @@ const UIDETECT = require("./uidetect");
 const HUMAN = require("./humanize");
 const SIGHT = require("./sight");
 const CEREBELLUM = require("./sight-cerebellum");
+const FRAME = require("./sight-frame");
 const TXT = require("./sight-text");
 const HAND = require("./hand");
 const BUTLER = require("./hand-butler");
@@ -228,6 +229,14 @@ function create(o = {}) {
         throw new Error(`打开了「${lane.app}」，但等了 12 秒还没看到窗口`);
       },
       userIdleMs: () => (hand.idleMs ? hand.idleMs() : Infinity),
+      // 老师在操控台上「我来操作」这条线：看老师做；「还给捞小智」：把看到的记进经验库，返回一句话（操控台上显示）
+      teach: async (lane, on) => {
+        if (!(await sightOn())) return null;
+        if (on) return hand.teach(true, lane && (lane.step || lane.todo));
+        const rep = await hand.teach(false);
+        const w = learnTeacher(rep);
+        return w ? `看你做了一遍，记下来了：${w.say}` : rep && rep.youDid && rep.youDid.length ? `看到你${rep.youDid.slice(0, 3).join("，")}` : null;
+      },
     };
   }
   // ---------- 经验地图（grid/shared/exp-map.html）要的数据：人来看学得对不对，一点就改 ----------
@@ -387,20 +396,74 @@ function create(o = {}) {
     for (const e of sight.world.list()) { const b = e.box; if (px < b.x - 2 || px > b.x + b.w + 2 || py < b.y - 2 || py > b.y + b.h + 2) continue; const ar = b.w * b.h * (e.label ? 1 : 4); if (ar < ba) { ba = ar; best = e; } }
     return best;
   }
+  // ---------- 点之前先想一想（场面 + 经验）----------
+  //   · 被弹窗挡着的不点（点了也没用，酷狗里还会一直弹）：告诉大模型弹窗说什么、关闭是几号
+  //   · 经验说点了多半弹框、最后只能关掉（白跑一趟）的，先不点，给几个同一列里颜色不一样的换着试；大模型确定要点：force=true
+  // 刚看过一眼（点完、拦下的时候）：编号表换成现在的，大模型照着说的「关闭是 N 号」马上就能点
+  const freshUi = () => { try { lastUi = { window: sight.world.title(), items: sight.items(), sight: true }; } catch (e) {} };
+  function gate(xel, xa, xw) {
+    if (!xel || !sightState || !sight) return null;
+    const ov = sight.overlay && sight.overlay();
+    if (ov && xel.blocked) {
+      freshUi();
+      return { blocked: true, note: `没点：「${String(xel.label || "这里").slice(0, 20)}」现在被弹窗挡着（背后${ov.mode === "light" ? "变白" : "变暗"}了），点了也没用。弹窗${ov.say ? "写着「" + ov.say + "」" : "开着"}：先处理它——不要就关掉${ov.close ? `（关闭是 ${ov.close} 号）` : "（按 Esc，或者找右上角的 ×）"}，关掉以后再点` };
+    }
+    if (!xa) return null;
+    const p = sight.exp.predict({ app: xa, el: xel, win: xw });
+    // 只靠别的电脑分享来的经验不拦（软件版本、设置可能不一样）：本机至少自己见过一次
+    if (p && p.res === "overlay" && p.detour >= 0.6 && p.seen >= 2 && p.local >= 1 && p.sure >= 0.5) {
+      freshUi();
+      const alts = altsFor(xel, xa, xw);
+      return { predicted: p, note: `先没点：${p.why}。` + (alts.length ? "同一列里颜色不一样的可以试：" + alts.map((e) => `${e.id} 号「${String(e.label || "").slice(0, 16)}」`).join("、") + "；" : "") + "确定还是要点它，带上 force=true" };
+    }
+    return null;
+  }
+  function altsFor(el, xa, xw) {
+    if (!el || !el.box) return [];
+    const pool = sight.world.list().filter((e) => e !== el && e.kind === el.kind && !e.blocked && e.label && Math.abs(e.box.x - el.box.x) < 40 && (e.tone || "") !== (el.tone || ""));
+    return pool.map((e) => {
+      const p = sight.exp.predict({ app: xa, el: e, win: xw });
+      const bad = p && p.res === "overlay" && p.detour >= 0.5;
+      return { e, s: (bad ? -2 : 0) + TXT.sim(String(e.label), String(el.label || "")) };
+    }).filter((x) => x.s > -1).sort((p, q) => q.s - p.s).slice(0, 3).map((x) => x.e);
+  }
+  // ---------- 点完是什么局面：none 没反应 / local 只是点的地方变了 / away 别处变了 / page 换了一页 / overlay 弹框挡住 / closed 框关掉回到原来那页 ----------
+  async function resultOf(st, c) {
+    if (!st || !st.changed) return { res: "none" };
+    try { await sight.perceive(); } catch (e) { return { res: "away" }; }
+    freshUi();
+    const ov1 = sight.overlay();
+    if (ov1 && !c.ov0) return { res: "overlay", say: ov1.say || "", ov: ov1 };
+    if (c.ov0 && !ov1) return { res: c.ov0.from && sight.screen() === c.ov0.from ? "closed" : "page" };
+    if (c.scr0 && sight.screen() && sight.screen() !== c.scr0 && !ov1) return { res: "page" };
+    const dd = st.last ? FRAME.diff(c.from, st.last, null) : null;
+    if (!dd) return { res: "page" };
+    if (!dd.length) return { res: "local" };
+    if (dd.length / Math.max(1, c.from.cols * c.from.rows) > 0.3) return { res: "page" };
+    const T = c.from.tile, nearN = dd.filter((i) => { const px = (i % c.from.cols + 0.5) * T, py = (((i / c.from.cols) | 0) + 0.5) * T; return (px - c.near.x) ** 2 + (py - c.near.y) ** 2 <= c.near.r * c.near.r; }).length;
+    return { res: nearN >= dd.length * 0.6 ? "local" : "away" };
+  }
+  const ERRISH = /暂无|失败|无法|错误|不能|没有|过期|异常|版权|下架|不支持|未找到|找不到|出错/;
   async function clickChecked(x, y, a = {}) {
     // 慧眼：点之前取一次方块指纹，点完一直看到画面稳下来（变了就等它变完；一直没变等到 0.5 秒为止）——不再固定等 650 毫秒、截两张整屏比
     if (settleOk() && o.checkClick !== false) {
       // 经验：这个东西（或这个软件里同种东西）单击没反应、双击才行——直接双击，省得大模型再来一轮
       const xa = sight.app(), xw = sight.world.win(), xel = worldElAt(x, y, a.el && a.el.id);
+      if (!a.force) { const g = gate(xel, xa, xw); if (g) return { refused: true, changed: false, ...g }; }
       let dbl = null;
       if (!a.double && !a.button && xel && xa) { dbl = sight.exp.wantDouble({ app: xa, el: xel, win: xw }); if (dbl) a = { ...a, double: true }; }
+      const pred = xel && xa ? sight.exp.predict({ app: xa, el: xel, win: xw }) : null;
+      const ov0 = sight.overlay(), scr0 = sight.screen();
       const from = await before();
       await clickAt(x, y, a);
       if (!from) { await sleep(a.double ? 900 : 650); return null; }
       try {
         const near = { x: x * from.w, y: y * from.h, r: Math.max(from.w, from.h) * 0.08 };
         const st = await sight.settle({ from, near, max: a.double ? 3500 : 2500, grace: a.double ? 700 : 500 });
-        if (xel && xa) sight.exp.outcome({ app: xa, win: xw, el: xel, act: a.double ? "double" : "click", changed: st.changed, ms: st.ms, how: a.how });
+        const rr = await resultOf(st, { from, near, ov0, scr0 });
+        if (xel && xa) sight.exp.outcome({ app: xa, win: xw, el: xel, act: a.double ? "double" : "click", changed: st.changed, ms: st.ms, how: a.how, res: rr.res, say: rr.say });
+        // 和点之前猜的比：一样就放心；不一样记下来（下一次就更准）
+        const match = pred && pred.seen >= 2 ? (pred.res === rr.res ? "和经验预料的一样" : `和以前不一样（以前多半${sight.exp.RESCN[pred.res]}）`) : "";
         // 摸索：单击没反应，而同类软件里这种东西要双击——双击试一下，成了就记成这个软件自己的经验
         if (!st.changed && !a.double && !a.button && xel && xa && a.retry !== false) {
           const why = sight.exp.wantDouble({ app: xa, el: xel, win: xw, loose: true });
@@ -408,11 +471,12 @@ function create(o = {}) {
             const from2 = await before();
             await clickAt(x, y, { ...a, double: true });
             const st2 = from2 ? await sight.settle({ from: from2, near, max: 3500, grace: 700 }) : { changed: false, stable: false, ms: 0 };
-            sight.exp.outcome({ app: xa, win: xw, el: xel, act: "double", changed: st2.changed, ms: st2.ms, how: a.how });
-            if (st2.changed) return { changed: true, settled: st2.stable, ms: st.ms + st2.ms, dbl: "单击没反应，双击了一下就好了（" + why + "，已经记住）" };
+            const rr2 = await resultOf(st2, { from: from2 || from, near, ov0, scr0 });
+            sight.exp.outcome({ app: xa, win: xw, el: xel, act: "double", changed: st2.changed, ms: st2.ms, how: a.how, res: rr2.res, say: rr2.say });
+            if (st2.changed) return { changed: true, settled: st2.stable, ms: st.ms + st2.ms, res: rr2.res, say: rr2.say, ov: rr2.ov, dbl: "单击没反应，双击了一下就好了（" + why + "，已经记住）" };
           }
         }
-        return { changed: st.changed, settled: st.stable, ms: st.ms, ...(dbl ? { dbl: dbl + "，按经验直接双击了" } : {}) };
+        return { changed: st.changed, settled: st.stable, ms: st.ms, res: rr.res, say: rr.say, ov: rr.ov, ...(match ? { match } : {}), ...(dbl ? { dbl: dbl + "，按经验直接双击了" } : {}) };
       } catch (e) { log("等画面稳没成：" + e.message); return null; }
     }
     let prevShot = null;
@@ -424,6 +488,15 @@ function create(o = {}) {
     return changeAround(prevShot, after, x, y);
   }
   const NOCHANGE = "点了，但画面一点没变：多半没点中（位置不对、点到了不能点的地方），或者这个软件不认模拟点击。别当成已经成功——先 pc_look 看一眼，或换个说法 pc_find 再找、或用快捷键";
+  // 点完是什么局面，说给大模型听（弹框了要先处理弹框，别再去点背后的东西）
+  function clickSay(ch) {
+    if (!ch || !ch.res) return "";
+    if (ch.res === "overlay") {
+      const ov = ch.ov || (sightState && sight && sight.overlay ? sight.overlay() : null);
+      return `点了以后弹出一个框${ch.say ? "：「" + ch.say + "」" : ""}，背后${ov && ov.mode === "light" ? "变白" : "变暗"}了（被挡着，点不了）。先看清它说什么：不要就关掉${ov && ov.close ? `（关闭是 ${ov.close} 号）` : "（按 Esc，或者点右上角的 ×）"}，别去点背后的东西`;
+    }
+    return { closed: "弹窗关掉了，回到原来那一页", page: "换了一页", away: "画面别处变了（比如播放条、状态栏）", local: "点的地方变了一下（选中、展开、勾上之类）" }[ch.res] || "";
+  }
   // 用老办法读按钮之前先问慧眼：这个软件读控件会不会把它拖慢、窗口是不是没响应（没有慧眼就照旧）
   async function uiaOk() { if (!sightState || !sight || !sight.uiaAllowed) return true; try { return await sight.uiaAllowed(); } catch (e) { return true; } }
   async function ui(a = {}) {
@@ -720,10 +793,12 @@ function create(o = {}) {
     busy("点「" + (r.name || lastWant) + "」");
     const it = r.n ? (lastUi.items || []).find((z) => z.n === r.n) : null;
     const ch = await clickChecked(it ? it.x + it.w / 2 : r.x / 1000, it ? it.y + it.h / 2 : r.y / 1000, { ...aim(r, it), how: lastSightFind && lastSightFind.tok > 0 ? "llm" : undefined, ...a });
+    if (ch && ch.refused) return { ...r, clicked: false, refused: true, note: ch.note };
     if (ch && lastSightFind) { if (ch.changed) sight.confirm(lastSightFind); else sight.reject(lastSightFind); }   // 点对了：看图认出的图标记进词典
-    const xn = ch && ch.dbl ? "；" + ch.dbl : "";
+    const xn = (ch && ch.dbl ? "；" + ch.dbl : "") + (ch && ch.match ? "（" + ch.match + "）" : "");
     if (ch && !ch.changed) return { ...r, clicked: true, changed: false, note: NOCHANGE + xn };
-    return { ...r, clicked: true, ...(ch ? { changed: true } : {}), note: "找到并点了；看结果用 pc_look" + xn };
+    const cs = clickSay(ch);
+    return { ...r, clicked: true, ...(ch ? { changed: true, ...(ch.res ? { result: ch.res } : {}) } : {}), note: (cs ? "找到并点了：" + cs : "找到并点了；看结果用 pc_see") + xn };
   }
 
   // ---------- 执行命令 ----------
@@ -813,7 +888,10 @@ function create(o = {}) {
         const found = lastSightFind;
         const tgt = String(a2.target || "");
         const ch = await clickChecked(x, y, { ...aim({ name: found && found.name ? found.name : tgt, n: found ? found.n : 0 }, null), query: tgt, double: a2.double, button: a2.button, risky: RISKY.test(tgt) || RISKY.test((found && found.name) || ""), confirmed: !!planOk });
+        if (ch && ch.refused) throw new Error(ch.note);
         if (ch && found) { if (ch.changed) sight.confirm(found); else sight.reject(found); }
+        // 弹出来的框说的是「暂无、失败、无法……」：后面几步多半做不下去了，先停下说清楚
+        if (ch && ch.res === "overlay" && ERRISH.test(ch.say || "")) throw new Error(`点了「${tgt}」，弹出一个框：「${ch.say}」（背后变暗了）——后面几步先不做了`);
         return { changed: ch ? ch.changed : null };
       },
       type: async (t) => { busy("打字"); const tt = String(t).slice(0, 2000); await act({ kind: "type", text: tt, box: lastSightFind && lastSightFind.box }, hm.type(tt)); },
@@ -842,6 +920,20 @@ function create(o = {}) {
   // ---------- 老师打断了：等老师做完，把看懂的告诉大模型 ----------
   let planOk = false;   // pc_do 的整份计划老师点过头（有发送、删除这类的计划）：里面的步骤不再倒数
   const NEXT = { resume: "接着做刚才那一步", skip: "这一步老师做了，从下一步接着做", abort: "这一步不对，先别做了，问问老师要怎么改", wait: "老师在忙别的，先等着，别动电脑", ask: "问老师接下来怎么办", none: "接着做" };
+  // 看老师做：老师一下一下点的，连同点之前、点完在哪个界面，记进经验库（老师的分量最大），整串记成一条路线；
+  //   老师把我弄出来的弹窗关掉了：打开它的那一下记成「白跑」（老师打断我、在操控台上「我来操作」都走这里）
+  function learnTeacher(rep) {
+    if (!rep || !sightState || !sight || !sight.app() || !(rep.demo || rep.closedOverlay)) return null;
+    let watched = null;
+    try {
+      const F = sight.frame(), xa = sight.app(), xw = sight.world.win();
+      const toPx = (bx) => (bx && bx.w <= 1 && F ? { x: bx.x * F.w, y: bx.y * F.h, w: bx.w * F.w, h: bx.h * F.h } : bx);
+      if (rep.demo && rep.demo.length) watched = sight.exp.demo({ app: xa, win: xw, intent: rep.iWasAbout, steps: rep.demo.map((d) => ({ ...d, el: { ...d.el, box: toPx(d.el.box) } })) });
+      if (rep.closedOverlay) sight.exp.closed({ app: xa });
+      sight.exp.flush();
+    } catch (x) {}
+    return watched;
+  }
   async function interrupted(e) {
     const rep = await hand.observe();
     failFinds = 0; probes = 0;
@@ -856,8 +948,10 @@ function create(o = {}) {
         if (w && w.box) sight.exp.outcome({ app: xa, win: xw, el: { label: rep.correction.want, kind: w.kind || "", box: toPx(w.box) }, changed: false, how: "user" });
       } catch (x) {}
     }
+    const watched = learnTeacher(rep);
     return { ok: false, interrupted: true, kind: rep.kind, understood: rep.understood, iWasAbout: rep.iWasAbout, youDid: rep.youDid, next: NEXT[rep.next] || rep.next,
       ...(rep.correction ? { learned: `以后说「${rep.correction.want}」先找「${rep.correction.got}」` } : {}),
+      ...(watched ? { watched: `看你做了一遍，记下来了：${watched.say}（下次在这个界面先照这个来）` } : {}),
       note: "老师打断了你：先照 understood 理解老师为什么打断、做了什么，再按 next 决定；不要原样重做被打断的那一步。跟老师说话时用一两句话说你明白了什么" };
   }
 
@@ -968,7 +1062,7 @@ function create(o = {}) {
           say: () => "读窗口里的按钮",
           run: async (a) => { await need("读窗口里的按钮、操作电脑上的软件"); busy("读窗口"); await sleep(250); return ui(a); } },   // 捞小智自己缩下去，读的才是要操作的那个窗口
         { name: "pc_find", desc: "找到屏幕上的一个按钮 / 图标 / 输入框 / 菜单 / 视频，并且直接用鼠标点它（默认就点）。what 写要点的东西（比如「播放按钮」「桌面上的网易云音乐」「搜索框」「第一个搜索结果」）；double=true 双击；只想知道它在哪、先不点，写 click=false",
-          params: { what: STR, click: { type: "boolean" }, double: { type: "boolean" } }, req: ["what"],
+          params: { what: STR, click: { type: "boolean" }, double: { type: "boolean" }, force: { type: "boolean" } }, req: ["what"],
           say: (a) => `找「${String(a.what || "").slice(0, 30)}」`,
           run: async (a) => {
             await need("在屏幕上找东西、操作电脑上的软件"); busy("找「" + String(a.what || "").slice(0, 16) + "」"); if (await sightOn()) { if (justHid()) await calm(300, { max: 900, quiet: 150 }); } else await sleep(300);
@@ -979,7 +1073,7 @@ function create(o = {}) {
             }
             return r;
           } },
-        { name: "pc_click", desc: "点一下：n 是 pc_find / pc_ui 给的编号（优先用）；或者 x、y 是 pc_find 给的坐标（0～1000，不要自己估）。double=true 双击；button=right 右键", params: { n: INT, x: NUM, y: NUM, double: { type: "boolean" }, button: { type: "string", enum: ["left", "right", "middle"] } },
+        { name: "pc_click", desc: "点一下：n 是 pc_find / pc_ui 给的编号（优先用）；或者 x、y 是 pc_find 给的坐标（0～1000，不要自己估）。double=true 双击；button=right 右键", params: { n: INT, x: NUM, y: NUM, force: { type: "boolean" }, double: { type: "boolean" }, button: { type: "string", enum: ["left", "right", "middle"] } },
           say: (a) => { const it = lastUi && (lastUi.items || []).find((z) => z.n === (a.n | 0)); return (a.double ? "双击" : a.button === "right" ? "右键点" : "点") + (it ? "「" + (it.name || it.type) + "」" : a.n ? "#" + a.n : ` (${a.x},${a.y})`); },
           run: async (a) => {
             let px, py, what = "", aimed = {};
@@ -997,10 +1091,12 @@ function create(o = {}) {
             } else if (Number.isFinite(+a.x) && Number.isFinite(+a.y)) { px = ratio(a.x); py = ratio(a.y); what = `(${a.x},${a.y})`; }
             else throw new Error("写 n，或者 x 和 y");
             await need(`点「${what}」，操作电脑上的软件`);
-            busy("点「" + what + "」"); const ch = await clickChecked(px, py, { ...aimed, double: a.double, button: a.button, how: a.n == null || a.n === "" ? "llm" : undefined });
-            const mv = (moved ? `（你看完以后它挪了地方，按名字「${what}」重新找到才点的）` : "") + (ch && ch.dbl ? "；" + ch.dbl : "");
+            busy("点「" + what + "」"); const ch = await clickChecked(px, py, { ...aimed, double: a.double, button: a.button, force: !!a.force, how: a.n == null || a.n === "" ? "llm" : undefined });
+            if (ch && ch.refused) return { ok: false, clicked: false, refused: true, note: ch.note };
+            const mv = (moved ? `（你看完以后它挪了地方，按名字「${what}」重新找到才点的）` : "") + (ch && ch.dbl ? "；" + ch.dbl : "") + (ch && ch.match ? "（" + ch.match + "）" : "");
             if (ch && !ch.changed) return { ok: true, changed: false, note: NOCHANGE + mv };
-            return { ok: true, ...(ch ? { changed: true } : {}), note: "点完了；看结果用 pc_ui 或 pc_look" + mv };
+            const cs = clickSay(ch);
+            return { ok: true, ...(ch ? { changed: true, ...(ch.res ? { result: ch.res } : {}) } : {}), note: (cs ? "点完了：" + cs : "点完了；看结果用 pc_see") + mv };
           } },
         { name: "pc_type", desc: "打字。into 写往哪个输入框打（比如「搜索框」「酷狗顶部的搜索框」）：会先找到它、用鼠标点进去再打；不写 into 就打在现在光标所在的地方。enter=true 打完按回车", params: { text: STR, into: STR, enter: { type: "boolean" } }, req: ["text"],
           say: (a) => (a.into ? `在「${String(a.into).slice(0, 16)}」里打「${String(a.text || "").slice(0, 16)}」` : `打字「${String(a.text || "").slice(0, 20)}」`),
@@ -1024,7 +1120,15 @@ function create(o = {}) {
           run: async (a) => {
             parseKeys(a.keys); checkDanger(a.keys);
             await need(`按 ${a.keys}，操作电脑上的软件`);
-            busy("按 " + a.keys); const h0 = await before(); for (let i = 0; i < Math.max(1, Math.min(20, a.times || 1)); i++) { await keys(a.keys, { repeat: i > 0 }); await sleep(120); } await calm(400, { from: h0, max: 2500, grace: 600 }); return { ok: true };
+            busy("按 " + a.keys); const h0 = await before(); const ov0 = sightState && sight && sight.overlay ? sight.overlay() : null;
+            for (let i = 0; i < Math.max(1, Math.min(20, a.times || 1)); i++) { await keys(a.keys, { repeat: i > 0 }); await sleep(120); } await calm(400, { from: h0, max: 2500, grace: 600 });
+            // 弹窗开着时按 Esc：看一眼关没关（关了：打开它的那一下记成「白跑」）
+            if (ov0 && /^\s*esc(ape)?\s*$/i.test(String(a.keys))) {
+              try { await sight.perceive(); } catch (e) {}
+              if (!sight.overlay()) { if (sight.app()) sight.exp.closed({ app: sight.app() }); return { ok: true, note: "弹窗关掉了" }; }
+              return { ok: true, note: "按了 Esc，弹窗还在：找弹窗右上角的 × 点一下" + (sight.overlay().close ? `（${sight.overlay().close} 号像是关闭）` : "") };
+            }
+            return { ok: true };
           } },
         { name: "pc_scroll", desc: "滚动：dir=down / up，amount 滚几格（默认 5）；x、y（0～1000）是在哪儿滚，不写就在屏幕中间", params: { dir: { type: "string", enum: ["down", "up"] }, amount: INT, x: NUM, y: NUM },
           say: (a) => (a.dir === "up" ? "往上滚" : "往下滚"),
