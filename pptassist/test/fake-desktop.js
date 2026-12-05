@@ -3,6 +3,9 @@
 //   · 假 OCR：照着「屏幕上每段字在哪」读，读法学 Windows OCR——同一行挨得近的连成一行、中文一个字一个词、偶尔认错形近字
 //   · 假端口：酷狗只报标题栏上的三个按钮（和真的自绘软件一样，几乎读不出东西）
 //   · 和 grid/app/pcwin.js 一样的接口：caps / frame / hashes / ocr / uiFast / winRect / mask / input / grab / windows / focus / open
+//   · 手（core/hand.js）要的：intent（意图层，记下来带时间）/ handCaps / watch / onUser（老师的手）/ clipFiles / cursor
+//   · opt.app="wechat"：换成一个「微信」（会话列表、聊天记录、输入框、发送），d.incoming(谁, 说什么) 模拟别人发来消息
+//   · d.user(e)：模拟老师亲手动鼠标键盘（钩子报上来的是真人的输入；捞小智自己发的模拟输入不报）
 "use strict";
 const R = require("../core/raster");
 const FRAME = require("../core/sight-frame");
@@ -16,7 +19,11 @@ const textW = (s, size) => [...s].reduce((a, c) => a + (CJK.test(c) ? size : Mat
 
 function create(opt = {}) {
   const lag = opt.lag == null ? 90 : opt.lag;
-  const st = { page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, frames: 0, hashes: 0, uia: 0, inputs: 0, pending: [] };
+  const st = { page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, frames: 0, hashes: 0, uia: 0, inputs: 0, pending: [],
+    intents: [], inputLog: [], watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false,
+    chat: "张三", chats: { 张三: [{ me: false, text: "在吗" }], 张珊: [{ me: false, text: "明天几点开会" }], 李四: [], 文件传输助手: [] }, unread: {}, inputText: "", inputFiles: [], userClicks: [] };
+  const WECHAT = opt.app === "wechat", TITLE = WECHAT ? "微信" : "酷狗音乐";
+  const listeners = new Set();
   const now = () => Date.now();
   // 动作的结果慢半拍才出现在屏幕上（真软件都这样）
   const later = (fn, ms = lag) => { const t = now() + ms; st.pending.push({ t, fn }); };
@@ -31,6 +38,7 @@ function create(opt = {}) {
     add({ kind: "panel", x: 0, y: H - 48, w: W, h: 48, color: [30, 30, 30] });                                // 任务栏
     for (let i = 0; i < 6; i++) add({ kind: "icon", x: 12 + i * 56, y: H - 40, w: 32, h: 32, color: [200, 200, 200], name: "任务栏图标" + i });
     add({ kind: "text", text: "10:24", x: W - 70, y: H - 32, size: 14, color: [230, 230, 230] });
+    if (WECHAT) { wechat(add); return L; }
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, color: [247, 247, 247] });
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: 60, color: [30, 120, 220] });
     add({ kind: "text", text: "酷狗音乐", x: WIN.x + 20, y: WIN.y + 20, size: 18, color: [255, 255, 255] });
@@ -78,6 +86,66 @@ function create(opt = {}) {
     add({ kind: "icon", name: "下一首", shape: "tri", x: WIN.x + 552, y: by + 23, w: 24, h: 24, color: [210, 210, 210], click: () => {} });
     add({ kind: "text", text: st.playing ? "正在播放：" + st.playing[0] + " - " + st.playing[1] : "未在播放", x: WIN.x + 660, y: by + 28, size: 14, color: [235, 235, 235] });
     return L;
+  }
+  // ---------- 假微信 ----------
+  const sendInput = () => {
+    const msgs = st.chats[st.chat];
+    for (const f of st.inputFiles) msgs.push({ me: true, file: require("path").basename(f) });
+    if (st.inputText) msgs.push({ me: true, text: st.inputText });
+    st.inputText = ""; st.inputFiles = [];
+  };
+  function wechat(add) {
+    add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, color: [245, 245, 245] });
+    add({ kind: "panel", x: WIN.x, y: WIN.y, w: 56, h: WIN.h, color: [46, 46, 46] });
+    add({ kind: "panel", x: WIN.x + 10, y: WIN.y + 20, w: 36, h: 36, color: [90, 160, 220] });
+    add({ kind: "panel", x: WIN.x + 56, y: WIN.y, w: 294, h: WIN.h, color: [232, 232, 232] });
+    add({ kind: "input", x: WIN.x + 66, y: WIN.y + 14, w: 240, h: 28, color: [255, 255, 255], border: [215, 215, 215] });
+    add({ kind: "text", text: "搜索", x: WIN.x + 76, y: WIN.y + 20, size: 13, color: [170, 170, 170] });
+    Object.keys(st.chats).forEach((name, i) => {
+      const y = WIN.y + 56 + i * 64, msgs = st.chats[name], lastM = msgs[msgs.length - 1];
+      add({ kind: "panel", x: WIN.x + 56, y, w: 294, h: 64, color: name === st.chat ? [200, 200, 200] : [232, 232, 232], click: () => later(() => { st.chat = name; st.unread[name] = 0; st.focused = false; }) });
+      add({ kind: "panel", x: WIN.x + 68, y: y + 12, w: 40, h: 40, color: [[220, 120, 90], [120, 170, 90], [90, 130, 210], [80, 180, 140]][i % 4] });
+      if (st.unread[name]) add({ kind: "panel", x: WIN.x + 100, y: y + 6, w: 14, h: 14, color: [235, 60, 60] });
+      add({ kind: "text", text: name, x: WIN.x + 118, y: y + 14, size: 15, color: [30, 30, 30], click: () => later(() => { st.chat = name; st.unread[name] = 0; st.focused = false; }) });
+      if (lastM) add({ kind: "text", text: (lastM.file ? "[文件]" : lastM.text).slice(0, 12), x: WIN.x + 118, y: y + 40, size: 12, color: [150, 150, 150] });
+    });
+    const px = WIN.x + 360;
+    add({ kind: "text", text: st.chat, x: px + 30, y: WIN.y + 20, size: 18, color: [20, 20, 20] });
+    add({ kind: "panel", x: px, y: WIN.y + 58, w: WIN.x + WIN.w - px, h: 1, color: [220, 220, 220] });
+    st.chats[st.chat].slice(-8).forEach((m, i) => {
+      const y = WIN.y + 90 + i * 56;
+      const t = m.file ? m.file : m.text, tw = textW(t, 15) + 24 + (m.file ? 34 : 0);
+      if (!m.me) {
+        add({ kind: "panel", x: px + 20, y, w: 36, h: 36, color: [220, 120, 90] });
+        add({ kind: "panel", x: px + 66, y, w: tw, h: 38, color: [255, 255, 255] });
+        add({ kind: "text", text: t, x: px + 78, y: y + 11, size: 15, color: [30, 30, 30] });
+      } else {
+        const x1 = WIN.x + WIN.w - 70;
+        add({ kind: "panel", x: x1 + 14, y, w: 36, h: 36, color: [90, 160, 220] });
+        add({ kind: "panel", x: x1 - tw, y, w: tw, h: 38, color: m.file ? [255, 255, 255] : [149, 236, 105] });
+        if (m.file) add({ kind: "panel", x: x1 - tw + 10, y: y + 8, w: 22, h: 22, color: [70, 120, 220] });
+        add({ kind: "text", text: t, x: x1 - tw + 12 + (m.file ? 34 : 0), y: y + 11, size: 15, color: [30, 30, 30] });
+      }
+    });
+    // 工具栏 + 输入区 + 发送
+    add({ kind: "panel", x: px, y: WIN.y + 550, w: WIN.x + WIN.w - px, h: 1, color: [220, 220, 220] });
+    add({ kind: "icon", name: "表情", shape: "ring", x: px + 20, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: () => {} });
+    add({ kind: "icon", name: "文件", shape: "gear", x: px + 56, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: () => {} });
+    add({ kind: "panel", x: px, y: WIN.y + 590, w: WIN.x + WIN.w - px, h: 110, color: [245, 245, 245], click: () => { st.focused = true; } });
+    if (st.inputFiles.length) st.inputFiles.forEach((f, i) => { add({ kind: "panel", x: px + 20, y: WIN.y + 600 + i * 50, w: 300, h: 44, color: [255, 255, 255] }); add({ kind: "panel", x: px + 30, y: WIN.y + 610 + i * 50, w: 22, h: 24, color: [70, 120, 220] }); add({ kind: "text", text: require("path").basename(f), x: px + 62, y: WIN.y + 614 + i * 50, size: 14, color: [30, 30, 30] }); });
+    if (st.inputText) add({ kind: "text", text: st.inputText, x: px + 20, y: WIN.y + 604 + st.inputFiles.length * 50, size: 15, color: [30, 30, 30] });
+    add({ kind: "button", x: WIN.x + WIN.w - 110, y: WIN.y + 708, w: 90, h: 30, color: [230, 230, 230], click: () => later(() => sendInput(), 30) });
+    add({ kind: "text", text: "发送(S)", x: WIN.x + WIN.w - 95, y: WIN.y + 715, size: 14, color: [40, 160, 70] });
+  }
+  function key(vk) {
+    if (WECHAT) {
+      if (vk === 86 && st.ctrl && st.focused && st.clip) st.inputFiles = st.clip.slice();
+      else if (vk === 13 && st.focused && (st.inputText || st.inputFiles.length)) later(() => sendInput(), 30);
+      else if (vk === 27) st.focused = false;
+      return;
+    }
+    if (vk === 13 && st.focused && st.search) doSearch();
+    else if (vk === 27) st.focused = false;
   }
   function doSearch() { const q = st.search; st.loadingUntil = now() + (opt.searchMs || 220); later(() => { st.page = "results"; st.results = [...SONGS.filter((s) => s[0].includes(q)), ...SONGS.filter((s) => !s[0].includes(q))]; }, (opt.searchMs || 220) - 5); }
   // 字画成笔画（不是实心块：本地 CV 不会把字框成按钮，和真的字一样）
@@ -138,24 +206,33 @@ function create(opt = {}) {
     frame: async () => { st.frames++; return wire(render(), true); },
     hashes: async () => { st.hashes++; return wire(render(), false); },
     ocr: async (rect, k) => ocr(rect, k),
-    uiFast: async () => { st.uia++; return { window: "酷狗音乐", app: "KuGou", items: [] }; },
-    winRect: async () => ({ x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, fx: WIN.x / W, fy: WIN.y / H, fw: WIN.w / W, fh: WIN.h / H, id: 7, title: "酷狗音乐", self: false }),
+    uiFast: async () => { st.uia++; return { window: TITLE, app: WECHAT ? "Weixin" : "KuGou", items: [] }; },
+    winRect: async () => ({ x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, fx: WIN.x / W, fy: WIN.y / H, fw: WIN.w / W, fh: WIN.h / H, id: 7, title: TITLE, self: false }),
     mask: async () => [],
     grab: async () => render(),
     aspect: () => W / H,
-    windows: async () => [{ id: 7, title: "酷狗音乐", app: "KuGou", active: true }],
+    windows: async () => [{ id: 7, title: TITLE, app: WECHAT ? "Weixin" : "KuGou", active: true }],
+    // 手
+    handCaps: async () => ({ overlay: opt.overlay !== false, captureSafe: opt.captureSafe !== false, hooks: opt.hooks !== false }),
+    intent: (ev) => { st.intents.push({ ...ev, t: Date.now() }); return true; },
+    watch: async (on) => { st.watching = !!on; return true; },
+    onUser: (cb) => { listeners.add(cb); },
+    clipFiles: async (paths) => { st.clip = paths.slice(); return true; },
+    cursor: async () => ({ cursor: { ...st.cur } }),
     focus: async () => true,
     open: async (t) => ({ ok: true, kind: "app", opened: t }),
     ui: async () => ({ window: "酷狗音乐", items: [] }),
     uiAll: async () => ({ window: "酷狗音乐", items: [] }),
     input: async (ev) => {
       st.inputs++; flush();
+      st.inputLog.push({ t: Date.now(), kinds: ev.map((e) => e.t) });
       const downs = [];
       for (const e of ev) {
+        if (e.t === "move" || e.t === "down") st.cur = { x: e.x, y: e.y };
         if (e.t === "down") downs.push({ px: e.x * (W - 1), py: e.y * (H - 1) });
-        else if (e.t === "text") { if (st.focused) { const s = e.s; later(() => { st.search = (st.search + s).slice(0, 30); }, 30); } }
-        else if (e.t === "key" && e.down && e.vk === 13 && st.focused && st.search) doSearch();
-        else if (e.t === "key" && e.down && e.vk === 27) st.focused = false;
+        else if (e.t === "text") { if (st.focused) { const s = e.s; later(() => { if (WECHAT) st.inputText += s; else st.search = (st.search + s).slice(0, 30); }, 30); } }
+        else if (e.t === "key" && e.vk === 17) st.ctrl = !!e.down;
+        else if (e.t === "key" && e.down) key(e.vk);
       }
       if (downs.length) {
         const d = downs[0]; st.clicks.push({ ...d, double: downs.length > 1 });
@@ -170,7 +247,21 @@ function create(opt = {}) {
   // 屏幕上某个部件的中心（测试拿来当「正确答案」）
   const where = (pred) => { const w = layout().find(pred); if (!w) return null; const ww = w.kind === "text" ? textW(w.text, w.size) : w.w, hh = w.kind === "text" ? w.size : w.h; return { x: w.x + ww / 2, y: w.y + hh / 2, w: ww, h: hh, box: { x: w.x, y: w.y, w: ww, h: hh } }; };
   const waitIdle = async () => { flush(); while (st.pending.length) { await new Promise((r) => setTimeout(r, 20)); flush(); } await new Promise((r) => setTimeout(r, 10)); };
-  return { st, drv, render, layout, where, waitIdle, W, H, WIN, SONGS, textW };
+  // 老师亲手动了鼠标键盘：钩子开着才报给手；同时真的作用在软件上
+  function user(e) {
+    const ev = { ...e };
+    if (st.watching) for (const cb of listeners) cb(ev);
+    if (e.k === "d") {
+      const px = e.x * (W - 1), py = e.y * (H - 1);
+      st.userClicks.push({ px, py });
+      const w = hit(px, py, !!e.double) || (e.double ? hit(px, py, false) : null);
+      if (st.focused && !(w && (w.kind === "input" || (WECHAT && py > WIN.y + 590)))) st.focused = false;
+      if (w) (e.double && w.dbl ? w.dbl : w.click)();
+    } else if (e.k === "kd" && e.vk) key(e.vk);
+  }
+  function typeUser(text) { for (const ch of [...text]) { if (st.watching) for (const cb of listeners) cb({ k: "kd", vk: 0, p: 1 }); if (st.focused) st.inputText += ch; } }
+  function incoming(from, text) { st.chats[from] = st.chats[from] || []; st.chats[from].push({ me: false, text }); if (from !== st.chat) st.unread[from] = (st.unread[from] || 0) + 1; }
+  return { st, drv, render, layout, where, waitIdle, user, typeUser, incoming, W, H, WIN, SONGS, textW };
 }
 
 // 「知道答案」的看图模型：靠 sight-gaze 传来的 meta（裁的哪块、几号框在哪）回答；answer(q) 给出正确位置（屏幕像素）

@@ -9,6 +9,8 @@
 //       caps 有哪些本事；frame 截屏 + 方块指纹 + 原始像素；hashes 只要指纹（等画面稳时一直调）；
 //       ocr 用 Windows 自带的 OCR 认一块的字；uifast 一次取回窗口里所有控件（UI Automation 缓存请求）
 //   · C# 编译一次存成 DLL（按源码的指纹起名），下次启动直接加载——低配电脑上每次现编译要好几秒
+//   · 手（core/hand.js）：意图层（一层透明、点不到的全屏窗口，画「要点哪、要按什么、要打什么」，renderer/intent.html）；
+//       watch 开关底层钩子，老师的真人输入一行一个「LGEV …」推过来（onUser）；clipfiles 把文件放进剪贴板；cursor 光标在哪
 "use strict";
 const { spawn } = require("child_process");
 // 只认这几种操作，数值夹在范围里（和远程协助 app/inject.js 的一样；捞小智电脑版不带远程协助，所以这里自己留一份）
@@ -446,6 +448,122 @@ public static class LgEye {
     return "{\"window\":" + Js(title) + ",\"app\":" + Js(app) + ",\"ms\":" + sw.ElapsedMilliseconds + (to ? ",\"timeout\":true" : "") + ",\"items\":[" + sb.ToString() + "]}";
   }
 }
+// 手：分辨「老师的手」和「捞小智发的模拟输入」——底层钩子（WH_MOUSE_LL / WH_KEYBOARD_LL）里，模拟的输入带 INJECTED 标记。
+//   只把真人的输入报给 JS（标准输出一行一个「LGEV {...}」，另一个线程写，不耽误请求）。
+//   隐私：键盘只报按了哪种键（回车、Esc、方向键、带 Ctrl / Alt / Win 的快捷键）；打的字只报「打了一个字」，不说是什么。
+//   只在替老师做事、看老师接手、倒数等老师拦的时候开（JS 发 watch），平时不装钩子
+public static class LgHook {
+  delegate IntPtr LLProc(int code, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, LLProc fn, IntPtr mod, uint tid);
+  [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int code, IntPtr w, IntPtr l);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+  [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint min, uint max);
+  [DllImport("user32.dll")] static extern bool PostThreadMessage(uint tid, uint msg, IntPtr w, IntPtr l);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int x; public int y; }
+  [StructLayout(LayoutKind.Sequential)] struct MSLL { public int x; public int y; public uint data; public uint flags; public uint time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct KBLL { public uint vk; public uint scan; public uint flags; public uint time; public IntPtr extra; }
+
+  static LLProc mouseProc, keyProc;            // 委托一直留着：被回收的话，钩子一调就崩
+  static Thread hookThread, writer;
+  static volatile uint hookTid;
+  static volatile bool running;
+  static readonly object lk = new object();
+  static readonly Queue<string> q = new Queue<string>();
+  static readonly AutoResetEvent sig = new AutoResetEvent(false);
+  static bool ctrl, alt, win, shift;
+  static int lastMx = -99999, lastMy = -99999, lastMt;
+  static string N(double d) { return d.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture); }
+
+  public static bool Running() { return running; }
+  public static string Start() {
+    lock (lk) {
+      if (running) return "true";
+      running = true; ctrl = alt = win = shift = false;
+      if (writer == null) { writer = new Thread(Write); writer.IsBackground = true; writer.Start(); }
+      hookThread = new Thread(Loop); hookThread.IsBackground = true; hookThread.Start();
+    }
+    return "true";
+  }
+  public static string Stop() {
+    Thread t;
+    lock (lk) { if (!running) return "true"; running = false; t = hookThread; hookThread = null; }
+    for (int i = 0; i < 20 && t != null && t.IsAlive; i++) { if (hookTid != 0) PostThreadMessage(hookTid, 0x0012, IntPtr.Zero, IntPtr.Zero); t.Join(50); }   // WM_QUIT
+    return "true";
+  }
+  static void Loop() {
+    hookTid = GetCurrentThreadId();
+    mouseProc = MouseProc; keyProc = KeyProc;
+    IntPtr mod = GetModuleHandle(null);
+    IntPtr mh = SetWindowsHookEx(14, mouseProc, mod, 0), kh = SetWindowsHookEx(13, keyProc, mod, 0);
+    MSG m;
+    while (running && GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { }
+    if (mh != IntPtr.Zero) UnhookWindowsHookEx(mh);
+    if (kh != IntPtr.Zero) UnhookWindowsHookEx(kh);
+    hookTid = 0;
+  }
+  static void Push(string s) { lock (q) { if (q.Count < 500) q.Enqueue(s); } sig.Set(); }
+  static void Write() {
+    while (true) {
+      sig.WaitOne(500);
+      while (true) {
+        string s = null;
+        lock (q) { if (q.Count > 0) s = q.Dequeue(); }
+        if (s == null) break;
+        try { Console.Out.WriteLine("LGEV " + s); Console.Out.Flush(); } catch { }
+      }
+    }
+  }
+  // 钩子里要快（慢了 Windows 会把钩子摘掉）：只看标记、拼一小段字、放进队列
+  static IntPtr MouseProc(int code, IntPtr w, IntPtr l) {
+    try {
+      if (code >= 0) {
+        var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL));
+        if ((d.flags & 0x3u) == 0) {               // LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED：模拟的不报
+          int msg = w.ToInt32();
+          double sw = Math.Max(1, GetSystemMetrics(0) - 1), sh = Math.Max(1, GetSystemMetrics(1) - 1);
+          string xy = ",\"x\":" + N(d.x / sw) + ",\"y\":" + N(d.y / sh);
+          if (msg == 0x200) {                      // 移动：60 毫秒最多报一次，或者一下挪了 40 像素以上
+            int t = Environment.TickCount;
+            if (unchecked(t - lastMt) >= 60 || Math.Abs(d.x - lastMx) + Math.Abs(d.y - lastMy) > 40) { lastMt = t; lastMx = d.x; lastMy = d.y; Push("{\"k\":\"m\"" + xy + "}"); }
+          }
+          else if (msg == 0x201 || msg == 0x204 || msg == 0x207) Push("{\"k\":\"d\",\"b\":" + (msg == 0x201 ? 0 : msg == 0x204 ? 2 : 1) + xy + "}");
+          else if (msg == 0x202 || msg == 0x205 || msg == 0x208) Push("{\"k\":\"u\"" + xy + "}");
+          else if (msg == 0x20A || msg == 0x20E) Push("{\"k\":\"w\"}");
+        }
+      }
+    } catch { }
+    return CallNextHookEx(IntPtr.Zero, code, w, l);
+  }
+  static IntPtr KeyProc(int code, IntPtr w, IntPtr l) {
+    try {
+      if (code >= 0) {
+        var d = (KBLL)Marshal.PtrToStructure(l, typeof(KBLL));
+        if ((d.flags & 0x10u) == 0) {              // LLKHF_INJECTED：模拟的不报
+          int msg = w.ToInt32();
+          bool down = msg == 0x100 || msg == 0x104;
+          uint vk = d.vk;
+          if (vk == 17 || vk == 162 || vk == 163) ctrl = down;
+          else if (vk == 18 || vk == 164 || vk == 165) alt = down;
+          else if (vk == 91 || vk == 92) win = down;
+          else if (vk == 16 || vk == 160 || vk == 161) shift = down;
+          else if (down) {
+            bool special = vk == 8 || vk == 9 || vk == 13 || vk == 27 || (vk >= 33 && vk <= 40) || vk == 45 || vk == 46 || (vk >= 112 && vk <= 123);
+            if (special || ctrl || alt || win) {
+              var mods = new List<string>();
+              if (ctrl) mods.Add("\"Ctrl\""); if (alt) mods.Add("\"Alt\""); if (win) mods.Add("\"Win\""); if (shift && (ctrl || alt || win)) mods.Add("\"Shift\"");
+              Push("{\"k\":\"kd\",\"vk\":" + vk + ",\"mods\":[" + string.Join(",", mods.ToArray()) + "]}");
+            }
+            else Push("{\"k\":\"kd\",\"vk\":0,\"p\":1}");   // 打了一个字：不说是什么
+          }
+        }
+      }
+    } catch { }
+    return CallNextHookEx(IntPtr.Zero, code, w, l);
+  }
+}
 `;
 // 加载 LgEye、Windows 自带 OCR（PowerShell）；__PID__ / __EYECS__ / __EYEDLL__ 换成实际的
 const PS_EYE_SRC = String.raw`
@@ -556,6 +674,18 @@ function Lg-Ocr($q) {
   }
   return (Lg-OcrFile $file)
 }
+# 手：把文件放进剪贴板（「复制文件」那种），聊天软件里 Ctrl+V 就是发文件
+function Lg-ClipFiles($paths) {
+  $list = @($paths | Where-Object { $_ -and (Test-Path -LiteralPath ([string]$_)) } | ForEach-Object { [string]$_ })
+  if ($list.Count -eq 0) { throw 'no such file' }
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    $sc = New-Object System.Collections.Specialized.StringCollection
+    foreach ($p in $list) { [void]$sc.Add($p) }
+    [System.Windows.Forms.Clipboard]::SetFileDropList($sc)
+  } catch { Set-Clipboard -Path $list }
+  return 'true'
+}
 function Lg-Caps {
   Init-Ocr
   $e = 'false'; if ($script:eyeOk) { $e = 'true' }
@@ -610,6 +740,9 @@ while ($true) {
       'hashes'  { Reply $q.id $true ([LgEye]::GrabHashes([int]$q.tile, [int]$q.stride)) }
       'ocr'     { Reply $q.id $true (Lg-Ocr $q) }
       'uifast'  { Reply $q.id $true ([LgEye]::UiFast([long]$q.hwnd, [int]$q.max, [int]$q.scopes, [int]$q.ms)) }
+      'watch'   { if ([bool]$q.on) { Reply $q.id $true ([LgHook]::Start()) } else { Reply $q.id $true ([LgHook]::Stop()) } }
+      'cursor'  { Reply $q.id $true ([LgPc]::Stat()) }
+      'clipfiles' { Reply $q.id $true (Lg-ClipFiles $q.paths) }
       'input'   {
         $slept = 0
         [LgPc]::ResetStat()
@@ -692,6 +825,7 @@ function create(o = {}) {
   const isWin = (o.platform || process.platform) === "win32";
   let p = null, buf = "", seq = 0, ready = null, lastSize = null, cache = null, capsP = null, frameSeq = 0, ocrSeq = 0;
   const wait = new Map();
+  const userCbs = new Set();
   const later = (fn, ms) => { const t = setTimeout(() => { try { fn(); } catch (e) {} }, ms); if (t.unref) t.unref(); };
   const fsx = require("fs"), pathx = require("path"), osx = require("os");
   const paths = () => cache || (cache = cachePaths(o.cacheDir || pathx.join(process.env.LOCALAPPDATA || osx.tmpdir(), "LaoXiaoZhi", "pc-cache")));
@@ -729,6 +863,7 @@ function create(o = {}) {
         while ((i = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
           if (line === "LGPC_READY") { clearTimeout(t); resolve(); later(buildCache, 8000); continue; }
+          if (line.startsWith("LGEV ")) { let ev; try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; } for (const cb of userCbs) { try { cb(ev); } catch (e) {} } continue; }   // 老师的手（钩子推过来的）
           if (!line.startsWith("LGPC ")) continue;
           let r; try { r = JSON.parse(line.slice(5)); } catch (e) { continue; }
           const w = wait.get(r.id); if (!w) continue;
@@ -763,6 +898,41 @@ function create(o = {}) {
     const f = String(find || "").toLowerCase();
     return f ? appsCache.filter((a) => a.name.toLowerCase().includes(f)) : appsCache;
   }
+  const capsFn = () => capsP || (capsP = req("caps", {}, 45000).catch((e) => { capsP = null; return { eye: false, ocr: false, err: String(e.message || e) }; }));
+  // ---------- 意图层：透明、点不到（鼠标穿过去）、不抢焦点、盖住整个主屏幕 ----------
+  //   Windows 10 2004（19041）以后：设成「截屏看不见」（WDA_EXCLUDEFROMCAPTURE），慧眼截屏不会截到它，可以一直亮着；
+  //   更老的 Windows 上这个设置会让它在截屏里变成一块黑——所以不设，改成动手前收起（core/hand.js 管）
+  const winBuild = () => { if (!isWin) return 0; const m = /^10\.0\.(\d+)/.exec(require("os").release()); return m ? +m[1] : 0; };
+  const captureSafe = () => (o.captureSafe != null ? !!o.captureSafe : winBuild() >= 19041);
+  let intentWin = null, intentReady = false, intentQ = [];
+  function intentLayer() {
+    if (o.intentLayer) return o.intentLayer;   // 测试替身
+    let E; try { E = require("electron"); } catch (e) { return null; }
+    if (intentWin && !intentWin.isDestroyed()) return intentWin;
+    const B = E.screen.getPrimaryDisplay().bounds, path = require("path");
+    intentWin = new E.BrowserWindow({ x: B.x, y: B.y, width: B.width, height: B.height, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      focusable: false, skipTaskbar: true, hasShadow: false, alwaysOnTop: true, show: false, backgroundColor: "#00000000", webPreferences: { contextIsolation: true, sandbox: true } });
+    intentWin.setAlwaysOnTop(true, "screen-saver");
+    intentWin.setIgnoreMouseEvents(true);
+    if (captureSafe()) { try { intentWin.setContentProtection(true); } catch (e) {} }
+    intentReady = false;
+    intentWin.loadFile(path.join(__dirname, "renderer", "intent.html")).then(() => {
+      intentReady = true;
+      if (intentWin && !intentWin.isDestroyed()) { intentWin.showInactive(); for (const js of intentQ.splice(0)) intentWin.webContents.executeJavaScript(js).catch(() => {}); }
+    }).catch(() => {});
+    return intentWin;
+  }
+  function intent(ev) {
+    const w = intentLayer(); if (!w) return false;
+    if (o.intentLayer) { try { w.send(ev); } catch (e) {} return true; }
+    const js = `window.lgIntent && window.lgIntent(${JSON.stringify(ev)})`;
+    if (!intentReady) { intentQ.push(js); if (intentQ.length > 30) intentQ.shift(); return true; }
+    if (!w.isVisible()) w.showInactive();
+    w.webContents.executeJavaScript(js).catch(() => {});
+    return true;
+  }
+  function intentHide() { if (o.intentLayer) { try { o.intentLayer.send({ op: "clear", all: true }); } catch (e) {} return; } if (intentWin && !intentWin.isDestroyed()) { if (intentReady) intentWin.webContents.executeJavaScript("window.lgIntent && window.lgIntent({op:'clear',all:true})").catch(() => {}); intentWin.hide(); } }
+
   // 动手的时候：捞小智缩下去、上方提示条；一会儿没动作恢复（core/pc.js 调）
   let hidden = false, barWin = null, barText = "";
   const W = () => (o.win ? o.win() : null);
@@ -784,8 +954,9 @@ function create(o = {}) {
     barWin.loadFile(path.join(__dirname, "renderer", "pc-bar.html")).then(() => { put(); if (barWin && !barWin.isDestroyed()) barWin.showInactive(); }).catch(() => {});
   }
   try { require("electron").ipcMain.on("pc-stop", (ev) => { if (barWin && !barWin.isDestroyed() && ev.sender === barWin.webContents) { try { o.onStop && o.onStop(); } catch (e) {} idle(); } }); } catch (e) {}
-  function busy(say) { if (!hidden) { hidden = true; try { hideSelf(); } catch (e) {} } try { bar(say || "操作中"); } catch (e) {} }
-  function idle() { try { bar(null); } catch (e) {} if (hidden) { hidden = false; try { showSelf(); } catch (e) {} } }
+  //   opt.quiet：主动帮忙（老师在忙自己的）时不把捞小智缩下去，做完也不弹回来
+  function busy(say, opt) { if (!hidden && !(opt && opt.quiet)) { hidden = true; try { hideSelf(); } catch (e) {} } try { bar(say || "操作中"); } catch (e) {} }
+  function idle() { try { bar(null); } catch (e) {} try { intentHide(); } catch (e) {} if (hidden) { hidden = false; try { showSelf(); } catch (e) {} } }
   // 点鼠标的时候提示条先让开（不然正好点在它上面）
   async function aside(fn) {
     const b = barWin && !barWin.isDestroyed() && barWin.isVisible() ? barWin : null;
@@ -824,7 +995,14 @@ function create(o = {}) {
     aspect: () => (lastSize ? lastSize.width / lastSize.height : 16 / 9),
     winRect: async (id = 0) => req("winrect", { hwnd: Number(id) || 0 }),
     // ---------- 慧眼 ----------
-    caps: () => capsP || (capsP = req("caps", {}, 45000).catch((e) => { capsP = null; return { eye: false, ocr: false, err: String(e.message || e) }; })),
+    caps: () => capsFn(),
+    // ---------- 手 ----------
+    handCaps: async () => { const c = await capsFn(); let el = !!o.intentLayer; if (!el) { try { require("electron"); el = true; } catch (e) {} } return { overlay: isWin && el, captureSafe: captureSafe(), hooks: !!c.eye }; },
+    intent: (ev) => intent(ev),
+    watch: async (on) => req("watch", { on: !!on }, 6000),
+    onUser: (cb) => { if (typeof cb === "function") userCbs.add(cb); },
+    clipFiles: async (paths) => req("clipfiles", { paths: (paths || []).map(String).slice(0, 20) }, 10000),
+    cursor: async () => statOf(await req("cursor", {}, 5000), 0),
     frame: async (a = {}) => {
       const file = pathx.join(tmp(), `lgframe-${process.pid}-${frameSeq++ % 2}.raw`);
       const r = await req("frame", { file, tile: a.tile || 32, stride: a.stride || 2 }, 15000);
@@ -839,9 +1017,11 @@ function create(o = {}) {
     // 屏幕上不看的地方：「捞小智正在操作电脑」提示条（0～1，对应主屏幕）
     mask: () => {
       try {
-        if (!barWin || barWin.isDestroyed()) return [];
-        const d = require("electron").screen.getPrimaryDisplay(), B = d.bounds, b = barWin.getBounds();
-        return [{ x: (b.x - B.x) / B.width, y: (b.y - B.y) / B.height, w: b.width / B.width, h: b.height / B.height }];
+        const out = [], d = require("electron").screen.getPrimaryDisplay(), B = d.bounds;
+        if (barWin && !barWin.isDestroyed()) { const b = barWin.getBounds(); out.push({ x: (b.x - B.x) / B.width, y: (b.y - B.y) / B.height, w: b.width / B.width, h: b.height / B.height }); }
+        // 老 Windows 上意图层会被截进去：它的提示条（顶上中间）不看
+        if (!captureSafe() && intentWin && !intentWin.isDestroyed() && intentWin.isVisible()) out.push({ x: 0.5 - 340 / B.width, y: 40 / B.height, w: 680 / B.width, h: 70 / B.height });
+        return out;
       } catch (e) { return []; }
     },
     // 抓"最前面那个窗口"的原始像素(不缩放,除非比 maxEdge 还大):模型看到的就是清清楚楚的真窗口

@@ -1,0 +1,271 @@
+// 捞小智的手：动手之前，先把「要做什么」显示在屏幕上，老师看得见、来得及拦；然后快速、准确地做完。
+//   · 意图层（Windows 上是一层透明、点不到的窗口，grid/app/pcwin.js 画）：
+//       要点哪里 → 那里画一个圈、标「点击「发送」」，光标沿着虚线滑过去；要按键 → 亮出键帽「Ctrl + S  保存」；
+//       要打字 → 「将输入：……」；要发送 / 删除 / 付款这类 → 倒数几秒，老师动一下鼠标或按任意键就取消
+//   · 低延迟：预览的时间和光标滑过去的时间是同一段（光标本来就要移过去），每一步只多一两百毫秒；
+//       找得很准的步骤预览短，看图模型才认出来的步骤预览长一点（让老师有机会发现认错）
+//   · 一碰就停：Windows 底层钩子分得清「老师的手」和「捞小智发的模拟输入」。老师一动，手马上停下、在旁边看着；
+//       老师停手以后（几秒没动），用 hand-watch.js 比较「我刚才要做什么」和「老师做了什么」，说出为什么被打断、接下来怎么办；
+//       纠正过的（我要点「张珊」、老师点了「张三」）记下来，下次说「张珊」先找「张三」
+//   · 隐私：键盘只知道按了哪种键（回车、Esc、Ctrl+Z…）和打了几个字，不知道打的什么字；只在替老师做事、看老师接手时才听
+//   · 检测不到意图层和钩子（老驱动、测试里的假驱动）：手就是原来的样子，直接动手，不加任何等待
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const WATCH = require("./hand-watch");
+const TXT = require("./sight-text");
+
+const CAP = { ctrl: "Ctrl", control: "Ctrl", shift: "Shift", alt: "Alt", win: "Win", windows: "Win", meta: "Win", cmd: "Win", enter: "Enter", return: "Enter", esc: "Esc", escape: "Esc", tab: "Tab", backspace: "退格", delete: "Del", del: "Del", space: "空格", up: "↑", down: "↓", left: "←", right: "→", pageup: "PgUp", pagedown: "PgDn", home: "Home", end: "End", insert: "Ins",
+  回车: "Enter", 空格: "空格", 退格: "退格", 上: "↑", 下: "↓", 左: "←", 右: "→", play_pause: "播放/暂停", play: "播放/暂停", pause: "播放/暂停", next: "下一首", prev: "上一首", previous: "上一首", volume_up: "音量+", volume_down: "音量-", mute: "静音", stop: "停止" };
+const MEAN = { "ctrl+s": "保存", "ctrl+c": "复制", "ctrl+v": "粘贴", "ctrl+x": "剪切", "ctrl+z": "撤销", "ctrl+y": "重做", "ctrl+a": "全选", "ctrl+f": "查找", "ctrl+n": "新建", "ctrl+o": "打开", "ctrl+p": "打印", "ctrl+w": "关闭标签", "ctrl+t": "新标签", "ctrl+l": "地址栏", "ctrl+enter": "发送",
+  "alt+tab": "切换窗口", "alt+f4": "关闭窗口", "win+d": "显示桌面", "win+e": "打开资源管理器", enter: "确认 / 发送", esc: "取消", tab: "下一个", f5: "刷新", delete: "删除" };
+const RISKY = /发送|付款|支付|转账|删除|提交|下单|购买|清空|卸载|格式化|退出登录|注销|确认付款/;
+const clip = (s, n) => { const a = [...String(s == null ? "" : s)]; return a.length > n ? a.slice(0, n - 1).join("") + "…" : a.join(""); };
+const normCombo = (c) => String(c || "").toLowerCase().replace(/\s+/g, "");
+const keycaps = (c) => normCombo(c).split("+").filter(Boolean).map((k) => CAP[k] || (k.length === 1 ? k.toUpperCase() : k.toUpperCase()));
+
+function create(o = {}) {
+  const drv = o.driver || {};
+  const now = o.now || (() => Date.now());
+  const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const log = o.log || (() => {});
+  const sight = typeof o.sight === "function" ? o.sight : () => o.sight || null;
+  const cursor = o.cursor || (() => ({ x: 0.5, y: 0.5 }));
+  const L = { click: 240, keys: 180, type: 200, scroll: 140, glide: 200, unsure: 180, risky: 2500, send: 3000, idle: 2500, maxObserve: 45000, ...(o.lead || {}) };
+  const BASE = { ...L };   // 「正常速度」就是创建时的设置
+  const memFile = typeof o.memFile === "function" ? o.memFile : () => o.memFile || null;
+  let caps = null, capsP = null, fast = !!o.fast, watching = false;
+  let active = false, cur = null, last = null, intr = null, plan = null, planAt = -1, cd = null, lastPhys = 0, moveAnchor = null, perT = null, mem = null;
+
+  // ---------- 这台电脑有没有意图层、钩子 ----------
+  async function getCaps() {
+    if (caps) return caps;
+    if (!capsP) capsP = (async () => {
+      let c = {};
+      if (drv.handCaps) { try { c = (await drv.handCaps()) || {}; } catch (e) { c = {}; } }
+      caps = { overlay: !!(c.overlay && drv.intent), captureSafe: !!c.captureSafe, hooks: !!(c.hooks && drv.watch && drv.onUser) };
+      caps.on = caps.overlay || caps.hooks;
+      if (drv.onUser) { try { drv.onUser((e) => user(e)); } catch (e) {} }
+      log(`手：意图层 ${caps.overlay ? "有" + (caps.captureSafe ? "（截屏看不见它）" : "（截屏时先收起）") : "没有"}，分辨老师的手 ${caps.hooks ? "有" : "没有"}`);
+      return caps;
+    })();
+    return capsP;
+  }
+  const show = (ev) => { if (caps && caps.overlay) { try { drv.intent(ev); } catch (e) {} } };
+  async function watch(on) {
+    if (!caps || !caps.hooks || on === watching) return;
+    watching = on;
+    try { await drv.watch(on); } catch (e) { log("手：钩子没开起来：" + e.message); }
+  }
+
+  // ---------- 意图 → 意图层上画什么 ----------
+  function describe(it) { return WATCH.describeIntent(it); }
+  function view(it) {
+    const base = { op: "show", kind: it.kind, label: it.label ? clip(it.label, 24) : "", risky: !!it.risky, unsure: !!it.unsure, step: it.step || null };
+    if (it.kind === "click") return { ...base, x: it.x, y: it.y, box: it.box || null, from: cursor(), double: !!it.double, button: it.button || "left", text: (it.double ? "双击" : it.button === "right" ? "右键点" : "点击") + (it.label ? "「" + clip(it.label, 20) + "」" : "") };
+    if (it.kind === "keys") { const k = keycaps(it.combo); return { ...base, keys: k, mean: it.mean || MEAN[normCombo(it.combo)] || "", box: it.box || null, text: (it.label || "按 " + k.join(" + ")) }; }
+    if (it.kind === "type") return { ...base, typed: clip(it.text, 80), box: it.box || null, text: "将输入：" + clip(it.text, 30) };
+    if (it.kind === "scroll") return { ...base, x: it.x, y: it.y, dir: it.dir || "down", text: it.dir === "up" ? "往上滚" : "往下滚" };
+    return { ...base, text: it.label || "" };
+  }
+  // 预览多久：找得准的短、看图才认出来的长；同一个键连按只预览第一下；快速模式最短
+  function leadOf(it) {
+    const base = L[it.kind] == null ? 150 : L[it.kind];
+    if (fast) return Math.min(80, base);
+    if (it.repeat) return Math.min(60, base);
+    return base + (it.unsure ? L.unsure : 0);
+  }
+  // 光标滑过去：缓入缓出的一段，分成两批发（中间看一眼老师有没有接手）
+  function glide(from, to, ms) {
+    const dx = to.x - from.x, dy = to.y - from.y;
+    if (!(Math.hypot(dx, dy) >= 0.004) || ms < 30) return [];
+    const n = Math.max(4, Math.min(14, Math.round(ms / 16))), ev = [];
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      ev.push({ t: "move", x: from.x + dx * e, y: from.y + dy * e });
+      if (i < n) ev.push({ t: "sleep", ms: Math.round(ms / n) });
+    }
+    return ev;
+  }
+  const stopErr = (code = "INTERRUPTED") => Object.assign(new Error(code === "CANCELLED" ? "老师动了鼠标键盘，这一步取消了" : "老师接手了，我先停下"), { code });
+  async function waitWatching(ms) { const end = now() + ms; while (now() < end) { if (intr) return; await sleep(Math.min(30, Math.max(1, end - now()))); } }
+
+  // ---------- 动手：先亮意图，再做 ----------
+  //   it：{ kind:"click"|"keys"|"type"|"scroll", x, y, box, label, query, el, double, button, combo, text, dir, risky, confirmed, unsure, repeat, cdText }
+  //   ev：真正的鼠标键盘动作；inject：发给驱动（core/pc.js 的 inject：查前台窗口、看回报）
+  async function act(it, ev, inject) {
+    await getCaps();
+    if (!caps.on) return inject(ev);
+    if (intr) throw stopErr();
+    it = { ...it, risky: !!(it.risky || (it.label && RISKY.test(it.label))) };
+    cur = it; last = it;
+    const t0 = now(), lead = leadOf(it);
+    show(view(it));
+    try {
+      if (it.risky && !it.confirmed) {
+        const go = await countdown(it.cdText || (describe(it) || "做这一步"), it.cdMs || L.risky, { observe: !it.quietCancel });
+        if (!go) throw stopErr("CANCELLED");
+        show(view(it));
+      }
+      if ((it.kind === "click" || it.kind === "scroll") && it.x != null && lead > 0) {
+        const g = glide(cursor(), { x: it.x, y: it.y }, Math.min(L.glide, lead));
+        if (g.length) { const h = Math.ceil(g.length / 2) | 1; await inject(g.slice(0, h)); if (intr) throw stopErr(); if (g.length > h) await inject(g.slice(h)); }
+      }
+      const rest = lead - (now() - t0);
+      if (rest > 0) await waitWatching(rest);
+      if (intr) throw stopErr();
+      if (!caps.captureSafe) { show({ op: "clear" }); await sleep(34); }   // 老 Windows 截屏会把意图层截进去：动手前收起
+      else show({ op: "fire", kind: it.kind });
+      const r = await inject(ev);
+      cur = null;
+      return r;
+    } catch (e) { cur = null; if (!intr) show({ op: "clear" }); throw e; }
+  }
+
+  // ---------- 倒数：动一下鼠标 / 按任意键就取消 ----------
+  //   observe：取消以后要不要接着看老师做什么（替老师做事时要；主动帮忙时取消就是取消）
+  async function countdown(text, ms, co = {}) {
+    await getCaps();
+    if (!caps.on) return true;
+    const was = watching; await watch(true);
+    show({ op: "countdown", ms, text: clip(text, 40) + " · 动一下鼠标或按任意键就取消" });
+    let cx0 = null;
+    if (!caps.hooks && drv.cursor) { try { cx0 = (await drv.cursor()).cursor; } catch (e) {} }
+    const ok = await new Promise((resolve) => {
+      cd = { resolve, observe: co.observe !== false };
+      cd.t = setTimeout(() => { if (cd) { cd = null; resolve(true); } }, ms);
+      // 没有钩子：看光标有没有被挪开
+      if (cx0 && drv.cursor) {
+        const poll = async () => { while (cd) { await sleep(100); if (!cd) return; try { const c = (await drv.cursor()).cursor; if (c && Math.hypot(c.x - cx0.x, c.y - cx0.y) > 0.02 && cd) { clearTimeout(cd.t); const r = cd.resolve; cd = null; r(false); } } catch (e) {} } };
+        poll();
+      }
+    });
+    if (!was && !active) await watch(false);
+    show({ op: "countdown-end", ok });
+    return ok;
+  }
+
+  // ---------- 老师的手（驱动从钩子推过来的，只有真人的输入，没有模拟的） ----------
+  //   e：{ k:"m" 移动 | "d" 按下 | "u" 松开 | "w" 滚轮 | "kd" 按键, x, y（0～1）, b, vk, p（打了一个字，不说是什么）, mods }
+  function significant(e) {
+    if (e.k === "d" || e.k === "kd" || e.k === "w") return true;
+    if (e.k === "m") {
+      const t = now();
+      if (!moveAnchor || t - moveAnchor.t > 500) { moveAnchor = { x: e.x, y: e.y, t }; return false; }
+      return Math.hypot(e.x - moveAnchor.x, e.y - moveAnchor.y) > 0.03;   // 半秒内挪了一大截才算（碰了一下桌子不算）
+    }
+    return false;
+  }
+  function user(e) {
+    if (!e || typeof e !== "object") return;
+    lastPhys = now();
+    const sig = significant(e);
+    if (cd && sig) { clearTimeout(cd.t); const r = cd.resolve, obs = cd.observe; cd = null; r(false); if (!obs) return; }
+    if (intr) { record(e); return; }
+    if (!active || !sig) return;
+    const s = sight();
+    intr = { at: now(), intent: cur || last, plan: plan ? plan.slice(Math.max(0, planAt)) : null, events: [], before: texts(), fgBefore: s ? s.world.title() : null };
+    record(e);
+    show({ op: "clear" }); show({ op: "toast", text: "你接手了，我先停下，在旁边看着", tone: "info" });
+    log("手：老师接手了");
+    try { o.onInterrupt && o.onInterrupt(intr); } catch (x) {}
+  }
+  function record(e) {
+    if (e.k !== "d" && e.k !== "kd" && e.k !== "w") return;
+    const t = now(), ev = { ...e, t };
+    if (e.k === "d") {
+      const prev = [...intr.events].reverse().find((x) => x.k === "d");
+      if (prev && t - prev.t < 450 && Math.hypot(prev.x - e.x, prev.y - e.y) < 0.006) { prev.double = true; return; }   // 双击
+      ev.el = elementAt(e.x, e.y);
+      freshen();
+    }
+    if (e.k === "w" && intr.events.length && intr.events[intr.events.length - 1].k === "w") return;
+    intr.events.push(ev);
+    if (intr.events.length > 200) intr.events.shift();
+  }
+  // 老师点的是什么：慧眼世界模型里包住这个点的最小的东西（老师点之前的画面）
+  function elementAt(x, y) {
+    const s = sight(); const F = s && s.frame && s.frame(); if (!F) return null;
+    const px = x * F.w, py = y * F.h;
+    let best = null, ba = Infinity;
+    for (const e of s.world.list()) {
+      const b = e.box;
+      if (px < b.x - 2 || px > b.x + b.w + 2 || py < b.y - 2 || py > b.y + b.h + 2) continue;
+      const a = b.w * b.h * (e.label ? 1 : 4);
+      if (a < ba) { ba = a; best = e; }
+    }
+    return best ? { id: best.id, label: best.label || "", kind: best.kind, box: { x: best.box.x / F.w, y: best.box.y / F.h, w: best.box.w / F.w, h: best.box.h / F.h } } : null;
+  }
+  function texts() { const s = sight(); try { return s ? s.world.list().map((e) => e.label).filter(Boolean) : []; } catch (e) { return []; } }
+  // 老师点了以后，画面稳一点再看一遍（下一次点的时候，世界模型是点之前的样子）
+  function freshen() { clearTimeout(perT); perT = setTimeout(() => { const s = sight(); if (s) s.perceive().catch(() => {}); }, 350); if (perT.unref) perT.unref(); }
+
+  // ---------- 老师停手以后：说出为什么被打断、接下来怎么办 ----------
+  async function observe() {
+    if (!intr) return null;
+    const t0 = now();
+    while (now() - t0 < L.maxObserve && now() - lastPhys < L.idle) await sleep(80);
+    const still = now() - lastPhys < L.idle;
+    clearTimeout(perT);
+    const s = sight();
+    let after = [], fgAfter = null;
+    if (s) { try { await s.perceive(); after = texts(); fgAfter = s.world.title(); } catch (e) {} }
+    const rep = WATCH.analyze({ intent: intr.intent, events: intr.events, before: intr.before, after, fgBefore: intr.fgBefore, fgAfter });
+    if (still) { rep.next = "wait"; rep.understood = "你还在忙，我先不动。" + rep.understood.replace(/。?$/, "。") + "忙完了跟我说一声「接着做」"; }
+    if (rep.correction && !still) {
+      // 记下老师点的那个东西在窗口里的位置：同一个名字屏幕上有两处（会话列表里的「张三」、聊天标题的「张三」）时按位置挑
+      let rel = null; const F = s && s.frame && s.frame(), wr = s && s.world.win(), b = rep.correction.box;
+      if (F && wr && b) rel = { x: Math.round(((b.x + b.w / 2) * F.w - wr.x) / wr.w * 1000) / 1000, y: Math.round(((b.y + b.h / 2) * F.h - wr.y) / wr.h * 1000) / 1000 };
+      learn(rep.correction.want, rep.correction.got, s && s.app ? s.app() : "", { kind: rep.correction.kind, rel });
+    }
+    rep.ms = now() - intr.at;
+    intr = null;
+    show({ op: "toast", text: "我明白了：" + clip(rep.understood, 60), tone: "ok" });
+    return rep;
+  }
+
+  // ---------- 纠正记忆（存在本机：慧眼记忆/纠正.json） ----------
+  function loadMem() {
+    if (mem) return mem;
+    mem = { list: [] };
+    try { const f = memFile(); if (f && fs.existsSync(f)) { const j = JSON.parse(fs.readFileSync(f, "utf8")); if (Array.isArray(j.list)) mem.list = j.list; } } catch (e) {}
+    return mem;
+  }
+  function saveMem() { try { const f = memFile(); if (!f) return; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(mem, null, 1)); } catch (e) {} }
+  function learn(want, got, app, extra = {}) {
+    const M = loadMem(), w = TXT.norm(want);
+    if (!w || !TXT.norm(got) || w === TXT.norm(got)) return null;
+    let e = M.list.find((x) => x.want === w && (x.app || "") === (app || ""));
+    if (e) { e.got = got; e.n++; e.at = now(); } else { e = { want: w, wantRaw: String(want).slice(0, 40), got: String(got).slice(0, 40), app: app || "", n: 1, at: now() }; M.list.push(e); }
+    if (extra.kind) e.kind = extra.kind;
+    if (extra.rel) e.rel = extra.rel;
+    if (M.list.length > 300) M.list.splice(0, M.list.length - 300);
+    saveMem();
+    return e;
+  }
+  function correction(what, app) { const w = TXT.norm(what); if (!w) return null; return loadMem().list.find((x) => x.want === w && (!x.app || !app || x.app === app)) || null; }
+  function forget(what, app) { const w = TXT.norm(what), M = loadMem(); const n = M.list.length; M.list = M.list.filter((x) => !(x.want === w && (!app || x.app === app))); if (M.list.length !== n) saveMem(); }
+
+  // ---------- 开始 / 结束替老师做事；计划一览 ----------
+  async function start() { await getCaps(); if (!caps.on) return; active = true; await watch(true); }
+  async function stop() {
+    active = false; plan = null; planAt = -1;
+    if (cd) { clearTimeout(cd.t); const r = cd.resolve; cd = null; r(false); }
+    if (caps && caps.on) { show({ op: "clear", all: true }); if (!intr) await watch(false); }
+  }
+  function showPlan(steps) { plan = (steps || []).slice(0, 30).map((t) => clip(t, 40)); planAt = 0; if (caps && caps.overlay && caps.captureSafe) show({ op: "plan", steps: plan, at: 0 }); }
+  function step(i) { planAt = i; if (plan && caps && caps.overlay && caps.captureSafe) show({ op: "plan", steps: plan, at: i }); }
+  function say(text, tone) { show({ op: "toast", text: clip(text, 60), tone: tone || "info" }); }
+  // 快慢：fast 意图只闪一下就做；normal 每步先亮约 0.2 秒（默认）；slow 演示用，每步先亮 0.6 秒以上，看得清清楚楚
+  const SPEED = { fast: { click: 80, keys: 60, type: 60, scroll: 60, glide: 80, unsure: 80 }, normal: { click: BASE.click, keys: BASE.keys, type: BASE.type, scroll: BASE.scroll, glide: BASE.glide, unsure: BASE.unsure }, slow: { click: 700, keys: 550, type: 650, scroll: 450, glide: 450, unsure: 300 } };
+  function setSpeed(mode) { const v = SPEED[mode]; if (!v) return false; Object.assign(L, v); fast = false; return true; }
+  // 不看了（主动帮忙时被老师碰了一下：取消就是取消，不用分析）
+  function dismiss() { intr = null; clearTimeout(perT); show({ op: "clear" }); }
+
+  return {
+    act, countdown, start, stop, user, observe, dismiss, correction, learn, forget, plan: showPlan, step, say, describe,
+    caps: getCaps, interrupted: () => intr, busy: () => active, setFast: (v) => { fast = !!v; }, setSpeed, lead: L,
+  };
+}
+
+module.exports = { create, keycaps, MEAN, RISKY };

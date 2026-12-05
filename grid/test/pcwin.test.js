@@ -169,6 +169,58 @@ const ok = (m) => console.log("✓ " + m);
     d2.close();
     ok("慧眼的眼睛（LgEye）：C# 静态检查过；单独编译、编不过不影响原来的；LgPc / LgEye 编好的 DLL 下次直接用；Windows 自带 OCR；指纹算法和 JS 一模一样；caps / frame / hashes / ocr / uifast 一问一答");
   }
+  // 手：钩子只报真人的输入（模拟的不报）、打的字不说是什么；watch / cursor / clipfiles；老师的手一行一个推过来；意图层
+  {
+    const ps = P.PS(9), eye = P.EYE, bad = [];
+    for (const m of new Set([...ps.matchAll(/\[LgHook\]::(\w+)\(/g)].map((x) => x[1]))) if (!new RegExp(`public static [\\w<>\\[\\]]+ ${m}\\(`).test(eye)) bad.push("PowerShell 调了 LgHook 里没有的方法：" + m);
+    for (const f of ["SetWindowsHookEx", "UnhookWindowsHookEx", "CallNextHookEx", "GetModuleHandle", "GetMessage", "PostThreadMessage", "GetCurrentThreadId"]) if (!new RegExp(`static extern \\w+ ${f}\\(`).test(eye)) bad.push("钩子用了没声明的系统函数：" + f);
+    assert.deepEqual(bad, [], bad.join("\n"));
+    assert.ok(/SetWindowsHookEx\(14, mouseProc/.test(eye) && /SetWindowsHookEx\(13, keyProc/.test(eye), "装的是底层鼠标、键盘钩子");
+    assert.ok(/\(d\.flags & 0x3u\) == 0/.test(eye) && /\(d\.flags & 0x10u\) == 0/.test(eye), "带 INJECTED 标记的（捞小智自己发的模拟输入）不报");
+    assert.ok(/static LLProc mouseProc, keyProc;/.test(eye), "钩子委托存在静态字段里（不被回收）");
+    assert.ok(eye.includes('Push("{\\"k\\":\\"kd\\",\\"vk\\":0,\\"p\\":1}")') && !/Push\([^)]*vk\.ToString|ToUnicode|MapVirtualKey/.test(eye), "可打印的键只报「打了一个字」，不翻译成字");
+    assert.ok(/Console\.Out\.WriteLine\("LGEV " \+ s\)/.test(eye) && /writer = new Thread\(Write\)/.test(eye), "另一个线程把事件写出去，不卡钩子");
+    assert.ok(/'watch'\s+\{ if \(\[bool\]\$q\.on\) \{ Reply \$q\.id \$true \(\[LgHook\]::Start\(\)\) \}/.test(ps) && ps.includes("'cursor'  { Reply $q.id $true ([LgPc]::Stat()) }") && ps.includes("'clipfiles' { Reply $q.id $true (Lg-ClipFiles $q.paths) }"), "新请求");
+    assert.ok(ps.includes("SetFileDropList") && ps.includes("Set-Clipboard -Path $list"), "文件放进剪贴板（不行就换一种办法）");
+    // 一问一答 + 推过来的事件
+    const got3 = [];
+    let out3 = null;
+    const fake3 = () => {
+      const p = new EventEmitter(); p.stdin = new PassThrough(); p.stdout = new PassThrough(); p.stderr = new PassThrough(); p.kill = () => {}; out3 = p.stdout;
+      let b3 = "";
+      p.stdin.on("data", (d3) => { b3 += d3; let i; while ((i = b3.indexOf("\n")) >= 0) { const q = JSON.parse(b3.slice(0, i)); b3 = b3.slice(i + 1); got3.push(q);
+        const data = q.op === "caps" ? '{"eye":true,"ocr":true,"lang":"zh-Hans-CN","max":10000,"err":""}' : q.op === "cursor" ? '{"failed":0,"err":0,"moveMiss":0,"cx":0.25,"cy":0.5,"fgElev":0,"selfElev":0}' : "true";
+        p.stdout.write(`LGPC {"id":${q.id},"ok":true,"data":${data}}\n`); } });
+      setTimeout(() => p.stdout.write("LGPC_READY\n"), 5);
+      return p;
+    };
+    const sent = [], busy = [];
+    const d3 = P.create({ platform: "win32", spawn: fake3, cacheDir: fs.mkdtempSync(path.join(require("os").tmpdir(), "pcc-")), bar: (t) => busy.push(t), hideSelf: () => busy.push("hide"), showSelf: () => busy.push("show"), intentLayer: { send: (e) => sent.push(e) }, captureSafe: true });
+    assert.deepEqual(await d3.handCaps(), { overlay: true, captureSafe: true, hooks: true });
+    const evs = []; d3.onUser((e) => evs.push(e));
+    assert.equal(await d3.watch(true), true); assert.equal(got3.find((q) => q.op === "watch").on, true);
+    out3.write('LGEV {"k":"d","b":0,"x":0.5,"y":0.25}\nLGEV {"k":"kd","vk":0,"p":1}\nLGEV 坏的\n');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(evs, [{ k: "d", b: 0, x: 0.5, y: 0.25 }, { k: "kd", vk: 0, p: 1 }], "老师的手推过来了（坏的一行不管）");
+    assert.deepEqual((await d3.cursor()).cursor, { x: 0.25, y: 0.5 });
+    assert.equal(await d3.clipFiles(["C:\\a\\期末作业.docx"]), true); assert.deepEqual(got3.find((q) => q.op === "clipfiles").paths, ["C:\\a\\期末作业.docx"]);
+    assert.equal(d3.intent({ op: "show", kind: "click", x: 0.5, y: 0.5 }), true); assert.equal(sent[0].kind, "click", "意图交给意图层");
+    d3.busy("主动帮忙", { quiet: true }); d3.idle();
+    assert.ok(!busy.includes("hide") && !busy.includes("show"), "主动帮忙：不把捞小智缩下去，也不弹回来");
+    assert.ok(sent.some((e) => e.op === "clear" && e.all), "做完收起意图层");
+    d3.busy("替老师做事"); d3.idle(); assert.ok(busy.includes("hide") && busy.includes("show"), "替老师做事：照旧缩下去、做完弹回来");
+    d3.close();
+    // 意图层页面：透明、点不到、只认 lgIntent；打包带上
+    const html = fs.readFileSync(path.join(R, "app", "renderer", "intent.html"), "utf8");
+    assert.ok(/Content-Security-Policy" content="default-src 'none'/.test(html) && /pointer-events: none/.test(html) && /window\.lgIntent = /.test(html) && /background: transparent/.test(html), "意图层页面");
+    for (const op of ["show", "fire", "clear", "countdown", "countdown-end", "toast", "plan"]) assert.ok(html.includes(`ev.op === "${op}"`), "意图层认 " + op);
+    assert.ok(/prefers-reduced-motion/.test(html), "关了动画的电脑上不闪");
+    assert.ok(JSON.parse(read("xz/builder.json")).files.includes("app/renderer/intent.html"), "打包带上意图层页面");
+    const pcw = read("app/pcwin.js");
+    assert.ok(/setIgnoreMouseEvents\(true\)/.test(pcw) && /focusable: false/.test(pcw) && /if \(captureSafe\(\)\) \{ try \{ intentWin\.setContentProtection\(true\)/.test(pcw) && /winBuild\(\) >= 19041/.test(pcw), "意图层：鼠标穿过去、不抢焦点、新 Windows 上截屏看不见它（老 Windows 不设，免得截出一块黑）");
+    assert.ok(read("app/show.js").includes('notify: (m) => emit({ type: "note", text: "捞小智：" + m })'), "主动帮忙做了什么，告诉界面");
+    ok("手的 Windows 那层：钩子只报真人的输入、打的字不说是什么、另一个线程推出来；watch / cursor / clipfiles；意图层透明点不到、新 Windows 截屏看不见；主动帮忙不打扰老师的窗口");
+  }
   console.log("操作电脑（Windows 那层）：全部通过");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -263,11 +263,11 @@ function create(o = {}) {
       if (hint.label && c.el.label && TXT.sim(hint.label, c.el.label) >= 0.9) s += 0.15;
       if (hint.kind && hint.kind === c.el.kind) s += 0.05;
       const rel = relOf(c.el);
-      if (hint.rel && rel) s += 0.12 * Math.max(0, 1 - Math.hypot(hint.rel.x - rel.x, hint.rel.y - rel.y) / 0.25);
+      if (hint.rel && rel) s += 0.2 * Math.max(0, 1 - Math.hypot(hint.rel.x - rel.x, hint.rel.y - rel.y) / 0.25);
       return { c, s };
     }).sort((a, b) => b.s - a.s);
     const a = sc[0], b = sc[1];
-    return a.c.score >= 0.6 && (!b || a.s - b.s >= 0.15) ? a.c : null;
+    return a.c.score >= 0.6 && (!b || a.s - b.s >= 0.1) ? a.c : null;
   }
   async function find(look, what, opt = {}) {
     stat.finds++;

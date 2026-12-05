@@ -102,6 +102,7 @@ async function run(plan, env, o = {}) {
   for (let i = 0; i < steps.length; i++) {
     if (env.stopped && env.stopped()) { out.error = "老师点了停下"; break; }
     const st = Object.fromEntries(Object.entries(steps[i]).map(([k, v]) => [k, fill(v, vars)]));
+    if (env.onStep) { try { env.onStep(i); } catch (e) {} }   // 意图层上的计划一览：走到第几步
     const t1 = now(), rec = { i: i + 1, act: st.act, what: st.target || st.text || st.keys || st.appear || st.gone || "", ok: false };
     try {
       if (st.act === "open") { await env.open(st.target); await env.settle({ max: 6000, quiet: 500 }); rec.ok = true; }
@@ -138,6 +139,7 @@ async function run(plan, env, o = {}) {
     } catch (e) {
       rec.ok = false; rec.why = String(e.message || e).slice(0, 200); rec.ms = now() - t1; out.steps.push(rec);
       if (e.halt) out.halt = true;
+      if (e.code === "INTERRUPTED" || e.code === "CANCELLED") out.interrupted = e.code;   // 老师接手了：交给 core/pc.js 看老师做什么
       out.failed = { step: i + 1, act: st.act, why: rec.why };
       break;
     }
@@ -145,7 +147,7 @@ async function run(plan, env, o = {}) {
   }
   out.ok = out.done === steps.length && !out.failed && !out.error;
   out.ms = now() - t0;
-  if (!out.ok && env.see) { try { out.screen = await env.see(); } catch (e) {} }
+  if (!out.ok && !out.interrupted && env.see) { try { out.screen = await env.see(); } catch (e) {} }
   return out;
 }
 

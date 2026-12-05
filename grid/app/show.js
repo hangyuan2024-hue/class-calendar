@@ -111,7 +111,7 @@ function create(o) {
   const blender = () => blenderInst || (blenderInst = (o.blenderFactory || PPT("blender.js").create)({ dir: o.dir, log: (m) => log(m), ...(o.blenderOpt || {}) }));
   // 操作电脑（core/pc.js）：模拟鼠标键盘用别的软件（Windows 上 app/pcwin.js 动手）、执行命令装环境写代码（默认在「文档 / 捞小智工作区」）
   let pcInst = null;
-  const pc = () => pcInst || (pcInst = (o.pcFactory || PPT("pc.js").create)({ driver: o.pcDriver || null, log: (m) => log(m),
+  const pc = () => pcInst || (pcInst = (o.pcFactory || PPT("pc.js").create)({ driver: o.pcDriver || null, log: (m) => log(m), notify: (m) => emit({ type: "note", text: "捞小智：" + m }),
     workdir: () => o.pcWorkdir ? o.pcWorkdir() : path.join(o.documents ? o.documents() : path.join(require("os").homedir(), "Documents"), "捞小智工作区") }));
   // 操作电脑之前先问老师（core/permit.js）：弹确认框，可以「始终允许」，设置 → 安全里能改
   let blPvView = "viewport";   // 实时预览看哪个角度（界面上选）

@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<title>捞小智的意图</title>
+<!-- 捞小智的手：动手之前把「要做什么」画在屏幕上。整页透明、点不到（窗口本身也设成鼠标穿过），只有画出来的圈、标签、键帽、倒数看得见。
+     core/hand.js 通过 window.lgIntent({ op, ... }) 告诉这里画什么：
+       show（click / keys / type / scroll）、fire（按下去闪一下）、clear、countdown / countdown-end、toast、plan -->
+<style>
+  :root { --c: #4dabf7; --ink: #0f1d33; }
+  html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; pointer-events: none; user-select: none;
+    font: 14px/1.35 "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif; color: #fff; }
+  #path { position: fixed; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  #path .trail { fill: none; stroke: var(--c); stroke-width: 2.5; stroke-dasharray: 7 6; stroke-linecap: round; opacity: .9; animation: dash .6s linear infinite; }
+  @keyframes dash { to { stroke-dashoffset: -26; } }
+  .ring { position: fixed; border-radius: 50%; border: 3px solid var(--c); transform: translate(-50%, -50%); box-shadow: 0 0 0 3px rgba(255,255,255,.75), 0 0 22px var(--c); }
+  .ring.pulse::after { content: ""; position: absolute; inset: -10px; border-radius: 50%; border: 2px solid var(--c); opacity: .7; animation: pulse 1s ease-out infinite; }
+  @keyframes pulse { from { transform: scale(.7); opacity: .8; } to { transform: scale(1.35); opacity: 0; } }
+  .dot { position: fixed; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px #fff; }
+  .frame { position: fixed; border: 2px dashed var(--c); border-radius: 7px; background: color-mix(in srgb, var(--c) 10%, transparent); }
+  .pill { position: fixed; display: flex; gap: 8px; align-items: center; padding: 7px 13px; border-radius: 999px; background: rgba(15, 29, 51, .93); color: #fff; font-weight: 600;
+    white-space: nowrap; box-shadow: 0 8px 22px rgba(0,0,0,.32); border: 1px solid rgba(255,255,255,.14); }
+  .pill .ic { width: 18px; height: 18px; flex: none; }
+  .tag { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--c); color: var(--ink); }
+  .keys { position: fixed; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; background: rgba(15, 29, 51, .93); box-shadow: 0 10px 26px rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.14); transform: translateX(-50%); }
+  .kc { display: inline-block; min-width: 30px; text-align: center; padding: 6px 11px 7px; border-radius: 8px; background: #fff; color: #17263d; font-weight: 800; font-size: 15px;
+    border: 1px solid #c8d1dd; box-shadow: 0 3px 0 #96a3b6, 0 6px 14px rgba(0,0,0,.28); }
+  .plus { color: #9fb3cc; font-weight: 700; }
+  .mean { margin-left: 4px; color: #d0e4ff; font-weight: 600; }
+  .typing { position: fixed; max-width: 520px; padding: 10px 14px; border-radius: 12px; background: rgba(15, 29, 51, .93); box-shadow: 0 10px 26px rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.14); }
+  .typing .lab { font-size: 12px; color: #9fc3ee; margin-bottom: 4px; }
+  .typing .txt { font-size: 16px; font-weight: 600; white-space: pre-wrap; word-break: break-all; }
+  .typing .caret { display: inline-block; width: 2px; height: 1.1em; vertical-align: -2px; background: var(--c); margin-left: 2px; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .count { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 12px 18px 12px 12px; border-radius: 16px;
+    background: rgba(15, 29, 51, .95); box-shadow: 0 12px 30px rgba(0,0,0,.4); border: 1px solid rgba(255,169,77,.6); }
+  .count svg { width: 54px; height: 54px; transform: rotate(-90deg); }
+  .count .bg { fill: none; stroke: rgba(255,255,255,.15); stroke-width: 5; }
+  .count .fg { fill: none; stroke: #ffa94d; stroke-width: 5; stroke-linecap: round; }
+  .count .num { position: absolute; left: 12px; width: 54px; text-align: center; font-size: 20px; font-weight: 800; color: #ffd8a8; }
+  .count .t { font-size: 15px; font-weight: 600; max-width: 520px; }
+  .toast { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); padding: 9px 16px; border-radius: 12px; background: rgba(15, 29, 51, .94); box-shadow: 0 10px 26px rgba(0,0,0,.35);
+    border: 1px solid rgba(255,255,255,.14); font-weight: 600; max-width: 640px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .25s; }
+  .toast.ok { border-color: rgba(105,219,124,.7); } .toast.warn { border-color: rgba(255,169,77,.8); }
+  .plan { position: fixed; right: 18px; top: 110px; width: 270px; padding: 12px 14px; border-radius: 14px; background: rgba(15, 29, 51, .88); box-shadow: 0 10px 26px rgba(0,0,0,.3); border: 1px solid rgba(255,255,255,.12); }
+  .plan h4 { margin: 0 0 8px; font-size: 12px; color: #9fc3ee; font-weight: 700; letter-spacing: .04em; }
+  .plan ol { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+  .plan li { counter-increment: s; display: flex; gap: 8px; padding: 4px 0; color: #b9c7da; font-size: 13px; }
+  .plan li::before { content: attr(data-n); flex: none; width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,.12); font-size: 11px; display: grid; place-items: center; }
+  .plan li.done { color: #6f829c; text-decoration: line-through; } .plan li.done::before { content: "✓"; background: #2f9e44; color: #fff; }
+  .plan li.now { color: #fff; font-weight: 700; } .plan li.now::before { background: var(--c); color: var(--ink); }
+  .burst { position: fixed; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; border: 3px solid var(--c); animation: burst .35s ease-out forwards; }
+  @keyframes burst { to { transform: scale(3.2); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style></head>
+<body>
+<svg id="path" aria-hidden="true"><defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker></defs><g id="trails"></g></svg>
+<div id="layer"></div>
+<div id="fixed"></div>
+<script>
+(() => {
+  const L = document.getElementById("layer"), FX = document.getElementById("fixed"), TR = document.getElementById("trails"), SVGNS = "http://www.w3.org/2000/svg";
+  const W = () => window.innerWidth, H = () => window.innerHeight;
+  let shown = [], last = null, toastEl = null, toastT = null, cdEl = null, cdT = null, planEl = null;
+  const mk = (cls, css, text, parent) => { const d = document.createElement("div"); d.className = cls; Object.assign(d.style, css || {}); if (text != null) d.textContent = text; (parent || L).appendChild(d); return d; };
+  const px = (v) => Math.round(v) + "px";
+  function clearShow() { for (const e of shown) e.remove(); shown = []; TR.textContent = ""; }
+  const color = (ev) => (ev.risky ? "#ffa94d" : ev.unsure ? "#ffd43b" : "#4dabf7");
+  // 标签放哪：目标（连同它的虚线框）右边 → 上面 → 下面 → 左边，挑第一个放得下、不压住目标的；别挡住旁边那一行（老师可能正想点它）
+  function placePill(el, x, y, gap, frame) {
+    const r = el.getBoundingClientRect(), w = r.width, h = r.height;
+    const f = frame || { l: x - gap, t: y - gap, r: x + gap, b: y + gap };
+    const cands = [[f.r + 12, y - h / 2], [x - w / 2, f.t - h - 10], [x - w / 2, f.b + 10], [f.l - w - 12, y - h / 2]];
+    const fits = ([l, t]) => l >= 8 && t >= 56 && l + w <= W() - 8 && t + h <= H() - 8;
+    const c = cands.find(fits) || cands[1];
+    el.style.left = px(Math.max(8, Math.min(W() - w - 8, c[0]))); el.style.top = px(Math.max(8, Math.min(H() - h - 8, c[1])));
+  }
+  const cursorIcon = () => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l13 8-6 1.5L9 19z" fill="#fff" stroke="#0f1d33" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+  function pill(ev, x, y, gap, frame) {
+    const p = mk("pill", { left: "-999px", top: "-999px" });
+    p.innerHTML = cursorIcon();
+    p.appendChild(document.createTextNode(ev.text || ""));
+    const tags = [];
+    if (ev.step) tags.push(ev.step);
+    if (ev.risky) tags.push("要小心"); else if (ev.unsure) tags.push("看图认的");
+    if (ev.button === "right") tags.push("右键");
+    for (const t of tags) mk("tag", null, t, p);
+    shown.push(p); placePill(p, x, y, gap, frame);
+    return p;
+  }
+  function trail(from, x, y) {
+    if (!from) return;
+    const fx = from.x * W(), fy = from.y * H(), dx = x - fx, dy = y - fy, d = Math.hypot(dx, dy);
+    if (d < 40) return;
+    const cx = (fx + x) / 2 - dy * 0.18, cy = (fy + y) / 2 + dx * 0.18, k = Math.max(0, (d - 26) / d);   // 箭头停在圈外
+    const ex = fx + (x - fx) * k + (cx - (fx + x) / 2) * 0.1, ey = fy + (y - fy) * k + (cy - (fy + y) / 2) * 0.1;
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("d", `M${fx},${fy} Q${cx},${cy} ${ex},${ey}`); p.setAttribute("class", "trail"); p.setAttribute("marker-end", "url(#ah)"); p.style.color = getComputedStyle(document.documentElement).getPropertyValue("--c");
+    TR.appendChild(p);
+  }
+  function show(ev) {
+    clearShow();
+    document.documentElement.style.setProperty("--c", color(ev));
+    last = ev;
+    if (ev.kind === "click" || ev.kind === "scroll") {
+      const x = ev.x * W(), y = ev.y * H();
+      if (ev.box) shown.push(mk("frame", { left: px(ev.box.x * W() - 4), top: px(ev.box.y * H() - 4), width: px(ev.box.w * W() + 8), height: px(ev.box.h * H() + 8) }));
+      const r = 22;
+      const frame = ev.box ? { l: ev.box.x * W() - 4, t: ev.box.y * H() - 4, r: (ev.box.x + ev.box.w) * W() + 4, b: (ev.box.y + ev.box.h) * H() + 4 } : null;
+      shown.push(mk("ring pulse", { left: px(x), top: px(y), width: px(r * 2), height: px(r * 2) }));
+      if (ev.double) shown.push(mk("ring", { left: px(x), top: px(y), width: px(r * 2 + 16), height: px(r * 2 + 16) }));
+      shown.push(mk("dot", { left: px(x), top: px(y) }));
+      if (ev.kind === "scroll") shown.push(mk("pill", { left: px(x + 30), top: px(y - 16) }, ev.dir === "up" ? "↑ 往上滚" : "↓ 往下滚"));
+      trail(ev.from, x, y);
+      pill(ev, x, y, r + 10, frame && { l: Math.min(frame.l, x - r - 6), t: Math.min(frame.t, y - r - 6), r: Math.max(frame.r, x + r + 6), b: Math.max(frame.b, y + r + 6) });
+    } else if (ev.kind === "keys") {
+      const box = mk("keys", {});
+      (ev.keys || []).forEach((k, i) => { if (i) mk("plus", null, "+", box); mk("kc", null, k, box); });
+      if (ev.mean) mk("mean", null, ev.mean, box);
+      for (const t of [ev.step, ev.risky ? "要小心" : null].filter(Boolean)) mk("tag", { marginLeft: "4px" }, t, box);
+      const bh = box.getBoundingClientRect().height || 56;
+      const y = ev.box ? Math.max(56, ev.box.y * H() - bh - 12) : H() - 270;
+      box.style.left = px(ev.box ? Math.max(120, Math.min(W() - 120, (ev.box.x + ev.box.w / 2) * W())) : W() / 2); box.style.top = px(y);
+      shown.push(box);
+    } else if (ev.kind === "type") {
+      const c = mk("typing", { left: "-999px", top: "-999px" });
+      mk("lab", null, "将输入" + (ev.step ? " · " + ev.step : ""), c);
+      const t = mk("txt", null, "", c); t.textContent = ev.typed || ""; mk("caret", null, null, t);
+      const r = c.getBoundingClientRect();
+      const x = ev.box ? ev.box.x * W() : W() / 2 - r.width / 2, y = ev.box ? (ev.box.y + ev.box.h) * H() + 10 : H() - 170;
+      c.style.left = px(Math.max(8, Math.min(W() - r.width - 8, x))); c.style.top = px(Math.min(H() - r.height - 8, y));
+      shown.push(c);
+    } else if (ev.text) {
+      pill(ev, W() / 2, H() - 160, 0);
+    }
+  }
+  function fire() {
+    if (!last || last.x == null) { clearShow(); return; }
+    const b = mk("burst", { left: px(last.x * W()), top: px(last.y * H()) }); setTimeout(() => b.remove(), 400);
+    clearShow();
+  }
+  function countdown(ev) {
+    endCount();
+    const ms = Math.max(300, ev.ms || 3000), R = 22, C = 2 * Math.PI * R;
+    cdEl = mk("count", {}, null, FX);
+    cdEl.innerHTML = `<svg viewBox="0 0 54 54" aria-hidden="true"><circle class="bg" cx="27" cy="27" r="${R}"/><circle class="fg" cx="27" cy="27" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg><div class="num"></div>`;
+    mk("t", null, ev.text || "", cdEl);
+    const fg = cdEl.querySelector(".fg"), num = cdEl.querySelector(".num"), t0 = performance.now();
+    const tick = () => { if (!cdEl) return; const left = Math.max(0, ms - (performance.now() - t0)); num.textContent = Math.ceil(left / 1000); fg.setAttribute("stroke-dashoffset", String(C * (1 - left / ms))); if (left > 0) cdT = requestAnimationFrame(tick); };
+    tick();
+  }
+  function endCount(ev) {
+    if (cdT) cancelAnimationFrame(cdT); cdT = null;
+    if (!cdEl) return;
+    const el = cdEl; cdEl = null;
+    if (ev && ev.ok === false) { el.querySelector(".t").textContent = "好的，不做了"; setTimeout(() => el.remove(), 900); } else el.remove();
+  }
+  function toast(ev) {
+    if (!toastEl) toastEl = mk("toast", {}, "", FX);
+    toastEl.className = "toast" + (ev.tone === "ok" ? " ok" : ev.tone === "warn" ? " warn" : "");
+    toastEl.textContent = ev.text || ""; toastEl.style.opacity = "1";
+    clearTimeout(toastT); toastT = setTimeout(() => { if (toastEl) toastEl.style.opacity = "0"; }, ev.ms || 4500);
+  }
+  function plan(ev) {
+    if (!planEl) { planEl = mk("plan", {}, null, FX); }
+    planEl.innerHTML = "<h4>接下来</h4><ol></ol>";
+    const ol = planEl.querySelector("ol"), at = ev.at || 0, steps = ev.steps || [];
+    steps.forEach((s, i) => { if (i < at - 1 || i > at + 5) return; const li = document.createElement("li"); li.dataset.n = String(i + 1); li.textContent = s; if (i < at) li.className = "done"; else if (i === at) li.className = "now"; ol.appendChild(li); });
+    if (steps.length) { const h = planEl.querySelector("h4"); h.textContent = `接下来 · 第 ${Math.min(steps.length, at + 1)} / ${steps.length} 步`; }
+  }
+  function clearAll() { clearShow(); endCount(); if (planEl) { planEl.remove(); planEl = null; } if (toastEl) { toastEl.remove(); toastEl = null; } last = null; }
+  window.lgIntent = (ev) => {
+    try {
+      if (!ev || typeof ev !== "object") return;
+      if (ev.op === "show") show(ev);
+      else if (ev.op === "fire") fire();
+      else if (ev.op === "clear") { if (ev.all) clearAll(); else clearShow(); }
+      else if (ev.op === "countdown") countdown(ev);
+      else if (ev.op === "countdown-end") endCount(ev);
+      else if (ev.op === "toast") toast(ev);
+      else if (ev.op === "plan") plan(ev);
+    } catch (e) {}
+  };
+})();
+</script>
+</body></html>

@@ -22,6 +22,7 @@
     "app/eyes.js",
     "app/pcbar-preload.js",
     "app/renderer/pc-bar.html",
+    "app/renderer/intent.html",
     "app/ppthost.js",
     "app/classroom.js",
     "app/clspre.js",
