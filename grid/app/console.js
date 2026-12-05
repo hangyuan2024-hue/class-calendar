@@ -49,7 +49,8 @@ function create(o) {
       const s = src.find((z) => x.id && String(z.id).split(":")[1] === String(x.id)) || src.find((z) => x.title && z.name === x.title);
       if (s && s.thumbnail && !s.thumbnail.isEmpty()) out[lane] = "data:image/jpeg;base64," + s.thumbnail.toJPEG(62).toString("base64");
     }
-    if (Object.keys(out).length) tell("console-thumbs", out);
+    if (!Object.keys(out).length || !w || w.isDestroyed() || !w.isVisible() || w.isMinimized()) return;   // 拍的时候老师把操控台收起来了：不发
+    tell("console-thumbs", out);
   }
   function startThumbs() { stopThumbs(); timer = setInterval(() => { thumbs().catch(() => {}); }, o.thumbMs || 1500); if (timer.unref) timer.unref(); }
   function stopThumbs() { if (timer) clearInterval(timer); timer = null; }

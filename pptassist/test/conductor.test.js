@@ -11,6 +11,10 @@ const CD = require("../core/conductor");
 
 const ok = (m) => console.log("✓ " + m);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 等到条件成立（最多 ms 毫秒）：别用固定的「睡一会儿再看」，Windows 上计时器粗、机器忙时会慢一截
+const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(15); } return !!fn(); };
+// 没跑完进程就自己退了（还有线在等一个永远不会来的事，比如点了「停下」没叫醒它）：算没通过，别悄悄当成通过
+process.on("exit", (c) => { if (!c) { console.error("✗ 测试没跑完进程就退出了：有线在等一个永远不会来的事（比如停下以后没叫醒）"); process.exitCode = 1; } });
 
 // 假大模型：看这是哪条线、已经走到第几步，按剧本出下一步
 function fakeLLM(scripts, thinkMs = 120) {
@@ -40,11 +44,10 @@ function fakeKit(handMs = 40, switchMs = 25) {
   const gui = (name) => ({ name, desc: name, params: { lane: { type: "string" }, app: { type: "string" } }, say: (a) => `${name}@${a.app || ""}`,
     run: async (a) => {
       k.inHand++; k.maxInHand = Math.max(k.maxInHand, k.inHand);
-      const at = Date.now();
-      assert.ok(k.idle > 2000, "老师在动鼠标的时候不许动手");
-      await sleep(handMs);
-      k.log.push({ name, app: a.app, front: k.front, at, end: Date.now() });
-      k.inHand--;
+      // 老师在动鼠标的时候开始的动作照样记下来（teacher: true），由测试去查；别在这里 assert：抛出来的错会被指挥当成「工具失败」接住，这一下也就没记上
+      const at = Date.now(), teacher = !(k.idle > 2000);
+      try { await sleep(handMs); } finally { k.inHand--; }
+      k.log.push({ name, app: a.app, front: k.front, at, end: Date.now(), teacher });
       return { ok: true, saw: `${a.app} 上的东西` };
     } });
   k.tools = (kind) => (kind === "gui" ? [gui("pc_see"), gui("pc_click"), gui("pc_type")] : kind === "web" ? [{ name: "web_search", desc: "搜", params: {}, say: () => "搜", run: async () => { await sleep(60); return { hits: ["一条结果"] }; } }] : []);
@@ -149,24 +152,67 @@ const T = (app, lane) => [["pc_type", { app, lane }]];
     await sleep(250);
     k.idle = 0; const tStop = Date.now();   // 老师抓起了鼠标
     await sleep(400);
-    const during = k.log.filter((x) => x.at > tStop + 60);
+    // 老师抓鼠标之前已经拿到手的那一下，可能晚一点点才真正动（切窗口要时间）：留 150 毫秒
+    const during = k.log.filter((x) => x.at > tStop + 150);
     assert.equal(during.length, 0, "老师在用鼠标：没有一条线动手");
     assert.ok(events.some((e) => e.stage === "hand" && e.teacher), "告诉操控台：老师在用，几条线先等着");
-    k.idle = Infinity;   // 老师放手了
-    await sleep(200);
-    assert.ok(k.log.some((x) => x.at > tStop + 400), "老师停手以后接着做");
-    // 老师接手「乙」那条线：所有 gui 线让手，乙的窗口拿到前面；还回来以后接着做
+    const tFree = Date.now(); k.idle = Infinity;   // 老师放手了
+    assert.ok(await until(() => k.log.some((x) => x.at >= tFree)), "老师停手以后接着做");
+    // 老师接手「乙」那条线：所有 gui 线让手，乙的窗口拿到前面；还回来以后马上接着做
     await run.takeover("q");
     const tT = Date.now(); await sleep(300);
-    assert.ok(!k.log.some((x) => x.at > tT + 60) && k.fronts.some(([a, t]) => a === "WPS" && t), "老师接手：谁都不动手，乙的软件拿到前面给老师");
-    run.giveBack(); await sleep(150);
-    assert.ok(k.log.some((x) => x.at > tT + 300), "还回来以后接着做");
+    assert.ok(!k.log.some((x) => x.at > tT + 150) && k.fronts.some(([a, t]) => a === "WPS" && t), "老师接手：谁都不动手，乙的软件拿到前面给老师");
+    const tG = Date.now(); run.giveBack();
+    assert.ok(await until(() => k.log.some((x) => x.at >= tG)), "还回来以后接着做");
     run.pause("p"); const nP = llm.calls.filter((c) => c.title === "甲").length; await sleep(300);
     assert.ok(llm.calls.filter((c) => c.title === "甲").length <= nP + 1, "暂停的线不再往下想");
     run.stop();
     const res = await run.wait();
     assert.ok(res.lanes.every((l) => ["stopped", "done"].includes(l.state)), "停下：每条线都停了：" + JSON.stringify(res.lanes.map((l) => l.state)));
     ok("老师一动鼠标键盘，所有 gui 线停下、老师停手几秒后接着做；老师接手某条线（窗口拿到前面给老师）、还回来接着做；暂停一条、全部停下");
+  }
+
+  // ---------------- 手：等老师的时候一叫就醒 ----------------
+  {
+    // 等老师停手是隔一会儿看一眼；老师点「还给捞小智」、暂停的线接着做，要马上醒，不能等满这一下。
+    // 这里给手一个「永远睡不醒」的 sleep：只有叫醒才能往下走，跟机器快慢、计时器粗细都没关系
+    let idle = 0; const evs = [];
+    const hand = CD.makeHand({ now: Date.now, sleep: () => new Promise(() => {}), emit: (e) => evs.push(e), userIdleMs: () => idle, teacherQuietMs: 300 });
+    const lane = { id: "a", app: "WPS" };
+    let got = false; hand.acquire(lane).then(() => { got = true; });
+    await sleep(50);
+    assert.ok(!got && evs.some((e) => e.stage === "hand" && e.teacher), "老师在用：手不给，并且告诉操控台");
+    hand.kick(); await sleep(50);
+    assert.ok(!got && evs.filter((e) => e.teacher).length === 1, "老师还在用的时候叫醒：看一眼还在用，接着等（不重复报）");
+    idle = Infinity; hand.kick();
+    assert.ok(await until(() => got, 1500), "老师还回来、叫一声：马上把手给等着的线");
+    hand.release(lane);
+    ok("手：等老师的时候一叫就醒（老师还回来、暂停的线接着做都不用等满一轮）；老师还在用就接着等");
+  }
+
+  // ---------------- 线在睡（暂停了、在干等）：点「接着做」「停下」马上醒 ----------------
+  {
+    // 同样给指挥一个「永远睡不醒」的 sleep：线只有被叫醒才能往下走
+    const never = () => new Promise(() => {});
+    const scripts = { 等回复: [[["lane_wait", { seconds: 30, why: "等对方回" }]], "等到了"], 写稿: [[["board_get", {}]], [["board_get", {}]], [["board_get", {}]], "写好了"] };
+    const llm = fakeLLM(scripts, 40);
+    const run = CD.create({ llm, sleep: never }).start({ goal: "x", lanes: [{ id: "w", title: "等回复", kind: "think", todo: "等" }, { id: "s", title: "写稿", kind: "think", todo: "写" }] });
+    let res = null; run.wait().then((r) => { res = r; });
+    const n = (t) => llm.calls.filter((c) => c.title === t).length;
+    const laneOf = (id) => run.state().lanes.find((l) => l.id === id);
+    assert.ok(await until(() => n("写稿") >= 1), "写稿开始想了");
+    run.pause("s");
+    assert.ok(await until(() => run.steps("s").length >= 1), "这一轮想完、看了黑板");
+    await sleep(60);   // 下一轮开头看到暂停，睡下了
+    const nS = n("写稿");
+    run.resume("s");
+    assert.ok(await until(() => n("写稿") > nS, 1500), "点「接着做」：暂停的线马上接着想（不用等满一轮）");
+    assert.ok(await until(() => laneOf("w").state === "idle"), "等回复的线在干等 30 秒");
+    assert.ok(await until(() => laneOf("s").state === "done"), "写稿的线做完了");
+    run.stop("w");
+    assert.ok(await until(() => res, 1500), "点「停下」：干等的线马上停（不用等满 30 秒）");
+    assert.ok(laneOf("w").state === "stopped" && laneOf("s").state === "done" && n("等回复") === 1, "停下的线不再往下想：" + JSON.stringify(res.lanes.map((l) => l.state)));
+    ok("线在睡（暂停了、在干等）：点「接着做」马上接着想、点「停下」马上停，都不用等满一轮");
   }
 
   // ---------------- 一句话目标让大模型拆 ----------------
@@ -207,5 +253,5 @@ const T = (app, lane) => [["pc_type", { app, lane }]];
     ok("接上真的 pc.js：gui 线只拿到看和动手的工具（切窗口、开软件、干等由指挥统一做）；按软件名的别名找窗口；在假桌面上真的搜了歌");
   }
   console.log("宏观并行：全部通过");
-  process.exit(0);
+  process.exitCode = 0; process.removeAllListeners("exit"); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

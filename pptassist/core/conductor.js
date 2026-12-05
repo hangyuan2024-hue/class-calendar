@@ -101,6 +101,10 @@ function findCycle(lanes) {
 function makeHand(o) {
   const now = o.now, sleep = o.sleep;
   let holder = null, last = null, front = null, pumping = false;
+  // 等老师的时候隔一会儿看一眼；老师点了「还给捞小智」、暂停的线接着做时马上醒（不用等满这一下）
+  let wake = null;
+  const nap = (ms) => new Promise((r) => { wake = r; Promise.resolve(sleep(ms)).then(() => r()); }).then(() => { wake = null; });
+  const kick = () => { if (wake) { const w = wake; wake = null; w(); } pump(); };
   const q = [];   // { lane, at, resolve, reject }
   const st = { grants: 0, switches: 0, switchMs: 0, waitMs: 0, busyMs: 0, teacherWaits: 0, since: 0, maxWait: 0 };
   function acquire(lane) {
@@ -131,7 +135,7 @@ function makeHand(o) {
       let told = false;
       while (o.userIdleMs && o.userIdleMs() < (o.teacherQuietMs || 2500)) {
         if (!told) { told = true; st.teacherWaits++; o.emit({ stage: "hand", holder: null, teacher: true, say: "老师在用鼠标键盘，几条线先等着" }); }
-        await sleep(400);
+        await nap(400);
       }
       for (const x of q.filter((y) => y.lane.stopped)) { q.splice(q.indexOf(x), 1); x.reject(new Error("停下了")); }
       const pick = choose();
@@ -152,7 +156,7 @@ function makeHand(o) {
     await fn();
     front = lane.app; st.switches++; st.switchMs += now() - t0;
   }
-  return { acquire, release, toFront, holder: () => holder, front: () => front, setFront: (app) => { front = app; }, kick: pump, stats: () => ({ ...st }), drop: (lane) => { for (const x of q.filter((y) => y.lane === lane)) { q.splice(q.indexOf(x), 1); x.reject(new Error("停下了")); } } };
+  return { acquire, release, toFront, holder: () => holder, front: () => front, setFront: (app) => { front = app; }, kick, stats: () => ({ ...st }), drop: (lane) => { for (const x of q.filter((y) => y.lane === lane)) { q.splice(q.indexOf(x), 1); x.reject(new Error("停下了")); } } };
 }
 
 function create(o = {}) {
@@ -195,6 +199,10 @@ function create(o = {}) {
     const conc = Math.max(1, o.conc || 4);
     let thinking = 0;   // 同时在想的线（云端也别一下开太多）
     const slot = async () => { while (thinking >= conc) await sleep(60); thinking++; };
+    // 线在睡（暂停了、在干等）：隔一会儿看一眼；点了「停下」「接着做」马上叫醒，不用等满这一下
+    const naps = new Map();
+    const doze = (l, ms) => new Promise((r) => { naps.set(l, r); Promise.resolve(sleep(ms)).then(() => r()); }).then(() => { naps.delete(l); });
+    const rouse = (l) => { const w = naps.get(l); if (w) { naps.delete(l); w(); } };
 
     async function runLane(l) {
       l.state = "run"; l.t = now(); laneEv(l);
@@ -208,7 +216,7 @@ function create(o = {}) {
         { name: "board_get", desc: "看黑板上别的线交来的东西（不写 key 列出有哪些）", params: { key: { type: "string" } }, say: (x) => (x.key ? `看黑板上的「${str(x.key, 20)}」` : "看黑板"),
           run: async (x) => (x.key ? (board.has(x.key) ? { value: board.get(x.key).value } : { error: "黑板上没有「" + x.key + "」" }) : { keys: [...board.keys()] }) },
         { name: "lane_wait", desc: "等一会儿（软件在下载、加载、渲染，或者等对方回复）：手先给别的线用", params: { seconds: { type: "number" }, why: { type: "string" } }, say: (x) => `等 ${Math.round(+x.seconds || 3)} 秒${x.why ? "：" + str(x.why, 20) : ""}`,
-          run: async (x) => { l.yieldNext = true; l.state = "idle"; laneEv(l); await sleep(Math.max(0.5, Math.min(60, +x.seconds || 3)) * 1000); l.state = "run"; laneEv(l); return { ok: true, note: "等完了：先看一眼现在怎么样了" }; } },
+          run: async (x) => { l.yieldNext = true; l.state = "idle"; laneEv(l); const end = now() + Math.max(0.5, Math.min(60, +x.seconds || 3)) * 1000; while (!l.stopped && now() < end) await doze(l, end - now()); l.state = "run"; laneEv(l); return { ok: true, note: "等完了：先看一眼现在怎么样了" }; } },
         { name: "lane_done", desc: "这条线做完了（或者做不了）：result 一两句话，give 是交给别的线的东西", params: { ok: { type: "boolean" }, result: { type: "string" }, give: { type: "string" } }, req: ["result"], say: () => "交结果",
           run: async (x) => { finished = { ok: x.ok !== false, result: str(x.result, 600), give: x.give != null ? str(x.give, MAX_TEXT) : null }; return { ok: true }; } },
       ];
@@ -218,9 +226,10 @@ function create(o = {}) {
       const schema = tools.map((t) => ({ type: "function", function: { name: t.name, description: typeof t.desc === "string" ? t.desc : String(t.desc || ""), parameters: { type: "object", properties: t.params || {}, required: t.req || [] } } }));
       const rounds = o.rounds || 24;
       for (let round = 0; round < rounds && !finished; round++) {
-        while (l.paused && !l.stopped) await sleep(200);
+        while (l.paused && !l.stopped) await doze(l, 200);
         if (l.stopped) throw new Error("停下了");
         await slot();
+        if (l.stopped) { thinking--; throw new Error("停下了"); }
         let r; const ta = now();
         try { r = await think(modelOf(l.kind), msgs, { tools: schema }); } finally { thinking--; l.active += now() - ta; }
         if (l.stopped) throw new Error("停下了");
@@ -298,8 +307,8 @@ function create(o = {}) {
       state: () => ({ id, goal, t0, done: R.done, lanes: R.lanes.map(pub), board: [...board.entries()].map(([k, v]) => ({ key: k, by: v.by })), stats: R.result ? R.result.stats : null, hand: { holder: hand.holder() ? hand.holder().id : null, front: hand.front(), ...hand.stats() }, takeover: R.takeover }),
       steps: (laneId) => { const l = byId(laneId); return l ? l.steps.slice() : []; },
       pause: (laneId) => { for (const l of laneId ? [byId(laneId)].filter(Boolean) : R.lanes) { l.paused = true; laneEv(l); } return true; },
-      resume: (laneId) => { for (const l of laneId ? [byId(laneId)].filter(Boolean) : R.lanes) { l.paused = false; laneEv(l); } hand.kick(); return true; },
-      stop: (laneId) => { for (const l of laneId ? [byId(laneId)].filter(Boolean) : R.lanes) { if (["done", "fail", "skip"].includes(l.state)) continue; l.stopped = true; hand.drop(l); if (l.state === "wait") { l.state = "stopped"; laneEv(l); } } setTimeout(() => R.tick && R.tick(), 0); return true; },
+      resume: (laneId) => { for (const l of laneId ? [byId(laneId)].filter(Boolean) : R.lanes) { l.paused = false; rouse(l); laneEv(l); } hand.kick(); return true; },
+      stop: (laneId) => { for (const l of laneId ? [byId(laneId)].filter(Boolean) : R.lanes) { if (["done", "fail", "skip"].includes(l.state)) continue; l.stopped = true; rouse(l); hand.drop(l); if (l.state === "wait") { l.state = "stopped"; laneEv(l); } } setTimeout(() => R.tick && R.tick(), 0); return true; },
       // 老师要自己操作某条线的软件：所有 gui 线让出手，那个窗口放到前面，老师用完点「还给捞小智」
       takeover: async (laneId) => { const l = byId(laneId); if (!l) return false; R.takeover = l.id; ev({ stage: "hand", holder: null, teacher: true, takeover: l.id, say: `老师在操作「${l.title}」` }); if (l.app && o.kit && o.kit.front) { try { await o.kit.front(l, { teacher: true }); } catch (e) {} } return true; },
       giveBack: () => { R.takeover = null; ev({ stage: "hand", holder: null, teacher: false, say: "老师把手还给捞小智了" }); hand.kick(); return true; },
@@ -322,4 +331,4 @@ function create(o = {}) {
   return { tool, plan, start, run: (id) => runs.get(id) || null, runs: () => [...runs.values()].map((r) => r.state()), stopAll: () => { for (const r of runs.values()) r.stop(); } };
 }
 
-module.exports = { create, normPlan, sameApp, LANE_SYS, PLAN_SYS, KINDS };
+module.exports = { create, normPlan, sameApp, makeHand, LANE_SYS, PLAN_SYS, KINDS };

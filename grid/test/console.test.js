@@ -9,6 +9,8 @@ const os = require("os");
 const path = require("path");
 const ok = (m) => console.log("✓ " + m);
 const R = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+// 等到条件成立（最多 ms 毫秒）：Windows 上计时器粗、机器忙时会慢一截，别用固定的「睡一会儿再看」
+const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 15)); } return !!fn(); };
 
 (async () => {
   // ---------- 接线 ----------
@@ -74,7 +76,7 @@ const R = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
     // 缩略图：按窗口句柄对上是哪条线的软件
     C.onMulti({ type: "multi", stage: "lane", run: "m1", lane: { id: "a", win: { id: 4242, title: "酷狗音乐" } } });
     C.onMulti({ type: "multi", stage: "lane", run: "m1", lane: { id: "b", win: { id: 9, title: "工作簿1 - WPS 表格" } } });
-    await new Promise((r) => setTimeout(r, 120));
+    await until(() => w.sent.some(([ch, e]) => ch === "console-thumbs" && e.a && e.b));
     const th = w.sent.filter(([ch]) => ch === "console-thumbs").pop();
     assert.ok(th && th[1].a === "data:image/jpeg;base64," + Buffer.from("kugou").toString("base64") && th[1].b === "data:image/jpeg;base64," + Buffer.from("wps").toString("base64"), "缩略图按窗口句柄（对不上按标题）找到各条线的软件：" + JSON.stringify(th && Object.keys(th[1])));
     assert.ok(w.sent.some(([ch, e]) => ch === "console-ev" && e.stage === "lane"), "事件转给页面");
