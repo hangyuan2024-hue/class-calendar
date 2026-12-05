@@ -1,0 +1,134 @@
+[
+ {
+  "cond": "没有经验",
+  "i": 1,
+  "song": "稻香",
+  "ok": true,
+  "rounds": 3,
+  "wasted": 1,
+  "auto": false,
+  "inputs": 2,
+  "ms": 1792
+ },
+ {
+  "cond": "没有经验",
+  "i": 2,
+  "song": "夜曲",
+  "ok": true,
+  "rounds": 3,
+  "wasted": 1,
+  "auto": false,
+  "inputs": 2,
+  "ms": 1685
+ },
+ {
+  "cond": "没有经验",
+  "i": 3,
+  "song": "晴天",
+  "ok": true,
+  "rounds": 3,
+  "wasted": 1,
+  "auto": false,
+  "inputs": 2,
+  "ms": 1699
+ },
+ {
+  "cond": "没有经验",
+  "i": 4,
+  "song": "七里香",
+  "ok": true,
+  "rounds": 3,
+  "wasted": 1,
+  "auto": false,
+  "inputs": 2,
+  "ms": 1682
+ },
+ {
+  "cond": "边做边学（酷狗）",
+  "i": 1,
+  "song": "稻香",
+  "ok": true,
+  "rounds": 3,
+  "wasted": 1,
+  "auto": false,
+  "inputs": 2,
+  "ms": 1537
+ },
+ {
+  "cond": "边做边学（酷狗）",
+  "i": 2,
+  "song": "夜曲",
+  "ok": true,
+  "rounds": 3,
+  "wasted": 1,
+  "auto": false,
+  "inputs": 2,
+  "ms": 1626
+ },
+ {
+  "cond": "边做边学（酷狗）",
+  "i": 3,
+  "song": "晴天",
+  "ok": true,
+  "rounds": 2,
+  "wasted": 0,
+  "auto": true,
+  "inputs": 1,
+  "ms": 717
+ },
+ {
+  "cond": "边做边学（酷狗）",
+  "i": 4,
+  "song": "七里香",
+  "ok": true,
+  "rounds": 2,
+  "wasted": 0,
+  "auto": true,
+  "inputs": 1,
+  "ms": 730
+ },
+ {
+  "cond": "边做边学（酷狗）",
+  "i": 5,
+  "song": "告白气球",
+  "ok": true,
+  "rounds": 2,
+  "wasted": 0,
+  "auto": true,
+  "inputs": 1,
+  "ms": 710
+ },
+ {
+  "cond": "边做边学（酷狗）",
+  "i": 6,
+  "song": "青花瓷",
+  "ok": true,
+  "rounds": 2,
+  "wasted": 0,
+  "auto": true,
+  "inputs": 1,
+  "ms": 708
+ },
+ {
+  "cond": "第一次用 QQ 音乐（没有经验）",
+  "i": 1,
+  "song": "稻香",
+  "ok": true,
+  "rounds": 3,
+  "wasted": 1,
+  "auto": false,
+  "inputs": 2,
+  "ms": 1660
+ },
+ {
+  "cond": "第一次用 QQ 音乐（带着酷狗的经验）",
+  "i": 1,
+  "song": "稻香",
+  "ok": true,
+  "rounds": 2,
+  "wasted": 1,
+  "auto": true,
+  "inputs": 2,
+  "ms": 1586
+ }
+]

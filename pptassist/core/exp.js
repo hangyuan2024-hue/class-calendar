@@ -1,0 +1,436 @@
+// 捞小智 · 经验库：用软件的时候边做边学（不另外「探索」一遍，就在替老师做事的过程中学）
+//
+//   每个软件一本经验本（存在「慧眼记忆/经验/软件名.json」）：
+//     · 东西：界面上做成过事的东西——名字、种类、角色、在窗口里的相对位置、图标长相签名
+//     · 界面：靠「地标」认——界面上那些固定的字和按钮（会变的内容不算），和以前见过的地标集合比相像程度（不靠截图）
+//     · 路线：在哪个界面点了什么、到了哪个界面、画面多久稳下来
+//     · 脾气：这个软件的列表要双击才打开、点完要等多久……
+//
+//   每条经验都带证据，合成一个可信度：
+//     亲眼看到成功 / 失败分量最重；大模型说的只算一点点（它常常猜错）；老师点的「对 / 不对」分量最大；
+//     别的电脑分享来的打个折；旧证据慢慢变淡（软件会改版）。
+//     所以不完全听大模型的——大模型要点的东西，要是在这个界面以前点了好几次都没反应，就提醒它、换别的。
+//
+//   融会贯通（同类软件之间迁移）：
+//     每个东西标上「角色」（搜索框、播放、发送……），软件归到大类（听歌、聊天、办公、浏览器……）。
+//     新软件第一次用：按同类软件里这个角色通常在哪、什么种类去挑；「列表项要双击」这种脾气也带过去——
+//     只当参考，做成了才记成这个软件自己的经验。
+//
+//   能分享的只有软件的「结构」：东西的角色和位置、界面地标、路线、脾气；不含屏幕上的内容（歌名、聊天、文件名）、
+//     不含打的字、不含截图（见 share()）。
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const TXT = require("./sight-text");
+
+// ---------- 角色：不同软件里干同一件事的东西 ----------
+const ROLES = [
+  ["search", /^(搜索|搜一搜|查找|search)/i], ["play", /^(播放|play|▶)$/i], ["pause", /^(暂停|pause)$/i],
+  ["next", /^(下一首|下一曲|下一个|next)$/i], ["prev", /^(上一首|上一曲|上一个|prev)/i], ["playall", /^(播放全部|全部播放)$/],
+  ["send", /^(发送|send)$/i], ["attach", /^(文件|附件|发送文件|attach)$/i], ["emoji", /^(表情)$/],
+  ["new", /^(新建|new)$/i], ["save", /^(保存|save)$/i], ["open", /^(打开|open)$/i], ["close", /^(关闭|×|close)$/i],
+  ["settings", /^(设置|选项|settings)$/i], ["back", /^(返回|后退|back)$/i], ["ok", /^(确定|确认|好的|ok)$/i], ["cancel", /^(取消|cancel)$/i],
+  ["login", /^(登录|login)$/i], ["home", /^(首页|主页|发现音乐|home)$/i], ["mine", /^(我的|我的音乐)$/], ["like", /^(喜欢|我喜欢|收藏)$/],
+  ["download", /^(下载|本地与下载)$/], ["recent", /^(最近播放|最近)$/], ["nowplaying", /^正在播放/],
+];
+function roleOf(name, kind) {
+  const n = TXT.norm(name || "").replace(/(按钮|图标|框)$/, "");
+  for (const [r, re] of ROLES) if (re.test(n)) return r;
+  if (kind === "input" && /搜/.test(name || "")) return "search";
+  return "";
+}
+// 大类：按软件名 + 见过的角色猜
+const CATS = [["music", /kugou|kgmusic|qqmusic|cloudmusic|kwmusic|spotify|酷狗|网易云|qq音乐|酷我|音乐/i], ["chat", /weixin|wechat|^qq$|dingtalk|feishu|lark|微信|钉钉|飞书/i],
+  ["office", /winword|excel|powerpnt|wps|word|ppt|文档|表格/i], ["browser", /chrome|msedge|firefox|360se|qqbrowser|浏览器/i], ["files", /explorer|资源管理器/i]];
+function catOf(app, roles = []) {
+  for (const [c, re] of CATS) if (re.test(app || "")) return c;
+  const has = (r) => roles.includes(r);
+  if (has("play") || has("next") || has("nowplaying")) return "music";
+  if (has("send") && has("attach")) return "chat";
+  return "other";
+}
+
+// ---------- 证据 → 可信度 ----------
+//   一个 Beta 分布：成功和失败各自按来源加权（亲眼 1、大模型 0.35、老师 3 / 5、别的电脑 0.5 / 0.7），整体按 45 天半衰期变淡
+const W = { ok: 1, fail: 1.4, llm: 0.35, user: 3, no: 5, shOk: 0.5, shFail: 0.7 };
+const HALF = 45 * 86400e3;
+function belief(ev = {}, at, now) {
+  const d = at ? Math.pow(0.5, Math.max(0, now - at) / HALF) : 1;
+  const a = 1 + d * (W.ok * (ev.ok || 0) + W.llm * (ev.llm || 0) + W.user * (ev.user || 0) + W.shOk * (ev.shOk || 0));
+  const b = 1 + d * (W.fail * (ev.fail || 0) + W.no * (ev.no || 0) + W.shFail * (ev.shFail || 0));
+  return { p: a / (a + b), n: a + b - 2 };
+}
+
+const KINDCN = { text: "列表里的字", item: "列表项", icon: "图标", button: "按钮", input: "输入框", tab: "标签页", menu: "菜单", link: "链接", check: "勾选框" };
+const kcn = (k) => KINDCN[k] || k;
+const UI_KINDS = new Set(["button", "tab", "menu", "icon", "input", "link", "check", "radio", "combo", "slider"]);
+const G = 8;   // 位置格子：窗口分成 8×8，同名的东西按格子分开
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+function create(o = {}) {
+  const now = o.now || (() => Date.now());
+  const log = o.log || (() => {});
+  const dir = typeof o.dir === "function" ? o.dir : () => o.dir || null;
+  const books = new Map();   // 软件名（小写）→ 经验本
+  const dirty = new Set(); let saveT = null;
+  const stat = { picks: 0, vetoes: 0, outcomes: 0, transfers: 0, dbl: 0 };
+
+  const fileOf = (app) => { const d = dir(); return d ? path.join(d, String(app).toLowerCase().replace(/[^\w一-龥.-]/g, "_").slice(0, 60) + ".json") : null; };
+  function book(app) {
+    const k = String(app || "").toLowerCase(); if (!k) return null;
+    if (books.has(k)) return books.get(k);
+    let b = null;
+    try { const f = fileOf(k); if (f && fs.existsSync(f)) b = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { b = null; }
+    if (!b || typeof b !== "object" || !b.els) b = { app: String(app), cat: "", v: 1, n: 0, created: now(), at: now(), els: {}, scr: {}, edges: {}, quirks: { dbl: {} }, seq: 0 };
+    books.set(k, b);
+    return b;
+  }
+  // 硬盘上所有经验本（迁移、经验地图用）
+  function all() {
+    const d = dir();
+    if (d) { try { for (const f of fs.readdirSync(d)) if (f.endsWith(".json")) book(f.slice(0, -5)); } catch (e) {} }
+    return [...books.values()].filter((b) => Object.keys(b.els).length || Object.keys(b.scr).length);
+  }
+  function touch(b) { b.at = now(); dirty.add(b.app.toLowerCase()); clearTimeout(saveT); saveT = setTimeout(flush, 1500); if (saveT.unref) saveT.unref(); }
+  function flush() {
+    clearTimeout(saveT); saveT = null;
+    for (const k of dirty) { const b = books.get(k), f = fileOf(k); if (!b || !f) continue; try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(b)); } catch (e) {} }
+    dirty.clear();
+  }
+
+  // ---------- 一个东西在经验本里叫什么 ----------
+  const relOf = (el, win) => {
+    if (!el || !el.box || !win || !(win.w > 0) || !(win.h > 0)) return null;
+    const b = el.box;
+    return { x: clamp01((b.x - win.x) / win.w), y: clamp01((b.y - win.y) / win.h), w: clamp01(b.w / win.w), h: clamp01(b.h / win.h) };
+  };
+  const qkey = (E) => E.kind + "@" + (E.rel ? Math.min(G - 1, Math.floor((E.rel.x + E.rel.w / 2) * G)) : "?");
+  const cell = (rel) => (rel ? `${Math.min(G - 1, Math.floor((rel.x + rel.w / 2) * G))},${Math.min(G - 1, Math.floor((rel.y + rel.h / 2) * G))}` : "?");
+  const nameOf = (el) => TXT.norm((el && (el.label || el.name || el.lex)) || "").slice(0, 24);
+  const keyOf = (el, rel) => { const n = nameOf(el); return (n || "?" + ((el && el.kind) || "")) + "@" + cell(rel); };
+  // 地标：会跟着内容变的字（歌名、聊天、数字）不算
+  const anchorish = (el) => { const n = nameOf(el); if (!n || n.length > 8 || /\d/.test(n)) return false; return UI_KINDS.has(el.kind) || (el.kind === "text" && n.length <= 6); };
+
+  // ---------- 看一眼：现在在哪个界面（地标集合和见过的比） ----------
+  const cur = new Map();   // 软件 → { scr, pending: [{from, key, at}] }
+  // 认界面像人一样看（test/exp.test.js 里有九种情形，参数是在那九种上都对的）：
+  //   · 外壳分量小：侧边栏、标题栏、播放条每一页都在，两页的地标大半是重合的，按个数比会把不同的页认成同一个。
+  //     已经认出两个以上的界面后，几个界面都有的地标就是外壳（都有 → 只算 0.2）；还没认出来时按位置猜（窗口边上一圈只算 0.3）
+  //   · 界面里的地标按「常在」的程度算：每次都在的算满，换来换去的（歌名、联系人）算得很少，见得太少的慢慢丢掉
+  //   · 这一眼新冒出来的地标：字出现在这个界面「常放字的格子」里 = 原位换了内容（歌单换了一批歌），只算 0.2；
+  //     出现在空地方、或者是按钮 = 新结构，算 0.9；新冒出两个以上的按钮（弹框、新面板）算换了状态
+  const SHELL_N = 6, EDGE = 0.3, LAM_LO = 0.2, LAM_HI = 0.9, TEXT_W = 0.75, PRUNE = 0.3, SAME = 0.5;
+  const isUi = (kind) => UI_KINDS.has(kind);
+  const cellOfKey = (k) => { const m = /@(\d),(\d)$/.exec(k); return m ? [+m[1], +m[2]] : null; };
+  const edgeKey = (k) => { const c = cellOfKey(k); return !!c && (c[0] === 0 || c[1] === 0 || c[1] === G - 1); };
+  function scrOf(s) {   // 老版本的界面（只有 anchors）补上计数
+    if (!s.cnt) { s.cnt = {}; for (const k of s.anchors || []) s.cnt[k] = Math.max(1, s.n || 1); }
+    if (!s.kind) s.kind = {};
+    if (!s.slot) s.slot = {};
+    return s;
+  }
+  function shellW(b, k) {
+    const big = Object.values(b.scr).filter((s) => s.n >= 2);
+    if (big.length < 2 || (b.obs || 0) < SHELL_N) return edgeKey(k) ? EDGE : 1;
+    const fr = big.filter((s) => ((scrOf(s).cnt[k] || 0) / s.n) >= 0.5).length / big.length;
+    return 1 - 0.8 * Math.max(0, (fr - 0.5) / 0.5);
+  }
+  // 这一眼（obs：key → kind）像不像界面 s：0 ~ 1
+  function likeScr(b, obs, s) {
+    s = scrOf(s);
+    const w = (k, kind) => (isUi(kind) ? 1 : TEXT_W) * shellW(b, k);
+    const cellK = (k) => { const c = cellOfKey(k); return c ? c.join(",") : "?"; };
+    const sSlots = new Set(Object.entries(s.slot).filter(([, c]) => c / Math.max(1, s.n) >= PRUNE).map(([c]) => c));
+    const oSlots = new Set([...obs].filter(([, kind]) => !isUi(kind)).map(([k]) => cellK(k)));
+    let both = 0, all = 0, newUi = 0;
+    for (const [k, c] of Object.entries(s.cnt)) {
+      const kind = s.kind[k] || "text"; let x = w(k, kind) * Math.min(1, c / Math.max(1, s.n));
+      if (obs.has(k)) both += x; else if (!isUi(kind) && oSlots.has(cellK(k))) x *= LAM_LO;
+      all += x;
+    }
+    for (const [k, kind] of obs) if (!s.cnt[k]) { const inPlace = !isUi(kind) && sSlots.has(cellK(k)); all += w(k, kind) * (inPlace ? LAM_LO : LAM_HI); if (isUi(kind) && !edgeKey(k)) newUi++; }
+    const r = all > 0 ? both / all : 0;
+    return newUi >= 2 ? Math.min(SAME - 0.01, r) : r;
+  }
+  function learnScr(s, obs) {
+    s = scrOf(s); s.n++;
+    for (const [k, kind] of obs) { s.cnt[k] = (s.cnt[k] || 0) + 1; s.kind[k] = kind; }
+    for (const [k, kind] of obs) if (!isUi(kind)) { const c = cellOfKey(k); if (c) s.slot[c.join(",")] = (s.slot[c.join(",")] || 0) + 1; }
+    if (s.n >= 3) for (const k of Object.keys(s.cnt)) if (s.cnt[k] / s.n < PRUNE) { delete s.cnt[k]; delete s.kind[k]; }
+    const ks = Object.keys(s.cnt).sort((p, q) => s.cnt[q] - s.cnt[p]);
+    for (const k of ks.slice(60)) { delete s.cnt[k]; delete s.kind[k]; }
+    s.anchors = ks.slice(0, 40);
+    // 计数别一直涨（老经验要能被新的盖过）：到 200 眼就整体减半
+    if (s.n >= 200) { s.n = Math.round(s.n / 2); for (const k of Object.keys(s.cnt)) s.cnt[k] = Math.max(1, Math.round(s.cnt[k] / 2)); for (const c of Object.keys(s.slot)) s.slot[c] = Math.round(s.slot[c] / 2); }
+  }
+  // 界面叫什么：它最有区分度的地标（外壳排后面），不然每一页都叫「酷狗音乐 · 搜索 · 登录」
+  const labelOf = (b, s) => {
+    const all = [...(s.anchors || [])].sort((p, q) => shellW(b, q) - shellW(b, p) || (scrOf(s).cnt[q] || 0) - (s.cnt[p] || 0));
+    const own = all.filter((k) => shellW(b, k) > 0.4);
+    return (own.length ? own : all).slice(0, 3);
+  };
+  // 两个界面有多像（自查用）：按外壳打折后的地标重合
+  function scrSim(b, A, B) {
+    const a = new Set(A.anchors), c = new Set(B.anchors); let both = 0, all = 0;
+    for (const k of new Set([...a, ...c])) { const x = shellW(b, k); all += x; if (a.has(k) && c.has(k)) both += x; }
+    return all > 0 ? both / all : 0;
+  }
+  // 看到过、没点过的地标也记下位置（只在本机，经验地图画背景用；不分享）
+  function seenAdd(b, els, win) {
+    b.obs = (b.obs || 0) + 1; b.seen = b.seen || {};
+    for (const e of els) { const r = relOf(e, win); if (!r) continue; const k = keyOf(e, r); const o2 = b.seen[k] || (b.seen[k] = { name: nameOf(e), kind: e.kind, n: 0 }); o2.rel = { x: +r.x.toFixed(3), y: +r.y.toFixed(3), w: +r.w.toFixed(3), h: +r.h.toFixed(3) }; o2.n++; }
+    const ks = Object.keys(b.seen); if (ks.length > 240) ks.sort((p, q) => b.seen[p].n - b.seen[q].n).slice(0, ks.length - 240).forEach((k) => delete b.seen[k]);
+  }
+  function observe({ app, win, els } = {}) {
+    const b = book(app); if (!b || !win) return null;
+    const obs = new Map(), anc = [];
+    for (const e of els || []) { if (!anchorish(e)) continue; const r = relOf(e, win); if (!r) continue; const k = keyOf(e, r); if (!obs.has(k)) { obs.set(k, e.kind || "text"); anc.push(e); } if (obs.size >= 60) break; }
+    if (obs.size < 2) return (cur.get(b.app) || {}).scr || null;
+    seenAdd(b, anc, win);
+    let best = null, bj = 0;
+    for (const s of Object.values(b.scr)) { const j = likeScr(b, obs, s); if (j > bj) { bj = j; best = s; } }
+    let s = best && bj >= SAME ? best : null;
+    if (!s) { const id = "s" + (++b.seq); s = b.scr[id] = { id, anchors: [], cnt: {}, kind: {}, slot: {}, n: 0, at: now(), created: now() }; stat.screens = (stat.screens || 0) + 1; }
+    learnScr(s, obs); s.at = now();
+    const c = cur.get(b.app) || { scr: null, pending: [] };
+    // 上一步点完要去哪：这一眼就知道了
+    for (const p of c.pending) if (now() - p.at < 20000 && p.from && p.from !== s.id) {
+      const e = b.edges[p.from + ">" + p.key] || (b.edges[p.from + ">" + p.key] = { from: p.from, key: p.key, to: {}, n: 0, ms: 0 });
+      e.to[s.id] = (e.to[s.id] || 0) + 1; e.n++; if (p.ms > 0) e.ms = e.ms ? Math.round(e.ms * 0.7 + p.ms * 0.3) : p.ms;
+    }
+    c.pending = []; c.scr = s.id; cur.set(b.app, c);
+    touch(b);
+    return s.id;
+  }
+  const screen = (app) => ((cur.get((book(app) || {}).app) || {}).scr) || null;
+
+  function upsert(b, el, win) {
+    const rel = relOf(el, win) || (el && el.rel) || null;
+    const key = keyOf(el, rel);
+    let E = b.els[key];
+    if (!E) E = b.els[key] = { key, name: nameOf(el), kind: (el && el.kind) || "", role: roleOf(nameOf(el), el && el.kind), rel, ev: { ok: 0, fail: 0, llm: 0, user: 0, no: 0 }, dbl: { ok: 0, fail: 0 }, at: now(), created: now() };
+    if (rel && E.rel) E.rel = { x: E.rel.x * 0.7 + rel.x * 0.3, y: E.rel.y * 0.7 + rel.y * 0.3, w: E.rel.w * 0.7 + rel.w * 0.3, h: E.rel.h * 0.7 + rel.h * 0.3 };
+    else if (rel) E.rel = rel;
+    if (el && el.sig && !E.sig) E.sig = el.sig;
+    if (!E.role) E.role = roleOf(E.name, E.kind);
+    return E;
+  }
+
+  // ---------- 做完一下：记成败 ----------
+  //   el：点的东西（慧眼世界里的元素，或者至少 {label, kind, box}）；changed：画面有没有变；act："click" / "double"
+  //   how："user"（老师改过来的）/ "llm"（大模型自己定的坐标）/ 其他（慧眼找的）；ms：画面多久稳下来
+  function outcome({ app, win, el, act = "click", changed, ms, how } = {}) {
+    const b = book(app); if (!b || !el) return null;
+    const E = upsert(b, el, win);
+    if (how === "user") { if (changed === false) E.ev.no++; else E.ev.user++; }
+    else if (changed === true) E.ev.ok++;
+    else if (changed === false) E.ev.fail++;
+    if (how === "llm") E.ev.llm++;
+    if (act === "double") { if (changed) E.dbl.ok++; else if (changed === false) E.dbl.fail++; }
+    else if (changed === false) E.single = (E.single || 0) + 1;
+    // 单击没反应、紧接着双击就好了：东西本身是好的，错的是点法——那次「失败」不记在它头上（记在脾气里）
+    if (act === "double" && changed === true && how !== "user" && E.sfAt && now() - E.sfAt < 30000 && E.ev.fail > 0) { E.ev.fail--; E.sfAt = 0; stat.method = (stat.method || 0) + 1; }
+    else if (act !== "double" && changed === false && how !== "user") E.sfAt = now();
+    // 一类东西的脾气：这个软件里某一列的列表项单击没反应、双击才行（按「种类 + 第几列」分：标题栏的字和歌单里的字不是一回事）
+    if (E.kind) {
+      const qk = qkey(E), q = b.quirks.dbl[qk] || (b.quirks.dbl[qk] = { ok: 0, fail: 0, single: 0 });
+      if (act === "double" && changed) q.ok++; else if (act === "double" && changed === false) q.fail++; else if (changed === false) q.single++;
+    }
+    E.at = now(); stat.outcomes++;
+    const c = cur.get(b.app) || { scr: null, pending: [] };
+    if (changed && c.scr) c.pending.push({ from: c.scr, key: E.key, ms: ms || 0, at: now() });
+    cur.set(b.app, c);
+    if (!b.cat || b.cat === "other") b.cat = catOf(b.app, Object.values(b.els).map((x) => x.role));
+    touch(b);
+    return E;
+  }
+  // 大模型 / 看图模型说「这个就是」：只记一点点（真点下去成没成才算数）
+  function llmSaid({ app, win, el } = {}) { const b = book(app); if (!b || !el) return; const E = upsert(b, el, win); E.ev.llm += 1; E.at = now(); touch(b); }
+  // 老师在经验地图上点「对 / 不对」：分量最大
+  function verdict({ app, key, ok } = {}) {
+    const b = book(app); const E = b && b.els[key]; if (!E) return null;
+    if (ok) E.ev.user++; else E.ev.no++;
+    E.at = now(); touch(b); return { key, ...belief(E.ev, E.at, now()) };
+  }
+
+  // ---------- 用经验：找东西时帮忙挑、拦住老出错的 ----------
+  const near = (a, b) => { if (!a || !b) return 0; const d = Math.hypot(a.x + a.w / 2 - (b.x + b.w / 2), a.y + a.h / 2 - (b.y + b.h / 2)); return Math.exp(-d / 0.05); };
+  const sigClose = (s1, s2, dist) => !!(s1 && s2 && dist && dist(s1, s2) < 0.12);
+  function wanted(b, what) {
+    const q = TXT.norm(what || "").replace(/(按钮|图标|那个|一下)$/, ""), role = roleOf(q, "");
+    return Object.values(b.els).filter((E) => (E.name && q && (E.name === q || (q.length >= 2 && TXT.sim(E.name, q) >= 0.8))) || (role && E.role === role));
+  }
+  //   cands：[{el, score}] 慧眼这次的候选；els：屏幕上所有东西；win：窗口；dist：图标签名的距离函数
+  function pick({ app, what, cands = [], els = [], win, dist } = {}) {
+    const b = book(app); if (!b || !win) return null;
+    const known = wanted(b, what);
+    if (!known.length) return transfer({ b, what, cands, els, win });
+    const pool = new Map(); for (const c of cands) if (c && c.el) pool.set(c.el, c.score || 0); for (const e of els) if (!pool.has(e)) pool.set(e, 0);
+    let best = null, second = 0;
+    for (const E of known) {
+      const B = belief(E.ev, E.at, now());
+      if (B.p < 0.6 || B.n < 1.5) continue;
+      for (const [el] of pool) {
+        const rel = relOf(el, win); if (!rel) continue;
+        const nm = nameOf(el), sameName = E.name && nm && (nm === E.name || TXT.sim(nm, E.name) >= 0.8);
+        const look = sameName ? 1 : !nm && sigClose(E.sig, el.sig, dist) ? 0.9 : 0;
+        if (!look) continue;
+        const s = look * near(rel, E.rel) * B.p;
+        if (!best || s > best.s) { second = best ? Math.max(second, best.s) : second; best = { s, el, E, B }; } else if (s > second) second = s;
+      }
+    }
+    if (!best || best.s < 0.45 || best.s - second < 0.12) return null;
+    stat.picks++;
+    return { el: best.el, key: best.E.key, p: best.B.p, n: best.B.n, why: `在这个软件里做成过 ${best.E.ev.ok + best.E.ev.user} 次` + (best.E.ev.shOk ? `，别的电脑也做成过` : "") };
+  }
+  // 新软件第一次用：同类软件里有这个角色的经验——按它通常在哪、什么种类挑（只当拿不准的猜测）
+  function transfer({ b, what, cands, els, win }) {
+    const role = roleOf(TXT.norm(what || ""), ""); if (!role) return null;
+    const cat = b.cat && b.cat !== "other" ? b.cat : catOf(b.app);
+    const ex = [];
+    for (const o2 of all()) { if (o2 === b || (o2.cat || catOf(o2.app)) !== cat) continue; for (const E of Object.values(o2.els)) if (E.role === role && E.rel) { const B = belief(E.ev, E.at, now()); if (B.p >= 0.7 && B.n >= 2) ex.push(E); } }
+    if (!ex.length) return null;
+    const kinds = new Map(); for (const E of ex) kinds.set(E.kind, (kinds.get(E.kind) || 0) + 1);
+    const kind = [...kinds.entries()].sort((p, q) => q[1] - p[1])[0][0];
+    const mean = ex.reduce((m, E) => ({ x: m.x + (E.rel.x + E.rel.w / 2) / ex.length, y: m.y + (E.rel.y + E.rel.h / 2) / ex.length }), { x: 0, y: 0 });
+    let best = null, second = 0;
+    const pool = [...new Set([...cands.map((c) => c.el), ...els])];
+    for (const el of pool) {
+      if (!el || (el.kind !== kind && !(kind === "input" && el.kind === "text"))) continue;
+      const rel = relOf(el, win); if (!rel) continue;
+      const d = Math.hypot(rel.x + rel.w / 2 - mean.x, rel.y + rel.h / 2 - mean.y), nm = nameOf(el);
+      const s = Math.exp(-d / 0.18) * (nm && roleOf(nm, el.kind) === role ? 1.6 : 1);
+      if (!best || s > best.s) { second = best ? Math.max(second, best.s) : second; best = { s, el }; } else if (s > second) second = s;
+    }
+    if (!best || best.s < 0.35 || best.s - second < 0.1) return null;
+    stat.transfers++;
+    return { el: best.el, key: null, p: 0.6, n: 0, transfer: true, why: `第一次用这个软件，按同类软件（${ex.length} 处经验）里「${what}」通常在的位置猜的` };
+  }
+  // 大模型 / 慧眼要点的东西，在这个软件里老出错：拦一下
+  function veto({ app, el, win } = {}) {
+    const b = book(app); if (!b || !el) return null;
+    const E = b.els[keyOf(el, relOf(el, win))]; if (!E) return null;
+    const B = belief(E.ev, E.at, now());
+    if (B.p <= 0.3 && B.n >= 3) { stat.vetoes++; return `在这个软件里点「${E.name || "这里"}」以前 ${E.ev.fail + E.ev.no} 次都没反应（可信度 ${Math.round(B.p * 100)}%）`; }
+    return null;
+  }
+  // 这个东西要双击吗：它自己双击成功过，或者这个软件里同种东西单击老没反应、双击才行（同类软件的脾气只当参考）
+  function wantDouble({ app, el, win, loose } = {}) {
+    const b = book(app); if (!b || !el) return null;
+    const E = b.els[keyOf(el, relOf(el, win))];
+    if (E && E.dbl.fail >= 2 && E.dbl.fail >= E.dbl.ok) return null;   // 这个东西双击也没用过：别再自作主张
+    if (E && E.dbl.ok >= 1 && E.dbl.ok > E.dbl.fail && (E.single || 0) >= 1) { stat.dbl++; return "这个东西在这个软件里单击没反应、双击才行"; }
+    const rel = relOf(el, win), qk = el.kind && rel ? qkey({ kind: el.kind, rel }) : null, q = qk && b.quirks.dbl[qk];
+    if (q && q.ok >= 2 && q.single >= 1 && q.ok > q.fail * 2) { stat.dbl++; return `这个软件里这一列「${kcn(el.kind)}」要双击才打开`; }
+    // 摸索：这个软件自己还没经验，同类软件里同种东西要双击——单击没反应时试一下双击（成了才记成自己的）
+    if (loose && el.kind && !(q && q.ok)) {
+      const cat = b.cat && b.cat !== "other" ? b.cat : catOf(b.app);
+      for (const o2 of all()) {
+        if (o2 === b || (o2.cat || catOf(o2.app)) !== cat) continue;
+        const q2 = (o2.quirks.dbl || {})[qk] || Object.entries(o2.quirks.dbl || {}).filter(([k]) => k.split("@")[0] === el.kind).map(([, v]) => v).sort((p, q3) => q3.ok - p.ok)[0];
+        if (q2 && q2.ok >= 2 && q2.ok > (q2.fail || 0) * 2) { stat.transfers++; return `同类软件「${o2.app}」里这种东西要双击才打开`; }
+      }
+    }
+    return null;
+  }
+  // 点完多半会到哪个界面、等多久（核对用）
+  function expect({ app, el, win } = {}) {
+    const b = book(app); const c = b && cur.get(b.app); if (!c || !c.scr || !el) return null;
+    const e = b.edges[c.scr + ">" + keyOf(el, relOf(el, win))]; if (!e || !e.n) return null;
+    const [to, n] = Object.entries(e.to).sort((p, q) => q[1] - p[1])[0];
+    return { to, sure: n / e.n, ms: e.ms, seen: e.n };
+  }
+  // 给大模型的几句经验（pc_see 后面附上）
+  function advise({ app } = {}) {
+    const b = book(app); if (!b) return [];
+    const out = [];
+    for (const [k, q] of Object.entries(b.quirks.dbl || {})) if (q.ok >= 2 && q.single >= 1 && q.ok > q.fail * 2) out.push(`这个软件里「${kcn(k.split("@")[0])}」（第 ${(+k.split("@")[1] || 0) + 1} 列）要双击才打开`);
+    const bad = Object.values(b.els).filter((E) => { const B = belief(E.ev, E.at, now()); return B.p <= 0.3 && B.n >= 3; }).slice(0, 2);
+    for (const E of bad) out.push(`点「${E.name || "?"}」以前老没反应，换个办法`);
+    const c = cur.get(b.app);
+    if (c && c.scr) {
+      const nx = Object.values(b.edges).filter((e) => e.from === c.scr && e.n >= 2).sort((p, q) => q.n - p.n).slice(0, 2);
+      for (const e of nx) { const E = b.els[e.key]; if (E && E.name) out.push(`在这个界面常点「${E.name}」（做过 ${e.n} 次，画面约 ${e.ms || "?"} 毫秒稳）`); }
+    }
+    return out.slice(0, 3);
+  }
+
+  // ---------- 分享：只交出软件的「结构」 ----------
+  //   不交：屏幕上的内容（没有角色、又不像界面上固定的字的名字一律去掉——歌名、联系人、文件名都在这一类）、大模型说过的次数（不是证据）、时间以外的个人痕迹
+  const shareable = (E) => !!E.role || (E.name && E.name.length <= 6 && /^[一-龥A-Za-z ]+$/.test(E.name) && UI_KINDS.has(E.kind) && E.ev.ok >= 2);
+  function share(app) {
+    const b = book(app); if (!b) return null;
+    const els = {}, keep = new Set();
+    for (const E of Object.values(b.els)) {
+      if (!shareable(E)) continue;
+      keep.add(E.key);
+      els[E.key] = { key: E.key, name: E.role && !/^[一-龥A-Za-z ]{1,6}$/.test(E.name) ? "" : E.name, kind: E.kind, role: E.role, rel: E.rel && { x: +E.rel.x.toFixed(3), y: +E.rel.y.toFixed(3), w: +E.rel.w.toFixed(3), h: +E.rel.h.toFixed(3) },
+        ev: { ok: E.ev.ok + E.ev.user, fail: E.ev.fail + E.ev.no }, dbl: { ok: E.dbl.ok, fail: E.dbl.fail }, ...(E.sig ? { sig: E.sig } : {}) };
+    }
+    const scr = {}; for (const s of Object.values(b.scr)) { const a = s.anchors.filter((k) => keep.has(k)); if (a.length >= 2) scr[s.id] = { id: s.id, anchors: a, n: s.n }; }
+    const edges = {}; for (const [k, e] of Object.entries(b.edges)) if (keep.has(e.key) && scr[e.from]) edges[k] = { from: e.from, key: e.key, to: Object.fromEntries(Object.entries(e.to).filter(([t]) => scr[t])), n: e.n, ms: e.ms };
+    return { app: b.app, cat: b.cat || catOf(b.app), v: 1, els, scr, edges, quirks: { dbl: b.quirks.dbl || {} } };
+  }
+  // 别的电脑分享来的（调度中心合并过的）：记在单独的 shOk / shFail 里，分量打折；自己的经验永远排前面
+  function adopt(shared) {
+    if (!shared || !shared.app || !shared.els) return 0;
+    const b = book(shared.app); let n = 0;
+    for (const S of Object.values(shared.els)) {
+      if (!S || !S.key || !S.rel) continue;
+      const E = b.els[S.key] || (b.els[S.key] = { key: S.key, name: S.name || "", kind: S.kind || "", role: S.role || "", rel: S.rel, ev: { ok: 0, fail: 0, llm: 0, user: 0, no: 0 }, dbl: { ok: 0, fail: 0 }, at: now(), created: now(), shared: true });
+      E.ev.shOk = Math.min(30, +((S.ev && S.ev.ok) || 0)); E.ev.shFail = Math.min(30, +((S.ev && S.ev.fail) || 0)); E.devices = S.devices || E.devices || 0;
+      if (!E.sig && S.sig) E.sig = S.sig;
+      if (!E.role && S.role) E.role = S.role;
+      n++;
+    }
+    for (const [k, q] of Object.entries((shared.quirks && shared.quirks.dbl) || {})) { const mine = b.quirks.dbl[k] || (b.quirks.dbl[k] = { ok: 0, fail: 0, single: 0 }); mine.shOk = q.ok || 0; }
+    if (!b.cat || b.cat === "other") b.cat = shared.cat || b.cat;
+    touch(b);
+    return n;
+  }
+
+  // ---------- 经验地图用：整本摊开（带每条的可信度和证据） ----------
+  function summary(app) {
+    const b = book(app); if (!b) return null;
+    const t = now();
+    return {
+      app: b.app, cat: b.cat || catOf(b.app), created: b.created, at: b.at,
+      els: Object.values(b.els).map((E) => ({ key: E.key, name: E.name, kind: E.kind, role: E.role, rel: E.rel, ev: E.ev, dbl: E.dbl, single: E.single || 0, shared: !!E.shared, devices: E.devices || 0, ...belief(E.ev, E.at, t), share: shareable(E) })),
+      // 界面叫什么：用它最有区分度的地标（外壳不算），不然每一页都叫「酷狗音乐 · 搜索 · 登录」
+      scr: Object.values(b.scr).map((s) => ({ id: s.id, anchors: s.anchors, n: s.n, at: s.at, label: labelOf(b, s) })),
+      edges: Object.values(b.edges).map((e) => ({ from: e.from, key: e.key, to: e.to, n: e.n, ms: e.ms })),
+      quirks: b.quirks,
+      seen: Object.entries(b.seen || {}).filter(([k]) => !b.els[k]).map(([k, v]) => ({ key: k, name: v.name, kind: v.kind, rel: v.rel, n: v.n, shell: shellW(b, k) <= 0.4 })),
+    };
+  }
+  function list() { return all().map((b) => ({ app: b.app, cat: b.cat || catOf(b.app), els: Object.keys(b.els).length, scr: Object.keys(b.scr).length, at: b.at })); }
+
+  // ---------- 自查：挑出最该让人看一眼的几条（经验地图最上面那一栏） ----------
+  //   不是把几百条全摊给人看，而是按「用得多 × 拿不准」排：最可能学错、错了影响最大的先给人看
+  function audit(app) {
+    const b = book(app); if (!b) return [];
+    const t = now(), out = [];
+    const where = (r) => { if (!r) return ""; const cx = r.x + r.w / 2, cy = r.y + r.h / 2, h = cx < 0.33 ? "左" : cx > 0.67 ? "右" : "", v = cy < 0.25 ? "上" : cy > 0.75 ? "下" : ""; return h && v ? h + v + "角" : h ? h + "边" : v ? (v === "上" ? "上方" : "下方") : "中间"; };
+    const push = (E, kind, why, w) => out.push({ key: E ? E.key : null, name: E ? E.name || `没写字的${kcn(E.kind)}（${where(E.rel)}）` : "", kind, why, score: w });
+    // 同类软件里各角色的平均位置（看位置反常）
+    const cat = b.cat || catOf(b.app), avg = new Map();
+    for (const o2 of all()) { if (o2 === b || (o2.cat || catOf(o2.app)) !== cat) continue; for (const E of Object.values(o2.els)) if (E.role && E.rel) { const a2 = avg.get(E.role) || { x: 0, y: 0, n: 0 }; a2.x += E.rel.x + E.rel.w / 2; a2.y += E.rel.y + E.rel.h / 2; a2.n++; avg.set(E.role, a2); } }
+    for (const E of Object.values(b.els)) {
+      const B = belief(E.ev, E.at, t), used = E.ev.ok + E.ev.fail + E.ev.user + E.ev.no, unsure = 1 - Math.abs(B.p - 0.5) * 2;
+      if (E.ev.llm >= 2 && E.ev.ok + E.ev.user <= E.ev.llm / 2) push(E, "llm", `多半是大模型说的（说过 ${E.ev.llm} 次），亲眼只验证过 ${E.ev.ok + E.ev.user} 次`, 0.6 + 0.1 * E.ev.llm);
+      if (E.ev.ok >= 2 && E.ev.fail >= 2) push(E, "flaky", `时灵时不灵（成 ${E.ev.ok} 次、败 ${E.ev.fail} 次）：位置可能不准，或者这个软件里有两个长得像的`, 0.5 + 0.1 * used * unsure);
+      if ((E.ev.shOk || 0) >= 3 && E.ev.fail >= 2 && E.ev.ok === 0) push(E, "disagree", `别的电脑都说能用（${E.devices || "几"} 台），这台电脑上试了 ${E.ev.fail} 次都不行：可能版本不一样`, 0.9);
+      const a2 = E.role && avg.get(E.role);
+      if (a2 && a2.n >= 2 && E.rel) { const d = Math.hypot(E.rel.x + E.rel.w / 2 - a2.x / a2.n, E.rel.y + E.rel.h / 2 - a2.y / a2.n); if (d > 0.35) push(E, "odd", `「${E.name || E.role}」的位置和同类软件差很多（同类软件里一般在 ${Math.round(a2.x / a2.n * 100)}%、${Math.round(a2.y / a2.n * 100)}% 处）`, 0.4 + d); }
+      if (B.p <= 0.3 && B.n >= 3) push(E, "bad", `点了老没反应（可信度 ${Math.round(B.p * 100)}%）：要是它其实能用，点「对」`, 0.45);
+    }
+    for (const [k, q] of Object.entries(b.quirks.dbl || {})) if (q.ok === 1 && q.single >= 1) out.push({ key: null, quirk: k, name: k, kind: "quirk", why: `只看到过一次「单击不行、双击才行」：再看几次才算数`, score: 0.3 });
+    const sc = Object.values(b.scr);
+    for (let i = 0; i < sc.length; i++) for (let j = i + 1; j < sc.length; j++) { const J = scrSim(b, sc[i], sc[j]); if (J >= 0.3 && J < 0.5) out.push({ key: null, screens: [sc[i].id, sc[j].id], name: [sc[i], sc[j]].map((x) => "「" + labelOf(b, x).slice(0, 2).map((k) => k.split("@")[0]).join("·") + "」").join(" 和 "), kind: "screens", why: `这两个界面很像（地标重合 ${Math.round(J * 100)}%）：可能是同一个界面被认成了两个`, score: 0.35 }); }
+    return out.sort((p, q) => q.score - p.score).slice(0, 12);
+  }
+
+  return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book };
+}
+
+module.exports = { create, belief, roleOf, catOf, ROLES, W };

@@ -471,6 +471,29 @@
     else if (e.stage === "done") { ic.textContent = e.ok ? "✓" : "✗"; st.textContent = e.ok ? `${e.secs} 秒` : e.error || "没做成"; row.classList.add(e.ok ? "ok" : "bad"); }
     scroll();
   }
+  // 几条线同时做（core/conductor.js）：一行一条线（在哪个软件、现在在干什么），旁边一个按钮打开操控台；做完写快了几倍
+  let multiBox = null;
+  const MST = { wait: "等前面的", run: "在想", hand: "等手", idle: "等软件", done: "做完了", fail: "没做成", skip: "跳过了", stopped: "停下了" };
+  function multiStep(e) {
+    if (e.stage === "plan") {
+      endBot();
+      multiBox = add("sh-step team multi", `<b>拆成 ${e.lanes.length} 条线同时做</b> <button type="button" class="btn small mOpen">打开操控台</button>` + e.lanes.map((l) => `<div class="tm" data-l="${esc(l.id)}"><i>○</i> ${esc(l.title)}${l.app ? ` <span class="muted">· ${esc(l.app)}</span>` : ""} <span class="muted st">${l.needs && l.needs.length ? "等前面的" : "排队"}</span></div>`).join(""));
+      multiBox.querySelector(".mOpen").onclick = () => call("showConsoleOpen").catch((x) => toast(msgOf(x), true));
+      scroll(); return;
+    }
+    if (!multiBox) return;
+    if (e.stage === "lane" && e.lane) {
+      const row = multiBox.querySelector(`.tm[data-l="${CSS.escape(e.lane.id)}"]`); if (!row) return;
+      const l = e.lane, end = ["done", "fail", "skip", "stopped"].includes(l.state);
+      row.querySelector("i").textContent = l.state === "done" ? "✓" : end ? "✗" : l.state === "wait" ? "○" : "◔";
+      row.querySelector(".st").textContent = end ? (l.state === "done" ? `${l.secs} 秒` : l.error || MST[l.state]) : (l.state === "run" || l.state === "hand") && l.step ? l.step : MST[l.state] || l.state;
+      row.classList.toggle("ok", l.state === "done"); row.classList.toggle("bad", end && l.state !== "done");
+    } else if (e.stage === "done" && e.stats) {
+      const s = e.stats; multiBox.insertAdjacentHTML("beforeend", `<div class="muted small">用时 ${Math.round(s.wallMs / 1000)} 秒（一条一条做约 ${Math.round(s.serialMs / 1000)} 秒，快 ${s.speedup} 倍），换了 ${s.switches} 次手</div>`);
+      multiBox = null;
+    }
+    scroll();
+  }
   window.lg.on("show", (e) => {
     if (e && e.type === "blender-preview") { if (view.blender !== false) { pvSet("blender"); if (!blOn && !e.error) showBl(true); blPaint(e); } return; }
     if (e && e.type === "avatar-changed") { window.dispatchEvent(new CustomEvent("lg-avatar")); return; }
@@ -494,6 +517,7 @@
     if (e.type === "delta") { if (!cl.on) avMode("talk"); if (IX) IX.replyStart(); }
     if (e.type === "delta") { const n = steps.get("note"); if (n) { n.remove(); steps.delete("note"); } return botText(e.text); }
     if (e.type === "team") { teamStep(e); return; }
+    if (e.type === "multi") { multiStep(e); return; }
     if (e.type === "tool") {
       endBot();
       const key = e.name + JSON.stringify(e.args);

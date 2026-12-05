@@ -31,7 +31,9 @@ function create(o = {}) {
     const clean = CB.parse(steps).map((st) => Object.fromEntries(Object.entries(st).map(([k, v]) => [k, back(v)])));
     const anchors = []; (trace || []).forEach((t, i) => { anchors[i] = t ? { label: back(t.el ? t.el.label : "") || "", kind: t.el ? t.el.kind : "", rel: t.rel || null } : null; });
     const L = load(), old = L[name];
-    L[name] = { name, desc: String(meta.desc || (old && old.desc) || "").slice(0, 120), app: meta.app || (old && old.app) || "", steps: clean, anchors, vars: Object.keys(vars || {}),
+    // 每个软件各记一份位置：在酷狗学会的技能，到 QQ 音乐做成一次，就多一份 QQ 音乐的位置（原来那份不丢）
+    const apps = { ...((old && old.apps) || (old && old.app ? { [old.app]: old.anchors } : {})) }; if (meta.app) apps[meta.app] = anchors;
+    L[name] = { name, desc: String(meta.desc || (old && old.desc) || "").slice(0, 120), app: (old && old.app) || meta.app || "", steps: clean, anchors, apps, vars: Object.keys(vars || {}),
       ok: (old ? old.ok : 0) + 1, fail: old ? old.fail : 0, at: now(), created: old ? old.created : now() };
     save(); return L[name];
   }
@@ -40,7 +42,7 @@ function create(o = {}) {
   function remove(name) { const L = load(); delete L[String(name || "").trim()]; save(); }
   // 列给大模型看：名字、要填什么、做过几次
   function list() {
-    return Object.values(load()).sort((a, b) => b.at - a.at).slice(0, 40).map((s) => ({ name: s.name, desc: s.desc, app: s.app, vars: s.vars, steps: s.steps.length, ok: s.ok, fail: s.fail, usable: s.fail < 3 || s.ok > s.fail * 2 }));
+    return Object.values(load()).sort((a, b) => b.at - a.at).slice(0, 40).map((s) => ({ name: s.name, desc: s.desc, app: s.app, apps: Object.keys(s.apps || (s.app ? { [s.app]: 1 } : {})), vars: s.vars, steps: s.steps.length, ok: s.ok, fail: s.fail, usable: s.fail < 3 || s.ok > s.fail * 2 }));
   }
   return { put, get, result, remove, list, flush: () => { clearTimeout(saveT); try { const f = file(); if (f) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ v: 1, skills: load() }, null, 1)); } } catch (e) {} } };
 }

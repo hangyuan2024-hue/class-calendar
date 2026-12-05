@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>经验地图 · 捞小智学到了什么</title>
+<!-- 经验地图：让人一眼看出捞小智在各个软件里学得对不对
+     · 线框：按学到的东西把软件窗口重画一遍（不用截图）。颜色是可信度（白 = 可信、黄 = 拿不准、红 = 老出错），框越粗证据越多，⇄ = 别的电脑也这么学
+       「在真窗口上对照」：把这些框直接画在真软件上（点不到），哪个学歪了一眼就看出来
+     · 证据构成：这个软件里学到的东西，多少是亲眼看到的、多少是老师说的、多少只是大模型说的、多少是别的电脑传来的
+     · 需要你看一眼：不是把几百条全摊开，而是挑最可能学错、错了影响最大的几条先给人看
+     · 点一个东西：右边看它的证据从哪来和可信度的分布曲线（越尖越确定）；对 / 不对 一点就改（老师说一次「不对」抵得上亲眼看到五次失败）
+     · 下面是界面路线图：在哪个界面点什么会到哪个界面、要等多久
+     数据：捞小智电脑版里由 window.lgExp 给（本机的经验库，app/exp-preload.js）；调度中心的控制台里读 /api/admin/exp（大家共享的经验池，还能看到没发出去的和为什么） -->
+<style>
+  :root { --bg: #050607; --panel: #0b0d10; --line: #1a2027; --line2: #2a3440; --ink: #e9edf2; --dim: #8b95a3; --ok: #e9edf2; --mid: #f3c34b; --bad: #ff5a5f; --acc: #59d8ff; --fleet: #9aa7ff; --gone: #55606d; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.5 "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif; }
+  body { display: grid; grid-template-rows: 58px 1fr 230px; grid-template-columns: 310px 1fr 330px; grid-template-areas: "top top top" "left map right" "left flow right"; gap: 1px; background: var(--line); overflow: hidden; }
+  body > * { background: var(--bg); min-width: 0; min-height: 0; }
+  header { grid-area: top; display: flex; align-items: center; gap: 16px; padding: 0 18px; background: linear-gradient(90deg, #07090c, #0a0f14 60%, #07090c); }
+  header h1 { margin: 0; font-size: 16px; letter-spacing: 3px; font-weight: 600; white-space: nowrap; }
+  header h1 small { color: var(--dim); font-weight: 400; letter-spacing: 1px; margin-left: 8px; font-size: 12px; }
+  #apps { display: flex; gap: 6px; flex: 1; overflow: auto; scrollbar-width: none; }
+  .app { border: 1px solid var(--line2); padding: 3px 12px; border-radius: 999px; cursor: pointer; color: var(--dim); white-space: nowrap; background: none; font: inherit; }
+  .app:hover { color: var(--ink); }
+  .app.on { color: var(--bg); background: var(--ink); border-color: var(--ink); }
+  .tools { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  #src { color: var(--dim); font-size: 12px; }
+  .sw { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; cursor: pointer; }
+  .sw input { accent-color: var(--acc); }
+  section { overflow: auto; padding: 14px 16px; }
+  h2 { font-size: 11px; letter-spacing: 2px; color: var(--dim); font-weight: 600; margin: 2px 0 10px; }
+  #left { grid-area: left; } #right { grid-area: right; } #flowBox { grid-area: flow; } #mapBox { grid-area: map; position: relative; overflow: hidden; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: var(--panel); }
+  .card.click { cursor: pointer; } .card.click:hover { border-color: var(--line2); }
+  .card b { font-weight: 600; }
+  .card .why { color: var(--dim); margin-top: 3px; font-size: 12px; }
+  .tag { display: inline-block; font-size: 11px; border: 1px solid var(--line2); border-radius: 4px; padding: 0 5px; margin-left: 6px; color: var(--dim); vertical-align: 1px; }
+  .tag.llm { color: var(--mid); border-color: #5a4a1d; } .tag.flaky, .tag.bad, .tag.disagree { color: var(--bad); border-color: #5b2427; }
+  .tag.odd, .tag.screens, .tag.quirk { color: var(--acc); border-color: #1f4a5a; } .tag.gone, .tag.lonely { color: var(--fleet); border-color: #34386a; }
+  .btns { display: flex; gap: 6px; margin-top: 8px; }
+  button.b { font: inherit; font-size: 12px; color: var(--ink); background: transparent; border: 1px solid var(--line2); border-radius: 6px; padding: 3px 12px; cursor: pointer; }
+  button.b:hover { border-color: var(--ink); } button.yes:hover { color: var(--bg); background: var(--ink); } button.no:hover { color: var(--bg); background: var(--bad); border-color: var(--bad); }
+  button.b.acc { border-color: #1f4a5a; color: var(--acc); } button.b.acc:hover { background: var(--acc); color: var(--bg); }
+  button.b:disabled { opacity: .4; cursor: default; }
+  #strip { position: absolute; left: 16px; right: 16px; top: 12px; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; cursor: pointer; border: 1px solid transparent; border-radius: 6px; padding: 1px 6px; user-select: none; }
+  .chip i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; border: 2px solid; }
+  .chip b { color: var(--ink); font-weight: 600; } .chip.on { border-color: var(--line2); color: var(--ink); }
+  .mix { flex: 1; min-width: 260px; }
+  .mix .bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #151a20; }
+  .mix .bar i { display: block; height: 100%; }
+  .mix .lg { display: flex; gap: 12px; color: var(--dim); font-size: 11px; margin-top: 3px; flex-wrap: wrap; }
+  .mix .lg span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; background: var(--c); vertical-align: 0; }
+  #map { position: absolute; left: 16px; right: 16px; top: 64px; bottom: 30px; width: calc(100% - 32px); height: calc(100% - 94px); }
+  #mapHint { position: absolute; left: 16px; bottom: 8px; color: var(--dim); font-size: 12px; }
+  svg text { font-family: inherit; }
+  .el { cursor: pointer; outline: none; }
+  .el.dim { opacity: .15; } .el.off { opacity: .22; }
+  .scr { cursor: pointer; } .scr:hover rect { stroke: var(--acc); } .scr.on rect { stroke: var(--acc); stroke-width: 2; }
+  .el:hover rect.box, .el:focus rect.box { stroke: var(--acc) !important; }
+  .el.sel rect.box { stroke: var(--acc) !important; stroke-width: 3 !important; }
+  .kv { display: grid; grid-template-columns: 84px 1fr; gap: 4px 10px; margin: 8px 0 12px; font-size: 12px; }
+  .kv div:nth-child(odd) { color: var(--dim); }
+  .ebar { height: 7px; border-radius: 4px; background: #151a20; overflow: hidden; margin: 3px 0 9px; }
+  .ebar i { display: block; height: 100%; }
+  .row { display: flex; justify-content: space-between; color: var(--dim); font-size: 12px; }
+  .big { font-size: 40px; font-weight: 200; letter-spacing: 1px; line-height: 1.1; }
+  .muted { color: var(--dim); }
+  .note { font-size: 12px; color: var(--dim); margin-top: 8px; }
+  #empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); }
+  #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #11161c; border: 1px solid var(--line2); border-radius: 10px; padding: 8px 16px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.on { opacity: 1; }
+  .dev { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; border-bottom: 1px solid var(--line); color: var(--dim); }
+  .dev b { color: var(--ink); font-weight: 500; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>经验地图<small>捞小智学到了什么，对不对</small></h1>
+  <div id="apps" role="tablist" aria-label="软件"></div>
+  <div class="tools">
+    <span id="src"></span>
+    <label class="sw" id="shareSw" hidden><input type="checkbox" id="share">分享给其他电脑</label>
+    <button class="b acc" id="ghost" hidden title="把学到的框画在真软件上（点不到），和真界面一比就知道哪个学歪了">在真窗口上对照</button>
+  </div>
+</header>
+<section id="left">
+  <h2>需要你看一眼</h2><div id="audit"></div>
+  <h2 style="margin-top:18px">脾气</h2><div id="quirks"></div>
+  <h2 style="margin-top:18px">技能</h2><div id="skills"></div>
+  <div id="fleet" hidden><h2 style="margin-top:18px">各台电脑交的</h2><div id="devs"></div></div>
+</section>
+<div id="mapBox">
+  <div id="strip"></div>
+  <svg id="map" role="img" aria-label="按学到的位置重画的软件窗口"></svg>
+  <div id="mapHint">线框按学到的位置重画（不用截图）。实线 = 可信，虚线 = 还拿不准，灰框 = 看到过没点过；点一个看证据，点下面的界面只看那一页。</div>
+</div>
+<section id="right"><h2>这一条</h2><div id="detail" class="muted">点线框里的一个东西，看它的证据从哪来。</div></section>
+<section id="flowBox"><h2>界面路线图 <span class="muted" style="letter-spacing:0;font-weight:400">在哪个界面点什么会到哪个界面</span></h2><svg id="flow" width="100%" height="180"></svg></section>
+<div id="toast" role="status"></div>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const NS = "http://www.w3.org/2000/svg";
+const ROLE = { search: "搜索", play: "播放", pause: "暂停", next: "下一首", prev: "上一首", playall: "播放全部", send: "发送", attach: "发文件", emoji: "表情", new: "新建", save: "保存", open: "打开", close: "关闭", settings: "设置", back: "返回", ok: "确定", cancel: "取消", login: "登录", home: "首页", mine: "我的", like: "收藏", download: "下载", recent: "最近", nowplaying: "正在播放" };
+const KIND = { text: "字", button: "按钮", icon: "图标", input: "输入框", item: "列表项", tab: "标签页", menu: "菜单", link: "链接", check: "勾选框" };
+const AUDIT = { llm: "大模型说的", flaky: "时灵时不灵", disagree: "和别的电脑不一样", odd: "位置反常", bad: "老出错", quirk: "脾气", screens: "界面", lonely: "只有一台", gone: "没发出去" };
+const whereOf = (r) => { if (!r) return ""; const cx = r.x + r.w / 2, cy = r.y + r.h / 2, h = cx < 0.33 ? "左" : cx > 0.67 ? "右" : "", v = cy < 0.25 ? "上" : cy > 0.75 ? "下" : ""; return h && v ? h + v : h || v || "中"; };
+const nameOf = (e) => e.name || ROLE[e.role] || (KIND[e.kind] || "?") + "·" + whereOf(e.rel);
+let toastT = null;
+const toast = (m) => { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 3200); };
+
+// ---------- 可信度（和 core/exp.js 同一套：Beta 分布，按来源加权；本机的数还带「越久越不算数」） ----------
+const W = { ok: 1, fail: 1.4, llm: 0.35, user: 3, no: 5, shOk: 0.5, shFail: 0.7 };
+function belief(ev) { ev = ev || {}; const a = 1 + W.ok * (ev.ok || 0) + W.llm * (ev.llm || 0) + W.user * (ev.user || 0) + W.shOk * (ev.shOk || 0), b = 1 + W.fail * (ev.fail || 0) + W.no * (ev.no || 0) + W.shFail * (ev.shFail || 0); return { p: a / (a + b), n: a + b - 2 }; }
+const toneOf = (e) => (e.dropped ? "gone" : e.p >= 0.75 ? "ok" : e.p >= 0.5 ? "mid" : "bad");
+const COL = { ok: "var(--ok)", mid: "var(--mid)", bad: "var(--bad)", gone: "var(--gone)" };
+const TONE = { ok: "可信", mid: "拿不准", bad: "老出错", gone: "没发出去" };
+
+// ---------- 数据从哪来：本机（window.lgExp）或调度中心 ----------
+function serverSource() {
+  let token = ""; try { token = decodeURIComponent((location.hash.match(/t=([^&]+)/) || [])[1] || "") || localStorage.getItem("lgAdmin") || ""; } catch (e) {}
+  const api = async (p, body) => { const r = await fetch(p, { method: body ? "POST" : "GET", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "调度中心回 " + r.status); return r.json(); };
+  let last = null;
+  return {
+    label: "大家共享的经验池",
+    server: true,
+    list: async () => ({ apps: (await api("/api/admin/exp")).map((r) => ({ app: r.app, els: r.shared, devices: r.devices })) }),
+    summary: async (app) => {
+      const r = await api("/api/admin/exp/app?app=" + encodeURIComponent(app)); last = r;
+      const pool = r.pool || { app, els: {}, scr: {}, edges: {}, quirks: { dbl: {} }, devices: (r.devices || []).length };
+      const els = Object.values(pool.els || {}).map((e) => ({ ...e, ev: { shOk: e.ev.ok, shFail: e.ev.fail, user: e.verdict === true ? 1 : 0 } }));
+      for (const d of r.dropped || []) if (d.rel) els.push({ ...d, dropped: true, ev: { shOk: (d.ev || {}).ok || 0, shFail: (d.ev || {}).fail || 0, no: d.why === "老师说不对" ? 1 : 0 } });
+      for (const e of els) Object.assign(e, belief(e.ev));
+      return { app: pool.app || app, cat: pool.cat, shared: true, devices: pool.devices, els, scr: Object.values(pool.scr || {}), edges: Object.values(pool.edges || {}), quirks: pool.quirks || { dbl: {} }, perDevice: r.devices || [], verdicts: r.verdicts || [] };
+    },
+    audit: async (app, sm) => {
+      const out = [];
+      for (const e of sm.els) {
+        const ev = e.ev;
+        if (e.dropped && e.why !== "老师说不对" && (ev.shOk || 0) >= 3) out.push({ key: e.key, name: nameOf(e), kind: "lonely", why: `${e.why}，但做成过 ${ev.shOk} 次：要发给大家就点「对」`, score: 0.7 });
+        if (!e.dropped && (ev.shOk || 0) >= 2 && (ev.shFail || 0) >= 2) out.push({ key: e.key, name: nameOf(e), kind: "flaky", why: `有的电脑成、有的电脑败（成 ${ev.shOk}、败 ${ev.shFail}）：可能是软件版本不一样`, score: 0.6 });
+        if (!e.dropped && e.outliers) out.push({ key: e.key, name: nameOf(e), kind: "odd", why: `有 ${e.outliers} 台电脑报的位置和大家差很多，没算进去`, score: 0.5 });
+      }
+      return out.sort((p, q) => q.score - p.score).slice(0, 12);
+    },
+    verdict: (app, key, ok) => api("/api/admin/exp/verdict", { app, key, ok, by: "经验地图" }),
+  };
+}
+const src = window.lgExp || serverSource();
+$("#src").textContent = src.label || "这台电脑的经验库";
+
+let cur = null, sel = null, filter = null, appList = [], onScr = null;   // onScr：路线图里点了哪个界面，线框只画这个界面认得的东西
+async function boot() {
+  let L;
+  try { L = await src.list(); } catch (e) { $("#apps").innerHTML = `<span class="muted">读不到：${esc(e.message)}</span>`; return; }
+  appList = Array.isArray(L) ? L : (L && L.apps) || [];
+  if (L && !Array.isArray(L) && src.share) { $("#shareSw").hidden = false; $("#share").checked = !!L.share; $("#share").disabled = !L.canShare; $("#shareSw").title = L.canShare ? "只分享软件的结构（按钮的位置、名字），不分享屏幕上的内容、打过的字和截图" : "加入调度中心才能分享"; }
+  if (src.ghost) $("#ghost").hidden = false;
+  if (!appList.length) { $("#mapBox").insertAdjacentHTML("beforeend", '<div id="empty">还没学到东西：让捞小智替你操作几次软件，这里就有了。</div>'); return; }
+  $("#apps").innerHTML = appList.map((a, i) => `<button class="app" role="tab" data-i="${i}">${esc(a.app)}<span class="muted"> · ${a.els || 0}</span></button>`).join("");
+  document.querySelectorAll(".app").forEach((n) => (n.onclick = () => open(appList[+n.dataset.i].app)));
+  const want = (location.hash.match(/app=([^&]+)/) || [])[1];
+  open(want && appList.some((a) => a.app === decodeURIComponent(want)) ? decodeURIComponent(want) : appList[0].app);
+}
+$("#share").onchange = async () => { try { const r = await src.share($("#share").checked); $("#share").checked = !!r.share; toast(r.share ? "会把学到的结构经验分享给其他电脑（不含屏幕内容、打的字、截图）" : "不再分享了"); } catch (e) { toast("没改成：" + e.message); } };
+$("#ghost").onclick = async () => {
+  if (!cur) return;
+  $("#ghost").disabled = true;
+  try { const r = await src.ghost(cur.app); toast(r && r.ok ? `在「${r.app}」上画了 ${r.shown} 个框，${Math.round(r.ms / 1000)} 秒后收起` : (r && r.note) || "画不出来"); } catch (e) { toast("画不出来：" + e.message); }
+  $("#ghost").disabled = false;
+};
+async function open(app) {
+  document.querySelectorAll(".app").forEach((n) => { const on = appList[+n.dataset.i].app === app; n.classList.toggle("on", on); n.setAttribute("aria-selected", on); });
+  let sm; try { sm = await src.summary(app); } catch (e) { toast("读不到：" + e.message); return; }
+  if (!sm) return;
+  for (const e of sm.els) if (e.p == null) Object.assign(e, belief(e.ev));
+  cur = sm; sel = null; filter = null; onScr = null;
+  drawStrip(); drawMap(); drawFlow();
+  let au = []; try { au = await src.audit(app, sm); } catch (e) {}
+  drawSide(au || [], sm.skills || []);
+  $("#detail").innerHTML = '<span class="muted">点线框里的一个东西，看它的证据从哪来。</span>';
+}
+
+// ---------- 上面一条：可信 / 拿不准 / 老出错各多少（点一下只看这一种），证据构成 ----------
+function drawStrip() {
+  const cnt = { ok: 0, mid: 0, bad: 0, gone: 0 };
+  for (const e of cur.els) cnt[toneOf(e)]++;
+  const mix = { eye: 0, teach: 0, llm: 0, fleet: 0 };
+  for (const e of cur.els) { const v = e.ev || {}; mix.eye += W.ok * (v.ok || 0) + W.fail * (v.fail || 0); mix.teach += W.user * (v.user || 0) + W.no * (v.no || 0); mix.llm += W.llm * (v.llm || 0); mix.fleet += W.shOk * (v.shOk || 0) + W.shFail * (v.shFail || 0); }
+  const tot = mix.eye + mix.teach + mix.llm + mix.fleet || 1, pc = (x) => (x > 0 && (x / tot) * 100 < 1 ? "<1" : Math.round((x / tot) * 100));
+  const MIX = [["eye", "亲眼看到", "#e9edf2"], ["teach", "老师说的", "#59d8ff"], ["llm", "大模型说的", "#f3c34b"], ["fleet", "别的电脑", "#9aa7ff"]];
+  $("#strip").innerHTML = ["ok", "mid", "bad"].concat(cnt.gone ? ["gone"] : []).map((t) => `<span class="chip${filter === t ? " on" : ""}" data-t="${t}"><i style="border-color:${COL[t]}"></i>${TONE[t]} <b>${cnt[t]}</b></span>`).join("")
+    + (src.server
+      ? `<span class="muted" style="font-size:12px">${cur.perDevice.length} 台电脑交了经验 · 至少 2 台都做成过的才发给大家（管理员点「对」的除外）</span>`
+      : `<div class="mix" title="学到的东西的证据按分量算：亲眼看到的、老师说的分量重，大模型说的只算一点点"><div class="bar">${MIX.map(([k, , c]) => `<i style="width:${(mix[k] / tot) * 100}%;background:${c}"></i>`).join("")}</div>`
+        + `<div class="lg">${MIX.map(([k, t, c]) => `<span style="--c:${c}">${t} ${pc(mix[k])}%</span>`).join("")}</div></div>`);
+  document.querySelectorAll(".chip").forEach((n) => (n.onclick = () => { filter = filter === n.dataset.t ? null : n.dataset.t; drawStrip(); applyFilter(); }));
+}
+function applyFilter() { document.querySelectorAll(".el").forEach((n) => n.classList.toggle("dim", !!filter && n.dataset.t !== filter)); }
+
+// ---------- 线框：按学到的位置把窗口重画一遍 ----------
+function drawMap() {
+  const svg = $("#map"), box = svg.getBoundingClientRect();
+  const W0 = Math.max(200, box.width), H0 = Math.max(150, box.height), ar = 1.62, w = Math.min(W0, H0 * ar), h = w / ar, ox = (W0 - w) / 2, oy = (H0 - h) / 2, TB = 26;
+  svg.setAttribute("viewBox", `0 0 ${W0} ${H0}`); svg.textContent = "";
+  const g = (tag, at, parent = svg) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) n.setAttribute(k, v); parent.appendChild(n); return n; };
+  g("rect", { x: ox, y: oy, width: w, height: h, rx: 10, fill: "#07090b", stroke: "#2a3440", "stroke-width": 1.5 });
+  g("rect", { x: ox, y: oy, width: w, height: TB, rx: 10, fill: "#0d1217" });
+  g("text", { x: ox + 14, y: oy + 18, fill: "#8b95a3", "font-size": 12 }).textContent = `${cur.app}　·　${cur.els.filter((e) => !e.dropped).length} 个东西　·　${cur.scr.length} 个界面${cur.shared ? "　·　" + (cur.devices || 0) + " 台电脑合起来的" : ""}`;
+  for (let i = 1; i < 8; i++) { g("line", { x1: ox + (w * i) / 8, y1: oy + TB, x2: ox + (w * i) / 8, y2: oy + h, stroke: "#0e1318" }); g("line", { x1: ox, y1: oy + TB + ((h - TB) * i) / 8, x2: ox + w, y2: oy + TB + ((h - TB) * i) / 8, stroke: "#0e1318" }); }
+  // 看到过、没点过的地标：淡淡地画在后面，认得出哪是侧边栏、哪是播放条（外壳更淡）
+  const scrSet = onScr ? new Set((cur.scr.find((x) => x.id === onScr) || { anchors: [] }).anchors) : null;
+  const placed = [], free = (r) => !placed.some((q) => r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + r.h);
+  for (const e of (cur.seen || []).filter((x) => x.rel && (!scrSet || scrSet.has(x.key)))) {
+    const x = ox + e.rel.x * w, y = oy + TB + e.rel.y * (h - TB), ww = Math.max(10, e.rel.w * w), hh = Math.max(8, e.rel.h * (h - TB));
+    g("rect", { x, y, width: ww, height: hh, rx: 3, fill: "none", stroke: e.shell ? "#161c22" : "#1f2730", "stroke-width": 1 });
+    if (e.name && ww >= 26 && hh >= 11) { const max = Math.max(2, Math.floor((ww - 6) / 11)); g("text", { x: x + 4, y: y + Math.min(hh - 3, 13), fill: e.shell ? "#3a444f" : "#4b5663", "font-size": 10.5 }).textContent = e.name.length > max ? e.name.slice(0, max - 1) + "…" : e.name; }
+  }
+  const els = cur.els.filter((e) => e.rel).sort((a, b) => b.rel.w * b.rel.h - a.rel.w * a.rel.h);
+  for (const e of els) {
+    const x = ox + e.rel.x * w, y = oy + TB + e.rel.y * (h - TB), ww = Math.max(16, e.rel.w * w), hh = Math.max(12, e.rel.h * (h - TB)), t = toneOf(e), col = COL[t];
+    const grp = g("g", { class: "el" + (scrSet && !scrSet.has(e.key) ? " off" : ""), "data-key": e.key, "data-t": t, tabindex: 0, role: "button", "aria-label": `${nameOf(e)}，可信度 ${Math.round(e.p * 100)}%` });
+    const sw = e.dropped ? 1 : Math.min(4, 1 + Math.log2(1 + (e.n || 0)));
+    g("rect", { class: "box", x, y, width: ww, height: hh, rx: 4, fill: col, "fill-opacity": e.dropped ? 0.03 : 0.05 + Math.min(0.16, (e.n || 0) * 0.02), stroke: col, "stroke-width": sw, "stroke-dasharray": t === "ok" ? "" : e.dropped ? "2 4" : "5 4" }, grp);
+    g("title", {}, grp).textContent = `${nameOf(e)} · ${TONE[t]} ${Math.round(e.p * 100)}%`;
+    const lab = nameOf(e) + (e.role && e.name && ROLE[e.role] && ROLE[e.role] !== e.name ? "·" + ROLE[e.role] : "") + ((e.devices > 1 || e.shared) && !e.dropped ? " ⇄" + (e.devices || "") : "");
+    if (ww >= 34 && hh >= 13) {
+      const max = Math.max(2, Math.floor((ww - 8) / 12));
+      g("text", { x: x + 5, y: y + Math.min(hh - 3, 14), fill: col, "font-size": 11.5 }, grp).textContent = lab.length > max ? lab.slice(0, max - 1) + "…" : lab;
+    } else {
+      // 小东西的名字写在框外：下面 → 上面 → 都挤就不写（鼠标放上去看）
+      const txt = lab.length > 8 ? lab.slice(0, 7) + "…" : lab, tw = txt.length * 10.5 + 4;
+      const spot = [[x + ww / 2, y + hh + 12], [x + ww / 2, y - 4]].map(([cx, cy]) => ({ cx, cy, r: { x: cx - tw / 2, y: cy - 10, w: tw, h: 12 } })).find((c) => free(c.r));
+      if (spot) { placed.push(spot.r); g("text", { x: spot.cx, y: spot.cy, fill: col, "font-size": 10.5, "text-anchor": "middle" }, grp).textContent = txt; }
+    }
+    grp.onclick = () => pick(e.key);
+    grp.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(e.key); } };
+  }
+  applyFilter();
+  if (sel) document.querySelectorAll(".el").forEach((n) => n.classList.toggle("sel", n.dataset.key === sel));
+}
+function pick(key) {
+  sel = key;
+  document.querySelectorAll(".el").forEach((n) => n.classList.toggle("sel", n.dataset.key === key));
+  const e = cur.els.find((x) => x.key === key); if (!e) return;
+  const ev = e.ev || {}, t = toneOf(e);
+  const max = Math.max(1, ...["ok", "fail", "user", "no", "llm", "shOk", "shFail"].map((k) => ev[k] || 0));
+  const bar = (label, v, col) => `<div class="row"><span>${label}</span><span>${v}</span></div><div class="ebar"><i style="width:${Math.min(100, (v / max) * 100)}%;background:${col}"></i></div>`;
+  // 可信度的分布曲线（Beta(a, b)，a、b 从可信度和有效证据数倒推，和经验库里算的一致）：越尖越确定
+  const N = (e.n || 0) + 2, A = Math.max(1, e.p * N), B = Math.max(1, (1 - e.p) * N), pts = [];
+  for (let i = 1; i < 80; i++) { const x = i / 80; pts.push([x, (A - 1) * Math.log(x) + (B - 1) * Math.log(1 - x)]); }
+  const top = Math.max(...pts.map((q) => q[1]));
+  const path = pts.map((q, i) => `${i ? "L" : "M"}${(q[0] * 290).toFixed(1)},${(66 - Math.exp(q[1] - top) * 60).toFixed(1)}`).join("");
+  const kv = [["名字", esc(e.name || "（没写字的图标）")], ["角色", esc(ROLE[e.role] || "—")], ["种类", esc(KIND[e.kind] || e.kind || "—")], ["位置", `窗口里 ${Math.round((e.rel.x + e.rel.w / 2) * 100)}%、${Math.round((e.rel.y + e.rel.h / 2) * 100)}%`]];
+  if (e.dbl && (e.dbl.ok || e.dbl.fail)) kv.push(["双击", `成 ${e.dbl.ok} 败 ${e.dbl.fail}`]);
+  if (e.devices) kv.push(["别的电脑", `${e.devices} 台也这么学${e.outliers ? `（另有 ${e.outliers} 台位置差太多，没算）` : ""}`]);
+  if (e.dropped) kv.push(["没发出去", esc(e.why || "")]);
+  if (e.verdict != null) kv.push(["判过", e.verdict ? "对" : "不对"]);
+  $("#detail").innerHTML = `
+    <div class="big" style="color:${COL[t]}">${Math.round(e.p * 100)}%</div><div class="muted">${TONE[t]}　·　有效证据 ${(e.n || 0).toFixed(1)} 条</div>
+    <svg width="290" height="70" style="margin:10px 0 4px" aria-hidden="true"><path d="${path}" fill="none" stroke="${COL[t]}" stroke-width="2"/><line x1="${e.p * 290}" y1="0" x2="${e.p * 290}" y2="68" stroke="#2a3440" stroke-dasharray="3 3"/><text x="0" y="68" fill="#55606d" font-size="10">0%</text><text x="268" y="68" fill="#55606d" font-size="10">100%</text></svg>
+    <div class="kv">${kv.map(([k, v]) => `<div>${k}</div><div>${v}</div>`).join("")}</div>
+    <h2>证据从哪来</h2>
+    ${src.server ? "" : bar("亲眼看到成功", ev.ok || 0, "var(--ok)") + bar("亲眼看到失败", ev.fail || 0, "var(--bad)") + bar("老师说对", ev.user || 0, "var(--acc)") + bar("老师说不对", ev.no || 0, "var(--bad)") + bar("大模型说过（只算一点点）", ev.llm || 0, "var(--mid)")}
+    ${ev.shOk || ev.shFail || src.server ? bar(src.server ? "各台电脑做成" : "别的电脑做成（打折）", ev.shOk || 0, "var(--fleet)") + bar(src.server ? "各台电脑没成" : "别的电脑没成（打折）", ev.shFail || 0, "var(--bad)") : ""}
+    <div class="btns"><button class="b yes" id="vy">${e.dropped ? "对，发给大家" : "对"}</button><button class="b no" id="vn">不对</button></div>
+    <div class="note">${src.server ? "说「不对」：这条从共享经验池里拿掉，各台电脑不再收到它；说「对」：只有一台电脑学到的也发出去。" : "老师的判断分量最大：说一次「不对」，抵得上亲眼看到五次失败。"}</div>`;
+  $("#vy").onclick = () => judge(e.key, true); $("#vn").onclick = () => judge(e.key, false);
+}
+async function judge(key, ok) {
+  try { await src.verdict(cur.app, key, ok); } catch (e) { toast("没改成：" + e.message); return; }
+  toast(ok ? "记下了：对" : "记下了：不对");
+  const k = sel; await open(cur.app); if (k && cur.els.some((e) => e.key === k)) pick(k);
+}
+
+// ---------- 左边：需要你看一眼、脾气、技能、各台电脑 ----------
+function drawSide(audit, skills) {
+  $("#audit").innerHTML = audit.length ? audit.map((a, i) => `<div class="card${a.key ? " click" : ""}" data-i="${i}"><b>${esc(a.name)}</b><span class="tag ${a.kind}">${AUDIT[a.kind] || esc(a.kind)}</span><div class="why">${esc(a.why)}</div>${a.key ? `<div class="btns"><button class="b yes" data-ok="1">对</button><button class="b no" data-ok="0">不对</button></div>` : ""}</div>`).join("") : '<div class="muted">没有可疑的：学到的都对得上。</div>';
+  document.querySelectorAll("#audit .card").forEach((n) => {
+    const a = audit[+n.dataset.i];
+    n.onclick = (ev) => { const b = ev.target.closest("button[data-ok]"); if (b) { ev.stopPropagation(); judge(a.key, b.dataset.ok === "1"); } else if (a.key) pick(a.key); };
+  });
+  const q = Object.entries((cur.quirks && cur.quirks.dbl) || {}).filter(([, v]) => v.ok >= 1);
+  $("#quirks").innerHTML = q.length ? q.map(([k, v]) => { const [kind, col] = k.split("@"); const sure = v.ok >= 2 && v.single >= 1 && v.ok > (v.fail || 0) * 2; return `<div class="card"><b>第 ${(+col || 0) + 1} 列的${esc(KIND[kind] || kind)}</b><span class="tag${sure ? "" : " quirk"}">${sure ? "要双击" : "还在看"}</span><div class="why">单击没反应 ${v.single || 0} 次，双击成 ${v.ok || 0} 次、败 ${v.fail || 0} 次${v.devices ? "，" + v.devices + " 台电脑" : ""}</div></div>`; }).join("") : '<div class="muted">还没发现特别的脾气。</div>';
+  $("#skills").innerHTML = skills.length ? skills.map((s) => `<div class="card"><b>${esc(s.name)}</b><span class="tag">${s.ok || 0} 成 / ${s.fail || 0} 败</span><div class="why">${esc((s.apps && s.apps.length ? s.apps : [s.app]).filter(Boolean).join("、"))}${s.steps ? ` · ${s.steps} 步` : ""}${s.vars && s.vars.length ? "　要填：" + esc(s.vars.join("、")) : ""}</div></div>`).join("") : `<div class="muted">${src.server ? "技能只存在各台电脑上，不共享。" : "还没有存成技能的流程。"}</div>`;
+  $("#fleet").hidden = !cur.perDevice;
+  if (cur.perDevice) $("#devs").innerHTML = cur.perDevice.map((d) => `<div class="dev"><span>电脑 #${esc(d.device)}</span><span><b>${d.els}</b> 条 · ${new Date(d.at).toLocaleDateString()}</span></div>`).join("") || '<div class="muted">还没有电脑交过。</div>';
+}
+
+// ---------- 下面：界面路线图 ----------
+function drawFlow() {
+  const svg = $("#flow"), W0 = svg.getBoundingClientRect().width || 600, H0 = 180, Y = 92;
+  svg.setAttribute("viewBox", `0 0 ${W0} ${H0}`);
+  svg.innerHTML = '<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#59d8ff"/></marker></defs>';
+  const scr = [...cur.scr].sort((a, b) => b.n - a.n).slice(0, 6);
+  if (!scr.length) { svg.insertAdjacentHTML("beforeend", '<text x="4" y="24" fill="#8b95a3" font-size="12">还没认出界面：多用几次就有了。</text>'); return; }
+  const g = (tag, at) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) n.setAttribute(k, v); svg.appendChild(n); return n; };
+  const nameOfKey = (k) => { const e = cur.els.find((x) => x.key === k); return e ? nameOf(e) : String(k).split("@")[0].replace(/^\?/, ""); };
+  const step = (W0 - 20) / scr.length, bw = Math.min(180, step - 30), pos = new Map();
+  scr.forEach((s, i) => pos.set(s.id, { x: 10 + i * step + (step - bw) / 2 }));
+  let lane = 0;
+  for (const e of cur.edges) {
+    const a = pos.get(e.from); if (!a) continue;
+    for (const [to, n] of Object.entries(e.to || {})) {
+      const b = pos.get(to); if (!b || b === a) continue;
+      const x1 = a.x + bw / 2, x2 = b.x + bw / 2, up = x2 > x1 ? -1 : 1, bend = 40 + (lane++ % 3) * 12, my = Y + up * (22 + bend);
+      g("path", { d: `M${x1},${Y + up * 22} Q${(x1 + x2) / 2},${my} ${x2},${Y + up * 22}`, fill: "none", stroke: "#59d8ff", "stroke-width": Math.min(4, 1 + n / 3), "marker-end": "url(#ar)", opacity: 0.75 });
+      g("text", { x: (x1 + x2) / 2, y: Y + up * (12 + bend * 0.6) + (up < 0 ? -2 : 10), fill: "#59d8ff", "font-size": 11, "text-anchor": "middle" }).textContent = `点「${nameOfKey(e.key)}」×${n}${e.ms ? " · 等 " + (e.ms >= 1000 ? (e.ms / 1000).toFixed(1) + " 秒" : e.ms + " 毫秒") : ""}`;
+    }
+  }
+  for (const s of scr) {
+    const p = pos.get(s.id), node = g("g", { class: "scr" + (onScr === s.id ? " on" : ""), tabindex: 0, role: "button", "aria-label": "只看这个界面" });
+    const add = (tag, at) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) n.setAttribute(k, v); node.appendChild(n); return n; };
+    add("rect", { x: p.x, y: Y - 22, width: bw, height: 44, rx: 8, fill: "#0b0d10", stroke: "#2a3440" });
+    const t = (s.label && s.label.length ? s.label : s.anchors.slice(0, 3)).map(nameOfKey).filter(Boolean).join(" · ");
+    add("text", { x: p.x + 10, y: Y - 4, fill: "#e9edf2", "font-size": 12 }).textContent = (t.length > 14 ? t.slice(0, 13) + "…" : t) || s.id;
+    add("text", { x: p.x + 10, y: Y + 13, fill: "#8b95a3", "font-size": 11 }).textContent = `见过 ${s.n} 次${s.devices ? " · " + s.devices + " 台" : ""}${onScr === s.id ? " · 再点一下看全部" : ""}`;
+    const go = () => { onScr = onScr === s.id ? null : s.id; drawMap(); drawFlow(); };
+    node.onclick = go; node.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); } };
+  }
+}
+let rz = null;
+window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (cur) { drawMap(); drawFlow(); } }, 120); });
+boot();
+</script>
+</body>
+</html>

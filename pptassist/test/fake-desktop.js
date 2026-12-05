@@ -11,13 +11,14 @@ const R = require("../core/raster");
 const FRAME = require("../core/sight-frame");
 
 const W = 1920, H = 1080;
-const WIN = { x: 300, y: 150, w: 1200, h: 750 };
+const WIN0 = { x: 300, y: 150, w: 1200, h: 750 };
 const SONGS = [["晴天", "周杰伦", "叶惠美", "04:29"], ["七里香", "周杰伦", "七里香", "04:59"], ["稻香", "周杰伦", "魔杰座", "03:43"], ["夜曲", "周杰伦", "十一月的萧邦", "03:46"],
   ["青花瓷", "周杰伦", "我很忙", "03:59"], ["告白气球", "周杰伦", "床边故事", "03:35"], ["搁浅", "周杰伦", "七里香", "04:00"], ["以父之名", "周杰伦", "叶惠美", "05:42"]];
 const CJK = /[㐀-鿿]/;
 const textW = (s, size) => [...s].reduce((a, c) => a + (CJK.test(c) ? size : Math.round(size * 0.58)), 0);
 
 function create(opt = {}) {
+  const WIN = { ...WIN0, ...(opt.win || {}) };   // opt.win：窗口挪个地方（测经验能不能换个位置照样用）
   const lag = opt.lag == null ? 90 : opt.lag;
   const st = { page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, frames: 0, hashes: 0, uia: 0, inputs: 0, pending: [],
     intents: [], inputLog: [], hung: false, hungInputs: 0, aliveCalls: 0, watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false,
@@ -84,6 +85,8 @@ function create(opt = {}) {
     add({ kind: "icon", name: "上一首", shape: "ltri", x: WIN.x + 460, y: by + 23, w: 24, h: 24, color: [210, 210, 210], click: () => {} });
     add({ kind: "icon", name: st.playing && !st.paused ? "暂停" : "播放", shape: st.playing && !st.paused ? "bars" : "disc", x: WIN.x + 500, y: by + 17, w: 36, h: 36, color: [240, 240, 240], click: () => later(() => { if (st.playing) st.paused = !st.paused; }) });
     add({ kind: "icon", name: "下一首", shape: "tri", x: WIN.x + 552, y: by + 23, w: 24, h: 24, color: [210, 210, 210], click: () => {} });
+    // 正在放的歌的封面（每首歌颜色不同：换歌时画面真的会变）
+    if (st.playing) { const k = Math.max(0, SONGS.findIndex((x) => x[0] === st.playing[0])); add({ kind: "panel", x: WIN.x + 606, y: by + 15, w: 40, h: 40, color: [(k * 67 + 40) % 256, (k * 113 + 90) % 256, (k * 29 + 160) % 256] }); }
     add({ kind: "text", text: st.playing ? "正在播放：" + st.playing[0] + " - " + st.playing[1] : "未在播放", x: WIN.x + 660, y: by + 28, size: 14, color: [235, 235, 235] });
     return L;
   }
@@ -225,7 +228,8 @@ function create(opt = {}) {
     onUser: (cb) => { listeners.add(cb); },
     clipFiles: async (paths) => { st.clip = paths.slice(); return true; },
     cursor: async () => ({ cursor: { ...st.cur } }),
-    focus: async () => true,
+    focus: async (id) => { st.focused = (st.focused || []).concat(Number(id) || 0); return true; },
+    place: async (id, r) => { st.placed = (st.placed || []).concat({ id: Number(id) || 0, r }); return true; },
     open: async (t) => ({ ok: true, kind: "app", opened: t }),
     ui: async () => ({ window: "酷狗音乐", items: [] }),
     uiAll: async () => ({ window: "酷狗音乐", items: [] }),
@@ -288,4 +292,4 @@ function oracle(answer, o = {}) {
   return { look, calls };
 }
 
-module.exports = { create, oracle, W, H, WIN, SONGS };
+module.exports = { create, oracle, W, H, WIN: WIN0, SONGS };

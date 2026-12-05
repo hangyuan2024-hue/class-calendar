@@ -171,6 +171,11 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
   // 对话框下面：选模型（下拉里有本机 + 填了 Key 的那几家）、「多个助手一起做」
   st = await show.state(); assert.ok(st.cloud.choices.some((x) => x.value === "deepseek/deepseek-flash") && st.cloud.choices[0].value === "local");
   assert.equal(st.team, false); show.setTeam(true); assert.equal((await show.state()).team, true); show.setTeam(false);
+  // 操控台（几条线同时做）：没有在做的任务时说清楚；舞台的位置要像样（太小、不是数的都不算）
+  assert.deepEqual(show.consoleState(), { runs: [] });
+  await assert.rejects(show.consoleAct("pause", {}), /现在没有在同时做的任务/);
+  assert.deepEqual(show.consoleStage({ x: 300.4, y: 80, w: 1200, h: 800 }, { x: 0, y: 64, w: 1920, h: 900 }), { stage: { x: 300, y: 80, w: 1200, h: 800 }, big: { x: 0, y: 64, w: 1920, h: 900 } });
+  assert.deepEqual(show.consoleStage({ x: 1, y: 1, w: 100, h: 50 }, { x: "a", y: 0, w: 1, h: 1 }), { stage: null, big: null });
   show.cloudSet({ current: "deepseek/deepseek-v4-pro" }); assert.equal((await show.state()).cloud.current, "deepseek/deepseek-v4-pro"); show.cloudSet({ current: "deepseek/deepseek-flash" });
   task = null; show.cloudSet({ brain: "local" }); assert.equal((await show.state()).cloud.on, false);
   ok("大脑换成云端（DeepSeek）：这台电脑在算任务也能问、不启动本机模型；准备组件不用下本地大模型；换回本机照旧");

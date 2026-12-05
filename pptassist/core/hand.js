@@ -286,6 +286,8 @@ function create(o = {}) {
   return {
     act, countdown, start, stop, user, observe, dismiss, correction, learn, forget, plan: showPlan, step, say, describe,
     caps: getCaps, recheck, interrupted: () => intr, busy: () => active, setFast: (v) => { fast = !!v; }, setSpeed, lead: L,
+    // 老师多久没动鼠标键盘了（几条线同时做时，老师一动所有线先停：core/conductor.js）
+    idleMs: () => (lastPhys ? now() - lastPhys : Infinity),
   };
 }
 

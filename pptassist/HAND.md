@@ -1,5 +1,7 @@
 # 捞小智的「手」：先亮出要做什么，再又快又准地做好
 
+> 同一套的另外两份：《经验》（LEARN.md：边做边学、分享给别的电脑、经验地图）、《宏观并行与操控台》（MULTI.md：长任务拆成几条线同时做，一只手轮流伺候）。
+
 和「慧眼」（见 SIGHT.md）配套。慧眼负责看懂屏幕，手负责动手。手在动手之前先把意图画在屏幕上，老师随时可以伸手接管。接管以后它在旁边看着老师怎么做，弄明白自己为什么被打断，纠正过的下次不再犯。聊天里有人说「把文件发我」，它能主动帮老师找到文件发过去，默认先问老师。
 
 ## 1. 想解决什么
@@ -248,6 +250,11 @@ Windows 的底层鼠标钩子和键盘钩子（WH_MOUSE_LL / WH_KEYBOARD_LL）�
 12. 做完事以后钩子关掉，任务管理器里看不到额外的 CPU 占用。
 13. 切换窗口时被切到前面的软件不会进入菜单状态（以前按 Alt 会）；用完以后 Ctrl、Alt、Win 没有卡在按下的状态。
 
+**经验和几条线同时做**（详见 LEARN.md 第 7 节、MULTI.md 第 6 节）：
+
+14. 经验地图里点「在真窗口上对照」：学到的框画在真软件上，和真按钮对得上。
+15. 几条线同时做时，正在动的软件被挪进操控台中间的舞台（LgSafe.Place），高分屏下位置也对。
+
 ## 11. 已知限制
 
 - 主动帮忙要求微信窗口开着、在最前面、没有最小化。聊天区和输入框是按窗口布局比例找的，微信大改版时要调比例。
@@ -261,7 +268,8 @@ Windows 的底层鼠标钩子和键盘钩子（WH_MOUSE_LL / WH_KEYBOARD_LL）�
 
 - `node pptassist/test/hand.test.js`：8 组，分别是看懂打断、听懂要文件、意图先于动作、倒数、接进 pc.js（含点编号前再看一眼、快慢）、老师打断、主动帮忙、不惊扰软件（动画区、不读控件、自然的输入、没响应先等、危险组合键、诊断日志、排查开关）。已加入 pptassist 的 `npm test`。
 - `node pptassist/test/sight.test.js`：其中一组测读控件按软件管着、隔一会儿看一眼时只比指纹。
-- `node grid/test/pcwin.test.js`：Windows 那层，检查钩子代码、INJECTED 过滤、隐私、意图层页面和打包清单；LgSafe 的静态检查（括号、方法、声明、没有 C# 6 以后的写法）、截屏限速、显卡保护、排查开关。
+- `node grid/test/pcwin.test.js`：Windows 那层，检查钩子代码、INJECTED 过滤、隐私、意图层页面和打包清单；LgSafe 的静态检查（括号、方法、声明、没有 C# 6 以后的写法）、截屏限速、显卡保护、排查开关、把窗口放进舞台（Place）。
+- 经验、几条线同时做的测试见 LEARN.md 第 9 节、MULTI.md 第 8 节。
 
 ## 13. 文件
 
@@ -277,6 +285,8 @@ Windows 的底层鼠标钩子和键盘钩子（WH_MOUSE_LL / WH_KEYBOARD_LL）�
 | grid/app/renderer/intent.html | 意图层的画面 |
 | grid/app/show.js | 把主动帮忙的结果通知老师 |
 | pptassist/test/hand.test.js、pptassist/test/fake-desktop.js | 测试和假桌面（含一个假微信） |
+| pptassist/core/exp.js、grid/shared/exp-pool.js、grid/shared/exp-map.html | 经验（见 LEARN.md） |
+| pptassist/core/conductor.js、grid/app/console.js、grid/app/renderer/console.html | 几条线同时做、操控台（见 MULTI.md） |
 
 ## 参考
 

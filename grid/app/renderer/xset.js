@@ -23,7 +23,18 @@
   }
   $("#stSafeList").addEventListener("change", (e) => { const s = e.target.closest("select[data-perm]"); if (s) call("permitSet", s.dataset.perm, s.value).then(paintSafe).then(() => toast("改好了")).catch((x) => toast(msg(x), true)); });
   $("#stSafeReset").onclick = () => call("permitReset").then(paintSafe).then(() => toast("都改回「每次问我」了")).catch((x) => toast(msg(x), true));
-  const load = () => { call("settingsGet").then(paint).catch(() => {}); call("permitList").then(paintSafe).catch(() => {}); };
+  // 学到的经验：经验地图（单独的窗口）、分享开关
+  function paintExp(v) {
+    if (!$("#stExp")) return;
+    const apps = (v && v.apps) || [];
+    $("#stExpInfo").textContent = apps.length ? `已经在 ${apps.length} 个软件里学到东西：${apps.slice(0, 6).map((a) => a.app).join("、")}${apps.length > 6 ? " 等" : ""}` : (v && v.note) || "还没学到东西：让捞小智替你操作几次软件，这里就有了。";
+    $("#stExpShare").checked = !!(v && v.share); $("#stExpShare").disabled = !(v && v.canShare);
+  }
+  if ($("#stExp")) {
+    $("#stExpMap").onclick = () => call("showExpMapOpen").then((r) => { if (!r || !r.ok) toast("这个版本打不开经验地图", true); }).catch((e) => toast(msg(e), true));
+    $("#stExpShare").onchange = () => call("showExpMap", "share", { on: $("#stExpShare").checked }).then((r) => { paintExp({ ...r, apps: null }); call("showExpMap", "list").then(paintExp).catch(() => {}); toast(r.share ? "会把学到的结构经验分享给其他电脑" : "不再分享了"); }).catch((e) => toast(msg(e), true));
+  }
+  const load = () => { call("settingsGet").then(paint).catch(() => {}); call("permitList").then(paintSafe).catch(() => {}); if ($("#stExp")) call("showExpMap", "list").then(paintExp).catch(() => paintExp(null)); };
   window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
   $("#stAuto").onchange = () => call("settingsSet", { autostart: $("#stAuto").checked }).then((v) => { paint(v); toast(v.autostart ? "开机会自动启动（缩在托盘里）" : "开机不自动启动了"); }).catch((e) => toast(msg(e), true));
   $("#stTray").onchange = () => call("settingsSet", { tray: $("#stTray").checked }).then((v) => { paint(v); toast(v.tray ? "关掉窗口时会留在后台，定时任务照常做" : "关掉窗口就退出（定时任务也停）"); }).catch((e) => toast(msg(e), true));

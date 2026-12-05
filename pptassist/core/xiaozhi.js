@@ -190,6 +190,9 @@ function create(o) {
   const RE_MAKE3D = /(搭|建|造|捏|摆|雕|做|加|放|改)(一|个|间|座|张|把|只|块|排|些|成)|[在往把].{0,12}(上面?|下面?|里面?|旁边|前面|后面|左边|右边|中间|地面|地上|墙上|顶上).{0,4}(写|加|放|摆|贴|刻|挂|种|立)|(删掉|删了|删除|去掉|挪|移|转|放大|缩小|变大|变小|拉长|抬高|降低|对齐|贴到|放到)/;
   const RE_BLENDER = /bl[ae]nd|建模|三维|\b3d\b|渲染|关键帧|材质|灯光|打光|摄像机|转台|网格|多边形|物体|动画|(做|建|捏|搭)(一个|个|一座|一张)?.{0,8}(模型|场景)/i;
   const RE_BIG = /对比|比较一下|调研|方案|计划|规划|整理|汇总|一整套|整套|分别|各自|每一[个章节门课]|几个方面|全面|报告|综述|一学期|大任务/;
+  const RE_MULTI = /同时|一边.{0,20}一边|顺便|然后.{0,24}(发|传|交|填|放|贴)(给|到|进)|再把.{0,24}(发|填|放|贴|存)(给|到|进)/;
+  const APP_WORDS = /酷狗|网易云|qq音乐|微信|钉钉|wps|excel|word|ppt|记事本|浏览器|chrome|edge|blender|qq(?!音乐)/gi;
+  const appsIn = (t) => new Set((String(t || "").match(APP_WORDS) || []).map((x) => x.toLowerCase())).size;
   let teamMode = false;
   // 这一句带哪些工具（4B 的模型上下文有限，三十多个工具全带上它既慢又容易选错）：
   //   手上没有 PPT：做 PPT + 教务；手上有：说的是 PPT 的事带改 PPT 的那一套，说的是教务的事带教务的，分不清就都带
@@ -209,7 +212,9 @@ function create(o) {
     //   上一句在改 Office 的文件、捞小智里又没开着 PPT：「再加粗一点」「标题改红」这种改格式的话接着算 Office 的
     const off = officeTools.length > 0 && (OFFICE.RE.test(text) || (offLive && !cam && !chk && !mm && !bl && !cur) || (!cur && !cam && lastKind.split("+").includes("office") && ppt));
     const br = browserTools.length > 0 && RE_BROWSE.test(text);
-    const pc = pcTools.length > 0 && PC.RE_PC.test(text), cmd = cmdTools.length > 0 && PC.RE_CMD.test(text);
+    // 说了在哪个软件里做事（「在酷狗里找…」「到 WPS 里建个表」「发给张三」）也算要操作电脑：几个软件一起提时多半是要分几条线做
+    const inApp = appsIn(text) >= 2 || (appsIn(text) >= 1 && /在.{0,8}(里|上)|到.{0,8}(里|上)|打开|搜|填|建|发给|传给|点开/.test(text));
+    const pc = pcTools.length > 0 && (PC.RE_PC.test(text) || inApp), cmd = cmdTools.length > 0 && PC.RE_CMD.test(text);
     return [ppt && !pc && "ppt", cam && !pc && !cmd && "campus", chk && "check", mm && "mindmap", bl && "blender", off && "office", br && "browse", pc && "pc", cmd && "cmd"].filter(Boolean).join("+") || lastKind || (cur ? "ppt" : "campus");
   }
   const liveOf = (x) => !!(x && x.live && (() => { try { return x.live(); } catch (e) { return false; } })());
@@ -230,6 +235,8 @@ function create(o) {
     if (has("pc") || has("cmd")) for (const t of cmdTools) names.add(t.name);   // 操作软件时也可能要执行命令（反过来不带鼠标键盘）
     if (scheduleTools.length && (has("schedule") || SCHED.RE.test(text))) for (const t of scheduleTools) names.add(t.name);
     if (teamMode || has("big") || RE_BIG.test(text) || text.length > 120) names.add("team_work");
+    // 几个软件里分别做、做完还要衔接：宏观并行（core/conductor.js）
+    if (conductor && has("pc") && (teamMode || RE_MULTI.test(text) || appsIn(text) >= 2)) names.add("multi_task");
     if (folder && folder.root()) for (const t of folderTools) names.add(t.name);
     void only;
     return names;
@@ -341,7 +348,7 @@ ${names && names.has("schedule_add") ? `定时任务：对方说「每天 / 每�
 （命令默认在「${o.pc.workdir()}」里执行，你写的文件也放这里。）
 ` : ""}回答用简体中文，口语化；不要输出 JSON 和代码（公式的 LaTeX、讲题时的代码除外）。
 回答要有内容：讲题、讲知识至少讲清楚一个完整的点——是什么、为什么、举一个具体的例子（五到八句话）。对方说了想学什么就直接讲下去，不要只说一两句就反问「你从哪一步开始」；讲完一个点，最后再问一句要不要接着讲下一步。办事、闲聊照常简短。${hasTeam ? `
-大任务（要分别查好几样再对比、分几部分写、出一整套题、整理一学期的安排…）→ 用 team_work 拆成几件互不依赖的小事，交给几个助手同时做，拿到结果再汇总成一个完整的回答；${teamMode ? "对方打开了「多个助手一起做」，能拆就拆。" : "一步就能答的、闲聊、讲一道题不要拆。"}办事（请假、调课、审批）你自己来，不要交给助手。` : ""}
+${names && names.has("multi_task") ? "要在好几个软件里分别做事、做完还要衔接的长任务（比如在酷狗里找歌单、同时在 WPS 里建表，再把歌名填进去发给别人）→ 用 multi_task 拆成几条线同时做（一只手轮流伺候几条线：一条在想的时候手去帮另一条动），做完把结果汇总告诉对方\n" : ""}大任务（要分别查好几样再对比、分几部分写、出一整套题、整理一学期的安排…）→ 用 team_work 拆成几件互不依赖的小事，交给几个助手同时做，拿到结果再汇总成一个完整的回答；${teamMode ? "对方打开了「多个助手一起做」，能拆就拆。" : "一步就能答的、闲聊、讲一道题不要拆。"}办事（请假、调课、审批）你自己来，不要交给助手。` : ""}
 
 【现在的情况】
 现在和你说话的是：${w.role} ${w.name}（${w.role === "学生" ? `学号 ${w.id}，${w.class}` : w.role === "教师" ? `工号 ${w.id}，${w.dept}${w.counselor_of && w.counselor_of.length ? "，" + w.counselor_of.join("、") + "辅导员" : ""}` : "教务处"}）。
@@ -455,6 +462,13 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const PC = require("./pc");
   const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look }) : [];
   const pcTools = pcAll.filter((t) => t.name.startsWith("pc_")), cmdTools = pcAll.filter((t) => !t.name.startsWith("pc_"));
+  // 宏观并行（core/conductor.js）：长任务拆成几条线，在几个软件里同时做（gui 线用的还是上面这些 pc 工具，确认框照旧）
+  //   gui / cmd 线用现在的大脑（要会用工具、看得懂屏幕）；查资料、动脑的线用干活模型（便宜）
+  const CONDUCT = require("./conductor");
+  const pcKit = o.pc && o.pc.laneKit ? o.pc.laneKit({ permit: o.permit, auto: !!o.permitAuto, look }) : null;
+  const conductor = o.conductor || (pcKit && o.llm ? CONDUCT.create({ llm: o.llm, onEvent: (e) => { if (o.onEvent) o.onEvent(e); },
+    kit: { ...pcKit, tools: (kind) => (kind === "web" ? tools.filter((t) => TEAM.READ_ONLY.has(t.name)) : pcKit.tools(kind)) },
+    model: (kind) => (kind === "web" || kind === "think" || kind === "plan" ? (cloudOf() ? cloudOf().workerModel() : null) : null) }) : null);
   const tools = [
     { name: "make_ppt", desc: "按要求从头做一份新的 PPT（.pptx）。title 整份的标题，subtitle 副标题（课程、章节），theme 配色（" + Object.entries(DECK.THEMES).map(([k, v]) => `${k} ${v.name}`).join(" / ") + "，不写用 blue），slides 每一页（封面不用写，会自动加）",
       params: { title: { type: "string" }, subtitle: { type: "string" }, theme: { type: "string", enum: Object.keys(DECK.THEMES) }, slides: { type: "array", items: { type: "object", properties: AGENT.PAGE } } }, req: ["title", "slides"], changes: true,
@@ -477,6 +491,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
     ...groundTools,
     ...mindmapTools,
     team.tool,
+    ...(conductor ? [conductor.tool] : []),
     fileTool,
     ...folderTools,
     ...blenderTools,
@@ -560,7 +575,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
       try { return await agent.send(pre && pre.hint ? t + "\n\n" + pre.hint : text, images); }
       finally { if (o.pc && o.pc.idle) try { o.pc.idle(); } catch (e) {} }
     },
-    stop: () => { team.stop(); if (o.pc) o.pc.stop(); if (rbusy) { rbusy.stopped = true; return true; } return agent.stop(); },
+    stop: () => { team.stop(); if (conductor) conductor.stopAll(); if (o.pc) o.pc.stop(); if (rbusy) { rbusy.stopped = true; return true; } return agent.stop(); },
     // 回答下面的「这个来源不对」：这个网站信誉 -1，用过它的知识卡片作废
     sourceBad: (url) => { reputation.mark(url, false); reputation.flush(); let n = 0; for (const c of cards.list()) if ((c.mats || []).some((m) => m.src === url)) { cards.remove(c.q); n++; } return { ok: true, cards: n, score: reputation.score(url) }; },
     research, reputation, cards, reset: () => agent.reset(), load: (ms) => { lastKind = ""; return agent.load(ms); }, busy: () => !!rbusy || agent.busy(), history: () => agent.history(),
@@ -570,6 +585,8 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
     setVoice(v) { voiceMode = !!v; return voiceMode; }, voice: () => voiceMode,
     // 「多个助手一起做」：开着时每一句都带上 team_work，提示里让它能拆就拆
     setTeam(v) { teamMode = !!v; return teamMode; }, teamMode: () => teamMode,
+    // 宏观并行：操控台要看、要管（暂停、停下、接手）
+    conductor: () => conductor,
   };
   function who() { const I = campus.identities(); return { role, me: campus.who(actor()), roles: ["student", "teacher", "staff"].map((k) => ({ key: k, name: { student: "学生", teacher: "教师（辅导员）", staff: "教务员" }[k], who: I[k].name, note: I[k].note })) }; }
 }

@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>捞小智 · 操控台</title>
+<!-- 操控台（app/console.js）：几条线同时做时的全屏界面
+     · 两边是每条线：在哪个软件里做、现在在干什么（意图）、进度、最近几步、软件的实时缩略图；拿着手的那条线亮起来
+     · 中间是舞台：正在动的那条线的真软件放在这里（真窗口盖在舞台上面），没有真窗口时放它的大缩略图
+     · 下面是线和线的先后、黑板上交接的东西
+     · 点一条线：全部步骤、做成了什么；暂停 / 停下 / 我来操作（窗口放大给老师，用完「还给捞小智」）
+     数据：window.lgConsole（app/console-preload.js）；事件和 core/conductor.js 发的一样 -->
+<style>
+  :root { --bg: #04060a; --bg2: #070b12; --panel: #0a0f17; --line: #142030; --line2: #1f3045; --ink: #e8f0f8; --dim: #7f91a6; --mute: #4a5a6d; --ok: #5ee6a8; --bad: #ff6b7a; --warn: #f5b54a; --hand: #59d8ff; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.5 "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif; overflow: hidden; user-select: none; }
+  body { display: grid; grid-template-rows: 64px 1fr 168px; background:
+    radial-gradient(1200px 600px at 50% 45%, rgba(89,216,255,.06), transparent 60%),
+    linear-gradient(rgba(89,216,255,.035) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, rgba(89,216,255,.035) 1px, transparent 1px) 0 0 / 32px 32px, var(--bg); }
+  .mono { font-family: "Cascadia Mono", Consolas, "SF Mono", monospace; letter-spacing: .5px; }
+  button { font: inherit; color: var(--ink); background: rgba(10,15,23,.8); border: 1px solid var(--line2); border-radius: 8px; padding: 5px 14px; cursor: pointer; }
+  button:hover { border-color: var(--ink); } button.warn:hover { background: var(--bad); border-color: var(--bad); color: var(--bg); } button.pri { border-color: var(--hand); color: var(--hand); } button.pri:hover { background: var(--hand); color: var(--bg); }
+  button:focus-visible { outline: 2px solid var(--hand); outline-offset: 2px; }
+  /* ---------- 顶栏 ---------- */
+  header { display: flex; align-items: center; gap: 22px; padding: 0 22px; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, rgba(10,16,26,.95), rgba(5,8,13,.9)); -webkit-app-region: drag; }
+  header button, header label, header input { -webkit-app-region: no-drag; }
+  .brand { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+  .brand b { font-size: 17px; letter-spacing: 3px; } .brand span { color: var(--hand); letter-spacing: 4px; font-size: 13px; }
+  #goal { flex: 1; min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+  #goal small { color: var(--dim); margin-left: 10px; font-size: 12px; }
+  .meter { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+  .meter svg { width: 44px; height: 44px; transform: rotate(-90deg); }
+  .meter .t b { font-size: 20px; font-weight: 300; display: block; line-height: 1.1; } .meter .t small { color: var(--dim); font-size: 11px; }
+  #handInd { display: flex; align-items: center; gap: 8px; padding: 5px 12px; border: 1px solid var(--line2); border-radius: 999px; white-space: nowrap; min-width: 170px; }
+  #handInd i { width: 10px; height: 10px; border-radius: 50%; background: var(--mute); box-shadow: 0 0 0 0 transparent; }
+  #handInd.on i { background: var(--c, var(--hand)); animation: pulse 1.2s ease-out infinite; }
+  #handInd.teacher i { background: var(--warn); }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c, #59d8ff) 60%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+  .acts { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .sw { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; cursor: pointer; }
+  .sw input { accent-color: var(--hand); }
+  /* ---------- 中间：两边的线、舞台 ---------- */
+  main { display: grid; grid-template-columns: minmax(300px, 22vw) 1fr minmax(300px, 22vw); gap: 18px; padding: 16px 18px 12px; min-height: 0; }
+  .col { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+  .lane { --c: #59d8ff; position: relative; flex: 1; min-height: 0; max-height: 360px; display: flex; flex-direction: column; gap: 7px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line2); background: linear-gradient(160deg, rgba(14,22,34,.92), rgba(7,11,18,.92)); cursor: pointer; transition: border-color .2s, box-shadow .25s, opacity .2s; }
+  .lane::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--c); opacity: .9; }
+  .lane:hover { border-color: color-mix(in srgb, var(--c) 60%, var(--line2)); }
+  .lane.holder { border-color: var(--c); box-shadow: 0 0 0 1px var(--c), 0 0 28px -6px var(--c); }
+  .lane.end { opacity: .78; } .lane.fail, .lane.skip { border-color: rgba(255,107,122,.45); }
+  .lh { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .lh svg { width: 18px; height: 18px; flex: none; stroke: var(--c); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .lh b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .app { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .pill { margin-left: auto; font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line2); color: var(--dim); white-space: nowrap; }
+  .pill.act { color: var(--bg); background: var(--c); border-color: var(--c); font-weight: 600; }
+  .pill.think { color: var(--c); border-color: color-mix(in srgb, var(--c) 50%, transparent); }
+  .pill.done { color: var(--ok); border-color: rgba(94,230,168,.4); } .pill.fail { color: var(--bad); border-color: rgba(255,107,122,.45); } .pill.idle, .pill.paused { color: var(--warn); border-color: rgba(245,181,74,.4); }
+  .thumb { position: relative; flex: 1 1 auto; min-height: 60px; max-height: 210px; border-radius: 9px; overflow: hidden; background: repeating-linear-gradient(135deg, #0b121c 0 10px, #0d1520 10px 20px); border: 1px solid var(--line); }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+  .thumb span { position: absolute; inset: 0; display: grid; place-items: center; color: var(--mute); font-size: 12px; }
+  .thumb.hand-badge::after { content: "手在这里"; position: absolute; right: 8px; top: 8px; font-size: 11px; padding: 1px 7px; border-radius: 6px; background: var(--c); color: var(--bg); font-weight: 700; }
+  .intent { font-size: 13.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .intent small { color: var(--dim); }
+  .bar { height: 5px; border-radius: 3px; background: #101a27; overflow: hidden; flex: none; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, color-mix(in srgb, var(--c) 55%, transparent), var(--c)); transition: width .5s ease; }
+  .recent { list-style: none; margin: 0; padding: 0; color: var(--dim); font-size: 12px; display: flex; flex-direction: column; gap: 1px; overflow: hidden; }
+  .recent li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .recent time { color: var(--mute); margin-right: 6px; }
+  .lacts { display: none; gap: 6px; position: absolute; right: 12px; bottom: 10px; }
+  .lane:hover .lacts, .lane:focus-within .lacts { display: flex; }
+  .lacts button { padding: 2px 9px; font-size: 12px; border-radius: 6px; }
+  #stageBox { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #stageHead { display: flex; align-items: center; gap: 10px; height: 30px; color: var(--dim); font-size: 12.5px; }
+  #stageHead b { color: var(--ink); font-size: 14px; } #stageHead i { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--mute)); display: inline-block; }
+  #stage { --c: #2a3a50; position: relative; flex: 1; min-height: 0; border-radius: 12px; background: rgba(4,7,11,.6); border: 1px solid color-mix(in srgb, var(--c) 70%, transparent); box-shadow: inset 0 0 60px rgba(0,0,0,.6), 0 0 40px -18px var(--c); transition: border-color .3s, box-shadow .3s; overflow: hidden; }
+  #stage .cn { position: absolute; width: 22px; height: 22px; border: 2px solid var(--c); transition: border-color .3s; }
+  #stage .tl { left: -1px; top: -1px; border-right: 0; border-bottom: 0; border-top-left-radius: 12px; } #stage .tr { right: -1px; top: -1px; border-left: 0; border-bottom: 0; border-top-right-radius: 12px; }
+  #stage .bl { left: -1px; bottom: -1px; border-right: 0; border-top: 0; border-bottom-left-radius: 12px; } #stage .br { right: -1px; bottom: -1px; border-left: 0; border-top: 0; border-bottom-right-radius: 12px; }
+  #stageImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: .92; }
+  #stageEmpty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--mute); font-size: 14px; line-height: 2; }
+  #stageEmpty b { color: var(--dim); font-size: 18px; font-weight: 400; display: block; }
+  /* ---------- 下面：先后、黑板 ---------- */
+  footer { display: grid; grid-template-columns: 1fr 340px; gap: 18px; padding: 8px 18px 14px; border-top: 1px solid var(--line); background: linear-gradient(0deg, rgba(10,16,26,.95), rgba(5,8,13,.7)); min-height: 0; }
+  footer h3 { margin: 4px 0 6px; font-size: 11px; letter-spacing: 2px; color: var(--dim); font-weight: 600; }
+  #dag { width: 100%; height: 124px; }
+  #board { overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+  .bk { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); font-size: 12.5px; }
+  .bk i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); flex: none; } .bk span { color: var(--dim); margin-left: auto; white-space: nowrap; }
+  /* ---------- 横幅、详情 ---------- */
+  #banner { position: fixed; left: 50%; top: 78px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 10px 18px; border-radius: 12px; background: rgba(10,15,23,.96); border: 1px solid var(--warn); color: var(--ink); font-size: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.5); z-index: 5; }
+  #banner.done { border-color: var(--ok); } #banner.bad { border-color: var(--bad); }
+  #banner .stat { display: flex; gap: 16px; color: var(--dim); font-size: 12.5px; } #banner .stat b { color: var(--ink); font-weight: 600; margin-right: 3px; }
+  #detail { position: fixed; inset: 64px 0 0 0; background: rgba(2,4,7,.72); backdrop-filter: blur(3px); display: grid; place-items: center; z-index: 6; }
+  #detail .pane { --c: #59d8ff; width: min(860px, 80vw); max-height: 78vh; overflow: auto; border-radius: 16px; background: var(--bg2); border: 1px solid var(--c); padding: 20px 24px; box-shadow: 0 0 60px -20px var(--c); }
+  #detail h2 { margin: 0 0 4px; font-size: 18px; display: flex; align-items: center; gap: 10px; } #detail h2 span { color: var(--dim); font-size: 13px; font-weight: 400; }
+  #detail .todo { color: var(--dim); margin-bottom: 12px; }
+  #detail .kv { display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; margin: 10px 0 14px; } #detail .kv div:nth-child(odd) { color: var(--dim); }
+  #detail ol { margin: 0; padding: 0 0 0 4px; list-style: none; border-left: 2px solid var(--line2); }
+  #detail li { position: relative; padding: 3px 0 3px 16px; } #detail li::before { content: ""; position: absolute; left: -5px; top: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  #detail li time { color: var(--mute); margin-right: 8px; }
+  #detail .dacts { display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>捞小智</b><span>操控台</span></div>
+  <div id="goal">没有在同时做的任务<small>交给捞小智一件要在几个软件里做的事，它会拆成几条线同时做，在这里看着</small></div>
+  <div class="meter" title="几条线做完了多少">
+    <svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="18" stroke="#142030" stroke-width="4" fill="none"/><circle id="ring" cx="22" cy="22" r="18" stroke="#59d8ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-dasharray="113.1" stroke-dashoffset="113.1"/></svg>
+    <div class="t"><b id="elapsed" class="mono">0:00</b><small id="speed">还没开始</small></div>
+  </div>
+  <div id="handInd" title="鼠标键盘只有一套：几条线轮流用"><i></i><span id="handTxt">手：空闲</span></div>
+  <div class="acts">
+    <button id="pauseAll">全部暂停</button>
+    <button id="stopAll" class="warn">全部停下</button>
+    <label class="sw" title="拆好线时自动打开操控台"><input type="checkbox" id="auto" checked>自动打开</label>
+    <button id="min" title="收到任务栏（几条线照样做）">收起</button>
+    <button id="exit" title="关掉操控台（几条线照样做）">退出</button>
+  </div>
+</header>
+<main>
+  <aside class="col" id="colL" aria-label="线"></aside>
+  <section id="stageBox">
+    <div id="stageHead"><i></i><b id="stageTitle">舞台</b><span id="stageSub">正在动的那个软件会放在这里</span></div>
+    <div id="stage"><img id="stageImg" alt="" hidden><div id="stageEmpty"><div><b>还没有线在动手</b>拆好线以后，拿着手的那条线的软件会放到这里</div></div><span class="cn tl"></span><span class="cn tr"></span><span class="cn bl"></span><span class="cn br"></span></div>
+  </section>
+  <aside class="col" id="colR" aria-label="线"></aside>
+</main>
+<footer>
+  <div><h3>线和线的先后</h3><svg id="dag" role="img" aria-label="线和线的先后"></svg></div>
+  <div style="min-height:0;display:flex;flex-direction:column"><h3>黑板 · 线之间交接的东西</h3><div id="board"><div class="muted" style="color:var(--mute);font-size:12px">还没有交接的东西</div></div></div>
+</footer>
+<div id="banner" role="status" hidden></div>
+<div id="detail" hidden><div class="pane" role="dialog" aria-modal="true"></div></div>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const COLORS = ["#59d8ff", "#a78bfa", "#f5b54a", "#5ee6a8", "#ff8fa3", "#7aa8ff"];
+const ICON = {
+  gui: '<svg viewBox="0 0 24 24"><path d="M5 3l12 8-5.5 1.2L14 19l-2.4 1-2.6-6.6L5 17z"/></svg>',
+  web: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5S9.4 5.9 12 3.5z"/></svg>',
+  think: '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18.5 16l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg>',
+  cmd: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 10l3 2.5L7 15M12.5 15.5h4.5"/></svg>',
+};
+const KIND = { gui: "在软件里做", web: "查资料", think: "动脑", cmd: "命令" };
+const ST = { wait: "等前面的", run: "在想", hand: "等手", idle: "等软件", done: "做完了", fail: "没做成", skip: "跳过了", stopped: "停下了" };
+const api = window.lgConsole || null;
+let run = null;              // { id, goal, t0, lanes: [...], board: [{key, by}], stats, done }
+let holder = null, teacher = false, takeover = null, thumbs = {}, lastFront = null, color = {}, endAt = 0, paused = false;
+
+const fmtT = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+const ago = (at) => { const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 60 ? s + " 秒前" : Math.round(s / 60) + " 分前"; };
+function laneState(l) {
+  if (l.paused && !["done", "fail", "skip", "stopped"].includes(l.state)) return ["暂停了", "paused"];
+  if (holder === l.id) return ["在动手", "act"];
+  if (l.state === "run") return ["在想", "think"];
+  if (l.state === "done") return [ST.done, "done"];
+  if (l.state === "fail" || l.state === "skip") return [ST[l.state], "fail"];
+  if (l.state === "idle") return [ST.idle, "idle"];
+  return [ST[l.state] || l.state, ""];
+}
+
+// ---------- 收到事件 ----------
+function onEv(e) {
+  if (!e || e.type !== "multi") return;
+  if (e.stage === "resend") { report(); return; }
+  if (e.stage === "plan") { run = { id: e.run, goal: e.goal, t0: e.t0 || Date.now(), lanes: e.lanes, board: [], stats: null, done: false }; holder = null; teacher = false; takeover = null; thumbs = {}; endAt = 0; paint(); return; }
+  if (!run || (e.run && e.run !== run.id)) return;
+  if (e.stage === "lane" && e.lane) { const i = run.lanes.findIndex((x) => x.id === e.lane.id); if (i >= 0) run.lanes[i] = e.lane; else run.lanes.push(e.lane); paintLane(e.lane); paintTop(); paintDag(); paintStage(); }
+  else if (e.stage === "hand") { if (e.teacher != null) { teacher = !!e.teacher; takeover = e.takeover || (e.teacher ? takeover : null); } if ("holder" in e) { holder = e.holder || null; if (holder) lastFront = holder; } paintAll(); }
+  else if (e.stage === "board") { run.board = run.board.filter((b) => b.key !== e.key).concat({ key: e.key, by: e.by }); paintBoard(); paintDag(); }
+  else if (e.stage === "done") { run.done = true; run.stats = e.stats; if (e.lanes) run.lanes = e.lanes; holder = null; endAt = Date.now(); paintAll(); }
+}
+function onThumbs(t) { Object.assign(thumbs, t || {}); for (const id of Object.keys(t || {})) { const img = document.querySelector(`.lane[data-id="${CSS.escape(id)}"] .thumb img`); if (img) { img.src = t[id]; img.hidden = false; const sp = img.nextElementSibling; if (sp) sp.hidden = true; } } paintStage(); }
+
+// ---------- 画 ----------
+function paintAll() { paintTop(); paintCols(); paintStage(); paintDag(); paintBoard(); paintBanner(); }
+function paint() { if (!run) { paintTop(); return; } run.lanes.forEach((l, i) => (color[l.id] = COLORS[i % COLORS.length])); paintAll(); }
+function paintTop() {
+  if (!run) return;
+  $("#goal").innerHTML = `${esc(run.goal || "几条线同时做")}<small>${run.lanes.length} 条线 · ${run.lanes.filter((l) => l.kind === "gui").length} 条在软件里做</small>`;
+  const n = run.lanes.length || 1, p = run.lanes.reduce((s, l) => s + (["done", "fail", "skip", "stopped"].includes(l.state) ? 1 : l.progress || 0), 0) / n;
+  $("#ring").setAttribute("stroke-dashoffset", (113.1 * (1 - p)).toFixed(1));
+  $("#ring").setAttribute("stroke", run.done ? (run.lanes.every((l) => l.state === "done") ? "#5ee6a8" : "#ff6b7a") : "#59d8ff");
+  if (run.done && run.stats) $("#speed").textContent = `比一条一条做快 ${run.stats.speedup} 倍`;
+  else $("#speed").textContent = `${run.lanes.filter((l) => l.state === "done").length}/${run.lanes.length} 条做完`;
+  const h = $("#handInd");
+  h.classList.toggle("on", !!holder); h.classList.toggle("teacher", teacher);
+  const hl = holder && run.lanes.find((l) => l.id === holder);
+  h.style.setProperty("--c", hl ? color[hl.id] : "#59d8ff");
+  $("#handTxt").textContent = teacher ? (takeover ? "手：老师在操作" : "手：老师在用") : hl ? `手：${hl.title}` : run.done ? "手：做完了" : "手：空闲";
+  $("#pauseAll").textContent = paused ? "全部接着做" : "全部暂停";
+  $("#pauseAll").disabled = $("#stopAll").disabled = run.done;
+}
+function paintCols() {
+  if (!run) return;
+  const L = run.lanes, half = Math.ceil(L.length / 2);
+  const box = (l) => `<div class="lane" data-id="${esc(l.id)}" tabindex="0" style="--c:${color[l.id]}"></div>`;
+  $("#colL").innerHTML = L.slice(0, half).map(box).join(""); $("#colR").innerHTML = L.slice(half).map(box).join("");
+  for (const l of L) paintLane(l);
+}
+function paintLane(l) {
+  const el = document.querySelector(`.lane[data-id="${CSS.escape(l.id)}"]`); if (!el) { paintCols(); return; }
+  const [stTxt, stCls] = laneState(l), end = ["done", "fail", "skip", "stopped"].includes(l.state);
+  el.classList.toggle("holder", holder === l.id); el.classList.toggle("end", end); el.classList.toggle("fail", l.state === "fail" || l.state === "skip");
+  const recent = (l.recent || []).slice().reverse().slice(0, l.kind === "gui" ? 3 : 5);
+  const intent = end ? (l.state === "done" ? (l.result || "做完了") : l.error || ST[l.state]) : l.state === "wait" ? `等「${(l.needs || []).map((n) => (run.lanes.find((x) => x.id === n) || {}).title || n).join("」「")}」做完` : l.step || (l.state === "hand" ? "等手" : "在想第一步");
+  const img = thumbs[l.id];
+  el.innerHTML = `
+    <div class="lh">${ICON[l.kind] || ICON.think}<b>${esc(l.title)}</b><span class="app">${esc(l.app || KIND[l.kind] || "")}</span><span class="pill ${stCls}">${stTxt}</span></div>
+    ${l.kind === "gui" ? `<div class="thumb${holder === l.id ? " hand-badge" : ""}"><img alt="" ${img ? `src="${img}"` : "hidden"}><span ${img ? "hidden" : ""}>${end ? "" : "软件的画面会出现在这里"}</span></div>` : ""}
+    <div class="intent" title="${esc(intent)}">${esc(intent)}</div>
+    <div class="bar"><i style="width:${Math.round((end ? 1 : l.progress || 0) * 100)}%"></i></div>
+    <ol class="recent">${recent.map((r) => `<li><time>${ago(r.at)}</time>${esc(r.say)}</li>`).join("")}</ol>
+    ${end ? "" : `<div class="lacts"><button data-a="detail">详情</button><button data-a="${l.paused ? "resume" : "pause"}">${l.paused ? "接着" : "暂停"}</button><button data-a="stop" class="warn">停下</button>${l.kind === "gui" ? '<button data-a="takeover" class="pri">我来</button>' : ""}</div>`}`;
+}
+function paintStage() {
+  const st = $("#stage"), id = holder || (takeover) || lastFront, l = run && id && run.lanes.find((x) => x.id === id);
+  st.style.setProperty("--c", l ? color[l.id] : "#2a3a50");
+  $("#stageHead i").style.setProperty("--c", l ? color[l.id] : "#4a5a6d");
+  if (!l) { $("#stageTitle").textContent = "舞台"; $("#stageSub").textContent = run && run.done ? "几条线都做完了" : "正在动的那个软件会放在这里"; $("#stageImg").hidden = true; $("#stageEmpty").hidden = false; return; }
+  $("#stageTitle").textContent = `${l.title} · ${l.app || KIND[l.kind]}`;
+  $("#stageSub").textContent = takeover === l.id ? "老师在操作这个软件" : holder === l.id ? (l.step || "在动手") : "刚才在这里动手";
+  const img = thumbs[l.id];
+  $("#stageImg").hidden = !img; if (img) $("#stageImg").src = img;
+  $("#stageEmpty").hidden = !!img;
+  if (!img) $("#stageEmpty").innerHTML = `<div><b>${esc(l.title)}</b>${esc(l.app || "")} 的窗口会放在这里</div>`;
+}
+function paintDag() {
+  const svg = $("#dag"); if (!run) return;
+  const W0 = svg.getBoundingClientRect().width || 900, H0 = 124, L = run.lanes;
+  const depth = {}; const d = (id, seen = new Set()) => { if (depth[id] != null) return depth[id]; if (seen.has(id)) return 0; seen.add(id); const l = L.find((x) => x.id === id); depth[id] = l && l.needs && l.needs.length ? 1 + Math.max(...l.needs.map((n) => d(n, seen))) : 0; return depth[id]; };
+  L.forEach((l) => d(l.id));
+  const cols = Math.max(...Object.values(depth)) + 1, byCol = {};
+  for (const l of L) (byCol[depth[l.id]] = byCol[depth[l.id]] || []).push(l);
+  const pos = {}, nw = Math.min(170, (W0 - 40) / cols - 50), nh = 30;
+  for (const [c, ls] of Object.entries(byCol)) ls.forEach((l, i) => { pos[l.id] = { x: 20 + (+c) * ((W0 - 40) / cols) + ((W0 - 40) / cols - nw) / 2, y: (H0 - ls.length * (nh + 10)) / 2 + i * (nh + 10) + 5 }; });
+  let h = '<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#4a5a6d"/></marker></defs>';
+  for (const l of L) for (const n of l.needs || []) {
+    const a = pos[n], b = pos[l.id]; if (!a || !b) continue;
+    const src = L.find((x) => x.id === n), ok = src && src.state === "done", key = src && run.board.find((x) => x.by === src.id);
+    const x1 = a.x + nw, y1 = a.y + nh / 2, x2 = b.x, y2 = b.y + nh / 2, mx = (x1 + x2) / 2;
+    h += `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 2},${y2}" fill="none" stroke="${ok ? color[n] : "#2a3a50"}" stroke-width="${ok ? 2 : 1.4}" ${ok ? "" : 'stroke-dasharray="4 4"'} marker-end="url(#ar)"/>`;
+    if (key) h += `<text x="${mx}" y="${(y1 + y2) / 2 - 5}" fill="${color[n]}" font-size="11" text-anchor="middle">${esc(key.key)}</text>`;
+  }
+  for (const l of L) {
+    const p = pos[l.id], [stTxt, stCls] = laneState(l), c = color[l.id], end = l.state === "done";
+    h += `<g><rect x="${p.x}" y="${p.y}" width="${nw}" height="${nh}" rx="8" fill="${end ? c : "#0a0f17"}" fill-opacity="${end ? 0.16 : 1}" stroke="${c}" stroke-width="${holder === l.id ? 2.5 : 1.2}" ${["fail", "skip"].includes(l.state) ? 'stroke-dasharray="3 3"' : ""}/>`
+      + `<text x="${p.x + 10}" y="${p.y + 19}" fill="#e8f0f8" font-size="12">${esc(l.title.length > 8 ? l.title.slice(0, 7) + "…" : l.title)}</text>`
+      + `<text x="${p.x + nw - 8}" y="${p.y + 19}" fill="${stCls === "act" ? c : stCls === "done" ? "#5ee6a8" : stCls === "fail" ? "#ff6b7a" : "#7f91a6"}" font-size="10.5" text-anchor="end">${stTxt}</text></g>`;
+  }
+  svg.setAttribute("viewBox", `0 0 ${W0} ${H0}`); svg.innerHTML = h;
+}
+function paintBoard() {
+  if (!run) return;
+  $("#board").innerHTML = run.board.length ? run.board.map((b) => { const l = run.lanes.find((x) => x.id === b.by); return `<div class="bk" style="--c:${l ? color[l.id] : "#59d8ff"}"><i></i><b>${esc(b.key)}</b><span>← ${esc(l ? l.title : b.by)}</span></div>`; }).join("") : '<div style="color:var(--mute);font-size:12px">还没有交接的东西</div>';
+}
+function paintBanner() {
+  const b = $("#banner");
+  if (takeover && run) { const l = run.lanes.find((x) => x.id === takeover); b.className = ""; b.innerHTML = `<span>你在操作「${esc(l ? l.title : takeover)}」的软件，几条线都等着你</span><button class="pri" id="giveBack">还给捞小智</button>`; b.hidden = false; $("#giveBack").onclick = () => act("giveBack"); return; }
+  if (teacher) { b.className = ""; b.innerHTML = "<span>你在用鼠标键盘：几条线先等着，你停手几秒后接着做</span>"; b.hidden = false; return; }
+  if (run && run.done && run.stats) {
+    const s = run.stats, ok = run.lanes.every((l) => l.state === "done");
+    b.className = ok ? "done" : "bad";
+    b.innerHTML = `<span>${ok ? `${run.lanes.length} 条线都做完了` : `有 ${run.lanes.filter((l) => l.state !== "done").length} 条线没做成`}</span><span class="stat"><span><b class="mono">${fmtT(s.wallMs)}</b>用时</span><span><b class="mono">${fmtT(s.serialMs)}</b>一条一条做约</span><span><b>${s.speedup}×</b>快</span><span><b>${s.switches}</b>次换手</span></span>`;
+    b.hidden = false; return;
+  }
+  b.hidden = true;
+}
+setInterval(() => { if (run) $("#elapsed").textContent = fmtT((endAt || Date.now()) - run.t0); if (run && !run.done) document.querySelectorAll(".recent time").forEach(() => {}); }, 500);
+
+// ---------- 详情 ----------
+async function detail(id) {
+  const l = run && run.lanes.find((x) => x.id === id); if (!l) return;
+  let steps = []; try { steps = api ? await api.act("steps", { run: run.id, lane: id }) : l.recent || []; } catch (e) {}
+  const p = $("#detail .pane"); p.style.setProperty("--c", color[id]);
+  const [stTxt] = laneState(l), end = ["done", "fail", "skip", "stopped"].includes(l.state);
+  const needs = (l.needs || []).map((n) => (run.lanes.find((x) => x.id === n) || {}).title || n);
+  p.innerHTML = `<h2>${esc(l.title)}<span>${esc(l.app || KIND[l.kind])} · ${stTxt}</span></h2><div class="todo">${esc(l.todo || "")}</div>
+    <div class="kv"><div>要等</div><div>${needs.length ? esc(needs.join("、")) : "不用等别的线"}</div><div>交出</div><div>${esc(l.gives || "")}</div>${l.result ? `<div>做成了</div><div>${esc(l.result)}</div>` : ""}${l.error ? `<div>卡在</div><div style="color:var(--bad)">${esc(l.error)}</div>` : ""}<div>用时</div><div>${l.secs ? l.secs + " 秒" : run.t0 ? "还在做" : ""}</div></div>
+    <h3 style="font-size:12px;color:var(--dim);letter-spacing:2px;margin:0 0 8px">每一步（${steps.length}）</h3>
+    <ol>${steps.map((s) => `<li><time class="mono">${new Date(s.at).toLocaleTimeString()}</time>${esc(s.say)}</li>`).join("") || '<li style="color:var(--mute)">还没开始</li>'}</ol>
+    <div class="dacts">${end ? "" : `<button data-a="${l.paused ? "resume" : "pause"}">${l.paused ? "接着做" : "暂停这条"}</button><button data-a="stop" class="warn">停下这条</button>${l.kind === "gui" ? '<button data-a="takeover" class="pri">我来操作</button>' : ""}`}<button data-a="close">关上</button></div>`;
+  $("#detail").hidden = false;
+  p.querySelectorAll("button[data-a]").forEach((b) => (b.onclick = () => { const a = b.dataset.a; $("#detail").hidden = true; if (a !== "close") act(a, id); }));
+  const first = p.querySelector("button"); if (first) first.focus();
+}
+$("#detail").onclick = (e) => { if (e.target.id === "detail") $("#detail").hidden = true; };
+
+// ---------- 动作 ----------
+async function act(op, lane) {
+  if (!api || !run) return;
+  try {
+    if (op === "takeover") { takeover = lane; paintBanner(); }
+    await api.act(op, { run: run.id, lane });
+  } catch (e) { const b = $("#banner"); b.className = "bad"; b.innerHTML = `<span>${esc(e.message || e)}</span>`; b.hidden = false; setTimeout(paintBanner, 2500); }
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".lane button[data-a]"); const card = e.target.closest(".lane");
+  if (btn) { e.stopPropagation(); const id = card.dataset.id, a = btn.dataset.a; if (a === "detail") detail(id); else act(a, id); return; }
+  if (card) detail(card.dataset.id);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { if (!$("#detail").hidden) $("#detail").hidden = true; return; }
+  const card = e.target.closest && e.target.closest(".lane"); if (card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); detail(card.dataset.id); }
+});
+$("#pauseAll").onclick = () => { paused = !paused; act(paused ? "pause" : "resume"); paintTop(); };
+$("#stopAll").onclick = () => act("stop");
+$("#exit").onclick = () => api && api.act("exit");
+$("#min").onclick = () => api && api.act("min");
+$("#auto").onchange = () => api && api.act("auto", { on: $("#auto").checked });
+
+// ---------- 舞台在哪：告诉主进程（正在动的真软件放进来） ----------
+function report() {
+  if (!api) return;
+  const r = $("#stage").getBoundingClientRect(), m = document.querySelector("main").getBoundingClientRect();
+  api.stage({ x: r.left + 2, y: r.top + 2, w: r.width - 4, h: r.height - 4 }, { x: m.left, y: m.top, w: m.width, h: m.height });
+}
+let rzT = null;
+new ResizeObserver(() => { clearTimeout(rzT); rzT = setTimeout(() => { report(); paintDag(); }, 120); }).observe($("#stage"));
+
+// ---------- 开始 ----------
+(async () => {
+  if (!api) return;
+  api.on((k, x) => (k === "ev" ? onEv(x) : onThumbs(x)));
+  try {
+    const h = await api.hello();
+    $("#auto").checked = h.auto !== false;
+    const r = (h.runs || []).slice(-1)[0];
+    if (r) {
+      run = { id: r.id, goal: r.goal, t0: r.t0, lanes: r.lanes, board: r.board || [], stats: r.stats, done: r.done };
+      holder = r.hand && r.hand.holder; lastFront = holder; takeover = r.takeover || null; teacher = !!takeover;
+      paint();
+    }
+  } catch (e) {}
+  report();
+})();
+</script>
+</body>
+</html>

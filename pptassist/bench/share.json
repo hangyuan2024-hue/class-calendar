@@ -1,0 +1,27 @@
+{
+ "merged": {
+  "send": {
+   "x": 0.914,
+   "y": 0.934
+  },
+  "devices": 6,
+  "lieShared": false,
+  "fake": false,
+  "dropped": 2
+ },
+ "afterVerdict": {
+  "send": {
+   "x": 0.914,
+   "y": 0.934
+  },
+  "devices": 6,
+  "lieShared": false,
+  "fake": false,
+  "dropped": 3
+ },
+ "searchKept": false,
+ "truth": {
+  "x": 0.915,
+  "y": 0.9357142857142857
+ }
+}

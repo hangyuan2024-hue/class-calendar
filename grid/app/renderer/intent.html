@@ -4,7 +4,8 @@
 <title>捞小智的意图</title>
 <!-- 捞小智的手：动手之前把「要做什么」画在屏幕上。整页透明、点不到（窗口本身也设成鼠标穿过），只有画出来的圈、标签、键帽、倒数看得见。
      core/hand.js 通过 window.lgIntent({ op, ... }) 告诉这里画什么：
-       show（click / keys / type / scroll）、fire（按下去闪一下）、clear、countdown / countdown-end、toast、plan -->
+       show（click / keys / type / scroll）、fire（按下去闪一下）、clear、countdown / countdown-end、toast、plan、
+       ghost / ghost-end（经验对照：把学到的东西按位置画在真窗口上，白 = 可信、黄 = 拿不准、红 = 老出错，和真界面一比就知道哪个学歪了） -->
 <style>
   :root { --c: #4dabf7; --ink: #0f1d33; }
   html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; pointer-events: none; user-select: none;
@@ -50,6 +51,12 @@
   .plan li.now { color: #fff; font-weight: 700; } .plan li.now::before { background: var(--c); color: var(--ink); }
   .burst { position: fixed; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; border: 3px solid var(--c); animation: burst .35s ease-out forwards; }
   @keyframes burst { to { transform: scale(3.2); opacity: 0; } }
+  .ghost { position: fixed; border: 2px solid #e9edf2; border-radius: 5px; background: rgba(233,237,242,.07); box-shadow: 0 0 0 1px rgba(5,6,7,.55); }
+  .ghost.mid { border-color: #f3c34b; border-style: dashed; background: rgba(243,195,75,.08); } .ghost.bad { border-color: #ff5a5f; border-style: dashed; background: rgba(255,90,95,.1); }
+  .ghost b { position: absolute; left: -2px; top: -20px; padding: 1px 6px; border-radius: 4px; background: rgba(5,6,7,.86); color: #e9edf2; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .ghost.mid b { color: #f3c34b; } .ghost.bad b { color: #ff5a5f; }
+  .ghost-h { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 10px; background: rgba(5,6,7,.9); border: 1px solid rgba(233,237,242,.25); font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .ghost-h small { color: #8b95a3; font-weight: 400; margin-left: 10px; }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style></head>
 <body>
@@ -167,7 +174,24 @@
     steps.forEach((s, i) => { if (i < at - 1 || i > at + 5) return; const li = document.createElement("li"); li.dataset.n = String(i + 1); li.textContent = s; if (i < at) li.className = "done"; else if (i === at) li.className = "now"; ol.appendChild(li); });
     if (steps.length) { const h = planEl.querySelector("h4"); h.textContent = `接下来 · 第 ${Math.min(steps.length, at + 1)} / ${steps.length} 步`; }
   }
-  function clearAll() { clearShow(); endCount(); if (planEl) { planEl.remove(); planEl = null; } if (toastEl) { toastEl.remove(); toastEl = null; } last = null; }
+  // 经验对照：一批框（屏幕的比例坐标），过一会儿自己收掉
+  let ghostEls = [], ghostT = null;
+  function ghostEnd() { clearTimeout(ghostT); ghostT = null; for (const e of ghostEls) e.remove(); ghostEls = []; }
+  function ghost(ev) {
+    ghostEnd();
+    for (const it of (ev.items || []).slice(0, 120)) {
+      const p = +it.p || 0, cls = p >= 0.75 ? "ghost" : p >= 0.5 ? "ghost mid" : "ghost bad";
+      const g = mk(cls, { left: px(it.x * W()), top: px(it.y * H()), width: px(Math.max(10, it.w * W())), height: px(Math.max(8, it.h * H())) }, null, FX);
+      const lab = String(it.label || "").slice(0, 16);
+      if (lab) { const t = document.createElement("b"); t.textContent = `${lab} ${Math.round(p * 100)}%${it.shared ? " ⇄" : ""}`; g.appendChild(t); }
+      ghostEls.push(g);
+    }
+    const h = mk("ghost-h", null, ev.title || "经验对照", FX), sm = document.createElement("small");
+    sm.textContent = "白 = 可信　黄 = 拿不准　红 = 老出错　⇄ = 别的电脑也这么学"; h.appendChild(sm);
+    ghostEls.push(h);
+    ghostT = setTimeout(ghostEnd, Math.max(2000, ev.ms || 12000));
+  }
+  function clearAll() { clearShow(); endCount(); ghostEnd(); if (planEl) { planEl.remove(); planEl = null; } if (toastEl) { toastEl.remove(); toastEl = null; } last = null; }
   window.lgIntent = (ev) => {
     try {
       if (!ev || typeof ev !== "object") return;
@@ -178,6 +202,8 @@
       else if (ev.op === "countdown-end") endCount(ev);
       else if (ev.op === "toast") toast(ev);
       else if (ev.op === "plan") plan(ev);
+      else if (ev.op === "ghost") ghost(ev);
+      else if (ev.op === "ghost-end") ghostEnd();
     } catch (e) {}
   };
 })();

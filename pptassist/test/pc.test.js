@@ -160,6 +160,11 @@ const by = (T, n) => T.find((t) => t.name === n);
   assert.ok(n.has("pc_media") && n.has("pc_open") && n.has("cmd_run") && !n.has("edit_slide"), [...n].join(","));
   n = x.pick("帮我装一下 python 环境，写个爬虫跑起来");
   assert.ok(n.has("cmd_run") && n.has("file_write") && !n.has("pc_click"), [...n].join(","));
+  // 几个软件里分别做、做完还要衔接：带上宏观并行（core/conductor.js）；一件事不带
+  n = x.pick("在酷狗里找周杰伦的歌单，同时在WPS里建个表，再把歌名填进去发给张三");
+  assert.ok(n.has("multi_task") && n.has("pc_click"), "几个软件里分别做：带 multi_task：" + [...n].join(","));
+  assert.ok(!x.pick("帮我放首歌").has("multi_task"), "一件事不带 multi_task");
+  assert.ok(typeof x.conductor === "function" && x.conductor() && typeof x.conductor().start === "function", "操控台拿得到指挥");
   // 真的跑一遍：同意一次，四步做完
   const asked4 = [];
   const permit4 = PERMIT.create({ file: path.join(dir, "p5.json"), ask: (q) => { asked4.push(q); setImmediate(() => permit4.answer(q.id, "once")); } });

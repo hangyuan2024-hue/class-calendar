@@ -307,6 +307,8 @@
 
   // ---- 发邀请 ----
   $("#inviteBtn").onclick = () => { $("#mInvite").hidden = false; $("#iOut").hidden = true; };
+  // 经验地图：各台电脑在各个软件里学到了什么、合起来对不对（新开一页，管理员口令放在 # 后面，不会发给服务器的日志）
+  $("#expBtn").onclick = () => window.open("/admin/exp.html#t=" + encodeURIComponent(token), "_blank", "noopener");
   $("#iGo").onclick = guard(async () => {
     const r = await api("/api/admin/invite", { note: $("#iNote").value, role: $("#iRole").value, maxUses: +$("#iUses").value, hours: +$("#iHours").value, server: location.origin });
     $("#iOut").hidden = false;

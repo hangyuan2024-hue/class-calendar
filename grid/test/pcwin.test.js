@@ -253,6 +253,9 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(ps.includes("$safeCs = 'C:\\c\\lgsafe.cs'") && /try \{\s*\$safeLoaded = \$false/.test(ps) && ps.includes("catch { $script:safeErr = 'safe: '"), "LgSafe 单独加载");
     assert.ok(ps.includes("'alive'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Alive([long]$q.hwnd, [int]$q.ms))) } else { Reply $q.id $true '1' } }"), "alive 请求");
     assert.ok(/'focus'\s+\{ if \(\$script:safeOk\) \{ Reply \$q\.id \$true \(\[string\]\(\[LgSafe\]::Focus/.test(ps), "切窗口走 LgSafe");
+    // 操控台：正在动的软件放进中间的舞台（只挪位置和大小，不抢焦点；最大化的先还原；太小的不放）
+    assert.ok(/public static bool Place\(long id, int x, int y, int w, int h\)/.test(sf) && /if \(IsIconic\(p\) \|\| IsZoomed\(p\)\) \{ ShowWindow\(p, 9\);/.test(sf) && /SetWindowPos\(p, IntPtr\.Zero, x, y, w, h, 0x0004u \| 0x0010u\)/.test(sf) && /w < 320 \|\| h < 240/.test(sf), "LgSafe.Place");
+    assert.ok(ps.includes("'place'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Place([long]$q.hwnd, [int]$q.x, [int]$q.y, [int]$q.w, [int]$q.h))).ToLower() } else { Reply $q.id $true 'false' } }"), "place 请求（没有 LgSafe 就不挪）");
     assert.ok(ps.includes("'moveq' {") && ps.includes("if ($dn) { $held[$vk] = $true } else { $held.Remove($vk) }") && /\} finally \{[\s\S]{0,200}foreach \(\$k in @\(\$held\.Keys\)\)/.test(ps), "这一批按下去的键在 finally 里松开");
     assert.ok(ps.includes("Reply $q.id $true ([LgPc]::Stat().Replace('{\"failed\":', '{\"safeFailed\":' + $sf + ',\"failed\":'))"), "LgSafe 发失败的也算进回报");
     assert.ok(ps.includes("if ($script:safeOk) { [void][LgSafe]::ReleaseHeld() } else { [LgPc]::Release() }"), "退出时只松开真按着的");

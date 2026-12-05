@@ -591,8 +591,17 @@ public static class LgSafe {
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
   static bool Send(IN x) { return SendInput(1, new IN[] { x }, Marshal.SizeOf(typeof(IN))) == 1; }
+  // 把窗口放到一块地方（操控台中间的「舞台」，几条线同时做时正在动的那个软件放这里）：
+  //   最大化 / 最小化的先还原；不改前后顺序、不抢焦点（要拿到前面另外 Focus）。太小的不放（放了软件会挤坏）
+  public static bool Place(long id, int x, int y, int w, int h) {
+    IntPtr p = new IntPtr(id); if (!IsWindow(p) || w < 320 || h < 240) return false;
+    if (IsIconic(p) || IsZoomed(p)) { ShowWindow(p, 9); Thread.Sleep(60); }
+    return SetWindowPos(p, IntPtr.Zero, x, y, w, h, 0x0004u | 0x0010u);
+  }
   // 1 好好的 / 0 没响应（卡住、忙得顾不上） / -1 没有这个窗口
   public static int Alive(long id, int ms) {
     IntPtr h = id != 0 ? new IntPtr(id) : GetForegroundWindow();
@@ -825,6 +834,7 @@ while ($true) {
     switch ($q.op) {
       'windows' { Reply $q.id $true ([LgPc]::Windows()) }
       'focus'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Focus([long]$q.hwnd))).ToLower() } else { Reply $q.id $true ([string]([LgPc]::Focus([long]$q.hwnd))).ToLower() } }
+      'place'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Place([long]$q.hwnd, [int]$q.x, [int]$q.y, [int]$q.w, [int]$q.h))).ToLower() } else { Reply $q.id $true 'false' } }
       'alive'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Alive([long]$q.hwnd, [int]$q.ms))) } else { Reply $q.id $true '1' } }
       'ui'      { Reply $q.id $true ([LgPc]::Ui([long]$q.hwnd, [int]$q.max, [string]$q.find)) }
       'uiall'   { Reply $q.id $true ([LgPc]::UiAll([int]$q.max)) }
@@ -1126,6 +1136,8 @@ function create(o = {}) {
     available: () => isWin,
     windows: async () => { const r = await req("windows"); return (Array.isArray(r) ? r : r ? [r] : []); },
     focus: async (id) => !!(await req("focus", { hwnd: Number(id) || 0 })),
+    // 把窗口放进一块地方（屏幕像素；操控台的舞台）：只挪位置和大小，不抢焦点
+    place: async (id, r) => { const c = await capsFn(); if (!c.safe || !r || !(r.w > 0 && r.h > 0)) return false; return !!(await req("place", { hwnd: Number(id) || 0, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })); },
     ui: async (a = {}) => req("ui", { hwnd: 0, max: Math.min(200, a.max || 120), find: String(a.find || "") }, 30000),
     uiAll: async (a = {}) => req("uiall", { max: Math.min(250, a.max || 200) }, 40000),
     // 原样大小的截图（BGRA，主屏幕的实际像素）：找位置时在上面裁、画格子、标号（core/raster.js）

@@ -680,6 +680,8 @@ function createService(o) {
     captureScreen: o.captureScreen,
     pcDriver: o.pcDriver, documents: o.documents,
     notify: o.notify, attention: o.attention,
+    // 几条线同时做的事件：交给操控台（app/console.js），第一次拆好时自动打开
+    onMulti: (e) => { try { o.onMulti && o.onMulti(e); } catch (x) {} },
     renderPage: o.renderPage,
     browserAdapter: o.browserAdapter,
     avatarImport: (f, r) => { if (!avRef) throw new Error("形象卡片还没准备好"); return avRef.importFile(f, r); },
@@ -789,6 +791,14 @@ function createService(o) {
     permitList: async () => show.permitList(),
     permitSet: async (k, p) => show.permitSet(k, p),
     permitReset: async () => show.permitReset(),
+    // 经验地图：学到了什么、对不对（窗口里的数据走这里；设置页的按钮打开窗口）
+    showExpMap: async (op, a) => show.expMap(op, a),
+    showExpMapOpen: async (app) => ({ ok: !!(o.openExpMap && o.openExpMap(app)) }),
+    // 操控台（几条线同时做）
+    showConsoleOpen: async () => ({ ok: !!(o.openConsole && o.openConsole()) }),
+    showConsoleState: async () => show.consoleState(),
+    showConsoleAct: async (op, a) => show.consoleAct(op, a),
+    showConsoleStage: async (r, big) => show.consoleStage(r, big),
     // 定时任务
     showTasks: async () => show.scheduleList(),
     showTaskAdd: async (a) => show.scheduleAdd(a),

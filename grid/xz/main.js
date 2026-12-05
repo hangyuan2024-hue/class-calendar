@@ -16,8 +16,15 @@ const sandboxBrowser = require("../app/browser").create({ icon: ICON, quitting: 
 // 捞小智操作电脑（app/pcwin.js）：模拟鼠标键盘；动手时捞小智窗口缩下去，屏幕上方一条「停下」
 const pcDriver = require("../app/pcwin").create({ win: () => win, onStop: () => { try { xz.H.showStop(); } catch (e) {} }, log: (m) => console.log(m) });
 app.on("will-quit", () => { try { pcDriver.close(); } catch (e) {} });
+// 经验地图（app/expmap.js）：捞小智在各个软件里学到了什么、对不对；单独一个窗口
+const expMap = require("../app/expmap").create({ BrowserWindow, ipcMain, icon: ICON, call: (op, a) => xz.H.showExpMap(op, a) });
+// 操控台（app/console.js）：几条线同时做时的全屏界面；拆好线时自动打开
+const consoleWin = require("../app/console").create({ BrowserWindow, ipcMain, icon: ICON, electron: () => require("electron"),
+  file: () => path.join(app.getPath("userData"), "console.json"), state: () => xz.H.showConsoleState(), act: (op, a) => xz.H.showConsoleAct(op, a), stage: (r, big) => xz.H.showConsoleStage(r, big) });
 const xz = createXz({
   pcDriver, documents: () => app.getPath("documents"),
+  openExpMap: (a) => expMap.open(a),
+  openConsole: () => consoleWin.open(), onMulti: (e) => consoleWin.onMulti(e),
   browserAdapter: sandboxBrowser,
   user: app.getPath("userData"),
   version: app.getVersion(),

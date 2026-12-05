@@ -1,0 +1,29 @@
+[
+ {
+  "k": 4,
+  "policy": "serial",
+  "wall": 54.19200000000001,
+  "switches": 4,
+  "wait": 0.003,
+  "ok": true,
+  "speedup": 1
+ },
+ {
+  "k": 4,
+  "policy": "fifo",
+  "wall": 40.144,
+  "switches": 25,
+  "wait": 1.96032,
+  "ok": true,
+  "speedup": 1.3499402152251896
+ },
+ {
+  "k": 4,
+  "policy": "ours",
+  "wall": 37.464,
+  "switches": 33.6,
+  "wait": 2.0739411764705884,
+  "ok": true,
+  "speedup": 1.4465086483023706
+ }
+]

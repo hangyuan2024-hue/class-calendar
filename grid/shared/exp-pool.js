@@ -1,0 +1,138 @@
+// 经验共享 · 合并（调度中心用，测试也用）
+//   每台电脑交上来的是它对每个软件的「结构经验」快照（pptassist/core/exp.js 的 share()）。调度中心按台存最新一份，合并成大家共用的经验池：
+//   · 收的时候再查一遍内容：只收有角色、或者像界面上固定的字的东西；数字、长句子这类屏幕内容去掉；字段白名单、数值夹紧、条数封顶
+//     （不信任客户端：就算哪台电脑改了代码乱交，这里也只留得下结构）
+//   · 一台电脑在一条经验上最多算 10 次成功、10 次失败——一台电脑刷不上去
+//   · 至少两台电脑都做成过才发给别人（一台说了不算）；老师在经验地图上说「不对」的直接压下，说「对」的一台也算数
+//   · 位置：各台报的位置取中位数，离中位数太远的那台这一条不算（多半是它那边窗口布局不一样，或者乱报）
+//   · 界面：各台的地标集合按相像程度归到一起，留「一半以上的电脑都看到」的地标；路线按归好的界面合并
+"use strict";
+
+const KINDS = new Set(["text", "button", "tab", "menu", "icon", "input", "link", "check", "radio", "combo", "slider", "item"]);
+const ROLES = new Set(["search", "play", "pause", "next", "prev", "playall", "send", "attach", "emoji", "new", "save", "open", "close", "settings", "back", "ok", "cancel", "login", "home", "mine", "like", "download", "recent", "nowplaying"]);
+const UI_NAME = /^[一-龥A-Za-z ]{1,6}$/;
+const CAP = 10;
+const int = (v, a = 0, b = 1000) => Math.max(a, Math.min(b, Math.round(+v || 0)));
+const f01 = (v) => Math.round(Math.max(0, Math.min(1, +v || 0)) * 1000) / 1000;
+const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
+const okKey = (k) => typeof k === "string" && k.length <= 40 && !/[\u0000-\u001f]/.test(k);
+
+// 图标长相签名：只能是数字、数字数组（不能夹带别的）
+function cleanSig(s) {
+  if (!s || typeof s !== "object" || Array.isArray(s)) return null;
+  const out = {}; let n = 0;
+  for (const [k, v] of Object.entries(s)) {
+    if (++n > 16 || !/^\w{1,12}$/.test(k)) return null;
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+    else if (Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === "number" && Number.isFinite(x))) out[k] = v.slice();
+    else return null;
+  }
+  return JSON.stringify(out).length <= 600 ? out : null;
+}
+
+// 一份快照洗干净（不合格的整份不要）
+function clean(snap) {
+  if (!snap || typeof snap !== "object") return null;
+  const app = str(snap.app, 60).trim();
+  if (!app || !/^[\w一-龥. -]+$/.test(app)) return null;
+  const els = {};
+  for (const [k, e] of Object.entries(snap.els || {}).slice(0, 400)) {
+    if (!okKey(k) || !e || typeof e !== "object" || !e.rel) continue;
+    const role = ROLES.has(e.role) ? e.role : "";
+    const name = UI_NAME.test(e.name || "") ? e.name : "";
+    if (!role && !name) continue;   // 既没角色、又不像界面上固定的字：多半是屏幕内容，不收
+    const kind = KINDS.has(e.kind) ? e.kind : "";
+    if (!role && kind === "text" && !/^[一-龥A-Za-z ]{1,4}$/.test(name)) continue;
+    const sig = cleanSig(e.sig);
+    els[k] = { key: k, name, kind, role, rel: { x: f01(e.rel.x), y: f01(e.rel.y), w: f01(e.rel.w), h: f01(e.rel.h) }, ev: { ok: int(e.ev && e.ev.ok), fail: int(e.ev && e.ev.fail) }, dbl: { ok: int(e.dbl && e.dbl.ok), fail: int(e.dbl && e.dbl.fail) }, ...(sig ? { sig } : {}) };
+  }
+  const scr = {};
+  for (const [id, s] of Object.entries(snap.scr || {}).slice(0, 100)) {
+    if (!okKey(id) || !s || !Array.isArray(s.anchors)) continue;
+    const anchors = s.anchors.filter((a) => okKey(a) && els[a]).slice(0, 40);
+    if (anchors.length >= 2) scr[id] = { id, anchors, n: int(s.n) };
+  }
+  const edges = {};
+  for (const [k, e] of Object.entries(snap.edges || {}).slice(0, 400)) {
+    if (!e || !scr[e.from] || !els[e.key]) continue;
+    const to = {}; for (const [t, n] of Object.entries(e.to || {})) if (scr[t]) to[t] = int(n);
+    if (Object.keys(to).length) edges[k] = { from: e.from, key: e.key, to, n: int(e.n), ms: int(e.ms, 0, 60000) };
+  }
+  const dbl = {};
+  for (const [k, q] of Object.entries((snap.quirks && snap.quirks.dbl) || {}).slice(0, 40)) if (/^\w{1,12}@[\d?]$/.test(k) && q) dbl[k] = { ok: int(q.ok), fail: int(q.fail), single: int(q.single) };
+  return { app, cat: /^(music|chat|office|browser|files|other)$/.test(snap.cat) ? snap.cat : "other", v: 1, els, scr, edges, quirks: { dbl } };
+}
+
+const median = (a) => { const s = [...a].sort((p, q) => p - q), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
+const center = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+const jacc = (a, b) => { if (!a.size || !b.size) return 0; let i = 0; for (const x of a) if (b.has(x)) i++; return i / (a.size + b.size - i); };
+function vote(list, field) { const m = new Map(); for (const c of list) if (c[field]) m.set(c[field], (m.get(c[field]) || 0) + (c.ok || 1)); return [...m.entries()].sort((p, q) => q[1] - p[1])[0]?.[0] || ""; }
+
+// 合并：rows = [{ device, snap }]（每台一份最新的，已经洗过）；verdicts = [{ key, ok }]（老师的判断，后来的算数）
+function merge(rows, verdicts = [], o = {}) {
+  const minDev = o.minDevices || 2;
+  const snaps = rows.filter((r) => r && r.snap);
+  if (!snaps.length) return null;
+  const app = snaps[0].snap.app;
+  const verdict = new Map(); for (const v of verdicts || []) if (v && v.key) verdict.set(v.key, !!v.ok);
+  // ---- 东西 ----
+  const byKey = new Map();
+  for (const { device, snap } of snaps) for (const e of Object.values(snap.els)) {
+    if (!byKey.has(e.key)) byKey.set(e.key, []);
+    byKey.get(e.key).push({ device, ok: Math.min(CAP, e.ev.ok), fail: Math.min(CAP, e.ev.fail), dblOk: Math.min(CAP, e.dbl.ok), dblFail: Math.min(CAP, e.dbl.fail), rel: e.rel, name: e.name, role: e.role, kind: e.kind, sig: e.sig });
+  }
+  const els = {}, dropped = [];
+  for (const [key, cs] of byKey) {
+    // 没发出去的也记下长什么样、为什么（管理员在经验地图里能看到，要发就点「对」）
+    const look = () => { const r = cs[0].rel || { x: 0, y: 0, w: 0, h: 0 }; return { name: vote(cs, "name"), role: vote(cs, "role"), kind: vote(cs, "kind"), rel: { x: f01(r.x), y: f01(r.y), w: f01(r.w), h: f01(r.h) }, ev: { ok: cs.reduce((s2, c) => s2 + c.ok, 0), fail: cs.reduce((s2, c) => s2 + c.fail, 0) } }; };
+    if (verdict.get(key) === false) { dropped.push({ key, why: "老师说不对", ...(o.withDropped ? look() : {}) }); continue; }
+    const good = cs.filter((c) => c.ok > 0);
+    const mx = median(good.map((c) => center(c.rel).x)), my = median(good.map((c) => center(c.rel).y));
+    const keep = cs.filter((c) => !good.length || Math.hypot(center(c.rel).x - mx, center(c.rel).y - my) <= 0.12);
+    const out = cs.length - keep.length;
+    const devices = new Set(keep.filter((c) => c.ok > 0).map((c) => c.device)).size;
+    if (devices < minDev && verdict.get(key) !== true) { dropped.push({ key, why: devices ? `只有 ${devices} 台电脑做成过` : "没有电脑做成过", out, devices, ...(o.withDropped ? look() : {}) }); continue; }
+    const w = keep.reduce((s, c) => s + Math.max(1, c.ok), 0);
+    const rel = keep.reduce((r, c) => ({ x: r.x + c.rel.x * Math.max(1, c.ok) / w, y: r.y + c.rel.y * Math.max(1, c.ok) / w, w: r.w + c.rel.w * Math.max(1, c.ok) / w, h: r.h + c.rel.h * Math.max(1, c.ok) / w }), { x: 0, y: 0, w: 0, h: 0 });
+    const sigFrom = keep.filter((c) => c.sig).sort((p, q) => q.ok - p.ok)[0];
+    els[key] = { key, name: vote(keep, "name"), role: vote(keep, "role"), kind: vote(keep, "kind"), rel: { x: f01(rel.x), y: f01(rel.y), w: f01(rel.w), h: f01(rel.h) },
+      ev: { ok: keep.reduce((s, c) => s + c.ok, 0), fail: keep.reduce((s, c) => s + c.fail, 0) }, dbl: { ok: keep.reduce((s, c) => s + c.dblOk, 0), fail: keep.reduce((s, c) => s + c.dblFail, 0) },
+      devices, ...(out ? { outliers: out } : {}), ...(verdict.has(key) ? { verdict: verdict.get(key) } : {}), ...(sigFrom ? { sig: sigFrom.sig } : {}) };
+  }
+  // ---- 界面：各台的地标集合归到一起 ----
+  const pools = [], mapOf = new Map();   // mapOf: device + 原 id → 合并后的 id
+  for (const { device, snap } of snaps) for (const s of Object.values(snap.scr)) {
+    const set = new Set(s.anchors);
+    let best = null, bj = 0;
+    for (const p of pools) { const j = jacc(set, p.union); if (j > bj) { bj = j; best = p; } }
+    if (!best || bj < 0.5) { best = { id: "p" + (pools.length + 1), members: [], union: new Set() }; pools.push(best); }
+    best.members.push({ device, anchors: s.anchors, n: s.n }); for (const a of s.anchors) best.union.add(a);
+    mapOf.set(device + "|" + s.id, best.id);
+  }
+  const scr = {};
+  for (const p of pools) {
+    const devices = new Set(p.members.map((m) => m.device)).size;
+    if (devices < minDev) continue;
+    const cnt = new Map(); for (const m of p.members) for (const a of new Set(m.anchors)) cnt.set(a, (cnt.get(a) || 0) + 1);
+    const anchors = [...cnt.entries()].filter(([a, n]) => n * 2 >= p.members.length && els[a]).map(([a]) => a).slice(0, 40);
+    if (anchors.length >= 2) scr[p.id] = { id: p.id, anchors, n: p.members.reduce((s, m) => s + m.n, 0), devices };
+  }
+  // ---- 路线 ----
+  const ed = new Map();
+  for (const { device, snap } of snaps) for (const e of Object.values(snap.edges)) {
+    const from = mapOf.get(device + "|" + e.from); if (!scr[from] || !els[e.key]) continue;
+    const k = from + ">" + e.key, x = ed.get(k) || { from, key: e.key, to: {}, n: 0, ms: [], devs: new Set() };
+    for (const [t, n] of Object.entries(e.to)) { const to = mapOf.get(device + "|" + t); if (scr[to]) x.to[to] = (x.to[to] || 0) + Math.min(CAP, n); }
+    x.n += Math.min(CAP, e.n); if (e.ms) x.ms.push(e.ms); x.devs.add(device); ed.set(k, x);
+  }
+  const edges = {};
+  for (const [k, x] of ed) if (x.devs.size >= minDev && Object.keys(x.to).length) edges[k] = { from: x.from, key: x.key, to: x.to, n: x.n, ms: Math.round(median(x.ms)), devices: x.devs.size };
+  // ---- 脾气 ----
+  const dq = new Map();
+  for (const { device, snap } of snaps) for (const [k, q] of Object.entries(snap.quirks.dbl)) { const x = dq.get(k) || { ok: 0, fail: 0, single: 0, devs: new Set() }; x.ok += Math.min(CAP, q.ok); x.fail += Math.min(CAP, q.fail); x.single += Math.min(CAP, q.single); if (q.ok) x.devs.add(device); dq.set(k, x); }
+  const dbl = {}; for (const [k, x] of dq) if (x.devs.size >= minDev) dbl[k] = { ok: x.ok, fail: x.fail, single: x.single, devices: x.devs.size };
+  const cats = new Map(); for (const { snap } of snaps) cats.set(snap.cat, (cats.get(snap.cat) || 0) + 1);
+  return { app, cat: [...cats.entries()].sort((p, q) => q[1] - p[1])[0][0], v: 1, devices: new Set(snaps.map((r) => r.device)).size, els, scr, edges, quirks: { dbl }, dropped: dropped.length, ...(o.withDropped ? { droppedList: dropped.slice(0, 300) } : {}) };
+}
+
+module.exports = { clean, merge, CAP, ROLES, KINDS };

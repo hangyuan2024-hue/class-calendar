@@ -19,6 +19,7 @@ const Relay = require("./dlrelay");
 const AssistRelay = require("../shared/assist-relay");
 const ClassRoom = require("../shared/class-room");
 const LlmProxy = require("./llmproxy");
+const ExpPool = require("../shared/exp-pool");
 
 function arg(name, d) { const i = process.argv.indexOf("--" + name); return i > 0 ? process.argv[i + 1] : process.env["GRID_" + name.toUpperCase()] || d; }
 
@@ -149,6 +150,30 @@ function create(opt = {}) {
   // 远程协助：调度中心只转发画面和鼠标键盘；对方电脑每次都弹窗问，同意了才开始（见 shared/assist-relay.js）
   const assist = AssistRelay.create({ noTimer: !!opt.noTick, ...(opt.assist || {}), log: (m) => { try { core.event("info", m); } catch (e) {} } });
   const mySession = (b, dev) => { const x = assist.get(b.s); if (!x || x.device !== dev.id) throw new Error("协助会话不对"); return b; };
+  // 经验共享：每台电脑交上来它在各个软件里学到的「结构经验」（不含屏幕内容、打的字、截图），按台存最新一份，合并以后发给别的电脑
+  core.db.exec("create table if not exists exp_dev(app text, device_id integer, snap text, at integer, primary key(app, device_id)); create table if not exists exp_verdict(id integer primary key, app text, key text, ok integer, by text, at integer);");
+  const expCache = new Map();
+  const expKey = (a) => String(a || "").trim().toLowerCase().slice(0, 60);
+  function expPool(app) {
+    const k = expKey(app); if (!k) return null;
+    if (expCache.has(k)) return expCache.get(k);
+    const rows = core.db.prepare("select device_id, snap from exp_dev where app=?").all(k).map((r) => { try { return { device: r.device_id, snap: JSON.parse(r.snap) }; } catch (e) { return null; } }).filter(Boolean);
+    const verdicts = core.db.prepare("select key, ok from exp_verdict where app=? order by id").all(k).map((v) => ({ key: v.key, ok: !!v.ok }));
+    const m = ExpPool.merge(rows, verdicts);
+    expCache.set(k, m); return m;
+  }
+  function expPush(dev, b) {
+    const list = Array.isArray(b && b.apps) ? b.apps.slice(0, 20) : [];
+    let took = 0;
+    for (const raw of list) {
+      const snap = ExpPool.clean(raw); if (!snap) continue;
+      const k = expKey(snap.app), old = core.db.prepare("select at from exp_dev where app=? and device_id=?").get(k, dev.id);
+      if (old && Date.now() - old.at < 30e3) continue;   // 同一台电脑同一个软件 30 秒内只收一次
+      core.db.prepare("insert into exp_dev(app,device_id,snap,at) values(?,?,?,?) on conflict(app,device_id) do update set snap=excluded.snap, at=excluded.at").run(k, dev.id, JSON.stringify(snap), Date.now());
+      expCache.delete(k); took++;
+    }
+    return { ok: true, took };
+  }
   const routes = {
     // ---- 远程协助 ----
     "POST /api/admin/device/assist": (req, b) => {
@@ -173,6 +198,24 @@ function create(opt = {}) {
     "POST /api/assist/frame": (req, b, dev) => assist.frame(mySession(b, dev)),
     "POST /api/assist/take": (req, b, dev) => assist.take(mySession(b, dev)),
     "POST /api/assist/end": (req, b, dev) => assist.end(mySession(b, dev).s, b.why ? String(b.why).slice(0, 60) : "对方结束了", b.token),
+    // ---- 经验共享 ----
+    "POST /api/exp/push": (req, b, dev) => expPush(dev, b),
+    "GET /api/exp/pull": (req, b, dev, u) => ({ apps: String(u.searchParams.get("apps") || "").split(",").map((a) => a.trim()).filter(Boolean).slice(0, 20).map(expPool).filter(Boolean) }),
+    "GET /api/admin/exp": () => core.db.prepare("select app, count(*) as devices, max(at) as at from exp_dev group by app order by at desc limit 200").all().map((r) => { const m = expPool(r.app); return { ...r, shared: m ? Object.keys(m.els).length : 0 }; }),
+    "GET /api/admin/exp/app": (req, b, dev, u) => {
+      const k = expKey(u.searchParams.get("app")), m = expPool(k);
+      // 经验地图要看「为什么没发出去」：每台交了什么也列出来（只有结构，没有内容）
+      const per = core.db.prepare("select device_id, snap, at from exp_dev where app=?").all(k).map((r) => { let sn = {}; try { sn = JSON.parse(r.snap); } catch (e) {} return { device: r.device_id, at: r.at, els: Object.keys(sn.els || {}).length }; });
+      // 没发出去的（只有一台电脑学到 / 老师说过不对）也给经验地图看：长什么样、为什么没发
+      const rows = core.db.prepare("select device_id, snap from exp_dev where app=?").all(k).map((r) => { try { return { device: r.device_id, snap: JSON.parse(r.snap) }; } catch (e) { return null; } }).filter(Boolean);
+      const full = rows.length ? ExpPool.merge(rows, core.db.prepare("select key, ok from exp_verdict where app=? order by id").all(k).map((v) => ({ key: v.key, ok: !!v.ok })), { withDropped: true }) : null;
+      return { pool: m, dropped: full ? full.droppedList : [], devices: per, verdicts: core.db.prepare("select key, ok, by, at from exp_verdict where app=? order by id desc limit 100").all(k) };
+    },
+    "POST /api/admin/exp/verdict": (req, b) => {
+      const k = expKey(b.app); if (!k || typeof b.key !== "string" || b.key.length > 40) throw new Error("要写哪个软件的哪一条");
+      core.db.prepare("insert into exp_verdict(app,key,ok,by,at) values(?,?,?,?,?)").run(k, b.key, b.ok ? 1 : 0, String(b.by || "管理员").slice(0, 40), Date.now());
+      expCache.delete(k); return { ok: true };
+    },
     // ---- 不用登录 ----
     "GET /api/ping": () => ({ ok: true, name: "捞捞算力", time: Date.now(), store: store.kind }),
     "POST /api/join": async (req, b) => core.join(b),
@@ -378,6 +421,7 @@ function create(opt = {}) {
       }
       if (u.pathname === "/" || u.pathname === "/admin") { res.writeHead(302, { location: "/admin/" }); return res.end(); }
       if (u.pathname === "/admin/assist.html") return staticFile(res, path.join(__dirname, "..", "shared"), "assist-viewer.html");
+      if (u.pathname === "/admin/exp.html") return staticFile(res, path.join(__dirname, "..", "shared"), "exp-map.html");   // 经验地图（和捞小智电脑版里的是同一页）
       if (u.pathname.startsWith("/admin/")) return staticFile(res, ADMIN_DIR, u.pathname.slice(7) || "index.html");
       // 下载要用的文件的后备路：电脑直连存储下不动（域名查不到、被加速器 / 安全软件拦了）→ 经调度中心转一道。只给它自己正在算的那个任务要用的文件
       if (req.method === "GET" && u.pathname === "/api/input") {

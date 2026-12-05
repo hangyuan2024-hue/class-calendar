@@ -1,0 +1,155 @@
+[
+ {
+  "name": "一页里只有歌名在变",
+  "old": {
+   "ok": false,
+   "split": 1,
+   "merged": 0,
+   "screens": 4,
+   "pages": 1
+  },
+  "now": {
+   "ok": true,
+   "split": 0,
+   "merged": 0,
+   "screens": 1,
+   "pages": 1
+  }
+ },
+ {
+  "name": "外壳很多的两页",
+  "old": {
+   "ok": false,
+   "split": 0,
+   "merged": 1,
+   "screens": 1,
+   "pages": 2
+  },
+  "now": {
+   "ok": true,
+   "split": 0,
+   "merged": 0,
+   "screens": 2,
+   "pages": 2
+  }
+ },
+ {
+  "name": "结果页每次的歌都不一样",
+  "old": {
+   "ok": false,
+   "split": 1,
+   "merged": 0,
+   "screens": 4,
+   "pages": 2
+  },
+  "now": {
+   "ok": true,
+   "split": 0,
+   "merged": 0,
+   "screens": 2,
+   "pages": 2
+  }
+ },
+ {
+  "name": "主页 / 结果 / 设置",
+  "old": {
+   "ok": false,
+   "split": 1,
+   "merged": 1,
+   "screens": 4,
+   "pages": 3
+  },
+  "now": {
+   "ok": true,
+   "split": 0,
+   "merged": 0,
+   "screens": 3,
+   "pages": 3
+  }
+ },
+ {
+  "name": "刚开始：第一眼主页、第二眼结果页",
+  "old": {
+   "ok": false,
+   "split": 1,
+   "merged": 0,
+   "screens": 2,
+   "pages": 2
+  },
+  "now": {
+   "ok": true,
+   "split": 0,
+   "merged": 0,
+   "screens": 2,
+   "pages": 2
+  }
+ },
+ {
+  "name": "弹出对话框",
+  "old": {
+   "ok": false,
+   "split": 0,
+   "merged": 1,
+   "screens": 1,
+   "pages": 2
+  },
+  "now": {
+   "ok": true,
+   "split": 0,
+   "merged": 0,
+   "screens": 2,
+   "pages": 2
+  }
+ },
+ {
+  "name": "两页都是歌单",
+  "old": {
+   "ok": false,
+   "split": 2,
+   "merged": 1,
+   "screens": 6,
+   "pages": 2
+  },
+  "now": {
+   "ok": true,
+   "split": 0,
+   "merged": 0,
+   "screens": 2,
+   "pages": 2
+  }
+ },
+ {
+  "name": "微信换了聊天对象",
+  "old": {
+   "ok": false,
+   "split": 1,
+   "merged": 0,
+   "screens": 5,
+   "pages": 1
+  },
+  "now": {
+   "ok": true,
+   "split": 0,
+   "merged": 0,
+   "screens": 1,
+   "pages": 1
+  }
+ },
+ {
+  "name": "四页轮着",
+  "old": {
+   "ok": false,
+   "split": 2,
+   "merged": 0,
+   "screens": 6,
+   "pages": 4
+  },
+  "now": {
+   "ok": true,
+   "split": 0,
+   "merged": 0,
+   "screens": 4,
+   "pages": 4
+  }
+ }
+]

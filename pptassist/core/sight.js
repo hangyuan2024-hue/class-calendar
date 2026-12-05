@@ -25,6 +25,7 @@ const GOV = require("./sight-governor");
 const SKILLS = require("./sight-skills");
 const UIDETECT = require("./uidetect");
 const RASTER = require("./raster");
+const EXP = require("./exp");
 
 const KN = { text: "字", button: "按钮", input: "输入框", icon: "图标", item: "列表项", tab: "标签页", menu: "菜单", link: "链接", check: "勾选框", radio: "单选", combo: "下拉框", slider: "滑块", bar: "条", doc: "文档", menubar: "菜单栏", toggle: "开关" };
 
@@ -80,6 +81,7 @@ function create(o = {}) {
   const lex = LEX.create({ file: () => fileIn("图标词典.json"), now });
   const skills = SKILLS.create({ file: () => fileIn("技能.json"), now });
   const gaze = GAZE.create({ log, now, encode: o.encode, debug: o.debug, budget: o.budget });
+  const exp = EXP.create({ dir: () => fileIn("经验"), now, log });   // 经验库：边做边学（core/exp.js）
   let caps = null, capsP = null, frame = null, app = "", title = "", perceiving = null, lastSt = null, ocrSeq = 0, scene = 0;
   const nothere = new Map();   // 刚找过没有的：画面没变之前再找，直接说没有（不再让看图模型看一遍）
   const health = { settles: 0, settleMs: 0, settlePolls: 0, settleMax: 0, uiaCalls: 0, uiaMs: 0, uiaSkips: 0, hungSkips: 0, quickSame: 0, perceives: 0 };
@@ -120,6 +122,7 @@ function create(o = {}) {
   async function uiaRead() {
     if (!uiaOn || uiaBusy) { health.uiaSkips++; return null; }
     const hw = curHwnd, s = await uiaState(hw);
+    if (s.app) app = s.app;
     if (s.off) { health.uiaSkips++; return null; }
     if (await hung(hw)) { health.hungSkips++; return null; }
     uiaBusy = true; const t0 = now(); let r = null;
@@ -298,6 +301,7 @@ function create(o = {}) {
       frame = fr.img;
       const W = frame.w, H = frame.h;
       const win = await winPx(W, H), mask = await maskPx(W, H);
+      if (curHwnd) { try { const us = await uiaState(curHwnd); if (us.app) app = us.app; } catch (e) {} }   // 软件名（读控件关着也要知道是哪个软件：经验本、图标词典按软件分）
       const plan = gov.plan();
       world.tune({ fullFrac: plan.fullFrac, uiaMaxAge: plan.uiaMaxAge });
       const st = await world.update({
@@ -309,6 +313,7 @@ function create(o = {}) {
       });
       gov.record("ocr", st.ocrMs, st.ocrPx); gov.record("cv", st.cvMs, st.ocrPx); if (st.uiaMs) gov.record("uia", st.uiaMs);
       lexPass();
+      if (app) { try { st.screen = exp.observe({ app, win: world.win(), els: world.list() }); } catch (e) {} }
       st.total = now() - t0; lastSt = st;
       if (st.mode !== "same") { scene++; nothere.clear(); }
       st.scene = scene;
@@ -348,10 +353,17 @@ function create(o = {}) {
     const r = world.resolve(P, {});
     const base = { perceiveMs: st.total, tok: 0 };
     const miss = (o2) => { if (o2.checked === "window") nothere.set(key, o2); return o2; };
-    if (r.confident) { stat.local++; stat.ms += now() - T0; return pack(r.best.el, "本机认出来的（" + r.why + "）", true, { ...base, ms: now() - T0 }); }
+    let advice = null;
+    if (r.confident) {
+      advice = app ? exp.veto({ app, el: r.best.el, win: world.win() }) : null;   // 认得出，但在这个软件里点它老没反应：不急着点，往下换别的办法
+      if (!advice) { stat.local++; stat.ms += now() - T0; return pack(r.best.el, "本机认出来的（" + r.why + "）", true, { ...base, ms: now() - T0 }); }
+    }
     const h = byHint(r, opt.hint);
     if (h) { stat.local++; return pack(h.el, "按上次做成时记住的位置认出来的", true, { ...base, ms: now() - T0 }); }
-    if (!look || opt.noLook) return { found: false, why: r.why, cands: r.cands.length, ...base, ms: now() - T0 };
+    // 经验：在这个软件里做成过的（或者第一次用这个软件，按同类软件的经验猜）
+    const xp = app && !opt.noExp ? exp.pick({ app, what, cands: r.cands, els: world.list(world.win() || undefined), win: world.win(), dist: LEX.distance }) : null;
+    if (xp && !(advice && xp.el === r.best.el)) { stat.local++; stat.exp = (stat.exp || 0) + 1; stat.ms += now() - T0; return pack(xp.el, xp.why, !xp.transfer, { ...base, ms: now() - T0, exp: true, transfer: !!xp.transfer, ...(advice ? { advice } : {}) }); }
+    if (!look || opt.noLook) return { found: false, why: advice || r.why, cands: r.cands.length, ...(advice ? { advice } : {}), ...base, ms: now() - T0 };
     // 拿不准：只让看图模型看。先拼「候选拼图」（最便宜），拼图里没有再盯那一小块；连候选都没有就先扫一眼
     let zone = r.need && r.need.zone, marks = r.need ? r.need.marks : [], tok = 0;
     const win = world.win() || { x: 0, y: 0, w: W_(), h: H_() };
@@ -443,12 +455,12 @@ function create(o = {}) {
 
   return {
     ready, caps: getCaps, canSettle, perceive, find, confirm, reject, settle, hashes: getHashes, see, has, items,
-    uiaAllowed, hung, setUia: (v) => { uiaOn = !!v; }, uiaOn: () => uiaOn,
+    uiaAllowed, hung, setUia: (v) => { uiaOn = !!v; }, uiaOn: () => uiaOn, exp, screen: () => (app ? exp.screen(app) : null),
     health: () => ({ ...health, gov: gov.metrics(), uiaOff: [...uiaWin.values()].filter((x) => x.off).map((x) => ({ app: x.app, why: x.off })), anim: animTiles.length }),
     world, lex, skills, gaze, gov,
     frame: () => frame, app: () => app, scene: () => scene,
     stats: () => ({ ...stat, world: world.stats(), gaze: gaze.info(), gov: gov.metrics(), plan: gov.plan(), last: lastSt, caps }),
-    flush: () => { lex.flush(); skills.flush(); },
+    flush: () => { lex.flush(); skills.flush(); exp.flush(); },
   };
 }
 

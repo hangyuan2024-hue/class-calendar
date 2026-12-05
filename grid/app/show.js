@@ -111,7 +111,19 @@ function create(o) {
   const blender = () => blenderInst || (blenderInst = (o.blenderFactory || PPT("blender.js").create)({ dir: o.dir, log: (m) => log(m), ...(o.blenderOpt || {}) }));
   // 操作电脑（core/pc.js）：模拟鼠标键盘用别的软件（Windows 上 app/pcwin.js 动手）、执行命令装环境写代码（默认在「文档 / 捞小智工作区」）
   let pcInst = null;
-  const pc = () => pcInst || (pcInst = (o.pcFactory || PPT("pc.js").create)({ driver: o.pcDriver || null, log: (m) => log(m), notify: (m) => emit({ type: "note", text: "捞小智：" + m }),
+  // 经验共享：在各个软件里学到的「结构经验」交给调度中心、拿回别的电脑学到的（没加入调度中心就不共享）
+  async function expCall(method, p, body) {
+    const s = o.server && o.server(), t = o.token && o.token();
+    if (!s || !t) throw new Error("没加入调度中心");
+    const r = await fetch(String(s).replace(/\/$/, "") + p, { method, headers: { authorization: "Bearer " + t, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10000) });
+    if (!r.ok) throw new Error("调度中心回 " + r.status);
+    return r.json();
+  }
+  const expShare = o.server && o.token ? { push: (apps) => expCall("POST", "/api/exp/push", { apps }), pull: async (apps) => ((await expCall("GET", "/api/exp/pull?apps=" + encodeURIComponent(apps.join(",")))) || {}).apps || [] } : null;
+  // 操控台（app/console.js）开着时：中间舞台、整块大区域在屏幕上的位置（屏幕像素）；几条线同时做时正在动的软件放舞台，老师「放大」时放大区域
+  let stageRect = null, bigRect = null;
+  const pc = () => pcInst || (pcInst = (o.pcFactory || PPT("pc.js").create)({ driver: o.pcDriver || null, log: (m) => log(m), notify: (m) => emit({ type: "note", text: "捞小智：" + m }), expShare,
+    stage: () => stageRect, stageBig: () => bigRect,
     workdir: () => o.pcWorkdir ? o.pcWorkdir() : path.join(o.documents ? o.documents() : path.join(require("os").homedir(), "Documents"), "捞小智工作区") }));
   // 操作电脑之前先问老师（core/permit.js）：弹确认框，可以「始终允许」，设置 → 安全里能改
   let blPvView = "viewport";   // 实时预览看哪个角度（界面上选）
@@ -307,7 +319,7 @@ function create(o) {
     });
     // 本机文件夹：选了就让捞小智自己去里面找、读（文件留在原地）
     const folder = PPT("folder.js").create({ file: path.join(dir, "folder.json"), cacheDir: path.join(dir, "foldercache") });
-    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), office: office(), browser: browser(), schedule: sched(), permit: permit(), pc: pc(), onAvatar: (f, r) => avatarInstall(f, r), blenderPreview: (p) => emit({ type: "blender-preview", ...p }), blenderPreviewView: () => blPvView, ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => emit(e), now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
+    const xz = XZ.create({ dir, llm, grid: models, folder, blender: blender(), office: office(), browser: browser(), schedule: sched(), permit: permit(), pc: pc(), onAvatar: (f, r) => avatarInstall(f, r), blenderPreview: (p) => emit({ type: "blender-preview", ...p }), blenderPreviewView: () => blPvView, ...(o.renderPage ? { webOpt: { render: o.renderPage } } : {}), kbOpt: { transcribe }, onEvent: (e) => { emit(e); if (e && e.type === "multi" && o.onMulti) try { o.onMulti(e); } catch (x) {} }, now: o.now, log: (m) => log(m), ...(o.xzOpt || {}) });
     cur = { dir, models, xz, llm, folder, local };
     lastBuild = xz.product().build;
     return cur;
@@ -890,6 +902,8 @@ function create(o) {
     blenderPreview: async (view) => { if (view) blPvView = view; const p = await blender().preview(blPvView); return p; },
     // 安全：确认框的回答、每一类「每次问 / 始终允许 / 不允许」
     permitAnswer: (id, choice) => permit().answer(id, choice),
+    // 经验地图（shared/exp-map.html）：在各个软件里学到了什么、每条的证据、老师判对错、分享开关、在真窗口上对照
+    expMap: async (op, a) => { if (!["list", "summary", "audit", "skills", "verdict", "share", "ghost"].includes(op)) throw new Error("不支持"); return pc().expMap(op, a || {}); },
     permitList: () => permit().list(),
     permitSet: (k, p) => permit().set(k, p),
     permitReset: () => permit().reset(),
@@ -949,6 +963,25 @@ function create(o) {
     cloudModels: (id) => cloud.listModels(String(id || "")),
     // 「多个助手一起做」开关（对话框下面）
     setTeam: (on) => S().xz.setTeam(!!on),
+    // 操控台（几条线同时做）：现在在做的、管一条线（暂停 / 接着 / 停下 / 老师接手 / 还回来）、舞台在屏幕上的位置
+    consoleState: () => { const cd = cur && cur.xz.conductor ? cur.xz.conductor() : null; return { runs: cd ? cd.runs() : [] }; },
+    consoleAct: async (op, a = {}) => {
+      const cd = cur && cur.xz.conductor ? cur.xz.conductor() : null; if (!cd) throw new Error("现在没有在同时做的任务");
+      const all = cd.runs(), id = a.run || (all.length ? all[all.length - 1].id : null), run = id ? cd.run(id) : null;
+      if (!run) throw new Error("现在没有在同时做的任务");
+      const lane = typeof a.lane === "string" ? a.lane.slice(0, 12) : undefined;
+      if (op === "pause") return run.pause(lane);
+      if (op === "resume") return run.resume(lane);
+      if (op === "stop") return run.stop(lane);
+      if (op === "takeover") return run.takeover(lane);
+      if (op === "giveBack") return run.giveBack();
+      if (op === "steps") return run.steps(lane);
+      throw new Error("不支持：" + op);
+    },
+    consoleStage: (r, big) => {
+      const ok = (x) => x && [x.x, x.y, x.w, x.h].every((v) => Number.isFinite(+v)) && x.w >= 320 && x.h >= 240 ? { x: Math.round(+x.x), y: Math.round(+x.y), w: Math.round(+x.w), h: Math.round(+x.h) } : null;
+      stageRect = ok(r); bigRect = ok(big); return { stage: stageRect, big: bigRect };
+    },
     cloudTest: (v) => cloud.test(v || undefined),
     // 老师的声音：传录音（要授权）→ 挑好参考、默认就用它；改参考文字；听一下截出来的那段；删掉
     teacherVoice: () => tv.info(),

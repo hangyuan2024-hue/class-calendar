@@ -25,8 +25,15 @@ const sandboxBrowser = require("./browser").create({ icon: path.join(__dirname, 
 // 捞小智操作电脑（app/pcwin.js）：模拟鼠标键盘；动手时捞小智窗口缩下去，屏幕上方一条「停下」
 const pcDriver = require("./pcwin").create({ win: () => win, onStop: () => { try { svc.H.showStop(); } catch (e) {} }, log: (m) => console.log(m) });
 app.on("will-quit", () => { try { pcDriver.close(); } catch (e) {} });
+// 经验地图（app/expmap.js）：捞小智在各个软件里学到了什么、对不对；单独一个窗口
+const expMap = require("./expmap").create({ BrowserWindow, ipcMain, icon: path.join(__dirname, "renderer", "icon.png"), call: (op, a) => svc.H.showExpMap(op, a) });
+// 操控台（app/console.js）：几条线同时做时的全屏界面；拆好线时自动打开
+const consoleWin = require("./console").create({ BrowserWindow, ipcMain, icon: path.join(__dirname, "renderer", "icon.png"), electron: () => require("electron"),
+  file: () => path.join(app.getPath("userData"), "console.json"), state: () => svc.H.showConsoleState(), act: (op, a) => svc.H.showConsoleAct(op, a), stage: (r, big) => svc.H.showConsoleStage(r, big) });
 const svc = createService({
   pcDriver, documents: () => app.getPath("documents"),
+  openExpMap: (a) => expMap.open(a),
+  openConsole: () => consoleWin.open(), onMulti: (e) => consoleWin.onMulti(e),
   browserAdapter: sandboxBrowser,
   user: app.getPath("userData"),
   autoDrive: true,
