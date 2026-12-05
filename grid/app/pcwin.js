@@ -18,7 +18,7 @@ function clean(evs) {
   const out = [], num = (v, a, b) => Math.max(a, Math.min(b, Number(v) || 0));
   for (const e of Array.isArray(evs) ? evs : []) {
     if (!e || typeof e !== "object") continue;
-    if (e.t === "move") out.push({ t: "move", x: num(e.x, 0, 1), y: num(e.y, 0, 1) });
+    if (e.t === "move" || e.t === "moveq") out.push({ t: e.t, x: num(e.x, 0, 1), y: num(e.y, 0, 1) });
     else if (e.t === "down" || e.t === "up") out.push({ t: e.t, b: [0, 1, 2].includes(+e.b) ? +e.b : 0, x: num(e.x, 0, 1), y: num(e.y, 0, 1) });
     else if (e.t === "wheel") out.push({ t: "wheel", d: Math.round(num(e.d, -3600, 3600)) });
     else if (e.t === "key") { const vk = Math.round(num(e.vk, 1, 254)); if (vk) out.push({ t: "key", vk, down: !!e.down }); }
@@ -483,7 +483,7 @@ public static class LgHook {
       if (running) return "true";
       running = true; ctrl = alt = win = shift = false;
       if (writer == null) { writer = new Thread(Write); writer.IsBackground = true; writer.Start(); }
-      hookThread = new Thread(Loop); hookThread.IsBackground = true; hookThread.Start();
+      hookThread = new Thread(Loop); hookThread.IsBackground = true; hookThread.Priority = ThreadPriority.Highest; hookThread.Start();   // 钩子线程要最先被调度：电脑忙的时候它慢了，整台电脑的鼠标键盘都会跟着卡
     }
     return "true";
   }
@@ -562,6 +562,83 @@ public static class LgHook {
       }
     } catch { }
     return CallNextHookEx(IntPtr.Zero, code, w, l);
+  }
+}
+`;
+// 手的安全小工具（C#，单独编译：编不过只是没有这些本事，原来的照常）
+//   Alive：窗口还活着吗（没响应的软件不往上压鼠标键盘、不读控件）；Key：按键带上扫描码（真键盘都带，只有模拟的才是 0）；
+//   MoveQ：滑过去途中的移动（不每一步都核对光标、不拿 SetCursorPos 补，免得光标来回跳）；
+//   Focus：切窗口不再按 Alt（按 Alt 会把有的软件切进菜单状态）；ReleaseHeld：只松开真按着的修饰键
+const SAFE = String.raw`
+using System; using System.Runtime.InteropServices; using System.Threading;
+public static class LgSafe {
+  [StructLayout(LayoutKind.Sequential)] public struct KI { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct MI { public int dx; public int dy; public int mouseData; public uint dwFlags; public uint time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Explicit)] public struct U { [FieldOffset(0)] public MI mi; [FieldOffset(0)] public KI ki; }
+  [StructLayout(LayoutKind.Sequential)] public struct IN { public uint type; public U u; }
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, IN[] i, int size);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+
+  static bool Send(IN x) { return SendInput(1, new IN[] { x }, Marshal.SizeOf(typeof(IN))) == 1; }
+  // 1 好好的 / 0 没响应（卡住、忙得顾不上） / -1 没有这个窗口
+  public static int Alive(long id, int ms) {
+    IntPtr h = id != 0 ? new IntPtr(id) : GetForegroundWindow();
+    if (h == IntPtr.Zero || !IsWindow(h)) return -1;
+    if (IsHungAppWindow(h)) return 0;
+    IntPtr r;
+    IntPtr ok = SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 2, (uint)Math.Max(20, Math.Min(2000, ms)), out r);   // WM_NULL，SMTO_ABORTIFHUNG
+    return ok == IntPtr.Zero ? 0 : 1;
+  }
+  static bool Ext(int vk) { return (vk >= 33 && vk <= 40) || vk == 45 || vk == 46 || vk == 91 || vk == 92 || vk == 93 || vk == 111 || vk == 144 || vk == 163 || vk == 165 || (vk >= 166 && vk <= 183); }
+  public static bool Key(int vk, bool down) {
+    IN x = new IN(); x.type = 1;
+    x.u.ki.wVk = (ushort)vk; x.u.ki.wScan = (ushort)(MapVirtualKey((uint)vk, 0) & 0xFF);
+    x.u.ki.dwFlags = (down ? 0u : 2u) | (Ext(vk) ? 1u : 0u);
+    return Send(x);
+  }
+  public static bool MoveQ(double x, double y) {
+    int sw = Math.Max(1, GetSystemMetrics(0)), sh = Math.Max(1, GetSystemMetrics(1));
+    int tx = (int)Math.Round(Math.Max(0, Math.Min(1, x)) * (sw - 1)), ty = (int)Math.Round(Math.Max(0, Math.Min(1, y)) * (sh - 1));
+    int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = Math.Max(2, GetSystemMetrics(78)), vh = Math.Max(2, GetSystemMetrics(79));
+    IN m = new IN(); m.type = 0;
+    m.u.mi.dx = (int)Math.Round((tx - vx) * 65535.0 / (vw - 1)); m.u.mi.dy = (int)Math.Round((ty - vy) * 65535.0 / (vh - 1));
+    m.u.mi.dwFlags = 0x1u | 0x4000u | 0x8000u;
+    return Send(m);
+  }
+  public static bool Focus(long id) {
+    IntPtr h = new IntPtr(id); if (!IsWindow(h)) return false;
+    if (IsIconic(h)) ShowWindow(h, 9);
+    if (GetForegroundWindow() == h) return true;
+    SetForegroundWindow(h); Thread.Sleep(60);
+    if (GetForegroundWindow() == h) return true;
+    IN m = new IN(); m.type = 0; m.u.mi.dwFlags = 0x1u;   // 原地不动的鼠标输入：系统认为我们是最后一个有输入的，才肯切
+    Send(m);
+    BringWindowToTop(h); SetForegroundWindow(h); Thread.Sleep(80);
+    if (GetForegroundWindow() == h) return true;
+    IntPtr fg = GetForegroundWindow(); uint pid = 0; uint ft = 0; uint me = GetCurrentThreadId();
+    if (fg != IntPtr.Zero) ft = GetWindowThreadProcessId(fg, out pid);
+    if (ft != 0 && ft != me && AttachThreadInput(me, ft, true)) { BringWindowToTop(h); SetForegroundWindow(h); AttachThreadInput(me, ft, false); }
+    Thread.Sleep(80);
+    return GetForegroundWindow() == h;
+  }
+  public static int ReleaseHeld() {
+    int n = 0;
+    int[] ks = new int[] { 160, 161, 162, 163, 164, 165, 91, 92 };
+    foreach (int k in ks) { if ((GetAsyncKeyState(k) & 0x8000) != 0) { Key(k, false); n++; } }
+    return n;
   }
 }
 `;
@@ -690,7 +767,8 @@ function Lg-Caps {
   Init-Ocr
   $e = 'false'; if ($script:eyeOk) { $e = 'true' }
   $o = 'false'; if ($script:ocr -ne $null) { $o = 'true' }
-  return '{"eye":' + $e + ',"ocr":' + $o + ',"lang":' + (Lg-Js $script:ocrLang) + ',"max":' + [int]$script:ocrMax + ',"err":' + (Lg-Js (($script:eyeErr + ' ' + $script:ocrErr).Trim())) + '}'
+  $sf = 'false'; if ($script:safeOk) { $sf = 'true' }
+  return '{"eye":' + $e + ',"ocr":' + $o + ',"safe":' + $sf + ',"lang":' + (Lg-Js $script:ocrLang) + ',"max":' + [int]$script:ocrMax + ',"err":' + (Lg-Js (($script:eyeErr + ' ' + $script:ocrErr + ' ' + $script:safeErr).Trim())) + '}'
 }
 `;
 const psq = (v) => String(v == null ? "" : v).replace(/'/g, "''");
@@ -712,6 +790,21 @@ ${CS}
 }
 [LgPc]::Init(${pid})
 ${PS_EYE(pid, f)}
+# ---------- 手的安全小工具（LgSafe，单独编译：编不过也不影响上面的） ----------
+$script:safeOk = $false; $script:safeErr = ''
+$safeCs = '${psq(f.safeCs)}'
+$safeDll = '${psq(f.safeDll)}'
+try {
+  $safeLoaded = $false
+  if ($safeDll -and (Test-Path -LiteralPath $safeDll)) { try { Add-Type -Path $safeDll; $safeLoaded = $true } catch { } }
+  if (-not $safeLoaded) {
+    if (-not ($safeCs -and (Test-Path -LiteralPath $safeCs))) { throw 'no safe source' }
+    Add-Type -Path $safeCs -IgnoreWarnings
+  }
+  $script:safeOk = $true
+} catch { $script:safeErr = 'safe: ' + [string]$_.Exception.Message }
+# 截屏、认字、读控件都在这个线程上：让它比别的软件低一档，电脑忙的时候先让要操作的软件跑（钩子线程另外是最高）
+try { [System.Threading.Thread]::CurrentThread.Priority = [System.Threading.ThreadPriority]::BelowNormal } catch { }
 $ErrorActionPreference = 'Continue'
 [Console]::Out.WriteLine('LGPC_READY')
 $parent = ${pid}
@@ -731,7 +824,8 @@ while ($true) {
   try {
     switch ($q.op) {
       'windows' { Reply $q.id $true ([LgPc]::Windows()) }
-      'focus'   { Reply $q.id $true ([string]([LgPc]::Focus([long]$q.hwnd))).ToLower() }
+      'focus'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Focus([long]$q.hwnd))).ToLower() } else { Reply $q.id $true ([string]([LgPc]::Focus([long]$q.hwnd))).ToLower() } }
+      'alive'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Alive([long]$q.hwnd, [int]$q.ms))) } else { Reply $q.id $true '1' } }
       'ui'      { Reply $q.id $true ([LgPc]::Ui([long]$q.hwnd, [int]$q.max, [string]$q.find)) }
       'uiall'   { Reply $q.id $true ([LgPc]::UiAll([int]$q.max)) }
       'winrect' { Reply $q.id $true ([LgPc]::Rect([long]$q.hwnd)) }
@@ -744,20 +838,26 @@ while ($true) {
       'cursor'  { Reply $q.id $true ([LgPc]::Stat()) }
       'clipfiles' { Reply $q.id $true (Lg-ClipFiles $q.paths) }
       'input'   {
-        $slept = 0
+        $slept = 0; $sf = 0; $held = @{}
         [LgPc]::ResetStat()
-        foreach ($e in $q.ev) {
-          switch ($e.t) {
-            'move'  { [LgPc]::Move([double]$e.x, [double]$e.y) }
-            'down'  { [LgPc]::Move([double]$e.x, [double]$e.y); [LgPc]::Btn([int]$e.b, $true) }
-            'up'    { [LgPc]::Move([double]$e.x, [double]$e.y); [LgPc]::Btn([int]$e.b, $false); Start-Sleep -Milliseconds 12 }
-            'wheel' { [LgPc]::Wheel([int]$e.d) }
-            'key'   { [LgPc]::Key([int]$e.vk, [bool]$e.down) }
-            'text'  { [LgPc]::Text([string]$e.s) }
-            'sleep' { if ($slept -lt 8000) { $m = [int]$e.ms; if ($m -gt 0) { Start-Sleep -Milliseconds $m; $slept += $m } } }
+        try {
+          foreach ($e in $q.ev) {
+            switch ($e.t) {
+              'move'  { [LgPc]::Move([double]$e.x, [double]$e.y) }
+              'moveq' { if ($script:safeOk) { if (-not [LgSafe]::MoveQ([double]$e.x, [double]$e.y)) { $sf++ } } else { [LgPc]::Move([double]$e.x, [double]$e.y) } }
+              'down'  { [LgPc]::Move([double]$e.x, [double]$e.y); [LgPc]::Btn([int]$e.b, $true) }
+              'up'    { [LgPc]::Move([double]$e.x, [double]$e.y); [LgPc]::Btn([int]$e.b, $false); Start-Sleep -Milliseconds 12 }
+              'wheel' { [LgPc]::Wheel([int]$e.d) }
+              'key'   { $vk = [int]$e.vk; $dn = [bool]$e.down; if ($dn) { $held[$vk] = $true } else { $held.Remove($vk) }; if ($script:safeOk) { if (-not [LgSafe]::Key($vk, $dn)) { $sf++ } } else { [LgPc]::Key($vk, $dn) } }
+              'text'  { [LgPc]::Text([string]$e.s) }
+              'sleep' { if ($slept -lt 8000) { $m = [int]$e.ms; if ($m -gt 0) { Start-Sleep -Milliseconds $m; $slept += $m } } }
+            }
           }
+        } finally {
+          # 这一批里按下去的键一定松开（中途出错也一样）：Ctrl / Alt / Win 卡在按下的状态，后面老师一按键全乱套
+          foreach ($k in @($held.Keys)) { if ($script:safeOk) { [void][LgSafe]::Key([int]$k, $false) } else { [LgPc]::Key([int]$k, $false) } }
         }
-        Reply $q.id $true ([LgPc]::Stat())
+        Reply $q.id $true ([LgPc]::Stat().Replace('{"failed":', '{"safeFailed":' + $sf + ',"failed":'))
       }
       'apps'    {
         $a = @()
@@ -772,7 +872,7 @@ while ($true) {
     }
   } catch { Reply $q.id $false $_.Exception.Message }
 }
-[LgPc]::Release()
+if ($script:safeOk) { [void][LgSafe]::ReleaseHeld() } else { [LgPc]::Release() }
 `;
 
 // 注入器的回报 → { sent, failed, err, moveMiss, cursor, fgElev, selfElev }；老版本注入器只回 true，就当不知道（不报错）
@@ -780,7 +880,7 @@ function statOf(r, sent) {
   if (!r || typeof r !== "object") return { sent, failed: 0, moveMiss: 0, unknown: true };
   const num = (v) => (Number.isFinite(+v) ? +v : 0);
   const cur = r.cx != null && r.cy != null && Number.isFinite(+r.cx) && Number.isFinite(+r.cy) ? { x: +r.cx, y: +r.cy } : null;
-  return { sent, failed: num(r.failed), err: num(r.err), moveMiss: num(r.moveMiss), cursor: cur, fgElev: r.fgElev == null ? -1 : num(r.fgElev), selfElev: r.selfElev == null ? -1 : num(r.selfElev) };
+  return { sent, failed: num(r.failed) + num(r.safeFailed), err: num(r.err), moveMiss: num(r.moveMiss), cursor: cur, fgElev: r.fgElev == null ? -1 : num(r.fgElev), selfElev: r.selfElev == null ? -1 : num(r.selfElev) };
 }
 
 // 程序名找最像的：完全一样 > 开头一样 > 包含 > 去掉空格、大小写再比
@@ -806,10 +906,10 @@ const BUILTIN = { 记事本: "notepad.exe", 计算器: "calc.exe", 画图: "mspa
 function cachePaths(dir) {
   const fs = require("fs"), path = require("path"), crypto = require("crypto");
   const H = (t) => crypto.createHash("sha1").update(t).digest("hex").slice(0, 12);
-  const hp = H(CS), he = H(EYE);
-  const f = { dir, pcCs: path.join(dir, `lgpc-${hp}.cs`), pcDll: path.join(dir, `lgpc-${hp}.dll`), eyeCs: path.join(dir, `lgeye-${he}.cs`), eyeDll: path.join(dir, `lgeye-${he}.dll`) };
+  const hp = H(CS), he = H(EYE), hs = H(SAFE);
+  const f = { dir, pcCs: path.join(dir, `lgpc-${hp}.cs`), pcDll: path.join(dir, `lgpc-${hp}.dll`), eyeCs: path.join(dir, `lgeye-${he}.cs`), eyeDll: path.join(dir, `lgeye-${he}.dll`), safeCs: path.join(dir, `lgsafe-${hs}.cs`), safeDll: path.join(dir, `lgsafe-${hs}.dll`) };
   try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
-  for (const [k, src] of [["pcCs", CS], ["eyeCs", EYE]]) { try { if (!fs.existsSync(f[k])) fs.writeFileSync(f[k], "\ufeff" + src, "utf8"); } catch (e) {} }
+  for (const [k, src] of [["pcCs", CS], ["eyeCs", EYE], ["safeCs", SAFE]]) { try { if (!fs.existsSync(f[k])) fs.writeFileSync(f[k], "\ufeff" + src, "utf8"); } catch (e) {} }
   return f;
 }
 // 后台把 C# 编成 DLL（另开一个 PowerShell，编到临时名字，JS 等它退出再改成正式名字：编到一半断了也不会留下坏的 DLL）
@@ -836,6 +936,7 @@ function create(o = {}) {
     const f = paths(), jobs = [];
     if (!fsx.existsSync(f.pcDll)) jobs.push({ cs: f.pcCs, dll: f.pcDll, tmp: f.pcDll + "." + process.pid + ".tmp.dll" });
     if (!fsx.existsSync(f.eyeDll)) jobs.push({ cs: f.eyeCs, dll: f.eyeDll, tmp: f.eyeDll + "." + process.pid + ".tmp.dll", drawing: true });
+    if (f.safeDll && !fsx.existsSync(f.safeDll)) jobs.push({ cs: f.safeCs, dll: f.safeDll, tmp: f.safeDll + "." + process.pid + ".tmp.dll" });
     if (!jobs.length) return;
     const ps1 = pathx.join(tmp(), `lgbuild-${process.pid}.ps1`);
     try { fsx.writeFileSync(ps1, "\ufeff" + buildScript(jobs), "utf8"); } catch (e) { return; }
@@ -900,12 +1001,41 @@ function create(o = {}) {
   }
   const capsFn = () => capsP || (capsP = req("caps", {}, 45000).catch((e) => { capsP = null; return { eye: false, ocr: false, err: String(e.message || e) }; }));
   // ---------- 意图层：透明、点不到（鼠标穿过去）、不抢焦点、盖住整个主屏幕 ----------
-  //   Windows 10 2004（19041）以后：设成「截屏看不见」（WDA_EXCLUDEFROMCAPTURE），慧眼截屏不会截到它，可以一直亮着；
-  //   更老的 Windows 上这个设置会让它在截屏里变成一块黑——所以不设，改成动手前收起（core/hand.js 管）
+  //   默认不再设「截屏看不见」（WDA_EXCLUDEFROMCAPTURE）：全屏 + 透明 + 点不穿 + 截屏看不见，在双显卡笔记本上可能整块显示成黑的，
+  //   而且和作弊外挂的悬浮层一模一样，有的软件会专门查这种窗口。现在是动手前收起（core/hand.js 管）、慧眼截屏时不看提示条那块；
+  //   真要一直亮着可以显式打开（o.captureSafe = true，要 Windows 10 2004 / 19041 以后）
+  //   显卡出问题（GPU 进程崩了、没有显卡合成）时意图层自己关掉：透明窗口这时候会画成一整块黑
   const winBuild = () => { if (!isWin) return 0; const m = /^10\.0\.(\d+)/.exec(require("os").release()); return m ? +m[1] : 0; };
-  const captureSafe = () => (o.captureSafe != null ? !!o.captureSafe : winBuild() >= 19041);
-  let intentWin = null, intentReady = false, intentQ = [];
+  const captureSafe = () => o.captureSafe === true && (!!o.intentLayer || winBuild() >= 19041);
+  let overlayOff = o.overlay === false ? "关掉了" : "";   // 不为空：意图层不开（原因）
+  const Elec = () => { if (o.electron) return o.electron; try { return require("electron"); } catch (e) { return null; } };
+  function overlayCheck() {
+    if (overlayOff) return false;
+    const E = Elec(); if (!E || !E.app) return true;
+    try {
+      const g = E.app.getGPUFeatureStatus ? E.app.getGPUFeatureStatus() : null;
+      if (g && g.gpu_compositing && !/^enabled/.test(String(g.gpu_compositing))) { overlayOff = "这台电脑没有显卡合成（" + g.gpu_compositing + "），透明窗口可能画成一块黑"; log("手：" + overlayOff + "，意图层不开"); return false; }
+    } catch (e) {}
+    return true;
+  }
+  let gpuHooked = false;
+  function watchGpu() {
+    if (gpuHooked) return; gpuHooked = true;
+    const E = Elec(); if (!E || !E.app || !E.app.on) return;
+    try {
+      E.app.on("child-process-gone", (ev, d) => {
+        if (!d || d.type !== "GPU") return;
+        overlayOff = "显卡进程出问题了（" + (d.reason || "gone") + "）";
+        log("手：" + overlayOff + "，意图层马上关掉，这次不再开");
+        try { if (intentWin && !intentWin.isDestroyed()) intentWin.destroy(); } catch (e) {}
+        intentWin = null; intentReady = false; intentQ = [];
+      });
+    } catch (e) {}
+  }
+  let intentWin = null, intentReady = false, intentQ = [], hooksOff = o.hooks === false;
   function intentLayer() {
+    if (!overlayCheck()) return null;
+    watchGpu();
     if (o.intentLayer) return o.intentLayer;   // 测试替身
     let E; try { E = require("electron"); } catch (e) { return null; }
     if (intentWin && !intentWin.isDestroyed()) return intentWin;
@@ -957,7 +1087,23 @@ function create(o = {}) {
   //   opt.quiet：主动帮忙（老师在忙自己的）时不把捞小智缩下去，做完也不弹回来
   function busy(say, opt) { if (!hidden && !(opt && opt.quiet)) { hidden = true; try { hideSelf(); } catch (e) {} } try { bar(say || "操作中"); } catch (e) {} }
   function idle() { try { bar(null); } catch (e) {} try { intentHide(); } catch (e) {} if (hidden) { hidden = false; try { showSelf(); } catch (e) {} } }
-  // 点鼠标的时候提示条先让开（不然正好点在它上面）
+  // ---------- 截屏限速：两次整屏截图之间至少隔一会儿（截一次越慢，隔得越久） ----------
+  //   整屏截图要显卡把画面拷回内存；等画面稳的时候连着截，低配电脑的显卡会被拖住，要操作的软件跟着卡、严重了显卡驱动重启黑屏一下
+  const gs = { last: 0, ema: 25, n: 0, waits: 0, waitMs: 0, asides: 0, asideSkips: 0 };
+  async function grabbing(fn) {
+    const gap = Math.max(o.minGrabGap == null ? 80 : o.minGrabGap, gs.ema * 2.5), w = gs.last + gap - Date.now();
+    if (w > 0) { gs.waits++; gs.waitMs += w; await new Promise((r) => setTimeout(r, w)); }
+    const t0 = Date.now();
+    try { return await fn(); } finally { gs.n++; gs.ema = gs.ema * 0.7 + (Date.now() - t0) * 0.3; gs.last = Date.now(); }
+  }
+  // 点鼠标的时候提示条先让开（不然正好点在它上面）——只有点的地方真在提示条上才让开：以前每点一下都把它藏起来再放出来，窗口来回闪
+  function underBar(c) {
+    if (!barWin || barWin.isDestroyed() || !barWin.isVisible()) return false;
+    try {
+      const E = Elec(), B = E.screen.getPrimaryDisplay().bounds, b = barWin.getBounds(), m = 12;
+      return c.some((e) => (e.t === "down" || e.t === "up") && e.x * B.width + B.x >= b.x - m && e.x * B.width + B.x <= b.x + b.width + m && e.y * B.height + B.y >= b.y - m && e.y * B.height + B.y <= b.y + b.height + m);
+    } catch (e) { return true; }
+  }
   async function aside(fn) {
     const b = barWin && !barWin.isDestroyed() && barWin.isVisible() ? barWin : null;
     if (b) b.hide();
@@ -997,7 +1143,12 @@ function create(o = {}) {
     // ---------- 慧眼 ----------
     caps: () => capsFn(),
     // ---------- 手 ----------
-    handCaps: async () => { const c = await capsFn(); let el = !!o.intentLayer; if (!el) { try { require("electron"); el = true; } catch (e) {} } return { overlay: isWin && el, captureSafe: captureSafe(), hooks: !!c.eye }; },
+    handCaps: async () => { const c = await capsFn(); let el = !!o.intentLayer; if (!el) { try { require("electron"); el = true; } catch (e) {} } return { overlay: isWin && el && overlayCheck(), captureSafe: captureSafe(), hooks: !!c.eye && !hooksOff }; },
+    // 排查用：单独关掉 / 打开意图层、钩子（core/pc.js 的 pc_health）
+    setOverlay: (on) => { if (on) { if (/关掉了/.test(overlayOff)) overlayOff = ""; } else { overlayOff = "关掉了"; intentHide(); } return !overlayOff; },
+    setHooks: (on) => { hooksOff = !on; if (hooksOff) req("watch", { on: false }, 6000).catch(() => {}); return !hooksOff; },
+    alive: async (id = 0, ms = 250) => { const c = await capsFn(); if (!c.safe) return 1; const v = +(await req("alive", { hwnd: Number(id) || 0, ms: Math.max(20, Math.min(2000, ms | 0)) }, ms + 4000)); return Number.isFinite(v) ? v : 1; },
+    health: () => ({ grabs: gs.n, grabMs: Math.round(gs.ema), grabWaits: gs.waits, grabWaitMs: gs.waitMs, overlay: overlayOff || "开着", captureSafe: captureSafe(), hooks: hooksOff ? "关掉了" : "开着", asideSkips: gs.asideSkips, asides: gs.asides }),
     intent: (ev) => intent(ev),
     watch: async (on) => req("watch", { on: !!on }, 6000),
     onUser: (cb) => { if (typeof cb === "function") userCbs.add(cb); },
@@ -1005,12 +1156,12 @@ function create(o = {}) {
     cursor: async () => statOf(await req("cursor", {}, 5000), 0),
     frame: async (a = {}) => {
       const file = pathx.join(tmp(), `lgframe-${process.pid}-${frameSeq++ % 2}.raw`);
-      const r = await req("frame", { file, tile: a.tile || 32, stride: a.stride || 2 }, 15000);
+      const r = await grabbing(() => req("frame", { file, tile: a.tile || 32, stride: a.stride || 2 }, 15000));
       const data = fsx.readFileSync(r.file || file);
       if (data.length < r.w * r.h * 4) throw new Error("截屏文件不完整");
       return { ...r, data };
     },
-    hashes: async (a = {}) => req("hashes", { tile: a.tile || 32, stride: a.stride || 2 }, 8000),
+    hashes: async (a = {}) => grabbing(() => req("hashes", { tile: a.tile || 32, stride: a.stride || 2 }, 8000)),
     ocr: async (rect, scale = 1) => req("ocr", { file: pathx.join(tmp(), `lgocr-${process.pid}-${ocrSeq++ % 2}.bmp`), x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h), scale: Number(scale) || 1 }, 30000),
     ocrFile: async (file) => req("ocr", { file: String(file) }, 30000),
     uiFast: async (a = {}) => { const ms = Math.max(500, Math.min(8000, a.ms || 2500)); return req("uifast", { hwnd: Number(a.hwnd) || 0, max: Math.min(600, a.max || 300), scopes: a.scopes || 1, ms }, ms + 8000); },
@@ -1051,8 +1202,9 @@ function create(o = {}) {
     // cursor 现在光标在哪（0～1）；fgElev / selfElev 前台软件 / 捞小智是不是管理员身份（1 是 0 不是 -1 不知道）
     input: async (ev) => {
       const c = clean(ev); if (!c.length) return { sent: 0, failed: 0, moveMiss: 0 };
-      const mouse = c.some((e) => e.t === "down" || e.t === "up" || e.t === "move");
-      const r = mouse ? await aside(() => req("input", { ev: c }, 60000)) : await req("input", { ev: c }, 60000);
+      const mouse = c.some((e) => e.t === "down" || e.t === "up");
+      if (mouse && barWin) { if (underBar(c)) gs.asides++; else gs.asideSkips++; }
+      const r = mouse && underBar(c) ? await aside(() => req("input", { ev: c }, 60000)) : await req("input", { ev: c }, 60000);
       return statOf(r, c.length);
     },
     shot: async (maxW) => { const s = await aside(() => capture(maxW || 1280)); return { url: "data:image/jpeg;base64," + s.jpeg.toString("base64"), w: s.w, h: s.h }; },
@@ -1077,4 +1229,4 @@ function create(o = {}) {
   };
 }
 
-module.exports = { create, bestApp, clean, statOf, BUILTIN, CS, PS, EYE, PS_EYE, cachePaths, buildScript };
+module.exports = { create, bestApp, clean, statOf, BUILTIN, CS, PS, EYE, SAFE, PS_EYE, cachePaths, buildScript };

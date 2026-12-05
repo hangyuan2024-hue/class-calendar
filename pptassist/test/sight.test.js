@@ -315,6 +315,45 @@ const by = (T, n) => T.find((t) => t.name === n);
     assert.ok(Array.isArray(r.items) && /用不了快速看屏幕/.test(r.note), "pc_see 退回窗口自己报的按钮");
     ok("检测不到新本事（老驱动、OCR 没装、手动关掉）：一律走原来的路；pc_see 退回读窗口按钮");
   }
+  // 读控件按软件管着：读不出两次就不读（记在本机）、超时一次就不读、窗口没响应时不读；读得出的照常读
+  {
+    const mkS = (opt, dir) => { const d = FD.create(opt); return { d, s: SIGHT.create({ driver: d.drv, dir, uiaOffApps: null }) }; };
+    const dir = tmpDir();
+    let { d, s } = mkS({ appName: "SomeApp" }, dir);
+    for (let i = 0; i < 5; i++) { d.st.page = i % 2 ? "settings" : "home"; await s.perceive(); }
+    assert.equal(d.st.uia, 2, "读不出：读两次就不再读（读了 " + d.st.uia + " 次）");
+    const mem = JSON.parse(fs.readFileSync(path.join(dir, "读控件.json"), "utf8"));
+    assert.ok(mem.someapp && mem.someapp.off && /读不出/.test(mem.someapp.why), JSON.stringify(mem));
+    ({ d, s } = mkS({ appName: "SomeApp" }, dir));
+    for (let i = 0; i < 3; i++) { d.st.page = i % 2 ? "home" : "settings"; await s.perceive(); }
+    assert.equal(d.st.uia, 0, "下次启动直接不读（记着呢）");
+    // 读得出的软件：照常读
+    ({ d, s } = mkS({ appName: "notepad", uiaItems: [{ type: "按钮", name: "保存", x: 0.4, y: 0.2, w: 0.04, h: 0.02 }] }, tmpDir()));
+    for (let i = 0; i < 4; i++) { d.st.page = i % 2 ? "home" : "settings"; await s.perceive(); }
+    assert.ok(d.st.uia >= 3, "读得出：每次画面变了照常读（" + d.st.uia + " 次）");
+    // 超时一次：不再读
+    ({ d, s } = mkS({ appName: "SlowApp" }, tmpDir()));
+    const slow = { ...d.drv, uiFast: async () => { d.st.uia++; return { window: "慢", app: "SlowApp", timeout: true, items: [] }; } };
+    s = SIGHT.create({ driver: slow, dir: tmpDir(), uiaOffApps: null });
+    for (let i = 0; i < 4; i++) { d.st.page = i % 2 ? "home" : "settings"; await s.perceive(); }
+    assert.equal(d.st.uia, 1, "超时一次就不再读");
+    // 窗口没响应：不读
+    ({ d, s } = mkS({ appName: "notepad", uiaItems: [{ type: "按钮", name: "保存", x: 0.4, y: 0.2, w: 0.04, h: 0.02 }] }, tmpDir()));
+    d.st.hung = true;
+    for (let i = 0; i < 3; i++) { d.st.page = i % 2 ? "home" : "settings"; await s.perceive(); }
+    assert.ok(d.st.uia === 0 && s.health().hungSkips >= 1, "没响应的时候一次都不读");
+    d.st.hung = false; d.st.page = d.st.page === "home" ? "settings" : "home"; await s.perceive();
+    assert.equal(d.st.uia, 1, "缓过来以后照常读");
+    // 预先知道的软件（酷狗等）：一次都不读
+    ({ d } = mkS({}, tmpDir())); s = SIGHT.create({ driver: d.drv, dir: tmpDir() });
+    for (let i = 0; i < 3; i++) { d.st.page = i % 2 ? "home" : "settings"; await s.perceive(); }
+    assert.equal(d.st.uia, 0, "酷狗：不读控件");
+    // 只是隔一会儿看一眼（盯微信）：画面没变就只比指纹，不截整屏
+    const f0 = d.st.frames; await s.perceive({ quick: true }); await s.perceive({ quick: true });
+    assert.ok(d.st.frames === f0 && s.health().quickSame >= 2, "画面没变：只比指纹（整屏截了 " + (d.st.frames - f0) + " 次）");
+    d.st.page = d.st.page === "home" ? "settings" : "home"; await s.perceive({ quick: true }); assert.equal(d.st.frames, f0 + 1, "变了才截整屏");
+    ok("读控件按软件管着：读不出两次就不读（记在本机，下次也不读）、超时一次就不读、窗口没响应时不读、读得出的照常读；酷狗这类预先不读；隔一会儿看一眼时画面没变只比指纹");
+  }
   console.log("慧眼：全部通过");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

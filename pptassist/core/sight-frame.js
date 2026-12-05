@@ -89,34 +89,53 @@ const frac = (dirty, F) => (dirty == null ? 1 : dirty.length / Math.max(1, F.col
 //   getHashes：async () => 指纹（Windows 上一次约几十毫秒）
 //   from：动手之前的指纹。给了它就知道「到底变没变」：软件反应慢，点完头一两百毫秒画面还没动——
 //     这时不能当成「稳了」，要等它变过、再稳下来；一直没变就等到 grace 毫秒为止（多半真的没反应）
-//   返回 { stable, changed, ms, polls, moved, last }（moved：期间一共变过多少块）
+//   anim：已经知道一直在动的方块（滚动的歌词、走动的进度条、轮播图、动图广告）：不等它们停——
+//     以前遇到这种界面每次都要截满 max 毫秒的屏（低配电脑上显卡吃不消）。等的过程中也会自己发现新的：
+//     连着变了三次以上、变的次数占一大半、又不在点的地方附近的方块，就当动画
+//   返回 { stable, changed, ms, polls, moved, last, delta, anim }（moved：期间一共变过多少块；anim：这次认定的动画方块，下次接着用）
 async function settle(getHashes, o = {}) {
   const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const now = o.now || (() => Date.now());
   const interval = o.interval || 70, quiet = o.quiet || 220, max = o.max || 3000, tol = o.tol == null ? 2 : o.tol, grace = o.grace || 450;
   const t0 = now();
   let prev = o.from || (await getHashes()), calmSince = now(), polls = 0, moved = 0, changed = false;
+  const anim = new Set(o.anim || []), hits = new Map(), seen = [], seenT = [];
+  const G = o.from || prev;
+  const isNear = (i) => {
+    if (!o.near || !G || !G.cols) return false;
+    const r = o.near.r || 160, x = (i % G.cols + 0.5) * G.tile, y = (((i / G.cols) | 0) + 0.5) * G.tile;
+    return (x - o.near.x) ** 2 + (y - o.near.y) ** 2 <= r * r;
+  };
+  if (o.near) for (const i of [...anim]) if (isNear(i)) anim.delete(i);   // 点的地方附近的变化永远要等
+  const real = (d) => (d ? d.filter((i) => !anim.has(i)) : d);
   // 最后再和「动手之前」整体比一次：小东西变了（勾上一个勾、▶ 变成 ⏸，只占一两块）也算变了——
   //   连续两次之间只变一两块会当成光标闪烁不计，但它要是落在点的地方附近（near），或者和动手前比变了好几块，就是真变了
   const done = (stable) => {
-    let ch = changed, delta = null;
+    let ch = seen.some((d) => { const r = real(d); return r == null || r.length > tol; }), delta = null;
     if (o.from) {
-      const dd = diff(o.from, prev, o.mask);
+      const dd = real(diff(o.from, prev, o.mask));
       delta = dd ? dd.length : -1;
       if (dd == null || dd.length > tol) ch = true;
-      else if (dd.length && o.near) {
-        const F = o.from, r2 = (o.near.r || 160) * (o.near.r || 160);
-        if (dd.some((i) => { const x = (i % F.cols + 0.5) * F.tile, y = (((i / F.cols) | 0) + 0.5) * F.tile; return (x - o.near.x) ** 2 + (y - o.near.y) ** 2 <= r2; })) ch = true;
-      }
+      else if (dd.length && o.near && dd.some(isNear)) ch = true;
     }
-    return { stable, changed: ch, ms: now() - t0, polls, moved, last: prev, delta };
+    return { stable, changed: ch, ms: now() - t0, polls, moved, last: prev, delta, anim: [...anim] };
   };
   while (now() - t0 < max) {
     await sleep(interval);
     const cur = await getHashes(); polls++;
-    const d = diff(prev, cur, o.mask);
-    prev = cur;
-    if (d == null || d.length > tol) { calmSince = now(); changed = true; moved += d ? d.length : 1; }
+    const d0 = diff(prev, cur, o.mask), tNow = now();
+    prev = cur; seen.push(d0); seenT.push(tNow);
+    let grew = false;
+    if (d0) {
+      for (const i of d0) hits.set(i, (hits.get(i) || 0) + 1);
+      if (polls >= 3) for (const [i, n] of hits) if (n >= 3 && n >= polls * 0.6 && !isNear(i) && !anim.has(i)) { anim.add(i); grew = true; }
+    }
+    if (grew) {   // 刚认出动画：前面几次「变了」要是全是它，就不算变过
+      changed = false; calmSince = t0;
+      seen.forEach((x, k) => { const r = real(x); if (r == null || r.length > tol) { changed = true; calmSince = seenT[k]; } });
+    }
+    const d = real(d0);
+    if (d == null || d.length > tol) { calmSince = tNow; changed = true; moved += d ? d.length : 1; }
     const calm = now() - calmSince >= quiet;
     if (calm && (changed || !o.from || now() - t0 >= grace)) return done(true);
   }

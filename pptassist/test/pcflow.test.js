@@ -235,7 +235,7 @@ const by = (T, n) => T.find((t) => t.name === n);
     const r = await by(T, "pc_find").run({ what: "搜索框" });
     assert.ok(r.clicked && world.st.focused, "不写 click 也直接点：" + JSON.stringify(r));
     const kinds = world.st.events.map((e) => e.t + (e.t === "sleep" ? e.ms : ""));
-    assert.deepEqual(kinds, ["move", "sleep60", "down", "up"], "移过去、停 60 毫秒、按下、松开：" + kinds.join(","));
+    assert.deepEqual(kinds, ["move", "sleep60", "down", "sleep45", "up"], "移过去、停 60 毫秒、按下、按住一下（几十毫秒）再松开：" + kinds.join(","));
     // into 找不到：不打字（以前会打到不知道哪去）
     const w2 = makeWorld(); const pc2 = PC.create({ driver: w2.drv, workdir: require("os").tmpdir(), rng: () => 0.5, debugFind: false });
     const r2 = await by(pc2.tools({ look: async (i, q) => (/bbox_2d/.test(q) ? '{"found":false}' : /编号/.test(q) ? "0" : "无") }), "pc_type").run({ text: "你好", into: "评论框" });

@@ -20,7 +20,7 @@ const textW = (s, size) => [...s].reduce((a, c) => a + (CJK.test(c) ? size : Mat
 function create(opt = {}) {
   const lag = opt.lag == null ? 90 : opt.lag;
   const st = { page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, frames: 0, hashes: 0, uia: 0, inputs: 0, pending: [],
-    intents: [], inputLog: [], watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false,
+    intents: [], inputLog: [], hung: false, hungInputs: 0, aliveCalls: 0, watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false,
     chat: "张三", chats: { 张三: [{ me: false, text: "在吗" }], 张珊: [{ me: false, text: "明天几点开会" }], 李四: [], 文件传输助手: [] }, unread: {}, inputText: "", inputFiles: [], userClicks: [] };
   const WECHAT = opt.app === "wechat", TITLE = WECHAT ? "微信" : "酷狗音乐";
   const listeners = new Set();
@@ -175,6 +175,8 @@ function create(opt = {}) {
       else if (w.kind === "icon") drawIcon(img, w);
       else if (w.kind === "text") drawText(img, w);
     }
+    // opt.anim：界面上一直在动的一块（滚动的歌词、频谱、轮播图），每 40 毫秒变一次
+    if (opt.anim) { const k = Math.floor(Date.now() / 40); for (let i = 0; i < 8; i++) R.fill(img, WIN.x + 900 + i * 24, WIN.y + 8, 20, 44, [(k * 37 + i * 50) % 256, (k * 91 + i * 20) % 256, 120]); }
     return img;
   }
   // 假 OCR：读矩形里的字（字框六成以上在里面才读），像 Windows OCR 那样：同一行挨得近的连成一行；中文一个字一个词；坐标按放大后的图
@@ -206,14 +208,18 @@ function create(opt = {}) {
     frame: async () => { st.frames++; return wire(render(), true); },
     hashes: async () => { st.hashes++; return wire(render(), false); },
     ocr: async (rect, k) => ocr(rect, k),
-    uiFast: async () => { st.uia++; return { window: TITLE, app: WECHAT ? "Weixin" : "KuGou", items: [] }; },
+    uiFast: async () => { st.uia++; return { window: TITLE, app: opt.appName || (WECHAT ? "Weixin" : "KuGou"), items: opt.uiaItems || [] }; },
     winRect: async () => ({ x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, fx: WIN.x / W, fy: WIN.y / H, fw: WIN.w / W, fh: WIN.h / H, id: 7, title: TITLE, self: false }),
     mask: async () => [],
     grab: async () => render(),
     aspect: () => W / H,
-    windows: async () => [{ id: 7, title: TITLE, app: WECHAT ? "Weixin" : "KuGou", active: true }],
+    windows: async () => [{ id: 7, title: TITLE, app: opt.appName || (WECHAT ? "Weixin" : "KuGou"), active: true }],
+    // 软件还活着吗：st.hung 时说没响应（1 好好的 / 0 没响应）
+    alive: async () => { st.aliveCalls++; return st.hung ? 0 : 1; },
     // 手
     handCaps: async () => ({ overlay: opt.overlay !== false, captureSafe: opt.captureSafe !== false, hooks: opt.hooks !== false }),
+    setOverlay: (on) => { opt.overlay = !!on; return !!on; }, setHooks: (on) => { opt.hooks = !!on; if (!on) st.watching = false; return !!on; },
+    health: () => ({ fake: true, overlay: opt.overlay !== false ? "开着" : "关掉了" }),
     intent: (ev) => { st.intents.push({ ...ev, t: Date.now() }); return true; },
     watch: async (on) => { st.watching = !!on; return true; },
     onUser: (cb) => { listeners.add(cb); },
@@ -225,10 +231,12 @@ function create(opt = {}) {
     uiAll: async () => ({ window: "酷狗音乐", items: [] }),
     input: async (ev) => {
       st.inputs++; flush();
-      st.inputLog.push({ t: Date.now(), kinds: ev.map((e) => e.t) });
+      if (st.hung) st.hungInputs++;
+      const fm = ev.find((e) => e.t === "move" || e.t === "moveq");
+      st.inputLog.push({ t: Date.now(), kinds: ev.map((e) => e.t), first: fm ? { x: fm.x, y: fm.y } : null, ev: ev.filter((e) => e.t !== "text") });
       const downs = [];
       for (const e of ev) {
-        if (e.t === "move" || e.t === "down") st.cur = { x: e.x, y: e.y };
+        if (e.t === "move" || e.t === "moveq" || e.t === "down") st.cur = { x: e.x, y: e.y };
         if (e.t === "down") downs.push({ px: e.x * (W - 1), py: e.y * (H - 1) });
         else if (e.t === "text") { if (st.focused) { const s = e.s; later(() => { if (WECHAT) st.inputText += s; else st.search = (st.search + s).slice(0, 30); }, 30); } }
         else if (e.t === "key" && e.vk === 17) st.ctrl = !!e.down;

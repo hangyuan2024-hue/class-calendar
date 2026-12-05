@@ -82,6 +82,66 @@ function create(o = {}) {
   const gaze = GAZE.create({ log, now, encode: o.encode, debug: o.debug, budget: o.budget });
   let caps = null, capsP = null, frame = null, app = "", title = "", perceiving = null, lastSt = null, ocrSeq = 0, scene = 0;
   const nothere = new Map();   // 刚找过没有的：画面没变之前再找，直接说没有（不再让看图模型看一遍）
+  const health = { settles: 0, settleMs: 0, settlePolls: 0, settleMax: 0, uiaCalls: 0, uiaMs: 0, uiaSkips: 0, hungSkips: 0, quickSame: 0, perceives: 0 };
+
+  // ---------- 读控件（UI Automation）：对软件很重，按软件管着 ----------
+  //   读一次控件，软件自己要把整棵界面树交出来；内嵌网页内核的软件被读一次还会打开它整套无障碍功能，越来越慢。
+  //   酷狗这类自己画界面的软件读不出东西，以前还每变一次画面就读一遍，读不动就另开线程再读——容易把它拖到卡死。
+  //   现在：读不出、读得慢、超时的软件记下来（存在「读控件.json」，两周后再试），以后只用眼睛看；
+  //   窗口没响应时不读（不往卡住的软件上再压）；同一时间只读一次；可以整个关掉（排查用）
+  const UIA_OFF = o.uiaOffApps === undefined ? /^(kugou|kgmusic|cloudmusic|qqmusic|kwmusic)$/i : o.uiaOffApps;   // 已知读控件没用、还容易拖慢的
+  let uiaApps = null, uiaOn = o.uia !== false, uiaBusy = false, curHwnd = 0;
+  const uiaWin = new Map();   // 窗口编号 → { app, empty, slow, off }
+  function uiaLoad() { if (uiaApps) return uiaApps; let j = {}; try { const f = fileIn("读控件.json"); if (f && fs.existsSync(f)) j = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) {} uiaApps = j && typeof j === "object" && !Array.isArray(j) ? j : {}; return uiaApps; }
+  function uiaSave() { try { const f = fileIn("读控件.json"); if (f) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(uiaApps || {}, null, 1)); } } catch (e) {} }
+  function appOff(a) {
+    if (!a) return null;
+    if (UIA_OFF && UIA_OFF.test(a)) return "这类软件读控件没用、还容易拖慢它";
+    const m = uiaLoad()[String(a).toLowerCase()];
+    return m && m.off && now() - (m.at || 0) < 14 * 86400e3 ? m.why || "以前读不出" : null;
+  }
+  function uiaOff(s, why) {
+    if (s.off) return; s.off = why;
+    log(`慧眼：「${s.app || "这个窗口"}」${why}，以后只用眼睛看，不再读控件`);
+    if (s.app) { uiaLoad()[String(s.app).toLowerCase()] = { off: true, why, at: now() }; uiaSave(); }
+  }
+  async function uiaState(hw) {
+    let s = uiaWin.get(hw);
+    if (s) return s;
+    let a = "";
+    if (drv.windows && hw) { try { const w = ((await drv.windows()) || []).find((x) => +x.id === +hw); a = (w && w.app) || ""; } catch (e) {} }
+    s = { app: a, empty: 0, slow: 0, off: appOff(a) };
+    if (s.off) log(`慧眼：「${a}」不读控件（${s.off}），只用眼睛看`);
+    uiaWin.set(hw, s); if (uiaWin.size > 200) uiaWin.delete(uiaWin.keys().next().value);
+    return s;
+  }
+  // 窗口没响应吗（驱动没有这个本事就当它好好的）
+  async function hung(hw) { if (!drv.alive) return false; try { return (await drv.alive(hw || 0, 250)) === 0; } catch (e) { return false; } }
+  async function uiaRead() {
+    if (!uiaOn || uiaBusy) { health.uiaSkips++; return null; }
+    const hw = curHwnd, s = await uiaState(hw);
+    if (s.off) { health.uiaSkips++; return null; }
+    if (await hung(hw)) { health.hungSkips++; return null; }
+    uiaBusy = true; const t0 = now(); let r = null;
+    try { r = await drv.uiFast({ hwnd: 0, max: 300, scopes: 1 }); } finally { uiaBusy = false; }
+    const ms = now() - t0; health.uiaCalls++; health.uiaMs += ms;
+    if (r && r.app) { app = r.app; if (!s.app) s.app = r.app; const why = appOff(r.app); if (why) uiaOff(s, why); }
+    if (r && r.window) title = r.window;
+    const n = r && Array.isArray(r.items) ? r.items.length : 0;
+    if (r && r.timeout) uiaOff(s, "读控件超时");
+    else if (ms > 1500) { if (++s.slow >= 2) uiaOff(s, "读控件太慢"); }
+    else if (!n) { if (++s.empty >= 2) uiaOff(s, "读不出控件"); }
+    else s.empty = 0;
+    return r;
+  }
+  // core/pc.js 用老办法读按钮之前问一声：这个窗口能读吗
+  async function uiaAllowed() {
+    if (!uiaOn) return false;
+    let hw = curHwnd;
+    if (drv.winRect) { try { const r = await drv.winRect(0); if (r && r.id) hw = curHwnd = r.id; } catch (e) {} }
+    const s = await uiaState(hw);
+    return !s.off && !(await hung(hw));
+  }
   const stat = { finds: 0, local: 0, gazed: 0, glanced: 0, fallback: 0, ms: 0 };
 
   // ---------- 这台电脑有哪些本事 ----------
@@ -134,6 +194,7 @@ function create(o = {}) {
   async function winPx(W, H) {
     if (!drv.winRect) return null;
     let r = null; try { r = await drv.winRect(0); } catch (e) { return null; }
+    if (r && r.id && !r.self) curHwnd = r.id;
     if (!r || r.self) return null;
     title = r.title || title;
     const px = [r.fx, r.fy, r.fw, r.fh].every((v) => Number.isFinite(+v)) ? { x: r.fx * W, y: r.fy * H, w: r.fw * W, h: r.fh * H } : { x: +r.x, y: +r.y, w: +r.w, h: +r.h };
@@ -222,6 +283,15 @@ function create(o = {}) {
   async function perceive(opt = {}) {
     if (perceiving) return perceiving;
     perceiving = (async () => {
+      health.perceives++;
+      // 只是隔一会儿看一眼（主动帮忙盯微信）：先只比指纹，画面没变就不截整屏、不写大文件
+      if (opt.quick && !opt.full && lastSt && frame && caps && caps.eye) {
+        try {
+          const F = await getHashes(), F0 = world.hashes();
+          const d = F0 && F && F0.w === F.w && F0.h === F.h ? FRAME.diff(F0, F, await maskPx(F.w, F.h)) : null;
+          if (d && !d.length) { health.quickSame++; return { ...lastSt, mode: "same", ms: 0, quick: true }; }
+        } catch (e) {}
+      }
       const c = await getCaps();
       const t0 = now();
       const fr = await capture();
@@ -235,7 +305,7 @@ function create(o = {}) {
         clip: plan.ocrScope === "window" && win ? win : null,
         ocr: c.ocr ? ocrRect : null,
         cv: cvRect,
-        uia: c.uia ? async () => { const r = await drv.uiFast({ hwnd: 0, max: 300, scopes: 1 }); if (r && r.app) app = r.app; if (r && r.window) title = r.window; return r; } : null,
+        uia: c.uia && uiaOn && !(uiaWin.get(curHwnd) || {}).off ? uiaRead : null,
       });
       gov.record("ocr", st.ocrMs, st.ocrPx); gov.record("cv", st.cvMs, st.ocrPx); if (st.uiaMs) gov.record("uia", st.uiaMs);
       lexPass();
@@ -344,8 +414,15 @@ function create(o = {}) {
     await getCaps();
     const W = (opt.from && opt.from.w) || W_(), H = (opt.from && opt.from.h) || H_();
     const mask = await maskPx(W, H);
-    return FRAME.settle(getHashes, { ...gov.plan().settle, ...opt, mask, sleep, now });
+    // 一直在动的地方（歌词、进度条、轮播图）记着：同一个窗口里下次直接不等它们
+    const w = world.win(), key = `${W}x${H}:${w ? [w.x, w.y, w.w, w.h].map(Math.round).join(",") : "-"}`;
+    if (key !== animKey) { animKey = key; animTiles = []; }
+    const r = await FRAME.settle(getHashes, { ...gov.plan().settle, ...opt, mask, sleep, now, anim: opt.anim || animTiles });
+    if (r && Array.isArray(r.anim)) animTiles = r.anim.slice(0, 600);
+    health.settles++; health.settleMs += r.ms || 0; health.settlePolls += r.polls || 0; if (!r.stable) health.settleMax++;
+    return r;
   }
+  let animTiles = [], animKey = "";
 
   // ---------- 说给大模型听 ----------
   function items() {
@@ -366,6 +443,8 @@ function create(o = {}) {
 
   return {
     ready, caps: getCaps, canSettle, perceive, find, confirm, reject, settle, hashes: getHashes, see, has, items,
+    uiaAllowed, hung, setUia: (v) => { uiaOn = !!v; }, uiaOn: () => uiaOn,
+    health: () => ({ ...health, gov: gov.metrics(), uiaOff: [...uiaWin.values()].filter((x) => x.off).map((x) => ({ app: x.app, why: x.off })), anim: animTiles.length }),
     world, lex, skills, gaze, gov,
     frame: () => frame, app: () => app, scene: () => scene,
     stats: () => ({ ...stat, world: world.stats(), gaze: gaze.info(), gov: gov.metrics(), plan: gov.plan(), last: lastSt, caps }),

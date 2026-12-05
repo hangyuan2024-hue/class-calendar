@@ -221,6 +221,98 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(read("app/show.js").includes('notify: (m) => emit({ type: "note", text: "捞小智：" + m })'), "主动帮忙做了什么，告诉界面");
     ok("手的 Windows 那层：钩子只报真人的输入、打的字不说是什么、另一个线程推出来；watch / cursor / clipfiles；意图层透明点不到、新 Windows 截屏看不见；主动帮忙不打扰老师的窗口");
   }
+  // 手的稳定性：LgSafe（单独编译）、软件没响应的检查、按下的键一定松开、截屏限速、意图层默认不设「截屏看不见」、显卡出问题自动关、排查开关
+  {
+    const sf = P.SAFE, ps = P.PS(9, { safeCs: "C:\\c\\lgsafe.cs", safeDll: "C:\\c\\lgsafe.dll" }), eye = P.EYE, bad = [];
+    // C# 静态检查：括号配对、PowerShell 调到的方法都有、用到的系统函数都声明了、没用 C# 6 以后的写法（Windows PowerShell 5.1 编不了）
+    let st = [], line = 1;
+    for (let i = 0; i < sf.length; i++) {
+      const ch = sf[i];
+      if (ch === "\n") { line++; continue; }
+      if (ch === "/" && sf[i + 1] === "/") { while (i < sf.length && sf[i] !== "\n") i++; line++; continue; }
+      if (ch === '"') { i++; while (i < sf.length && sf[i] !== '"') { if (sf[i] === "\\") i++; i++; } continue; }
+      if ("({[".includes(ch)) st.push([ch, line]);
+      else if (")}]".includes(ch)) { const o2 = st.pop(); if (!o2 || "({[".indexOf(o2[0]) !== ")}]".indexOf(ch)) bad.push(`LgSafe 第 ${line} 行 ${ch} 配不上`); }
+    }
+    if (st.length) bad.push("LgSafe 括号没闭合：" + st.map((x) => x[0] + "@" + x[1]).join(" "));
+    for (const m of new Set([...ps.matchAll(/\[LgSafe\]::(\w+)\(/g)].map((x) => x[1]))) if (!new RegExp(`public static [\\w<>\\[\\]]+ ${m}\\(`).test(sf)) bad.push("PowerShell 调了 LgSafe 里没有的方法：" + m);
+    const code = sf.replace(/\/\/[^\n]*/g, "");
+    for (const f of ["SendInput", "GetSystemMetrics", "MapVirtualKey", "GetAsyncKeyState", "GetForegroundWindow", "SetForegroundWindow", "BringWindowToTop", "ShowWindow", "IsIconic", "IsWindow", "IsHungAppWindow", "GetWindowThreadProcessId", "AttachThreadInput", "GetCurrentThreadId", "SendMessageTimeout"])
+      if (new RegExp(`\\b${f}\\(`).test(code) && !new RegExp(`static extern \\w+ ${f}\\(`).test(code)) bad.push("LgSafe 用了没声明的系统函数：" + f);
+    for (const m of new Set([...code.matchAll(/\b([A-Z]\w+)\(/g)].map((x) => x[1]))) {
+      if (["IntPtr", "Marshal", "Math", "Thread", "IN", "DllImport", "StructLayout", "FieldOffset"].includes(m)) continue;
+      if (!new RegExp(`(static extern \\w+|static \\w+|public static \\w+) ${m}\\(`).test(code) && !/^(Sleep|Round|Max|Min|SizeOf)$/.test(m)) bad.push("LgSafe 调了没定义的函数：" + m);
+    }
+    if (/\$"|\?\.|nameof\(|=>\s*[^;]*;\s*$|\bvar\s+\w+\s*=\s*default\b/m.test(code.replace(/"[^"\n]*"/g, '""'))) bad.push("LgSafe 用了 C# 6 以后的写法");
+    assert.deepEqual(bad, [], bad.join("\n"));
+    assert.ok(/public static int Alive\(long id, int ms\)/.test(sf) && /IsHungAppWindow\(h\)/.test(sf) && /SendMessageTimeout\(h, 0, IntPtr\.Zero, IntPtr\.Zero, 2,/.test(sf), "没响应：先看系统标记，再发一个空消息限时等回音");
+    assert.ok(/wScan = \(ushort\)\(MapVirtualKey\(\(uint\)vk, 0\) & 0xFF\)/.test(sf), "按键带扫描码");
+    assert.ok(!/keybd_event|0x12/.test(sf) && /m\.u\.mi\.dwFlags = 0x1u;/.test(sf) && /AttachThreadInput\(me, ft, true\)/.test(sf), "切窗口不按 Alt：原地不动的鼠标输入 / 借前台窗口的输入队列");
+    assert.ok(/GetAsyncKeyState\(k\) & 0x8000/.test(sf), "只松开真按着的修饰键");
+    // PowerShell：单独加载（编不过不影响别的）、各个请求走 LgSafe、按下的键一定松开、截屏线程低一档
+    assert.ok(ps.includes("$safeCs = 'C:\\c\\lgsafe.cs'") && /try \{\s*\$safeLoaded = \$false/.test(ps) && ps.includes("catch { $script:safeErr = 'safe: '"), "LgSafe 单独加载");
+    assert.ok(ps.includes("'alive'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Alive([long]$q.hwnd, [int]$q.ms))) } else { Reply $q.id $true '1' } }"), "alive 请求");
+    assert.ok(/'focus'\s+\{ if \(\$script:safeOk\) \{ Reply \$q\.id \$true \(\[string\]\(\[LgSafe\]::Focus/.test(ps), "切窗口走 LgSafe");
+    assert.ok(ps.includes("'moveq' {") && ps.includes("if ($dn) { $held[$vk] = $true } else { $held.Remove($vk) }") && /\} finally \{[\s\S]{0,200}foreach \(\$k in @\(\$held\.Keys\)\)/.test(ps), "这一批按下去的键在 finally 里松开");
+    assert.ok(ps.includes("Reply $q.id $true ([LgPc]::Stat().Replace('{\"failed\":', '{\"safeFailed\":' + $sf + ',\"failed\":'))"), "LgSafe 发失败的也算进回报");
+    assert.ok(ps.includes("if ($script:safeOk) { [void][LgSafe]::ReleaseHeld() } else { [LgPc]::Release() }"), "退出时只松开真按着的");
+    assert.ok(ps.includes("[System.Threading.Thread]::CurrentThread.Priority = [System.Threading.ThreadPriority]::BelowNormal"), "截屏、读控件的线程低一档");
+    assert.ok(/hookThread\.Priority = ThreadPriority\.Highest;/.test(eye), "钩子线程最高优先级");
+    assert.ok(P.cachePaths(fs.mkdtempSync(path.join(require("os").tmpdir(), "pcs-"))).safeDll.endsWith(".dll"), "LgSafe 也编成 DLL 缓存");
+    assert.ok(P.buildScript([{ cs: "a.cs", tmp: "a.tmp.dll" }]).includes("Add-Type -Path 'a.cs'"));
+    // 回报、清洗
+    assert.deepEqual(P.clean([{ t: "moveq", x: 2, y: 0.5 }]), [{ t: "moveq", x: 1, y: 0.5 }], "途中的移动也收，数值夹住");
+    assert.equal(P.statOf({ failed: 1, safeFailed: 2, cx: 0.1, cy: 0.1 }, 3).failed, 3, "两边失败的都算");
+    // 一问一答：截屏限速、alive、开关、意图层的默认和显卡保护
+    const got = [], times = [];
+    let caps = '{"eye":true,"ocr":true,"safe":true,"lang":"zh-Hans-CN","max":10000,"err":""}';
+    const fake = () => {
+      const p = new EventEmitter(); p.stdin = new PassThrough(); p.stdout = new PassThrough(); p.stderr = new PassThrough(); p.kill = () => {};
+      let b = "";
+      p.stdin.on("data", (d) => { b += d; let i; while ((i = b.indexOf("\n")) >= 0) { const q = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); got.push(q); times.push({ op: q.op, t: Date.now() });
+        const data = q.op === "caps" ? caps : q.op === "hashes" ? '{"w":64,"h":32,"tile":32,"cols":2,"rows":1,"hb":"AAAAAAAAAAA="}' : q.op === "alive" ? "0" : "true";
+        p.stdout.write(`LGPC {"id":${q.id},"ok":true,"data":${data}}\n`); } });
+      setTimeout(() => p.stdout.write("LGPC_READY\n"), 5);
+      return p;
+    };
+    const sent = [];
+    const d = P.create({ platform: "win32", spawn: fake, cacheDir: fs.mkdtempSync(path.join(require("os").tmpdir(), "pcs-")), bar: () => {}, hideSelf: () => {}, showSelf: () => {}, intentLayer: { send: (e) => sent.push(e) }, minGrabGap: 60 });
+    for (let i = 0; i < 4; i++) await d.hashes();
+    const ht = times.filter((x) => x.op === "hashes").map((x) => x.t), gaps = ht.slice(1).map((t, i) => t - ht[i]);
+    assert.ok(gaps.every((g) => g >= 55), "两次截屏至少隔 60 毫秒：" + gaps.join(","));
+    assert.ok(d.health().grabs === 4 && d.health().grabWaits >= 2, JSON.stringify(d.health()));
+    assert.equal(await d.alive(0, 200), 0, "没响应");
+    assert.ok(got.find((q) => q.op === "alive").ms === 200);
+    let hc = await d.handCaps();
+    assert.ok(hc.overlay === true && hc.captureSafe === false, "意图层默认不设「截屏看不见」：" + JSON.stringify(hc));
+    assert.equal(d.setOverlay(false), false); hc = await d.handCaps(); assert.equal(hc.overlay, false, "排查：关掉意图层");
+    assert.ok(sent.some((e) => e.op === "clear" && e.all), "关掉时收起");
+    d.setOverlay(true); assert.equal((await d.handCaps()).overlay, true);
+    d.setHooks(false); await new Promise((r) => setTimeout(r, 20)); assert.ok((await d.handCaps()).hooks === false && got.some((q) => q.op === "watch" && q.on === false), "排查：关掉钩子（马上卸掉）");
+    d.close();
+    // 老驱动（没编出 LgSafe）：alive 当它好好的，不去问
+    caps = '{"eye":true,"ocr":true,"lang":"zh-Hans-CN","max":10000,"err":""}'; got.length = 0;
+    const d0 = P.create({ platform: "win32", spawn: fake, cacheDir: fs.mkdtempSync(path.join(require("os").tmpdir(), "pcs-")), bar: () => {}, hideSelf: () => {}, showSelf: () => {} });
+    assert.equal(await d0.alive(), 1); assert.ok(!got.some((q) => q.op === "alive"), "没有 LgSafe 不问");
+    d0.close();
+    // 显卡：没有显卡合成就不开意图层；GPU 进程崩了马上关
+    let gone = null;
+    const E1 = { app: { getGPUFeatureStatus: () => ({ gpu_compositing: "disabled_software" }), on: () => {} } };
+    const d1 = P.create({ platform: "win32", spawn: fake, cacheDir: fs.mkdtempSync(path.join(require("os").tmpdir(), "pcs-")), bar: () => {}, intentLayer: { send: () => {} }, electron: E1 });
+    assert.equal((await d1.handCaps()).overlay, false, "没有显卡合成：透明窗口可能画成一块黑，不开");
+    d1.close();
+    const E2 = { app: { getGPUFeatureStatus: () => ({ gpu_compositing: "enabled" }), on: (n, fn) => { if (n === "child-process-gone") gone = fn; } } };
+    const d2 = P.create({ platform: "win32", spawn: fake, cacheDir: fs.mkdtempSync(path.join(require("os").tmpdir(), "pcs-")), bar: () => {}, intentLayer: { send: () => {} }, electron: E2 });
+    assert.equal(d2.intent({ op: "show", kind: "click", x: 0.5, y: 0.5 }), true);
+    assert.equal((await d2.handCaps()).overlay, true);
+    gone({}, { type: "Utility" }); assert.equal((await d2.handCaps()).overlay, true, "别的子进程不管");
+    gone({}, { type: "GPU", reason: "crashed" });
+    assert.ok((await d2.handCaps()).overlay === false && d2.intent({ op: "show" }) === false && /显卡进程/.test(d2.health().overlay), "GPU 进程崩了：意图层马上关、这次不再开");
+    d2.close();
+    // 显式要「截屏看不见」：只在打开的时候设
+    assert.ok(/const captureSafe = \(\) => o\.captureSafe === true/.test(read("app/pcwin.js")), "要显式打开才设截屏看不见");
+    ok("手的稳定性（Windows 那层）：LgSafe 单独编译（静态检查过：括号、方法、声明、没有新写法）；没响应的检查；按键带扫描码；切窗口不按 Alt；一批里按下的键在 finally 里松开；截屏限速；钩子线程最高、截屏线程低一档；意图层默认不设截屏看不见、没有显卡合成不开、GPU 崩了马上关；排查开关");
+  }
   console.log("操作电脑（Windows 那层）：全部通过");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

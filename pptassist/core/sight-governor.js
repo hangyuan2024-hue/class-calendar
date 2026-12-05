@@ -24,7 +24,7 @@ function create(o = {}) {
       tier,
       ocrScope: tier === "low" ? "window" : "screen",               // 低配只认要操作的窗口
       cvWorkWidth: slowCv ? 800 : 1100,
-      settle: { interval: slowCap ? 140 : 70, quiet: slowCap ? 300 : 220 },
+      settle: { interval: slowCap ? 180 : 100, quiet: slowCap ? 300 : 220 },   // 等画面稳时多久截一次指纹：截得太勤，低配电脑的显卡会被拖住
       fullFrac: tier === "low" ? 0.5 : 0.35,                         // 变了多少才整块重看
       uiaMaxAge: m.uiaMs != null && m.uiaMs > 600 ? 9000 : 4000,
     };

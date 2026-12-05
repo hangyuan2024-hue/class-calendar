@@ -82,10 +82,18 @@ function create(o = {}) {
     const n = Math.max(4, Math.min(14, Math.round(ms / 16))), ev = [];
     for (let i = 1; i <= n; i++) {
       const t = i / n, e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      ev.push({ t: "move", x: from.x + dx * e, y: from.y + dy * e });
+      ev.push({ t: "moveq", x: from.x + dx * e, y: from.y + dy * e });   // 途中的移动不核对（核对、补位会让光标来回跳）
       if (i < n) ev.push({ t: "sleep", ms: Math.round(ms / n) });
     }
     return ev;
+  }
+  // 去掉动作开头那段移动（保留到达后停一下再按的那一小段）
+  function arrived(ev) {
+    const i = ev.findIndex((e) => e.t !== "move" && e.t !== "moveq" && e.t !== "sleep");
+    if (i <= 0) return ev;
+    const pre = ev.slice(0, i), rest = ev.slice(i), lastMove = [...pre].reverse().find((e) => e.t === "move" || e.t === "moveq");
+    const pause = pre[pre.length - 1] && pre[pre.length - 1].t === "sleep" ? [pre[pre.length - 1]] : [];
+    return [...(lastMove ? [{ t: "move", x: lastMove.x, y: lastMove.y }] : []), ...pause, ...rest];
   }
   const stopErr = (code = "INTERRUPTED") => Object.assign(new Error(code === "CANCELLED" ? "老师动了鼠标键盘，这一步取消了" : "老师接手了，我先停下"), { code });
   async function waitWatching(ms) { const end = now() + ms; while (now() < end) { if (intr) return; await sleep(Math.min(30, Math.max(1, end - now()))); } }
@@ -107,10 +115,13 @@ function create(o = {}) {
         if (!go) throw stopErr("CANCELLED");
         show(view(it));
       }
+      let glided = false;
       if ((it.kind === "click" || it.kind === "scroll") && it.x != null && lead > 0) {
-        const g = glide(cursor(), { x: it.x, y: it.y }, Math.min(L.glide, lead));
-        if (g.length) { const h = Math.ceil(g.length / 2) | 1; await inject(g.slice(0, h)); if (intr) throw stopErr(); if (g.length > h) await inject(g.slice(h)); }
+        const g = glide(it.from || cursor(), { x: it.x, y: it.y }, Math.min(L.glide, lead));
+        if (g.length) { glided = true; const h = Math.ceil(g.length / 2) | 1; await inject(g.slice(0, h)); if (intr) throw stopErr(); if (g.length > h) await inject(g.slice(h)); }
       }
+      // 光标已经滑到了：真正的动作里那段「从原来的位置走过去」就不要了——以前光标到了目标又跳回起点再走一遍，软件看到的鼠标轨迹很怪
+      if (glided) ev = arrived(ev);
       const rest = lead - (now() - t0);
       if (rest > 0) await waitWatching(rest);
       if (intr) throw stopErr();
@@ -256,6 +267,16 @@ function create(o = {}) {
   function showPlan(steps) { plan = (steps || []).slice(0, 30).map((t) => clip(t, 40)); planAt = 0; if (caps && caps.overlay && caps.captureSafe) show({ op: "plan", steps: plan, at: 0 }); }
   function step(i) { planAt = i; if (plan && caps && caps.overlay && caps.captureSafe) show({ op: "plan", steps: plan, at: i }); }
   function say(text, tone) { show({ op: "toast", text: clip(text, 60), tone: tone || "info" }); }
+  // 驱动的本事变了（排查时关掉 / 打开意图层、钩子）：重新问一遍，不重复挂老师的手
+  async function recheck() {
+    await getCaps();
+    let c = {}; if (drv.handCaps) { try { c = (await drv.handCaps()) || {}; } catch (e) {} }
+    caps.overlay = !!(c.overlay && drv.intent); caps.captureSafe = !!c.captureSafe; caps.hooks = !!(c.hooks && drv.watch && drv.onUser);
+    caps.on = caps.overlay || caps.hooks;
+    if (!caps.hooks && watching) { try { await drv.watch(false); } catch (e) {} watching = false; }
+    log(`手：意图层 ${caps.overlay ? "开" : "关"}，分辨老师的手 ${caps.hooks ? "开" : "关"}`);
+    return { ...caps };
+  }
   // 快慢：fast 意图只闪一下就做；normal 每步先亮约 0.2 秒（默认）；slow 演示用，每步先亮 0.6 秒以上，看得清清楚楚
   const SPEED = { fast: { click: 80, keys: 60, type: 60, scroll: 60, glide: 80, unsure: 80 }, normal: { click: BASE.click, keys: BASE.keys, type: BASE.type, scroll: BASE.scroll, glide: BASE.glide, unsure: BASE.unsure }, slow: { click: 700, keys: 550, type: 650, scroll: 450, glide: 450, unsure: 300 } };
   function setSpeed(mode) { const v = SPEED[mode]; if (!v) return false; Object.assign(L, v); fast = false; return true; }
@@ -264,7 +285,7 @@ function create(o = {}) {
 
   return {
     act, countdown, start, stop, user, observe, dismiss, correction, learn, forget, plan: showPlan, step, say, describe,
-    caps: getCaps, interrupted: () => intr, busy: () => active, setFast: (v) => { fast = !!v; }, setSpeed, lead: L,
+    caps: getCaps, recheck, interrupted: () => intr, busy: () => active, setFast: (v) => { fast = !!v; }, setSpeed, lead: L,
   };
 }
 
