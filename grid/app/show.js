@@ -906,7 +906,7 @@ function create(o) {
     // 安全：确认框的回答、每一类「每次问 / 始终允许 / 不允许」
     permitAnswer: (id, choice) => permit().answer(id, choice),
     // 经验地图（shared/exp-map.html）：在各个软件里学到了什么、每条的证据、老师判对错、分享开关、在真窗口上对照
-    expMap: async (op, a) => { if (!["list", "summary", "audit", "skills", "verdict", "share", "ghost"].includes(op)) throw new Error("不支持"); return pc().expMap(op, a || {}); },
+    expMap: async (op, a) => { if (!["list", "summary", "audit", "skills", "verdict", "share", "ghost", "lang", "icons", "redraw"].includes(op)) throw new Error("不支持"); return pc().expMap(op, a || {}); },
     permitList: () => permit().list(),
     permitSet: (k, p) => permit().set(k, p),
     permitReset: () => permit().reset(),

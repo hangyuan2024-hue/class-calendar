@@ -269,7 +269,7 @@ Windows 的底层鼠标钩子和键盘钩子（WH_MOUSE_LL / WH_KEYBOARD_LL）�
 - `node pptassist/test/hand.test.js`：8 组，分别是看懂打断、听懂要文件、意图先于动作、倒数、接进 pc.js（含点编号前再看一眼、快慢）、老师打断、主动帮忙、不惊扰软件（动画区、不读控件、自然的输入、没响应先等、危险组合键、诊断日志、排查开关）。已加入 pptassist 的 `npm test`。
 - `node pptassist/test/sight.test.js`：其中一组测读控件按软件管着、隔一会儿看一眼时只比指纹。
 - `node grid/test/pcwin.test.js`：Windows 那层，检查钩子代码、INJECTED 过滤、隐私、意图层页面和打包清单；LgSafe 的静态检查（括号、方法、声明、没有 C# 6 以后的写法）、截屏限速、显卡保护、排查开关、把窗口放进舞台（Place）。
-- 经验、几条线同时做的测试见 LEARN.md 第 9 节、MULTI.md 第 8 节。
+- 经验、几条线同时做的测试见 LEARN.md 第 12 节、MULTI.md 第 8 节。
 
 ## 13. 文件
 

@@ -10,6 +10,8 @@ const P = require("../shared/exp-pool");
 
 const ok = (m) => console.log("✓ " + m);
 const el = (key, o = {}) => ({ key, name: o.name != null ? o.name : key.split("@")[0], kind: o.kind || "button", role: o.role || "", rel: o.rel || { x: 0.4, y: 0.02, w: 0.2, h: 0.05 }, ev: { ok: o.ok == null ? 3 : o.ok, fail: o.fail || 0 }, dbl: { ok: o.dbl || 0, fail: 0 }, ...(o.sig ? { sig: o.sig } : {}) });
+// 形状码（sight-shape.js 的 pack 的样子：四段定长 base64 + 三个小数字）
+const CODE = (b = 7) => ({ g: Buffer.alloc(256, b).toString("base64"), s: Buffer.alloc(256, b + 1).toString("base64"), o: Buffer.alloc(36, b).toString("base64"), e: Buffer.alloc(128, 1).toString("base64"), k: 1, h: 1, ar: 1 });
 const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Object.fromEntries(els.map((e) => [e.key, e])), scr: extra.scr || {}, edges: extra.edges || {}, quirks: { dbl: extra.dbl || {} } });
 
 (async () => {
@@ -89,6 +91,42 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
     assert.ok(P.fpSim(fpW, fpW) === 1 && P.fpSim(fpW, fpQ) === 0, "指纹比对");
     ok("结构和声音：调度中心只收位置、能滚还是能打字、凭什么知道的次数（不带名字）；声音只收指纹和「听到以后怎样」的次数（不带字）；两台都有才发、一台最多算 10 次、说不对的不发");
   }
+  // ---------- 潜在语言：图标（形状码 + 意思的对错次数）和规矩（验证了几次）：洗、合并 ----------
+  {
+    const K1 = "003c7e7e7e7e3c0022", K2 = "00ff5a7e7e5aff0030";
+    const raw = (ico, lang) => ({ app: "Weixin", cat: "chat", els: {}, scr: {}, edges: {}, quirks: { dbl: {} }, ico, lang });
+    const A = P.clean(raw({
+      [K1]: { code: { ...CODE(), evil: "<script>" }, path: "M0 0L1 0L1 1Z", tip: "设置和隐私", ev: { settings: { ok: 3, fail: 0, tip: 9 }, "名:张三的头像": { ok: 2 } } },
+      [K2]: { code: { ...CODE(), g: "AAAA" }, path: "", ev: { menu: { ok: 1 } } },
+      "张三@1,1": { code: CODE(), ev: { user: { ok: 1 } } },
+      "003c7e7e7e7e3c0011": { code: CODE(), path: "<script>alert(1)</script>", ev: { emoji: { ok: 50, fail: -3 } } },
+    }, { "icon:settings": { ok: 5, fail: 1 }, "cue:tooltip": { ok: 9999 }, "evil": { ok: 1 }, "ad:ad-label": { ok: 0, fail: 0 } }));
+    assert.deepEqual(Object.keys(A.ico).sort(), ["003c7e7e7e7e3c0011", K1], "图标：短编号要对得上、形状码长度要对得上：" + JSON.stringify(Object.keys(A.ico)));
+    const a1 = A.ico[K1];
+    assert.ok(!("evil" in a1.code) && !("tip" in a1) && !JSON.stringify(A.ico).includes("张三") && !JSON.stringify(A.ico).includes("设置和隐私") && a1.path === "M0 0L1 0L1 1Z" && a1.ev.settings.ok === 3 && !("tip" in a1.ev.settings), "只留形状码、轮廓、意思编号的对错次数：提示里的字、软件起的名字一个不留：" + JSON.stringify(a1).slice(0, 200));
+    assert.ok(A.ico["003c7e7e7e7e3c0011"].path === "" && A.ico["003c7e7e7e7e3c0011"].ev.emoji.ok === P.CAP && A.ico["003c7e7e7e7e3c0011"].ev.emoji.fail === 0, "轮廓里夹带别的：清空；次数夹紧");
+    assert.deepEqual(Object.keys(A.lang).sort(), ["cue:tooltip", "icon:settings"], "规矩：编号要对得上，没用过的不交"); assert.equal(A.lang["cue:tooltip"].ok, 999);
+    const B = P.clean(raw({ [K1]: { code: CODE(9), path: "M0 0L1 1Z", ev: { settings: { ok: 1 }, gear: { ok: 0, fail: 2 } } }, [K2]: { code: CODE(), ev: { menu: { ok: 2 } } } }, { "icon:settings": { ok: 2 }, "cue:tooltip": { ok: 1, fail: 1 } }));
+    let m = P.merge([{ device: 1, snap: A }]);
+    assert.ok(!Object.keys(m.ico).length && m.lang["icon:settings"].ok === 5, "图标：一台说了不算；规矩的次数照样加");
+    m = P.merge([{ device: 1, snap: A }, { device: 2, snap: B }]);
+    const mi = m.ico[K1];
+    assert.ok(mi && mi.devices === 2 && mi.ev.settings.ok === 4 && !mi.ev.gear && !m.ico[K2] && mi.code.g === A.ico[K1].code.g && mi.path === "M0 0L1 0L1 1Z", "两台都验证过「设置」才发；只有一台说的意思不发；形状码用验证得多的那台的：" + JSON.stringify(m.ico).slice(0, 240));
+    assert.ok(m.lang["icon:settings"].ok === 7 && m.lang["cue:tooltip"].ok === P.LCAP + 1 && m.lang["cue:tooltip"].devices === 2, "规矩：各台加起来，一台最多算 " + P.LCAP + " 次：" + JSON.stringify(m.lang));
+    m = P.merge([{ device: 1, snap: A }, { device: 2, snap: B }], [{ key: K1, ok: false }, { key: K2, ok: true }]);
+    assert.ok(!m.ico[K1] && m.ico[K2] && m.ico[K2].ev.menu.ok === 2 && m.ico[K2].verdict === true, "管理员说不对的不发；说对的一台也发：" + JSON.stringify(Object.keys(m.ico)));
+    // 捞小智那边真的交得出、收得进：本机 exp.js 的 share → 洗 → 合并 → 别的电脑 adopt
+    const EXP = require("../app/ppt/exp"), SH = require("../app/ppt/sight-shape"), LANG = require("../app/ppt/ui-lang");
+    const r0 = SH.rasterOps(LANG.ICON.settings.draw, 2.3), code = SH.codeOf(r0.mask, r0.w, r0.h);
+    const mk = (who) => { const X = EXP.create({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "expi-")) }); X.iconNote({ app: "Weixin", code, means: "settings", how: "tip", tip: who + "的设置" }); X.iconNote({ app: "Weixin", code, means: "settings", ok: true }); X.langNote({ app: "Weixin", rule: "icon:settings", ok: true }); return P.clean(X.share("Weixin")); };
+    const s1 = mk("张三"), s2 = mk("李四");
+    assert.ok(s1 && Object.keys(s1.ico).length === 1 && !JSON.stringify(s1).includes("张三"), "真的形状码洗得过、不带提示里的字");
+    m = P.merge([{ device: 1, snap: s1 }, { device: 2, snap: s2 }]);
+    const Z = EXP.create({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "expz-")) }); Z.adopt(m);
+    const got = Z.iconOf({ app: "Weixin", code });
+    assert.ok(got && got.means === "settings" && Z.langOf("Weixin")["icon:settings"].sh === 2, "第三台收进来：这个形状是「设置」（打折的参考）、规矩的次数：" + JSON.stringify({ got, lang: Z.langOf("Weixin") }));
+    ok("潜在语言：调度中心只收形状码、轮廓和意思编号的对错次数（不带提示里的字、软件起的名字）；两台都验证过才发、一台最多算 10 次、说不对的不发；规矩的次数各台加起来；本机交得出、别的电脑收得进");
+  }
   // ---------- 界面和路线：各台的地标集合归到一起 ----------
   {
     const mk = (anch, extra = []) => P.clean(snap([...["搜索@3,0", "我的音乐@0,1", "最近播放@0,2", "设置@7,0", ...extra].map((k) => el(k, { kind: k.startsWith("搜索") ? "input" : "text", role: k.startsWith("搜索") ? "search" : "" }))], {
@@ -109,7 +147,8 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
     const inv = app.core.invite({ maxUses: 5 });
     const t1 = app.core.join({ code: inv.code, name: "张三", device: { name: "台式机" } }).token, t2 = app.core.join({ code: inv.code, name: "李四", device: { name: "笔记本" } }).token, t3 = app.core.join({ code: inv.code, name: "王五", device: { name: "新电脑" } }).token;
     const call = (tok, method, p, body) => fetch(url + p, { method, headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then(async (r) => ({ status: r.status, j: await r.json() }));
-    const S = snap([el("搜索@3,0", { role: "search", kind: "input" }), el("设置@7,0", { kind: "icon" }), el("稻香@1,2", { kind: "text", name: "稻香歌曲很好听啊啊" })]);
+    const S = { ...snap([el("搜索@3,0", { role: "search", kind: "input" }), el("设置@7,0", { kind: "icon" }), el("稻香@1,2", { kind: "text", name: "稻香歌曲很好听啊啊" })]),
+      ico: { "003c7e7e7e7e3c0022": { code: CODE(), path: "M0 0L1 1Z", tip: "设置（张三的电脑）", ev: { settings: { ok: 2 } } } }, lang: { "icon:settings": { ok: 2, fail: 0 } } };
     let r = await call(t1, "POST", "/api/exp/push", { apps: [S] }); assert.ok(r.j.ok && r.j.took === 1, JSON.stringify(r));
     r = await call(t3, "GET", "/api/exp/pull?apps=KuGou"); assert.equal(Object.keys(r.j.apps[0].els).length, 0, "只有一台交了：还不发");
     r = await call(t2, "POST", "/api/exp/push", { apps: [S] }); assert.equal(r.j.took, 1);
@@ -117,6 +156,8 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
     r = await call(t3, "GET", "/api/exp/pull?apps=KuGou");
     const els = r.j.apps[0].els;
     assert.ok(els["搜索@3,0"] && els["设置@7,0"] && !els["稻香@1,2"] && r.j.apps[0].devices === 2, "第三台拿到两台合并好的经验（屏幕内容早被洗掉了）：" + JSON.stringify(r.j).slice(0, 300));
+    const pi = r.j.apps[0].ico && r.j.apps[0].ico["003c7e7e7e7e3c0022"];
+    assert.ok(pi && pi.ev.settings.ok === 4 && pi.devices === 2 && r.j.apps[0].lang["icon:settings"].ok === 4 && !JSON.stringify(r.j).includes("张三"), "图标和规矩也合并发下来，提示里的字没有：" + JSON.stringify(r.j.apps[0].ico));
     r = await call("wrong-token", "GET", "/api/exp/pull?apps=KuGou"); assert.equal(r.status, 401, "没加入的电脑拿不到");
     const admin = app.core.adminToken();
     r = await call(admin, "POST", "/api/admin/exp/verdict", { app: "KuGou", key: "设置@7,0", ok: false }); assert.ok(r.j.ok);
@@ -157,13 +198,13 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
   {
     const R = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
     const show = R("app/show.js");
-    assert.ok(/expMap: async \(op, a\) => \{ if \(!\["list", "summary", "audit", "skills", "verdict", "share", "ghost"\]\.includes\(op\)\)/.test(show), "show.js 只放行经验地图要的几种操作");
+    assert.ok(/expMap: async \(op, a\) => \{ if \(!\["list", "summary", "audit", "skills", "verdict", "share", "ghost", "lang", "icons", "redraw"\]\.includes\(op\)\)/.test(show), "show.js 只放行经验地图要的几种操作");
     for (const f of ["app/service.js", "xz/service.js"]) { const t = R(f); assert.ok(t.includes("showExpMap: async (op, a) => show.expMap(op, a)") && t.includes("showExpMapOpen"), f + " 接了经验地图"); }
     for (const f of ["app/main.js", "xz/main.js"]) { const t = R(f); assert.ok(/require\("(\.\/|\.\.\/app\/)expmap"\)\.create\(/.test(t) && t.includes("openExpMap: (a) => expMap.open(a)"), f + " 建了经验地图窗口"); }
     for (const f of ["app/renderer/index.html", "xz/renderer/index.html"]) { const t = R(f); assert.ok(t.includes('id="stExpMap"') && t.includes('id="stExpShare"'), f + " 设置页有经验地图的按钮和分享开关"); }
     assert.ok(R("app/renderer/xset.js").includes('call("showExpMapOpen")'), "设置页的按钮打开经验地图");
     const pre = R("app/exp-preload.js");
-    for (const fn of ["list", "summary", "audit", "verdict", "skills", "share", "ghost"]) assert.ok(new RegExp("\\b" + fn + ": ").test(pre), "桥里有 " + fn);
+    for (const fn of ["list", "summary", "audit", "verdict", "skills", "share", "ghost", "lang", "icons", "redraw"]) assert.ok(new RegExp("\\b" + fn + ": ").test(pre), "桥里有 " + fn);
     assert.ok(!/require\("(fs|child_process|path)"\)/.test(pre) && /contextBridge\.exposeInMainWorld\("lgExp"/.test(pre), "桥只给经验地图用的几样");
     // 窗口模块：别的页面发来的一律不理；「对照」时先把地图收下去，画完回来
     const handlers = {}, calls = [];
@@ -177,6 +218,9 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
     assert.deepEqual(await handlers["exp-map"]({ sender: w.webContents }, "list", {}), { apps: [] });
     const g = await handlers["exp-map"]({ sender: w.webContents }, "ghost", { app: "KuGou" });
     assert.ok(!g.ok && w.min === 1 && w.back === 1 && calls.some(([op, a]) => op === "ghost" && a.ms === 12000), "对照：先收下去、画不成马上回来");
+    // 它眼里的这一屏：也先收下去（不然截到的是地图自己），看完马上回来
+    await handlers["exp-map"]({ sender: w.webContents }, "redraw", { app: "KuGou" });
+    assert.ok(w.min === 2 && w.back === 2 && calls.some(([op, a]) => op === "redraw" && a.app === "KuGou"), "它眼里的这一屏：先收下去、看完回来");
     // 意图层会画「经验对照」
     const it = R("app/renderer/intent.html");
     assert.ok(it.includes('ev.op === "ghost"') && it.includes('ev.op === "ghost-end"') && /function ghost\(ev\)/.test(it) && !/innerHTML\s*=\s*[^;]*it\.label/.test(it), "意图层画经验对照（名字用 textContent，不拼 HTML）");
@@ -191,6 +235,12 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
       const cls = await pg.$$eval(".ghost", (n) => n.map((x) => x.className + "|" + x.textContent));
       assert.ok(cls.length === 3 && /ghost mid/.test(cls[1]) && /ghost bad/.test(cls[2]) && cls[2].includes("<b>下载</b>") && cls[0].includes("⇄"), "画出三个框，颜色按可信度，名字原样显示不当 HTML：" + cls.join(" ; "));
       await pg.evaluate(() => window.lgIntent({ op: "ghost-end" })); assert.equal((await pg.$$(".ghost, .ghost-h")).length, 0, "收起");
+      // 它眼里的这一屏：SVG 净化以后才放（脚本、外来对象、链接、事件属性都去掉）
+      await pg.evaluate(() => { window.__x = 0; window.lgIntent({ op: "redraw", x: 0.1, y: 0.1, w: 0.6, h: 0.6, ms: 3000, title: "它眼里的「KuGou」：画得像 97%",
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60" onload="window.__x=1"><script>window.__x=2</script><rect width="100" height="60" fill="#eee" onclick="window.__x=3"/><a href="javascript:window.__x=4"><text x="5" y="20">播放</text></a><foreignObject><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject><image href="data:image/png;base64,AAAA"/><path d="M0 0L1 1Z" fill="url(http://evil/x)"/></svg>' }); });
+      const rd = await pg.evaluate(() => ({ x: window.__x, n: document.querySelectorAll(".redraw svg").length, bad: document.querySelectorAll(".redraw script, .redraw foreignObject, .redraw image, .redraw a").length, on: [...document.querySelectorAll(".redraw svg, .redraw svg *")].filter((e) => [...e.attributes].some((a) => /^on|href$/i.test(a.name) || /url\(http/.test(a.value))).length, h: document.querySelector(".ghost-h").textContent }));
+      assert.ok(rd.x === 0 && rd.n === 1 && rd.bad === 0 && rd.on === 0 && /画得像 97%/.test(rd.h), "意图层画出它眼里的这一屏，SVG 先净化：" + JSON.stringify(rd));
+      await pg.evaluate(() => window.lgIntent({ op: "ghost-end" })); assert.equal((await pg.$$(".redraw")).length, 0, "收起");
       // 本机那一版：用一份真的经验本喂给页面
       const EXP = require("../app/ppt/exp");
       const X = EXP.create({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "expm-")) }), win = { x: 0, y: 0, w: 1000, h: 640 };
@@ -208,8 +258,18 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
       X.structNote({ app: "KuGou", win, rect: { x: 720, y: 160, w: 300, h: 34 }, role: "type", how: "caret", ok: 1 });
       X.structNote({ app: "KuGou", win, rect: { x: 1100, y: 300, w: 200, h: 200 }, role: "scroll", how: "seen" });
       for (let i = 0; i < 3; i++) X.soundNote({ app: "KuGou", fp: [88, 88, 88, 88, 88, 88, 93, 93, 93, 93, 93, 93, 93, 93], out: "badge", kind: "chime" });
-      const data = { list: { apps: X.list(), share: false, canShare: false }, sm: { ...X.summary("KuGou"), skills: [] }, au: X.audit("KuGou") };
-      await pg.addInitScript((d) => { const later = (v) => new Promise((r) => setTimeout(() => r(JSON.parse(JSON.stringify(v))), 5)); window.lgExp = { label: "这台电脑的经验库", local: true, list: () => later(d.list), summary: () => later(d.sm), audit: () => later(d.au), verdict: (a, k, okk) => { window.__v = [a, k, okk]; return later({ ok: true }); }, share: (on) => later({ share: on, canShare: false }), ghost: () => later({ ok: true, app: "KuGou", shown: 3, ms: 12000 }) }; }, data);
+      // 图标：鼠标移上去提示「播放」、点了也对；规矩：「播放」的原型、「悬停冒提示」各验证对一次
+      const SH = require("../app/ppt/sight-shape"), LANG = require("../app/ppt/ui-lang");
+      const rp = SH.rasterOps(LANG.ICON.play.draw, 2.3), pcode = SH.codeOf(rp.mask, rp.w, rp.h);
+      X.iconNote({ app: "KuGou", code: pcode, path: SH.svgPath(SH.outline(rp.mask, rp.w, rp.h), rp.w, rp.h), means: "play", how: "tip", tip: "播放" }); X.iconNote({ app: "KuGou", code: pcode, means: "play", ok: true });
+      X.langNote({ app: "KuGou", rule: "icon:play", ok: true }); X.langNote({ app: "KuGou", rule: "cue:tooltip", ok: true });
+      const lst = X.langOf("KuGou"), lang = { rules: Object.entries(LANG.rules()).map(([k, v]) => ({ key: k, cn: v.cn, kind: v.kind, ok: (lst[k] || {}).ok || 0, fail: (lst[k] || {}).fail || 0, sh: 0, ...(k.startsWith("icon:") ? { svg: LANG.toSvg(LANG.ICON[k.slice(5)].draw, { sw: 2 }) } : {}) })), handbook: LANG.handbook() };
+      // 它眼里的这一屏（SVG 里故意夹带脚本，页面要净化掉）
+      const rdraw = { ok: true, app: "KuGou", score: 0.95, counts: { icons: 3, texts: 5 }, icons: [{ means: "播放", src: "tip" }], misses: [{ x: 10, y: 10, w: 40, h: 30, cells: 8, kind: "picture" }],
+        shot: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60" width="100" height="60" onload="window.__x=1"><script>window.__x=2</script><rect width="100" height="60" fill="#eee"/><foreignObject><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject><text x="5" y="20">播放</text></svg>' };
+      const data = { list: { apps: X.list(), share: false, canShare: false }, sm: { ...X.summary("KuGou"), skills: [] }, au: X.audit("KuGou"), lang, rd: rdraw };
+      await pg.addInitScript((d) => { const later = (v) => new Promise((r) => setTimeout(() => r(JSON.parse(JSON.stringify(v))), 5)); window.lgExp = { label: "这台电脑的经验库", local: true, list: () => later(d.list), summary: () => later(d.sm), audit: () => later(d.au), verdict: (a, k, okk) => { window.__v = [a, k, okk]; return later({ ok: true }); }, share: (on) => later({ share: on, canShare: false }), ghost: () => later({ ok: true, app: "KuGou", shown: 3, ms: 12000 }), lang: () => later(d.lang), icons: () => later(d.sm.ico), redraw: () => later(d.rd) }; }, data);
       await pg.goto("file://" + path.join(__dirname, "..", "shared", "exp-map.html")); await pg.waitForSelector(".el", { timeout: 8000 });
       assert.ok((await pg.$$(".el")).length === data.sm.els.length && (await pg.textContent("#audit")).includes("大模型说的"), "本机的经验地图：线框里每个学到的东西都在，自查里有「大模型说的」");
       assert.ok(await pg.isDisabled("#share") && await pg.isVisible("#ghost"), "没接调度中心时分享开关是灰的；能在真窗口上对照");
@@ -231,6 +291,18 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
       assert.ok(/E6 → A6/.test(snt) && /听到过 3 次，100% 以后来了新消息（出了红点）/.test(snt) && (await pg.$$('#sounds svg.fp rect[height="6"]')).length === 14, "「声音」：指纹画成卷帘、听到以后会怎样：" + snt);
       await pg.click('.el[data-key^="搜索"]'); await pg.click("#vn"); await pg.waitForTimeout(100);
       assert.deepEqual(await pg.evaluate(() => window.__v), ["KuGou", data.sm.els.find((e) => e.name === "搜索").key, false], "点「不对」交给经验库");
+      // 图标、潜在语言、它眼里的这一屏
+      const ict = await pg.textContent("#icons");
+      assert.ok(/播放/.test(ict) && /提示写着/.test(ict) && /点了对/.test(ict) && (await pg.$$("#icons .ico svg path")).length === 1, "「图标」：自己描下来的轮廓、以为是什么、凭什么：" + ict);
+      const lgt = await pg.textContent("#lang");
+      assert.ok(/播放/.test(lgt) && /1 对 \/ 0 错/.test(lgt) && /看全部 \d+ 条规矩/.test(lgt) && (await pg.$$("#lang .lr svg")).length >= 1, "「潜在语言」：规矩用了几次、对了几次：" + lgt);
+      await pg.click("#icons .card button[data-ok='0']"); await pg.waitForTimeout(120);
+      assert.deepEqual(await pg.evaluate(() => window.__v), ["KuGou", data.sm.ico[0].key, false], "图标说「不对」交给经验库（按形状码的编号）");
+      assert.ok(await pg.isVisible("#eyeBtn"), "本机能看「它眼里的这一屏」");
+      await pg.click("#eyeBtn"); await pg.waitForSelector("#eyeView svg", { timeout: 4000 });
+      const ey = await pg.evaluate(() => ({ img: !!document.querySelector("#eyeView img[src^='data:image/png']"), bad: document.querySelectorAll("#eyeView script, #eyeView foreignObject").length, on: [...document.querySelectorAll("#eyeView svg, #eyeView svg *")].filter((e) => [...e.attributes].some((a) => /^on/i.test(a.name))).length, x: window.__x || 0, t: document.querySelector("#eyeScore").textContent }));
+      assert.ok(ey.img && !ey.bad && !ey.on && !ey.x && /95%/.test(ey.t) && /像是一张图片/.test(ey.t), "「它眼里的这一屏」：截图和它画的并排，SVG 净化过，分数和没看懂的地方：" + JSON.stringify(ey));
+      await pg.click("#eye .seg button[data-m='diff']"); assert.ok(await pg.$("#eyeView .stack.diff img") && await pg.$("#eyeView .stack.diff svg"), "差异：叠在一起比");
       assert.deepEqual(errs, [], "页面没有报错：" + errs.join("；"));
       await br.close();
       ok("在浏览器里：意图层画出经验对照（颜色按可信度、名字不当 HTML）；本机的经验地图画出学到的、自查、点对错");

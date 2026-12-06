@@ -133,9 +133,9 @@ function glyphs(img, opt = {}) {
         const q = ny * W + nx; if (on[q] && lab[q] < 0) { lab[q] = comps.length; st.push(q); }
       }
     }
-    comps.push({ x0, y0, x1: x1 + 1, y1: y1 + 1, n, big });
+    comps.push({ x0, y0, x1: x1 + 1, y1: y1 + 1, n, big, parts: 1, dots: x1 - x0 + 1 <= 7 && y1 - y0 + 1 <= 7 ? 1 : 0 });
   }
-  let cs = comps.filter((c) => !c.big && c.x1 - c.x0 <= maxPx && c.y1 - c.y0 <= maxPx && c.n >= 6);
+  let cs = comps.filter((c) => !c.big && c.x1 - c.x0 <= maxPx && c.y1 - c.y0 <= maxPx && (c.n >= 6 || c.dots));
   // 同一行里挨得很近的并起来（间隙不到矮的那个高度的 0.35）
   cs.sort((a, b) => a.x0 - b.x0);
   for (let again = true; again;) {
@@ -148,14 +148,45 @@ function glyphs(img, opt = {}) {
         const h = Math.min(a.y1 - a.y0, b.y1 - b.y0), vo = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
         const gap = Math.max(b.x0 - a.x1, a.x0 - b.x1);
         const nested = b.x0 >= a.x0 && b.x1 <= a.x1 && b.y0 >= a.y0 && b.y1 <= a.y1;
-        if (nested || (vo > h * 0.5 && gap <= Math.max(2, h * 0.35))) { a.x0 = Math.min(a.x0, b.x0); a.y0 = Math.min(a.y0, b.y0); a.x1 = Math.max(a.x1, b.x1); a.y1 = Math.max(a.y1, b.y1); a.n += b.n; cs.splice(j, 1); again = true; j--; }
+        // 一排小圆点（⋯）：点和点之间空得多一些也连起来
+        const dotRow = a.dots && b.dots && vo > h * 0.5 && gap <= 9;
+        if (nested || dotRow || (vo > h * 0.5 && gap <= Math.max(2, h * 0.35))) { a.x0 = Math.min(a.x0, b.x0); a.y0 = Math.min(a.y0, b.y0); a.x1 = Math.max(a.x1, b.x1); a.y1 = Math.max(a.y1, b.y1); a.n += b.n; a.parts += b.parts; a.dots = a.dots && b.dots ? a.dots + b.dots : 0; cs.splice(j, 1); again = true; j--; }
+      }
+    }
+  }
+  // 竖着叠的几道细线（≡）：左右几乎重合、宽窄差不多、上下挨得近、每道都很细 → 并成一个图标
+  for (let again = true; again;) {
+    again = false;
+    // 扁扁的一条（缩小后两道线会糊成一团，所以按「宽是高的 1.5 倍以上、不超过 9 像素高」算）
+    const bar = (c) => c.y1 - c.y0 <= 9 && c.x1 - c.x0 >= (c.y1 - c.y0) * 1.5;
+    for (let i = 0; i < cs.length && !again; i++) {
+      const a = cs[i]; if (!bar(a) && !a.stack) continue;
+      for (let j = 0; j < cs.length; j++) {
+        if (i === j) continue;
+        const b = cs[j], wa = a.x1 - a.x0, wb = b.x1 - b.x0;
+        if (!bar(b) || wb < 6 || wa < 6) continue;
+        const ho = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), gap = b.y0 >= a.y1 ? b.y0 - a.y1 : a.y0 - b.y1;
+        if (ho < Math.min(wa, wb) * 0.7 || Math.abs(wa - wb) > Math.max(wa, wb) * 0.4 || gap < 1 || gap > 8) continue;
+        a.x0 = Math.min(a.x0, b.x0); a.y0 = Math.min(a.y0, b.y0); a.x1 = Math.max(a.x1, b.x1); a.y1 = Math.max(a.y1, b.y1); a.n += b.n; a.parts += b.parts; a.stack = (a.stack || 1) + 1;
+        cs.splice(j, 1); again = true; break;
       }
     }
   }
   const out = [];
   for (const c of cs) {
-    const w = (c.x1 - c.x0) * sx, h = (c.y1 - c.y0) * sy, ar = w / h, dens = c.n / Math.max(1, (c.x1 - c.x0) * (c.y1 - c.y0));
-    if (w < 10 || h < 10 || w > 64 || h > 64 || ar < 0.4 || ar > 2.6 || dens < 0.08) continue;
+    // 一排三个以上的小圆点（⋯ ⋮）：本来就扁，框成一个方一点的图标
+    //   扁的一小团也一样：⋯ 三个点缩小后糊成一条、窗口右上角的「—」（字下面的下划线由世界模型挑出去）
+    const cw = c.x1 - c.x0, chh = c.y1 - c.y0, flat = chh >= 3 && chh <= 7 && cw >= 8 && cw <= 34 && cw / Math.max(1, chh) >= 2.2;
+    if (c.dots >= 3 || flat) { const cy = (c.y0 + c.y1) / 2, half = Math.max(chh / 2, cw * 0.42); c.y0 = Math.max(0, Math.round(cy - half)); c.y1 = Math.min(H, Math.round(cy + half)); c.flat = true; }
+    let w = (c.x1 - c.x0) * sx, h = (c.y1 - c.y0) * sy;
+    // 很小的一团（墨迹只有 7～9 像素见方，广告角上的小 ×、关闭提示条的 ×）：笔画够密、近似方的，按 12 像素的「能点的范围」框
+    if (!c.flat && w >= 7 && h >= 7 && (w < 10 || h < 10) && w <= 11.5 && h <= 11.5 && w / h > 0.75 && w / h < 1.33 && c.n / Math.max(1, (c.x1 - c.x0) * (c.y1 - c.y0)) >= 0.35) {
+      const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2, hw = 6 / sx, hh = 6 / sy;
+      c.x0 = Math.max(0, cx - hw); c.x1 = Math.min(W, cx + hw); c.y0 = Math.max(0, cy - hh); c.y1 = Math.min(H, cy + hh); c.small = true;
+      w = (c.x1 - c.x0) * sx; h = (c.y1 - c.y0) * sy;
+    }
+    const ar = w / h, dens = c.n / Math.max(1, (c.x1 - c.x0) * (c.y1 - c.y0));
+    if (w < 10 || h < 10 || w > 64 || h > 64 || ar < 0.4 || ar > 2.6 || (dens < 0.08 && !c.flat)) continue;
     out.push({ x: (c.x0 * sx) / img.w, y: (c.y0 * sy) / img.h, w: w / img.w, h: h / img.h, kind: Math.max(w, h) <= 40 && ar > 0.6 && ar < 1.7 ? "icon" : "button", score: 0.7, glyph: true });
   }
   return out.slice(0, opt.max || 400);

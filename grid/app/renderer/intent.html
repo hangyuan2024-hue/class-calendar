@@ -5,6 +5,7 @@
 <!-- 捞小智的手：动手之前把「要做什么」画在屏幕上。整页透明、点不到（窗口本身也设成鼠标穿过），只有画出来的圈、标签、键帽、倒数看得见。
      core/hand.js 通过 window.lgIntent({ op, ... }) 告诉这里画什么：
        show（click / keys / type / scroll）、fire（按下去闪一下）、clear、countdown / countdown-end、toast、plan、
+       redraw（它眼里的这一屏：把它按自己的理解画的 SVG 半透明叠在真窗口上，没看懂的地方橙色框；SVG 先净化再放）
        ghost / ghost-end（经验对照：把学到的东西按位置画在真窗口上，白 = 可信、黄 = 拿不准、红 = 老出错，和真界面一比就知道哪个学歪了） -->
 <style>
   :root { --c: #4dabf7; --ink: #0f1d33; }
@@ -57,6 +58,8 @@
   .ghost.mid b { color: #f3c34b; } .ghost.bad b { color: #ff5a5f; }
   .ghost-h { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 10px; background: rgba(5,6,7,.9); border: 1px solid rgba(233,237,242,.25); font-size: 13px; font-weight: 600; white-space: nowrap; }
   .ghost-h small { color: #8b95a3; font-weight: 400; margin-left: 10px; }
+  .redraw { position: fixed; opacity: .72; outline: 2px dashed rgba(233,237,242,.5); outline-offset: 2px; }
+  .redraw svg { display: block; width: 100%; height: 100%; }
   /* 结构：能滚的蓝框（右边一根滚动条）、能打字的绿框（左上一根闪的光标）；拿不准的虚线 */
   .ghost.st { border-radius: 8px; } .ghost.st.scroll { border-color: #4ea3ff; background: rgba(78,163,255,.07); } .ghost.st.type { border-color: #3ecf8e; background: rgba(62,207,142,.07); }
   .ghost.st.unsure { border-style: dashed; } .ghost.st b { top: auto; bottom: 4px; left: 6px; } .ghost.st.scroll b { color: #4ea3ff; } .ghost.st.type b { color: #3ecf8e; }
@@ -197,6 +200,30 @@
     ghostEls.push(h);
     ghostT = setTimeout(ghostEnd, Math.max(2000, ev.ms || 12000));
   }
+  // 它眼里的这一屏：SVG 是捞小智自己画的，但里面有屏幕上读到的字——一律先解析成 DOM、去掉脚本 / 外来对象 / 链接 / 事件属性再放
+  const BAD = new Set(["script", "foreignobject", "iframe", "object", "embed", "a", "image", "use", "style", "animate", "set", "animatetransform", "animatemotion", "feimage", "handler", "listener"]);
+  function cleanSvg(text) {
+    let doc; try { doc = new DOMParser().parseFromString(String(text || "").slice(0, 3e6), "image/svg+xml"); } catch (e) { return null; }
+    const root = doc && doc.documentElement;
+    if (!root || root.localName !== "svg" || root.namespaceURI !== SVGNS || doc.getElementsByTagName("parsererror").length) return null;
+    for (const el of [...root.querySelectorAll("*")]) if (BAD.has(el.localName.toLowerCase()) || el.namespaceURI !== SVGNS) el.remove();
+    for (const el of [root, ...root.querySelectorAll("*")]) for (const a of [...el.attributes]) {
+      const n = a.name.toLowerCase(), v = a.value;
+      if (n.startsWith("on") || n === "href" || n.endsWith(":href") || n === "style" || /javascript:|data:|url\s*\((?!\s*#)/i.test(v)) el.removeAttribute(a.name);
+    }
+    return document.importNode(root, true);
+  }
+  function redraw(ev) {
+    ghostEnd();
+    const svg = cleanSvg(ev.svg); if (!svg) return;
+    svg.removeAttribute("width"); svg.removeAttribute("height"); svg.setAttribute("preserveAspectRatio", "none");
+    const g = mk("redraw", { left: px((+ev.x || 0) * W()), top: px((+ev.y || 0) * H()), width: px(Math.max(40, (+ev.w || 0) * W())), height: px(Math.max(30, (+ev.h || 0) * H())) }, null, FX);
+    g.appendChild(svg); ghostEls.push(g);
+    const h = mk("ghost-h", null, String(ev.title || "它眼里的这一屏").slice(0, 60), FX), sm = document.createElement("small");
+    sm.textContent = "绿 = 学过　蓝 = 提示 / 软件说的　紫 = 别的软件学的　黄 = 只看形状　橙框 = 没看懂"; h.appendChild(sm);
+    ghostEls.push(h);
+    ghostT = setTimeout(ghostEnd, Math.max(2000, Math.min(60000, ev.ms || 12000)));
+  }
   function clearAll() { clearShow(); endCount(); ghostEnd(); if (planEl) { planEl.remove(); planEl = null; } if (toastEl) { toastEl.remove(); toastEl = null; } last = null; }
   window.lgIntent = (ev) => {
     try {
@@ -209,6 +236,7 @@
       else if (ev.op === "toast") toast(ev);
       else if (ev.op === "plan") plan(ev);
       else if (ev.op === "ghost") ghost(ev);
+      else if (ev.op === "redraw") redraw(ev);
       else if (ev.op === "ghost-end") ghostEnd();
     } catch (e) {}
   };

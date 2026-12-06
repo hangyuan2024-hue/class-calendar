@@ -12,6 +12,9 @@
      · 需要你看一眼：不是把几百条全摊开，而是挑最可能学错、错了影响最大的几条先给人看
      · 点一个东西：右边看它的证据从哪来和可信度的分布曲线（越尖越确定）；对 / 不对 一点就改（老师说一次「不对」抵得上亲眼看到五次失败）
      · 下面是界面路线图：在哪个界面点什么会到哪个界面、要等多久
+     · 图标：认得的图标长什么样（它自己描下来的轮廓）、它以为是什么意思、凭什么（提示 / 软件说的 / 形状 / 点了对不对 / 老师 / 别的电脑），对 / 不对 一点就改
+     · 潜在语言：手册里每条规矩（悬停变色、广告角标、设置藏在 ≡ 里……）在这台电脑上用了几次、验证对了几次
+     · 它眼里的这一屏：左边真截图、右边它按自己的理解画出来的样子；叠加 / 差异 一比，画不像的地方就是它没看懂的地方（截图只在本机按需生成，不存不传；调度中心看不到这一块）
      数据：捞小智电脑版里由 window.lgExp 给（本机的经验库，app/exp-preload.js）；调度中心的控制台里读 /api/admin/exp（大家共享的经验池，还能看到没发出去的和为什么） -->
 <style>
   :root { --bg: #050607; --panel: #0b0d10; --line: #1a2027; --line2: #2a3440; --ink: #e9edf2; --dim: #8b95a3; --ok: #e9edf2; --mid: #f3c34b; --bad: #ff5a5f; --acc: #59d8ff; --fleet: #9aa7ff; --gone: #55606d; }
@@ -89,6 +92,37 @@
 @media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
 .fp { display: block; margin: 6px 0 2px; }
 .card.sel { outline: 1px solid var(--acc); }
+/* 图标、潜在语言 */
+.ico { display: grid; grid-template-columns: 34px 1fr; gap: 0 10px; align-items: start; }
+.ico svg { width: 34px; height: 34px; border: 1px solid var(--line2); border-radius: 6px; background: #07090b; }
+.srcs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.srcs span { font-size: 11px; border-radius: 4px; padding: 0 5px; border: 1px solid var(--line2); color: var(--dim); }
+.srcs .s-tip, .srcs .s-uia { color: #4ea3ff; border-color: #1f3a5a; } .srcs .s-shape { color: #f3c34b; border-color: #5a4a1d; }
+.srcs .s-ok, .srcs .s-user { color: #3ecf8e; border-color: #1d4a35; } .srcs .s-fail, .srcs .s-no { color: var(--bad); border-color: #5b2427; } .srcs .s-sh { color: var(--fleet); border-color: #34386a; }
+.lr { display: grid; grid-template-columns: 22px 1fr auto; gap: 0 8px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.lr svg { width: 20px; height: 20px; } .lr .k { color: var(--dim); font-size: 11px; } .lr .n { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lr .n b { color: #3ecf8e; font-weight: 600; } .lr .n i { color: var(--bad); font-style: normal; }
+.lrbar { grid-column: 2 / 4; display: flex; height: 3px; border-radius: 2px; overflow: hidden; background: #151a20; margin-top: 2px; } .lrbar i { display: block; height: 100%; }
+.more { font-size: 12px; color: var(--acc); background: none; border: 0; padding: 4px 0; cursor: pointer; font: inherit; }
+pre.hb { white-space: pre-wrap; font: 12px/1.55 inherit; color: var(--ink); margin: 0; }
+/* 它眼里的这一屏 */
+#eye { grid-column: 2; grid-row: 2 / 4; z-index: 2; display: grid; grid-template-rows: auto auto 1fr auto; gap: 10px; padding: 14px 16px; overflow: hidden; }
+#eye .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#eye .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 6px; overflow: hidden; }
+#eye .seg button { font: inherit; font-size: 12px; background: none; color: var(--dim); border: 0; padding: 3px 12px; cursor: pointer; }
+#eye .seg button.on { background: var(--ink); color: var(--bg); }
+#eyeScore { display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; }
+#eyeScore .big { font-size: 34px; }
+#eyeView { min-height: 0; overflow: auto; }
+#eyeView .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#eyeView figure { margin: 0; position: relative; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; background: #07090b; }
+#eyeView figcaption { position: absolute; left: 8px; top: 6px; font-size: 11px; color: var(--ink); background: rgba(5,6,7,.75); padding: 0 6px; border-radius: 4px; z-index: 1; }
+#eyeView img, #eyeView svg { display: block; width: 100%; height: auto; }
+#eyeView .stack { position: relative; } #eyeView .stack svg { position: absolute; inset: 0; height: 100%; }
+#eyeView .stack.over svg { opacity: .6; } #eyeView .stack.diff svg { mix-blend-mode: difference; }
+#eyeView .stack.diff svg .marks, #eyeView .stack.diff svg .lbl { display: none; }
+.lg2 { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; color: var(--dim); }
+.lg2 span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; background: var(--c); }
 </style>
 </head>
 <body>
@@ -99,10 +133,13 @@
     <span id="src"></span>
     <label class="sw" id="shareSw" hidden><input type="checkbox" id="share">分享给其他电脑</label>
     <button class="b acc" id="ghost" hidden title="把学到的框画在真软件上（点不到），和真界面一比就知道哪个学歪了">在真窗口上对照</button>
+    <button class="b acc" id="eyeBtn" hidden title="它按自己的理解把这个软件重新画一遍，和真截图并排看：画不像的地方就是它没看懂的地方">它眼里的这一屏</button>
   </div>
 </header>
 <section id="left">
   <h2>需要你看一眼</h2><div id="audit"></div>
+  <h2 style="margin-top:18px">图标 <span class="muted" style="letter-spacing:0;font-weight:400">它以为是什么意思、凭什么</span></h2><div id="icons"></div>
+  <h2 style="margin-top:18px">潜在语言 <span class="muted" style="letter-spacing:0;font-weight:400">规矩用了几次、对了几次</span></h2><div id="lang"></div>
   <h2 style="margin-top:18px">点了会怎样</h2><div id="preds"></div>
   <h2 style="margin-top:18px">老师示范过</h2><div id="routes"></div>
   <h2 style="margin-top:18px">结构 <span class="muted" style="letter-spacing:0;font-weight:400">哪块能滚、哪块能打字</span></h2><div id="structs"></div>
@@ -117,6 +154,19 @@
   <div id="mapHint">线框按学到的位置重画（不用截图）。实线 = 可信，虚线 = 还拿不准，灰框 = 看到过没点过；点一个看证据，点下面的界面只看那一页。</div>
 </div>
 <section id="right"><h2>这一条</h2><div id="detail" class="muted">点线框里的一个东西，看它的证据从哪来。</div></section>
+<section id="eye" hidden aria-label="它眼里的这一屏">
+  <div class="bar">
+    <b style="font-size:13px">它眼里的这一屏</b>
+    <span class="seg" role="group" aria-label="怎么看"><button data-m="two" class="on">并排</button><button data-m="over">叠加</button><button data-m="diff">差异</button></span>
+    <button class="b" id="eyeAgain">再看一遍</button>
+    <button class="b acc" id="eyeGhost" title="把它画的理解直接叠在真软件上（点不到）">画在真窗口上</button>
+    <span style="flex:1"></span>
+    <button class="b" id="eyeClose">回到线框</button>
+  </div>
+  <div id="eyeScore" class="muted">先把这个软件开在前面，再点「再看一遍」。</div>
+  <div id="eyeView"></div>
+  <div class="lg2"><span style="--c:#3ecf8e">学过、验证过</span><span style="--c:#4ea3ff">提示 / 软件自己说的</span><span style="--c:#9b8cff">别的软件学的</span><span style="--c:#f3c34b">只看形状 / 位置</span><span style="--c:#ff8c00">没看懂</span><span class="muted">截图只在这台电脑上、看的时候才截，不存不传</span></div>
+</section>
 <section id="flowBox"><h2>界面路线图 <span class="muted" style="letter-spacing:0;font-weight:400">在哪个界面点什么会到哪个界面</span></h2><svg id="flow" width="100%" height="180"></svg></section>
 <div id="toast" role="status"></div>
 <script>
@@ -171,6 +221,24 @@ const whereOf = (r) => { if (!r) return ""; const cx = r.x + r.w / 2, cy = r.y +
 const nameOf = (e) => e.name || ROLE[e.role] || (KIND[e.kind] || "?") + "·" + whereOf(e.rel);
 let toastT = null;
 const toast = (m) => { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 3200); };
+// 外面来的 SVG（它画的这一屏、规矩的原型图）先净化再放进页面：解析成 DOM，去掉脚本、外来对象、链接、事件属性
+const SVG_BAD = new Set(["script", "foreignobject", "iframe", "object", "embed", "a", "image", "use", "style", "animate", "set", "animatetransform", "animatemotion", "feimage", "handler", "listener"]);
+function cleanSvg(text) {
+  let doc; try { doc = new DOMParser().parseFromString(String(text || ""), "image/svg+xml"); } catch (e) { return null; }
+  const root = doc && doc.documentElement;
+  if (!root || root.localName !== "svg" || root.namespaceURI !== NS || doc.getElementsByTagName("parsererror").length) return null;
+  for (const el of [...root.querySelectorAll("*")]) if (SVG_BAD.has(el.localName.toLowerCase()) || el.namespaceURI !== NS) el.remove();
+  for (const el of [root, ...root.querySelectorAll("*")]) for (const a of [...el.attributes]) {
+    const n = a.name.toLowerCase(), v = a.value;
+    if (n.startsWith("on") || n === "href" || n.endsWith(":href") || n === "style" || /javascript:|data:|url\s*\((?!\s*#)/i.test(v)) el.removeAttribute(a.name);
+  }
+  return document.importNode(root, true);
+}
+// 图标轮廓（经验库里存的 0～1 坐标的路径，只认 M / L / Z 和数字）画成小图
+const PATH_OK = /^[MLZ0-9.\s-]{0,1600}$/;
+const icoSvg = (d, col) => PATH_OK.test(String(d || "")) && d ? `<svg viewBox="-0.15 -0.15 1.3 1.3" aria-hidden="true"><path d="${d}" fill="${col}" fill-rule="evenodd"/></svg>` : `<svg viewBox="0 0 1 1" aria-hidden="true"><text x="0.5" y="0.66" font-size="0.5" text-anchor="middle" fill="#55606d">?</text></svg>`;
+const ICOSRC = [["tip", "提示写着"], ["uia", "软件自己说"], ["shape", "形状像"], ["ok", "点了对"], ["fail", "点了不对"], ["user", "老师说对"], ["no", "老师说不对"], ["shOk", "别的电脑对"], ["shFail", "别的电脑不对"]];
+const RISKCN = { outward: "会发出去", destructive: "会删掉", money: "会花钱", capture: "会截屏 / 录音", lock: "会锁住" };
 
 // ---------- 可信度（和 core/exp.js 同一套：Beta 分布，按来源加权；本机的数还带「越久越不算数」） ----------
 const W = { ok: 1, fail: 1.4, llm: 0.35, user: 3, no: 5, shOk: 0.5, shFail: 0.7 };
@@ -197,7 +265,11 @@ function serverSource() {
       return { app: pool.app || app, cat: pool.cat, shared: true, devices: pool.devices, els, scr: Object.values(pool.scr || {}), edges: Object.values(pool.edges || {}), quirks: pool.quirks || { dbl: {} }, perDevice: r.devices || [], verdicts: r.verdicts || [],
         st: Object.entries(pool.st || {}).map(([k, r]) => ({ key: r.key || "st:" + k, role: r.role, rel: r.rel, how: r.how || {}, ok: r.ok || 0, fail: r.fail || 0, step: r.step || 0, more: r.more || null, devices: r.devices || 0 })),
         snd: Object.values(pool.snd || {}).map((x) => ({ key: x.key, fp: x.fp, kind: x.kind, out: x.out || {}, n: Object.values(x.out || {}).reduce((a, v) => a + v, 0), devices: x.devices || 0 })),
-        cls: Object.entries(pool.cls || {}).map(([k, c]) => ({ key: k, cn: clsCn(k), n: Object.values(c.res || {}).reduce((a, v) => a + v, 0), res: c.res, ov: c.ov || 0, detour: c.detour || 0, say: c.say || "", devices: c.devices || 0 })), routes: [] };
+        cls: Object.entries(pool.cls || {}).map(([k, c]) => ({ key: k, cn: clsCn(k), n: Object.values(c.res || {}).reduce((a, v) => a + v, 0), res: c.res, ov: c.ov || 0, detour: c.detour || 0, say: c.say || "", devices: c.devices || 0 })), routes: [],
+        // 图标：各台电脑交的「形状码 + 轮廓 + 意思编号的对错次数」（不带提示里的字）；规矩：各台电脑加起来的次数
+        ico: Object.entries(pool.ico || {}).map(([k, I]) => { const ms = Object.entries(I.ev || {}).map(([m, e]) => ({ m, ...belief({ shOk: e.ok || 0, shFail: e.fail || 0 }), e })).sort((a, b) => b.p - a.p); const B = ms[0] || {};
+          return { key: k, path: I.path || "", means: B.m || null, cn: B.m || "", p: B.p || 0, n: B.n || 0, ev: Object.fromEntries(ms.map((x) => [x.m, { shOk: x.e.ok || 0, shFail: x.e.fail || 0 }])), shared: true, devices: I.devices || 0 }; }),
+        lang: pool.lang || {} };
     },
     audit: async (app, sm) => {
       const out = [];
@@ -215,13 +287,14 @@ function serverSource() {
 const src = window.lgExp || serverSource();
 $("#src").textContent = src.label || "这台电脑的经验库";
 
-let cur = null, sel = null, filter = null, appList = [], onScr = null, selSt = null;   // onScr：路线图里点了哪个界面，线框只画这个界面认得的东西
+let cur = null, sel = null, filter = null, appList = [], onScr = null, selSt = null, selIco = null, langAll = false;   // onScr：路线图里点了哪个界面，线框只画这个界面认得的东西
 async function boot() {
   let L;
   try { L = await src.list(); } catch (e) { $("#apps").innerHTML = `<span class="muted">读不到：${esc(e.message)}</span>`; return; }
   appList = Array.isArray(L) ? L : (L && L.apps) || [];
   if (L && !Array.isArray(L) && src.share) { $("#shareSw").hidden = false; $("#share").checked = !!L.share; $("#share").disabled = !L.canShare; $("#shareSw").title = L.canShare ? "只分享软件的结构（按钮的位置、名字），不分享屏幕上的内容、打过的字和截图" : "加入调度中心才能分享"; }
   if (src.ghost) $("#ghost").hidden = false;
+  if (src.redraw && !src.server) $("#eyeBtn").hidden = false;
   if (!appList.length) { $("#mapBox").insertAdjacentHTML("beforeend", '<div id="empty">还没学到东西：让捞小智替你操作几次软件，这里就有了。</div>'); return; }
   $("#apps").innerHTML = appList.map((a, i) => `<button class="app" role="tab" data-i="${i}">${esc(a.app)}<span class="muted"> · ${a.els || 0}</span></button>`).join("");
   document.querySelectorAll(".app").forEach((n) => (n.onclick = () => open(appList[+n.dataset.i].app)));
@@ -244,6 +317,8 @@ async function open(app) {
   drawStrip(); drawMap(); drawFlow();
   let au = []; try { au = await src.audit(app, sm); } catch (e) {}
   drawSide(au || [], sm.skills || []);
+  drawIcons(); drawLang();
+  if (!$("#eye").hidden) eyeLoad();
   $("#detail").innerHTML = '<span class="muted">点线框里的一个东西，看它的证据从哪来。</span>';
 }
 
@@ -378,7 +453,7 @@ function pick(key) {
 async function judge(key, ok) {
   try { await src.verdict(cur.app, key, ok); } catch (e) { toast("没改成：" + e.message); return; }
   toast(ok ? "记下了：对" : "记下了：不对");
-  const k = sel, ks = selSt; await open(cur.app); if (k && cur.els.some((e) => e.key === k)) pick(k); if (ks && (cur.st || []).some((x) => x.key === ks)) pickSt(ks);
+  const k = sel, ks = selSt, ki = selIco; await open(cur.app); if (k && cur.els.some((e) => e.key === k)) pick(k); if (ks && (cur.st || []).some((x) => x.key === ks)) pickSt(ks); if (ki && (cur.ico || []).some((x) => x.key === ki)) pickIco(ki);
 }
 
 // ---------- 一个界面画成小线框（预测的下一屏用）：地标按学到的位置画；弹窗界面：背后压暗、中间画弹窗和它说的话 ----------
@@ -444,6 +519,86 @@ function drawSide(audit, skills) {
   $("#fleet").hidden = !cur.perDevice;
   if (cur.perDevice) $("#devs").innerHTML = cur.perDevice.map((d) => `<div class="dev"><span>电脑 #${esc(d.device)}</span><span><b>${d.els}</b> 条 · ${new Date(d.at).toLocaleDateString()}</span></div>`).join("") || '<div class="muted">还没有电脑交过。</div>';
 }
+
+// ---------- 图标：长什么样（它自己描的轮廓）、以为是什么意思、凭什么；对 / 不对 ----------
+const icoTone = (i) => (i.p >= 0.75 ? "ok" : i.p >= 0.5 ? "mid" : "bad");
+function icoSrcs(ev) { return ICOSRC.filter(([k]) => ev && ev[k]).map(([k, t]) => `<span class="s-${k.startsWith("sh") ? "sh" : k}">${t}${ev[k] > 1 ? " ×" + Math.round(ev[k] * 10) / 10 : ""}</span>`).join(""); }
+const icoName = (i) => i.cn || (i.means && String(i.means).startsWith("名:") ? String(i.means).slice(2) : i.means) || "还不知道";
+function drawIcons() {
+  const list = (cur.ico || []).filter((i) => i.means).sort((a, b) => (a.p >= 0.75) - (b.p >= 0.75) || b.n - a.n).slice(0, 14);
+  $("#icons").innerHTML = list.length ? list.map((i, n) => { const t = icoTone(i), ev = (i.ev || {})[i.means] || {};
+    return `<div class="card click${selIco === i.key ? " sel" : ""}" data-i="${n}"><div class="ico">${icoSvg(i.path, COL[t])}<div><b style="color:${COL[t]}">${esc(icoName(i))}</b><span class="tag">${Math.round(i.p * 100)}%</span>${i.shared ? '<span class="tag gone">别的电脑</span>' : ""}${RISKCN[i.risk] ? `<span class="tag bad">${RISKCN[i.risk]}</span>` : ""}`
+      + `${i.tip && !src.server ? `<div class="why">鼠标移上去提示「${esc(i.tip)}」</div>` : ""}<div class="srcs">${icoSrcs(ev)}</div>`
+      + `<div class="btns"><button class="b yes" data-ok="1">对</button><button class="b no" data-ok="0">不对</button></div></div></div></div>`; }).join("")
+    : '<div class="muted">还没认过图标：让它在这个软件里「摸一摸」（鼠标移上去看提示），或者用几次，就会记下每个图标是什么意思。</div>';
+  document.querySelectorAll("#icons .card").forEach((n) => { const i = list[+n.dataset.i]; n.onclick = (ev) => { const b = ev.target.closest("button[data-ok]"); if (b) { ev.stopPropagation(); judge(i.key, b.dataset.ok === "1"); } else pickIco(i.key); }; });
+}
+function pickIco(key) {
+  selIco = key; sel = null; selSt = null;
+  document.querySelectorAll("#icons .card").forEach((n, k) => n.classList.toggle("sel", ((cur.ico || []).filter((i) => i.means).sort((a, b) => (a.p >= 0.75) - (b.p >= 0.75) || b.n - a.n)[k] || {}).key === key));
+  const i = (cur.ico || []).find((x) => x.key === key); if (!i) return;
+  const t = icoTone(i), alts = Object.entries(i.ev || {}).filter(([m]) => m !== i.means);
+  $("#detail").innerHTML = `<div style="display:flex;gap:14px;align-items:center"><div style="width:72px;height:72px">${icoSvg(i.path, COL[t]).replace("<svg ", '<svg width="72" height="72" ')}</div><div><div class="big" style="color:${COL[t]}">${Math.round(i.p * 100)}%</div><div class="muted">以为是「${esc(icoName(i))}」　·　有效证据 ${(i.n || 0).toFixed(1)}</div></div></div>
+    <h2 style="margin-top:12px">凭什么</h2><div class="srcs">${icoSrcs((i.ev || {})[i.means]) || '<span>只看过形状</span>'}</div>
+    ${alts.length ? `<h2 style="margin-top:12px">也想过是</h2><div class="why">${alts.map(([m, ev]) => `「${esc(m.startsWith("名:") ? m.slice(2) : m)}」<div class="srcs">${icoSrcs(ev)}</div>`).join("")}</div>` : ""}
+    <div class="note">轮廓是它从屏幕上自己描下来的（不是截图）。形状码：${esc(i.key)}</div>
+    <div class="btns"><button class="b yes" id="vy">对</button><button class="b no" id="vn">不对</button></div><div class="note">${src.server ? `说「不对」：这个图标的意思从共享经验池里拿掉，各台电脑不再收到；说「对」：只有一台电脑验证过的也发出去。` : `说「不对」分量最大（抵得上亲眼看到五次点错）：下次它就不当这个图标是「${esc(icoName(i))}」。`}</div>`;
+  $("#vy").onclick = () => judge(i.key, true); $("#vn").onclick = () => judge(i.key, false);
+}
+// ---------- 潜在语言：手册里的规矩，在这里用了几次、对了几次 ----------
+let langCache = null;
+async function drawLang() {
+  let rules = [];
+  if (src.lang) { try { langCache = await src.lang(cur.app); rules = (langCache && langCache.rules) || []; } catch (e) { rules = []; } }
+  else rules = Object.entries(cur.lang || {}).map(([k, v]) => ({ key: k, cn: "", kind: k.split(":")[0], ok: v.ok || 0, fail: v.fail || 0, sh: 0 }));
+  const used = rules.filter((r) => r.ok + r.fail + (r.sh || 0) > 0).sort((a, b) => b.ok + b.fail - (a.ok + a.fail));
+  const show = langAll ? rules : used;
+  const KN = { icon: "图标", cue: "能不能点", ad: "广告", layout: "东西在哪" };
+  $("#lang").innerHTML = (show.length ? show.slice(0, langAll ? 200 : 12).map((r) => { const tot = r.ok + r.fail;
+    const pic = r.svg ? (() => { const n = cleanSvg(`<svg xmlns="${NS}" viewBox="0 0 24 24" fill="none" color="#e9edf2">${r.svg}</svg>`); return n ? n.outerHTML : ""; })() : "";
+    return `<div class="lr"><span>${pic}</span><div>${esc(r.cn || r.key)} <span class="k">${KN[r.kind] || esc(r.kind || "")}</span></div><span class="n">${tot ? `<b>${r.ok}</b> 对 / <i>${r.fail}</i> 错` : "还没用过"}${r.sh ? ` · 别的电脑 ${r.sh}` : ""}</span>${tot ? `<div class="lrbar"><i style="width:${(r.ok / tot) * 100}%;background:#3ecf8e"></i><i style="width:${(r.fail / tot) * 100}%;background:var(--bad)"></i></div>` : ""}</div>`; }).join("")
+    : '<div class="muted">还没用上：手册里的规矩（悬停变色能点、角上写「广告」的别点、设置藏在 ≡ 里……）用到一次记一次。</div>')
+    + `<div style="display:flex;gap:12px">${rules.length > used.length ? `<button class="more" id="langAll">${langAll ? "只看用过的" : `看全部 ${rules.length} 条规矩`}</button>` : ""}${langCache && langCache.handbook ? '<button class="more" id="langHb">看手册原文</button>' : ""}</div>`;
+  const a = $("#langAll"); if (a) a.onclick = () => { langAll = !langAll; drawLang(); };
+  const h = $("#langHb"); if (h) h.onclick = () => { $("#detail").innerHTML = `<h2>电脑的潜在语言 · 手册</h2><pre class="hb">${esc(langCache.handbook)}</pre>`; };
+}
+// ---------- 它眼里的这一屏：真截图和它画的并排 / 叠加 / 差异 ----------
+let eyeMode = "two", eyeData = null;
+const MISSCN = { picture: "像是一张图片（没认出里面是什么）", detail: "细节没画出来", color: "颜色不对" };
+async function eyeLoad() {
+  if (!src.redraw || !cur) return;
+  $("#eyeScore").textContent = "正在看「" + cur.app + "」……（地图窗口会先收下去一下）"; $("#eyeView").textContent = "";
+  let r; try { r = await src.redraw(cur.app); } catch (e) { r = { ok: false, note: e.message }; }
+  eyeData = r && r.ok ? r : null;
+  if (!eyeData) { $("#eyeScore").textContent = (r && r.note) || "画不出来"; return; }
+  eyeDraw();
+}
+function eyeDraw() {
+  const r = eyeData; if (!r) return;
+  const by = {}; for (const i of r.icons || []) { const k = i.means ? i.src || "shape" : "guess"; by[k] = (by[k] || 0) + 1; }
+  const big = (r.misses || []).filter((m) => m.cells >= 3);
+  $("#eyeScore").innerHTML = `<span class="big">${Math.round((r.score || 0) * 100)}%</span><span>画得像　·　${(r.counts || {}).icons || 0} 个图标照轮廓画、${(r.counts || {}).texts || 0} 段字</span>`
+    + `<span class="muted">${["learned", "tip", "uia", "transfer", "shape", "place"].filter((k) => by[k]).map((k) => ({ learned: "学过", tip: "提示", uia: "软件说", transfer: "别的软件学的", shape: "看形状", place: "看位置" })[k] + " " + by[k]).join(" · ")}${by.guess ? " · 没认出 " + by.guess : ""}</span>`
+    + (big.length ? `<span style="color:#ff8c00">没看懂 ${big.length} 处：${big.slice(0, 3).map((m) => MISSCN[m.kind] || m.kind).join("、")}</span>` : '<span style="color:#3ecf8e">没有看不懂的地方</span>');
+  const shotOk = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(String(r.shot || "")), svg = cleanSvg(r.svg);
+  const V = $("#eyeView"); V.textContent = "";
+  if (!svg) { V.textContent = "画出来的图读不了"; return; }
+  svg.removeAttribute("width"); svg.removeAttribute("height"); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "它按自己的理解画出来的这一屏");
+  const img = () => { const im = document.createElement("img"); im.alt = "真截图"; if (shotOk) im.src = r.shot; return im; };
+  const fig = (cap, kids, cls) => { const f = document.createElement("figure"); const c = document.createElement("figcaption"); c.textContent = cap; f.appendChild(c); const box = document.createElement("div"); if (cls) box.className = cls; for (const k of kids) box.appendChild(k); f.appendChild(box); return f; };
+  if (eyeMode === "two") { const two = document.createElement("div"); two.className = "two"; if (shotOk) two.appendChild(fig("真截图", [img()])); two.appendChild(fig("它画的", [svg])); V.appendChild(two); }
+  else V.appendChild(fig(eyeMode === "over" ? "叠加：它画的半透明盖在截图上" : "差异：越黑越像，亮的地方是画得不像的", shotOk ? [img(), svg] : [svg], "stack " + eyeMode));
+}
+document.querySelectorAll("#eye .seg button").forEach((b) => (b.onclick = () => { eyeMode = b.dataset.m; document.querySelectorAll("#eye .seg button").forEach((x) => x.classList.toggle("on", x === b)); eyeDraw(); }));
+$("#eyeBtn").onclick = () => { $("#eye").hidden = false; eyeLoad(); };
+$("#eyeClose").onclick = () => { $("#eye").hidden = true; eyeData = null; $("#eyeView").textContent = ""; };
+$("#eyeAgain").onclick = () => eyeLoad();
+$("#eyeGhost").onclick = async () => {
+  if (!cur || !src.ghost) return;
+  $("#eyeGhost").disabled = true;
+  try { const r = await src.ghost(cur.app, "redraw"); toast(r && r.ok ? `在「${r.app}」上画了它的理解（像 ${Math.round((r.score || 0) * 100)}%），${Math.round(r.ms / 1000)} 秒后收起` : (r && r.note) || "画不出来"); } catch (e) { toast("画不出来：" + e.message); }
+  $("#eyeGhost").disabled = false;
+};
 
 // ---------- 下面：界面路线图 ----------
 function drawFlow() {

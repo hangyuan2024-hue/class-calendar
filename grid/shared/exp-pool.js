@@ -6,6 +6,9 @@
 //   · 至少两台电脑都做成过才发给别人（一台说了不算）；老师在经验地图上说「不对」的直接压下，说「对」的一台也算数
 //   · 位置：各台报的位置取中位数，离中位数太远的那台这一条不算（多半是它那边窗口布局不一样，或者乱报）
 //   · 界面：各台的地标集合按相像程度归到一起，留「一半以上的电脑都看到」的地标；路线按归好的界面合并
+//   · 图标（潜在语言）：按形状码的短编号合并；只收形状码（长度、字符都对得上才收）、0～1 的轮廓路径、意思编号的对错次数——没有提示里的字、没有软件起的名字；
+//     两台以上都验证过同一个意思才发；老师说「不对」的压下
+//   · 规矩：每条规矩验证了几次、对了几次，各台加起来（一台最多算 LCAP 次）
 "use strict";
 
 const KINDS = new Set(["text", "button", "tab", "menu", "icon", "input", "link", "check", "radio", "combo", "slider", "item"]);
@@ -26,6 +29,17 @@ const f01 = (v) => Math.round(Math.max(0, Math.min(1, +v || 0)) * 1000) / 1000;
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
 const okKey = (k) => typeof k === "string" && k.length <= 40 && !/[\u0000-\u001f]/.test(k);
 const CLS_KEY = /^[a-z]{1,8}\|(gray|color|-)\|[0-7]\|[tmb]$/, RES = ["none", "local", "away", "page", "overlay", "closed"];
+// 潜在语言：图标的短编号（8×8 剪影的 16 位十六进制 + 连通块数 + 洞数）、意思编号、规矩编号、轮廓路径（只有 M / L / Z 和数字）
+const ICO_KEY = /^[0-9a-f]{16}\d{1,4}$/, MEANS = /^[a-z][a-z0-9-]{1,23}$/, LANG_KEY = /^(icon|cue|ad|layout):[\w-]{1,24}$/, PATH = /^[MLZ0-9. -]{0,1600}$/, LCAP = 100;
+const B64 = (v, n) => typeof v === "string" && v.length === n && /^[A-Za-z0-9+/]+=*$/.test(v);
+// 形状码（pptassist/core/sight-shape.js 的 pack）：四段定长 base64 + 三个小数字；多一个字段、长度不对都不收
+function cleanCode(c) {
+  if (!c || typeof c !== "object" || Array.isArray(c)) return null;
+  if (!B64(c.g, 344) || !B64(c.s, 344) || !B64(c.o, 48) || !B64(c.e, 172)) return null;
+  const k = +c.k, h = +c.h, ar = +c.ar;
+  if (!Number.isInteger(k) || k < 1 || k > 40 || !Number.isInteger(h) || h < 0 || h > 40 || !(ar > 0.02 && ar < 50)) return null;
+  return { g: c.g, s: c.s, o: c.o, e: c.e, k, h, ar: Math.round(ar * 100) / 100 };
+}
 
 // 图标长相签名：只能是数字、数字数组（不能夹带别的）
 function cleanSig(s) {
@@ -95,7 +109,19 @@ function clean(snap) {
     if (!Object.keys(out).length) continue;
     snd[String(k).replace(/[^\w]/g, "").slice(0, 16) || "s"] = { fp: x.fp.slice(), kind: x.kind === "chime" ? "chime" : "other", out };
   }
-  return { app, cat: /^(music|chat|office|browser|files|other)$/.test(snap.cat) ? snap.cat : "other", v: 1, els, scr, edges, quirks: { dbl }, cls, st, snd };
+  // 图标：形状码 + 轮廓 + 每个意思（手册里的编号）验证对 / 错几次
+  const ico = {};
+  for (const [k, I] of Object.entries(snap.ico || {}).slice(0, 300)) {
+    if (!ICO_KEY.test(k) || !I || typeof I !== "object") continue;
+    const code = cleanCode(I.code); if (!code) continue;
+    const ev = {}; for (const [m, e] of Object.entries(I.ev || {}).slice(0, 8)) if (MEANS.test(m) && e && typeof e === "object" && (int(e.ok) || int(e.fail))) ev[m] = { ok: int(e.ok, 0, CAP), fail: int(e.fail, 0, CAP) };
+    if (!Object.keys(ev).length) continue;
+    ico[k] = { code, path: typeof I.path === "string" && PATH.test(I.path) ? I.path : "", ev };
+  }
+  // 规矩：对 / 错的次数
+  const lang = {};
+  for (const [k, L] of Object.entries(snap.lang || {}).slice(0, 200)) if (LANG_KEY.test(k) && L && typeof L === "object" && (int(L.ok) || int(L.fail))) lang[k] = { ok: int(L.ok, 0, 999), fail: int(L.fail, 0, 999) };
+  return { app, cat: /^(music|chat|office|browser|files|other)$/.test(snap.cat) ? snap.cat : "other", v: 1, els, scr, edges, quirks: { dbl }, cls, st, snd, ico, lang };
 }
 
 const median = (a) => { const s = [...a].sort((p, q) => p - q), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
@@ -194,8 +220,31 @@ function merge(rows, verdicts = [], o = {}) {
   }
   const snd = {};
   gs.forEach((g, i) => { const vk = "snd:" + i; if (verdict.get(vk) !== false && (g.devs.size >= minDev || verdict.get(vk) === true)) snd["s" + i] = { key: vk, fp: g.fp, kind: g.kind, out: g.out, devices: g.devs.size }; });
+  // ---- 图标：按短编号合并；每个意思各台加起来（一台最多 CAP 次）；至少两台验证对过同一个意思才发；老师判过的照判 ----
+  const di = new Map();
+  for (const { device, snap } of snaps) for (const [k, I] of Object.entries(snap.ico || {})) {
+    const x = di.get(k) || { ev: {}, devs: {}, best: null };
+    let mine = 0;
+    for (const [m, e] of Object.entries(I.ev || {})) {
+      const E = x.ev[m] || (x.ev[m] = { ok: 0, fail: 0 }); E.ok += Math.min(CAP, e.ok); E.fail += Math.min(CAP, e.fail);
+      if (e.ok > e.fail) (x.devs[m] || (x.devs[m] = new Set())).add(device);
+      mine += e.ok;
+    }
+    if (!x.best || mine > x.best.n) x.best = { n: mine, code: I.code, path: I.path };   // 形状码、轮廓用验证得最多的那台的
+    di.set(k, x);
+  }
+  const ico = {};
+  for (const [k, x] of di) {
+    if (verdict.get(k) === false) continue;
+    const ev = {}; let devs = 0;
+    for (const [m, E] of Object.entries(x.ev)) { const d = x.devs[m] ? x.devs[m].size : 0; if (d >= minDev || verdict.get(k) === true) { ev[m] = E; devs = Math.max(devs, d); } }
+    if (Object.keys(ev).length) ico[k] = { code: x.best.code, path: x.best.path || "", ev, devices: devs, ...(verdict.has(k) ? { verdict: verdict.get(k) } : {}) };
+  }
+  // ---- 规矩：各台加起来（一台最多算 LCAP 次） ----
+  const lang = {};
+  for (const { snap } of snaps) for (const [k, L] of Object.entries(snap.lang || {})) { const x = lang[k] || (lang[k] = { ok: 0, fail: 0, devices: 0 }); x.ok += Math.min(LCAP, L.ok); x.fail += Math.min(LCAP, L.fail); x.devices++; }
   const cats = new Map(); for (const { snap } of snaps) cats.set(snap.cat, (cats.get(snap.cat) || 0) + 1);
-  return { app, cat: [...cats.entries()].sort((p, q) => q[1] - p[1])[0][0], v: 1, devices: new Set(snaps.map((r) => r.device)).size, els, scr, edges, quirks: { dbl }, cls, st, snd, dropped: dropped.length, ...(o.withDropped ? { droppedList: dropped.slice(0, 300) } : {}) };
+  return { app, cat: [...cats.entries()].sort((p, q) => q[1] - p[1])[0][0], v: 1, devices: new Set(snaps.map((r) => r.device)).size, els, scr, edges, quirks: { dbl }, cls, st, snd, ico, lang, dropped: dropped.length, ...(o.withDropped ? { droppedList: dropped.slice(0, 300) } : {}) };
 }
 
-module.exports = { clean, merge, CAP, ROLES, KINDS, fpSim };
+module.exports = { clean, merge, CAP, LCAP, ROLES, KINDS, fpSim, cleanCode };

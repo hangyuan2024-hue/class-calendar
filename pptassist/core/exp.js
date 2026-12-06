@@ -94,6 +94,8 @@ function create(o = {}) {
     if (!b.routes) b.routes = [];    // 老师示范过的路线
     if (!b.st) b.st = {};            // 软件的结构：哪块能滚、哪块能打字（凭什么知道的、用成过几次）
     if (!b.snd) b.snd = {};          // 这个软件的提示音（指纹）：听到以后屏幕上出了什么
+    if (!b.ico) b.ico = {};          // 这个软件的图标：形状码 → 意思（形状像、悬停提示、读控件的名字、点了以后对不对、老师说的）
+    if (!b.lang) b.lang = {};        // 电脑的潜在语言（ui-lang.js）每条规矩在这个软件里验证了几次、对了几次
     books.set(k, b);
     return b;
   }
@@ -101,7 +103,8 @@ function create(o = {}) {
   function all() {
     const d = dir();
     if (d) { try { for (const f of fs.readdirSync(d)) if (f.endsWith(".json")) book(f.slice(0, -5)); } catch (e) {} }
-    return [...books.values()].filter((b) => Object.keys(b.els).length || Object.keys(b.scr).length);
+    const has = (o) => !!o && Object.keys(o).length > 0;   // 只学到结构、声音、图标、规矩的软件也算
+    return [...books.values()].filter((b) => has(b.els) || has(b.scr) || has(b.ico) || has(b.st) || has(b.snd) || has(b.lang));
   }
   function touch(b) { b.at = now(); dirty.add(b.app.toLowerCase()); clearTimeout(saveT); saveT = setTimeout(flush, 1500); if (saveT.unref) saveT.unref(); }
   function flush() {
@@ -416,6 +419,8 @@ function create(o = {}) {
     if (b && b.cls && b.cls[key]) { if (ok) b.cls[key].ok = (b.cls[key].ok || 0) + 1; else delete b.cls[key]; touch(b); return { key, cls: true, ok: !!ok }; }
     // 判一个声音的意思（经验地图「声音」那一栏）：对 → 记一笔；不对 → 忘掉
     if (b && b.snd && b.snd[key]) { if (ok) b.snd[key].vok = (b.snd[key].vok || 0) + 1; else delete b.snd[key]; touch(b); return { key, snd: true, ok: !!ok }; }
+    // 判一个图标的意思（经验地图「图标」那一栏）：对 → 老师确认；不对 → 记一笔「不是这个意思」（别的意思还可以慢慢学出来）
+    if (b && b.ico && b.ico[key]) { const I = b.ico[key], B = icoBest(I, now()); if (B) { const ev = I.ev[B.means]; if (ok) ev.user = (ev.user || 0) + 1; else ev.no = (ev.no || 0) + 1; } I.at = now(); touch(b); return { key, ico: true, ok: !!ok, means: B ? B.means : null }; }
     // 判一块结构（经验地图「结构」那一栏）：对 → 记一笔老师确认过；不对 → 这一块忘掉
     if (b && b.st && b.st[key]) { if (ok) b.st[key].vok = (b.st[key].vok || 0) + 1; else delete b.st[key]; touch(b); return { key, st: true, ok: !!ok }; }
     const E = b && b.els[key]; if (!E) return null;
@@ -473,6 +478,81 @@ function create(o = {}) {
     const best = Object.entries(out).sort((x, y) => y[1] - x[1])[0]; if (!best) return null;
     const hit = best[1] + (S.vok || 0), p = (hit + 0.5) / (n + 2.5);
     return { key: S.key, n: Math.round(n * 10) / 10, out: best[0], hit: Math.round(hit * 10) / 10, p: Math.round(p * 100) / 100, say: SOUND_SAY[best[0]], local: S.n || 0 };
+  }
+
+  // ---------- 图标：这个软件里这个样子的图标是什么意思（形状码见 sight-shape.js，原型见 ui-lang.js）----------
+  //   一条 = 一个样子（形状码 + 画出来的轮廓），底下按「意思」分开记证据：
+  //     shape 形状像原型（分量小，最多算两次）、tip 鼠标移上去软件自己说的名字、uia 读控件读到的名字、ok / fail 点了以后的结果和这个意思对得上 / 对不上、
+  //     user / no 老师说对 / 不对、shOk / shFail 别的电脑的（打折）。哪个意思可信度最高就当它是什么
+  const SH = require("./sight-shape"), LANG = require("./ui-lang");
+  const ICO_W = { shape: 0.6, tip: 2.5, uia: 2.5, ok: 1.5, fail: 1.4, user: 3, no: 5, shOk: 0.5, shFail: 0.7 };
+  const ICO_EV = ["shape", "tip", "uia", "ok", "fail", "user", "no"];
+  function icoBelief(ev = {}, at, t) {
+    const d = at ? Math.pow(0.5, Math.max(0, t - at) / HALF) : 1;
+    const a = 1 + d * (ICO_W.shape * Math.min(2, ev.shape || 0) + ICO_W.tip * (ev.tip || 0) + ICO_W.uia * (ev.uia || 0) + ICO_W.ok * (ev.ok || 0) + ICO_W.user * (ev.user || 0) + ICO_W.shOk * (ev.shOk || 0));
+    const b = 1 + d * (ICO_W.fail * (ev.fail || 0) + ICO_W.no * (ev.no || 0) + ICO_W.shFail * (ev.shFail || 0));
+    return { p: a / (a + b), n: a + b - 2 };
+  }
+  const icoCode = new Map();   // 解开的形状码（省得每次都解）
+  const codeOfE = (I) => { if (!icoCode.has(I.key)) icoCode.set(I.key, SH.unpack(I.code)); return icoCode.get(I.key); };
+  function iconFind(b, code, key) {
+    if (key && b.ico[key]) return b.ico[key];
+    if (!code) return null;
+    let best = null, bs = 0;
+    for (const I of Object.values(b.ico)) { const v = SH.sim(code, codeOfE(I)); if (v > bs) { bs = v; best = I; } }
+    return bs >= 0.72 ? best : null;
+  }
+  function icoBest(I, t) {
+    let best = null;
+    for (const [m, ev] of Object.entries(I.ev || {})) { const B = icoBelief(ev, I.at, t); if (!best || B.p > best.p || (B.p === best.p && B.n > best.n)) best = { means: m, ...B, ev }; }
+    return best;
+  }
+  // means：ui-lang 的意思编号（settings…），或者软件自己起的名字（悬停提示写的、对不上原型的，前面带「名:」）
+  function iconNote({ app, code, key, path, means, how, tip, rel, ok, fail } = {}) {
+    const b = book(app); if (!b || !code || !means || typeof means !== "string") return null;
+    const k = key || SH.keyOf(code); let I = iconFind(b, code, k);
+    if (!I) { I = b.ico[k] = { key: k, code: SH.pack(code), path: typeof path === "string" ? path.slice(0, 1600) : "", ev: {}, n: 0, at: now(), created: now() }; stat.icons = (stat.icons || 0) + 1; }
+    else if (path && !I.path) I.path = String(path).slice(0, 1600);
+    const ev = I.ev[means] || (I.ev[means] = {});
+    if (how && ICO_EV.includes(how)) ev[how] = Math.min(60, (ev[how] || 0) + 1);
+    if (ok) ev.ok = Math.min(60, (ev.ok || 0) + 1);
+    if (fail) ev.fail = Math.min(60, (ev.fail || 0) + 1);
+    if (tip && typeof tip === "string") I.tip = tip.slice(0, 24);
+    if (rel) I.rel = { x: r3(rel.x), y: r3(rel.y), w: r3(rel.w), h: r3(rel.h) };
+    I.n++; I.at = now(); touch(b);
+    return { key: I.key, n: I.n };
+  }
+  function iconOf({ app, code, key } = {}) {
+    const b = book(app); if (!b) return null;
+    const I = iconFind(b, code, key); if (!I) return null;
+    const best = icoBest(I, now()); if (!best) return null;
+    return { key: I.key, means: best.means, p: Math.round(best.p * 100) / 100, n: Math.round(best.n * 10) / 10, ev: best.ev, tip: I.tip || "", local: true };
+  }
+  // 融会贯通：这个软件里没见过，别的软件里同样子的图标验证过是什么意思（打八五折，只当参考）
+  function iconAny({ app, code, key } = {}) {
+    if (!code) return null;
+    let best = null;
+    for (const o2 of all()) {
+      if (String(o2.app).toLowerCase() === String(app || "").toLowerCase() || !o2.ico) continue;
+      const I = iconFind(o2, code, key); if (!I) continue;
+      const B = icoBest(I, now()); if (!B || !B.means || B.means.startsWith("名:")) continue;
+      const proved = (B.ev.ok || 0) + (B.ev.tip || 0) + (B.ev.uia || 0) + (B.ev.user || 0);
+      if (!proved || B.p < 0.65) continue;
+      const p = B.p * 0.85; if (!best || p > best.p) best = { key: I.key, means: B.means, p: Math.round(p * 100) / 100, n: B.n, ev: B.ev, from: o2.app, transfer: true };
+    }
+    return best;
+  }
+  // 规矩验证了几次：ok=true 对、ok=false 错（rule 是 ui-lang 的编号：icon:settings、cue:hover、ad:ad-label……）
+  function langNote({ app, rule, ok } = {}) {
+    const b = book(app); if (!b || typeof rule !== "string" || !/^(icon|cue|ad|layout):[\w-]{1,24}$/.test(rule)) return null;
+    const L = b.lang[rule] || (b.lang[rule] = { ok: 0, fail: 0, at: 0 });
+    if (ok) L.ok = Math.min(999, L.ok + 1); else L.fail = Math.min(999, L.fail + 1);
+    L.at = now(); touch(b); return { rule, ok: L.ok, fail: L.fail };
+  }
+  function langOf(app) {
+    const out = {};
+    for (const b of app ? [book(app)].filter(Boolean) : all()) for (const [k, v] of Object.entries(b.lang || {})) { const o2 = out[k] || (out[k] = { ok: 0, fail: 0, sh: 0 }); o2.ok += v.ok || 0; o2.fail += v.fail || 0; if (v.sh) o2.sh += (v.sh.ok || 0) + (v.sh.fail || 0); }
+    return out;
   }
 
   // ---------- 用经验：找东西时帮忙挑、拦住老出错的 ----------
@@ -608,7 +688,16 @@ function create(o = {}) {
     // 声音：只交指纹（每一帧最响的音是哪个键）和「听到以后屏幕上出了什么」的次数；不带任何声音本身、不带字
     const snd = {};
     for (const S of Object.values(b.snd || {})) if (S.n >= 2) snd[S.key] = { fp: S.fp, kind: S.kind, out: Object.fromEntries(Object.entries(S.out).filter(([k]) => SOUND_OUT.includes(k)).map(([k, v]) => [k, Math.min(30, v)])) };
-    return { app: b.app, cat: b.cat || catOf(b.app), v: 1, els, scr, edges, quirks: { dbl: b.quirks.dbl || {} }, cls, st, snd };
+    // 图标：只交形状码、轮廓和「是什么意思」的次数（意思只交 ui-lang 里的编号；软件自己起的名字、悬停提示的字都不交）
+    const ico = {};
+    for (const I of Object.values(b.ico || {})) {
+      const ev = {};
+      for (const [m, e] of Object.entries(I.ev || {})) { if (!LANG.ICON[m]) continue; const proved = (e.ok || 0) + (e.tip || 0) + (e.uia || 0) + (e.user || 0); if (!proved && !(e.fail || e.no)) continue; ev[m] = { ok: Math.min(30, (e.ok || 0) + (e.tip || 0) + (e.uia || 0) + (e.user || 0)), fail: Math.min(30, (e.fail || 0) + (e.no || 0)) }; }
+      if (Object.keys(ev).length) ico[I.key] = { code: I.code, path: I.path || "", ev };
+    }
+    // 规矩：每条验证了几次、对了几次
+    const lang = {}; for (const [k, v] of Object.entries(b.lang || {})) if (v.ok + v.fail > 0) lang[k] = { ok: Math.min(999, v.ok), fail: Math.min(999, v.fail) };
+    return { app: b.app, cat: b.cat || catOf(b.app), v: 1, els, scr, edges, quirks: { dbl: b.quirks.dbl || {} }, cls, st, snd, ico, lang };
   }
   // 别的电脑分享来的（调度中心合并过的）：记在单独的 shOk / shFail 里，分量打折；自己的经验永远排前面
   function adopt(shared) {
@@ -649,6 +738,16 @@ function create(o = {}) {
       if ((S.more === "down" || S.more === "up" || S.more === "both") && !R.more) R.more = S.more;
       n++;
     }
+    // 别的电脑学到的图标意思：放在 shOk / shFail 里（打折），自己的证据不动
+    for (const [k, S] of Object.entries(shared.ico || {})) {
+      if (!S || typeof S !== "object" || !S.code || typeof S.code.g !== "string" || !/^[0-9a-f]{16}\d+$/.test(k)) continue;
+      let code = null; try { code = SH.unpack(S.code); } catch (e) { code = null; } if (!code) continue;
+      let I = iconFind(b, code, k);
+      if (!I) { I = b.ico[k] = { key: k, code: S.code, path: typeof S.path === "string" ? S.path.slice(0, 1600) : "", ev: {}, n: 0, at: now(), created: now(), shared: true }; icoCode.delete(k); }
+      for (const [m, e] of Object.entries(S.ev || {})) { if (!LANG.ICON[m]) continue; const ev = I.ev[m] || (I.ev[m] = {}); ev.shOk = Math.min(30, Math.max(0, +e.ok || 0)); ev.shFail = Math.min(30, Math.max(0, +e.fail || 0)); }
+      n++;
+    }
+    for (const [k, S] of Object.entries(shared.lang || {})) { if (!/^(icon|cue|ad|layout):[\w-]{1,24}$/.test(k) || !S) continue; const L = b.lang[k] || (b.lang[k] = { ok: 0, fail: 0, at: 0 }); L.sh = { ok: Math.min(999, Math.max(0, +S.ok || 0)), fail: Math.min(999, Math.max(0, +S.fail || 0)) }; }
     if (!b.cat || b.cat === "other") b.cat = shared.cat || b.cat;
     touch(b);
     return n;
@@ -670,6 +769,8 @@ function create(o = {}) {
       routes: (b.routes || []).map((r) => ({ ...r })),
       snd: Object.values(b.snd || {}).map((S) => { const m = soundOf({ app: b.app, fp: S.fp }) || {}; return { key: S.key, sig: S.sig, kind: S.kind, fp: S.fp, n: S.n, out: S.out, vok: S.vok || 0, at: S.at, sh: S.sh || null, means: m.out || null, say: m.say || "", p: m.p || 0 }; }),
       st: Object.values(b.st || {}).map((R) => ({ key: R.key, role: R.role, rel: R.rel, how: R.how, n: R.n, ok: R.ok, fail: R.fail, step: R.step || 0, more: R.more || null, end: R.end || null, name: R.name || "", why: R.why || "", scr: R.scr, vok: R.vok || 0, at: R.at })),
+      ico: Object.values(b.ico || {}).map((I) => { const B = icoBest(I, now()) || {}; const ic = B.means && LANG.ICON[B.means]; return { key: I.key, path: I.path || "", means: B.means || null, cn: ic ? ic.cn : B.means && B.means.startsWith("名:") ? B.means.slice(2) : "", p: Math.round((B.p || 0) * 100) / 100, n: Math.round((B.n || 0) * 10) / 10, ev: I.ev, tip: I.tip || "", shared: !!I.shared, at: I.at, risk: ic ? ic.risk : "" }; }),
+      lang: b.lang || {},
       quirks: b.quirks,
       seen: Object.entries(b.seen || {}).filter(([k]) => !b.els[k]).map(([k, v]) => ({ key: k, name: v.name, kind: v.kind, rel: v.rel, n: v.n, shell: shellW(b, k) <= 0.4 })),
     };
@@ -704,7 +805,7 @@ function create(o = {}) {
   }
 
   return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book,
-    predict, hint, demo, closed, routeHere, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY };
+    predict, hint, demo, closed, routeHere, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
 }
 
 module.exports = { create, belief, roleOf, catOf, ROLES, W };

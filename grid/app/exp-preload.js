@@ -11,5 +11,9 @@ contextBridge.exposeInMainWorld("lgExp", {
   verdict: (app, key, ok) => call("verdict", { app, key, ok: !!ok }),
   skills: (app) => call("skills", { app }),
   share: (on) => call("share", { on: !!on }),
-  ghost: (app) => call("ghost", { app }),
+  ghost: (app, mode) => call("ghost", { app, ...(mode === "redraw" ? { mode } : {}) }),
+  // 潜在语言：手册里每条规矩用了几次、对了几次；学到的图标；它眼里的这一屏（截图只在这一下用，不存不传）
+  lang: (app) => call("lang", { app }),
+  icons: (app) => call("icons", { app }),
+  redraw: (app) => call("redraw", { app }),
 });

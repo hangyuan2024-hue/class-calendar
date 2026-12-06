@@ -242,9 +242,10 @@ const by = (T, n) => T.find((t) => t.name === n);
     ok("「第二个稻香」只数现在写着稻香的：换了位置、还记得以前写着稻香的那一格不算");
   }
   // 3) 没写字的图标：拿不准才看图，而且只看「候选拼图」；认过一次记进词典，下次不看
+  //    （这里关掉潜在语言 lang:false，专测看图模型这条路；潜在语言自己认图标的见 test/lang.test.js）
   {
     const d = FD.create();
-    const s = SIGHT.create({ driver: d.drv, dir: tmpDir() });
+    const s = SIGHT.create({ driver: d.drv, dir: tmpDir(), lang: false });
     const or = FD.oracle((q) => (/「设置」/.test(q) ? d.where((w) => w.name === "设置") : /「下一首」/.test(q) ? d.where((w) => w.name === "下一首") : null));
     let r = await s.find(or.look, "设置");
     const gear = d.where((w) => w.name === "设置");

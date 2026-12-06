@@ -28,6 +28,10 @@ const RASTER = require("./raster");
 const EXP = require("./exp");
 const SCENE = require("./sight-scene");
 const STRUCT = require("./sight-struct");
+const ICONS = require("./sight-icons");   // 图标是什么意思（形状像、软件自己说的名字、学到的）
+const ADS = require("./sight-ads");       // 广告
+const REDRAW = require("./sight-redraw"); // 画出它理解的界面，再和真的比
+const LANG = require("./ui-lang");        // 电脑的潜在语言
 
 const KN = { text: "字", button: "按钮", input: "输入框", icon: "图标", item: "列表项", tab: "标签页", menu: "菜单", link: "链接", check: "勾选框", radio: "单选", combo: "下拉框", slider: "滑块", bar: "条", doc: "文档", menubar: "菜单栏", toggle: "开关" };
 
@@ -286,6 +290,95 @@ function create(o = {}) {
     }
   }
 
+  // 图标是什么意思、每个东西长什么样（sight-icons.js）：每个东西只算一次；鼠标移上去看到提示、点过、老师判过以后用 rejudge 重算
+  const LANG_ON = o.lang !== false;   // 潜在语言可以整个关掉（排查、对比用）：关掉后只算形状（画回去对照要用），不认意思、不起名字
+  function judgeEl(e) {
+    if (!e || !LANG_ON || !e.shape || !e.shape.code || e.text) { if (e) e.icon = null; return null; }
+    let j = null; try { j = ICONS.judge(e, e.shape, { app, win: world.win(), exp, overlay: ovInfo() }); } catch (x) { j = null; }
+    e.icon = j;
+    // 认出来了、还没名字（也不是看图模型认过的）：起个名字——找「设置」就能找到这个齿轮
+    if (j && j.sure && (!e.label || (e.how && String(e.how).startsWith("icon:")))) world.name(e.id, ICONS.nameOf(j), "icon:" + j.src, Math.max(0.01, 1 - j.p));
+    return j;
+  }
+  function langPass() {
+    if (!frame) return;
+    for (const e of world.list()) {
+      if (e.kind === "text") continue;
+      // 上一次没抠出笔画（鼠标正停在上面、底色变了；正在动画）：换一眼再试，最多四次
+      const again = e.box.w <= 96 && e.box.h <= 96 && (!e.shape || !e.shape.code) && (e.shapeTry || 0) < 4 && e.shapeScene !== scene;
+      if (e.shapeDone && !again) continue;
+      e.shapeDone = true; e.shapeTry = (e.shapeTry || 0) + 1; e.shapeScene = scene;
+      let sh = null; try { sh = ICONS.shapeOf(frame, e); } catch (x) { sh = null; }
+      if (sh || !e.shape || !e.shape.code) e.shape = sh;
+      judgeEl(e);
+    }
+  }
+  // 鼠标移上去冒出来的提示：它是那个图标的「名字条」，不是一个能点的东西——标上 tipOf，找「表情」时不和图标本身抢
+  //   提示还挂在屏幕上的时候每看一遍都重新标（提示那块重新框过也一样）；提示没了就忘掉
+  let tips = [];
+  function noteTip(el, texts) {
+    if (!el || !texts || !texts.length) return;
+    tips = tips.filter((t) => t.of !== el.id).concat([{ of: el.id, items: texts.map((e) => ({ box: { ...e.box }, text: String(e.label || e.text || "") })) }]).slice(-4);
+    applyTips();
+  }
+  function applyTips() {
+    if (!tips.length) return;
+    const near = (a, b) => Math.abs(a.x - b.x) <= 6 && Math.abs(a.y - b.y) <= 6 && Math.abs(a.w - b.w) <= 10 && Math.abs(a.h - b.h) <= 6;
+    tips = tips.filter((t) => {
+      const host = world.get(t.of); if (!host) return false;
+      let hit = false;
+      for (const e of world.list()) {
+        if (e.kind !== "text" || e.id === t.of) continue;
+        if (!t.items.some((i) => near(i.box, e.box) && TXT.norm(i.text) === TXT.norm(e.label || e.text || ""))) continue;
+        e.tipOf = t.of; hit = true;
+        const o = e.owner ? world.get(e.owner) : null;               // 提示外面那个小框（提示条本身）也一样
+        if (o && o.id !== t.of && o.box.w * o.box.h <= e.box.w * e.box.h * 12) o.tipOf = t.of;
+      }
+      return hit;
+    });
+  }
+  // 广告（sight-ads.js）：用的时候才算，同一屏只算一次；广告里的东西标上 inAd，关广告的 × 标上 adClose
+  let adsMemo = null;
+  function adsOf() {
+    const xw = world.win(); if (!frame) return [];
+    if (adsMemo && adsMemo.scene === scene) return adsMemo.ads;
+    let ads = [];
+    try { struct(); ads = ADS.find({ els: world.list(xw || undefined), rects: structMemo ? structMemo.panels : [], win: xw, overlay: ovInfo(), img: frame }); } catch (x) { ads = []; }
+    for (const e of world.list()) { e.inAd = 0; e.adClose = false; }
+    ads.forEach((a, i) => { for (const e of world.list(a.rect)) if (e !== a.close && e !== a.skip) e.inAd = i + 1; if (a.close) a.close.adClose = true; if (a.skip) a.skip.adClose = true; });
+    adsMemo = { scene, ads };
+    return ads;
+  }
+  // 潜在语言帮着找：要找的是个意思（设置、搜索、关闭、更多……），屏幕上有这个意思的图标；没有的话，常藏在哪几种图标后面
+  function langPick(what) {
+    if (!LANG_ON) return null;
+    const ms = LANG.meaningsIn(what); if (!ms.length) return null;
+    adsOf();
+    const pool = world.list(world.win() || undefined).filter((e) => e.icon && !e.inAd && !e.blocked);
+    let best = null;
+    for (const e of pool) {
+      const j = e.icon; let p = 0, why = "";
+      if (j.id && j.sure && ms.includes(j.id)) { p = j.p; why = j.how; }
+      else if (j.cands) { const c = j.cands.find((q) => ms.includes(q.id)); if (c && c.sim >= 0.42) { p = 0.25 + c.sim * 0.5; why = `形状有点像${LANG.ICON[c.id].say}（${c.sim.toFixed(2)}）`; } }
+      if (p > (best ? best.p : 0)) best = { el: e, p, why };
+    }
+    if (best && best.p >= 0.5) return { hit: { el: best.el, sure: best.p >= 0.68, why: "按图标的意思认出来的：" + best.why } };
+    const hides = [];
+    for (const m of ms) for (const h of LANG.hidesBehind(m)) for (const e of pool) if (e.icon.id === h && e.icon.sure && !hides.some((x) => x.n === e.id)) hides.push({ n: e.id, id: h, cn: ICONS.nameOf(e.icon), for: m });
+    return hides.length ? { hides: hides.slice(0, 3) } : null;
+  }
+  // 画出它理解的这一屏、和截图比（sight-redraw.js）：同一屏只算一次
+  let drawMemo = null;
+  function redraw(opt = {}) {
+    const xw = world.win(); if (!frame || !xw) return null;
+    if (!opt.fresh && drawMemo && drawMemo.scene === scene) return drawMemo.r;
+    const ads = adsOf(), regions = struct();
+    const sc = REDRAW.scene({ img: frame, win: xw, els: world.list(xw), panels: structMemo ? structMemo.panels : [], regions, ads, overlay: ovInfo() });
+    const r = { scene: sc, check: REDRAW.compare(frame, sc) };
+    drawMemo = { scene, r };
+    return r;
+  }
+
   // ---------- 看一遍屏幕（只看变了的地方） ----------
   async function perceive(opt = {}) {
     if (perceiving) return perceiving;
@@ -317,6 +410,8 @@ function create(o = {}) {
       });
       gov.record("ocr", st.ocrMs, st.ocrPx); gov.record("cv", st.cvMs, st.ocrPx); if (st.uiaMs) gov.record("uia", st.uiaMs);
       lexPass();
+      try { langPass(); } catch (e) { log("慧眼：认图标出错：" + e.message); }
+      try { applyTips(); } catch (e) {}
       const prevScr = app ? exp.screen(app) : null;
       try { sceneStep(frame, world.win(), prevScr); } catch (e) { log("慧眼：看场面出错：" + e.message); }
       if (app) { try { st.screen = exp.observe({ app, win: world.win(), els: world.list(), overlay: ovInfo() }); } catch (e) {} }
@@ -392,11 +487,19 @@ function create(o = {}) {
     stat.finds++;
     const T0 = now(), P = RELATE.parse(String(what || "").slice(0, 60));
     const st = await perceive();
+    // 「关闭广告 / 关掉广告 / 跳过广告」：先找广告自己的小 × 和「跳过」（别点成窗口的 ×）
+    if (!opt.noLang && LANG_ON && /广告/.test(String(what)) && (LANG.meaningsIn(what).includes("close") || /关|跳过|不看/.test(String(what)))) {
+      const ads = adsOf(), a = ads.find((q) => q.skip || q.close);
+      if (a) { stat.local++; return pack(a.skip || a.close, "广告自己的" + (a.skip ? "「" + String(a.skip.label || "跳过").slice(0, 8) + "」" : "小 ×") + "（" + a.why + "）", true, { perceiveMs: st.total, tok: 0, ms: now() - T0, ad: true }); }
+      // 看出有广告、却没认出它自己的 × / 跳过：不能退回去按「关闭」找——那多半是窗口的 ×，点了把整个软件关了
+      if (ads.length && !look) return { found: false, ad: true, why: "看出这里有广告，但没认出它自己的关闭按钮（× / 跳过）", perceiveMs: st.total, tok: 0, ms: now() - T0 };
+    }
     const key = String(what) + (look ? "|look" : "");
     if (nothere.has(key)) return { ...nothere.get(key), cached: true, ms: now() - T0 };
     const r = world.resolve(P, {});
     const base = { perceiveMs: st.total, tok: 0 };
-    const miss = (o2) => { if (o2.checked === "window") nothere.set(key, o2); return o2; };
+    let hides = null;
+    const miss = (o2) => { if (hides) o2.hides = hides; if (o2.checked === "window") nothere.set(key, o2); return o2; };
     let advice = null;
     if (r.confident) {
       advice = app ? exp.veto({ app, el: r.best.el, win: world.win() }) : null;   // 认得出，但在这个软件里点它老没反应：不急着点，往下换别的办法
@@ -407,7 +510,11 @@ function create(o = {}) {
     // 经验：在这个软件里做成过的（或者第一次用这个软件，按同类软件的经验猜）
     const xp = app && !opt.noExp ? exp.pick({ app, what, cands: r.cands, els: world.list(world.win() || undefined), win: world.win(), dist: LEX.distance }) : null;
     if (xp && !(advice && xp.el === r.best.el)) { stat.local++; stat.exp = (stat.exp || 0) + 1; stat.ms += now() - T0; return pack(xp.el, xp.why, !xp.transfer, { ...base, ms: now() - T0, exp: true, transfer: !!xp.transfer, ...(advice ? { advice } : {}) }); }
-    if (!look || opt.noLook) return { found: false, why: advice || r.why, cands: r.cands.length, ...(advice ? { advice } : {}), ...base, ms: now() - T0 };
+    // 潜在语言：要找的是「设置」「搜索」「关闭」这种意思，屏幕上有这个意思的图标（形状像、软件自己说过、学过）——不用问看图模型
+    const lg = opt.noLang ? null : langPick(what);
+    if (lg && lg.hit && !(advice && lg.hit.el === r.best.el)) { stat.local++; stat.lang = (stat.lang || 0) + 1; stat.ms += now() - T0; return pack(lg.hit.el, lg.hit.why, lg.hit.sure, { ...base, ms: now() - T0, lang: true }); }
+    hides = lg && lg.hides ? lg.hides : null;
+    if (!look || opt.noLook) return { found: false, why: advice || r.why, cands: r.cands.length, ...(advice ? { advice } : {}), ...(hides ? { hides } : {}), ...base, ms: now() - T0 };
     // 拿不准：只让看图模型看。先拼「候选拼图」（最便宜），拼图里没有再盯那一小块；连候选都没有就先扫一眼
     let zone = r.need && r.need.zone, marks = r.need ? r.need.marks : [], tok = 0;
     const win = world.win() || { x: 0, y: 0, w: W_(), h: H_() };
@@ -489,15 +596,26 @@ function create(o = {}) {
     const st = await perceive({ full: !!opt.full });
     const scope = opt.scope === "screen" ? { x: 0, y: 0, w: W_(), h: H_() } : undefined;
     const ov = ovInfo(), xw = world.win();
+    const ads = adsOf();
     let d = world.describe({ diff: opt.diff !== false, scope, max: opt.max || 80, overlay: ov,
-      note: app ? (e) => { try { return exp.hint({ app, el: e, win: xw }); } catch (x) { return ""; } } : null });
+      note: (e) => {
+        const t = [];
+        if (app) { try { const h = exp.hint({ app, el: e, win: xw }); if (h) t.push(h); } catch (x) {} }
+        if (e.icon && !e.text) { const n = ICONS.noteOf(e.icon); if (n) t.push(n); }
+        if (e.inAd) t.push("广告里的，别点"); else if (e.adClose) t.push("关广告用的");
+        return t.join("，");
+      } });
+    if (ads.length && !opt.find) d = { ...d, text: d.text + "\n" + ADS.say(ads, (el) => el.id) };
     if (opt.find) {
       const hit = world.has(opt.find, scope);
       d = { ...d, text: hit.length ? `有「${opt.find}」的：` + hit.slice(0, 12).map((e) => `${e.id} [${KN[e.kind] || e.kind}] ${String(e.label || e.value || "").slice(0, 30)} @${Math.round(((e.box.x + e.box.w / 2) / W_()) * 1000)},${Math.round(((e.box.y + e.box.h / 2) / H_()) * 1000)}`).join("；") : `屏幕上没认出「${opt.find}」`, count: hit.length };
     }
     let sr = [];
     if (!ov && !opt.find && opt.struct !== false) { try { sr = struct(); const sd = STRUCT.describe(sr, xw); if (sd) d = { ...d, text: d.text + "\n" + sd }; } catch (e) { log("慧眼：看结构出错：" + e.message); } }
-    return { ...d, ms: st.total, mode: st.mode, items: items(), ...(ov ? { overlay: ov } : {}), ...(sr.length ? { struct: sr.map((r) => ({ id: r.id, role: r.role, rect: r.rect, conf: r.conf, how: r.how, more: r.more || null, end: r.end || null })) } : {}) };
+    // 画回去对照：画得不太像、或者有一块画不出来，就告诉大模型（这几块它没看懂，可以摸一摸、问看图模型）
+    let chk = null;
+    if (!opt.find && opt.check !== false && xw) { try { chk = redraw().check; if (chk && (chk.score < 0.9 || chk.misses.some((m) => m.cells >= 6))) d = { ...d, text: d.text + "\n" + REDRAW.say(chk, xw) }; } catch (e) { log("慧眼：画回去对照出错：" + e.message); } }
+    return { ...d, ms: st.total, mode: st.mode, items: items(), ...(ov ? { overlay: ov } : {}), ...(chk ? { drawn: { score: chk.score, misses: chk.misses.slice(0, 4) } } : {}), ...(ads.length ? { ads: ads.map((a) => ({ kind: a.kind, rect: a.rect, close: a.close ? a.close.id : null, skip: a.skip ? a.skip.id : null })) } : {}), ...(sr.length ? { struct: sr.map((r) => ({ id: r.id, role: r.role, rect: r.rect, conf: r.conf, how: r.how, more: r.more || null, end: r.end || null })) } : {}) };
   }
   async function has(text, opt = {}) { await perceive(); return world.has(text, opt.scope).length > 0; }
   // ---------- 结构：哪块能滚、哪块能打字（sight-struct.js 看出来的 + 经验本里摸过、老师做过、用成过的）----------
@@ -517,7 +635,7 @@ function create(o = {}) {
   return {
     ready, caps: getCaps, canSettle, perceive, find, confirm, reject, settle, hashes: getHashes, see, has, items,
     uiaAllowed, hung, setUia: (v) => { uiaOn = !!v; }, uiaOn: () => uiaOn, exp, screen: () => (app ? exp.screen(app) : null),
-    overlay: ovInfo, struct, structPanels: () => (structMemo ? structMemo.panels : []),
+    overlay: ovInfo, struct, structPanels: () => (structMemo ? structMemo.panels : []), ads: adsOf, redraw, rejudge: judgeEl, langPick, noteTip,
     health: () => ({ ...health, gov: gov.metrics(), uiaOff: [...uiaWin.values()].filter((x) => x.off).map((x) => ({ app: x.app, why: x.off })), anim: animTiles.length }),
     world, lex, skills, gaze, gov,
     frame: () => frame, app: () => app, scene: () => scene,

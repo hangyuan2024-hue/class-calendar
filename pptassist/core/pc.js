@@ -29,6 +29,8 @@ const FRAME = require("./sight-frame");
 const TXT = require("./sight-text");
 const HAND = require("./hand");
 const BUTLER = require("./hand-butler");
+const LANG = require("./ui-lang");          // 电脑的潜在语言
+const REDRAW = require("./sight-redraw");   // 画出它理解的界面
 
 const STR = { type: "string" }, INT = { type: "integer" }, NUM = { type: "number" };
 
@@ -93,7 +95,7 @@ function create(o = {}) {
   const available = () => !!(drv && (!drv.available || drv.available()));
 
   // ---------- 慧眼：检测到才用（o.sight=false 关掉；o.sight=true 测试里强开） ----------
-  let sight = null, sightState = null, lastSightFind = null;
+  let sight = null, sightState = null, lastSightFind = null, lastHides = null;
   async function sightOn() {
     if (o.sight === false || !drv) return false;
     if (sightState != null) return sightState;
@@ -258,6 +260,32 @@ function create(o = {}) {
     if (op === "skills") return skillsOf(app);
     if (op === "verdict") { if (typeof a.key !== "string") throw new Error("要写哪一条"); const r = X.verdict({ app, key: a.key, ok: !!a.ok }); X.flush(); note("verdict", { app, ok: !!a.ok, from: "经验地图" }); return r ? { ok: true, ...r } : { ok: false }; }
     if (op === "share") { try { fs.mkdirSync(sightDir(), { recursive: true }); fs.writeFileSync(path.join(sightDir(), "共享.json"), JSON.stringify({ on: !!a.on })); } catch (e) {} return { share: shareOn(), canShare: !!o.expShare }; }
+    // 潜在语言：每条规矩（看得懂的一句话 + 图标原型画出来）和在这台电脑上验证了几次、对了几次
+    if (op === "lang") {
+      const st = X.langOf(app || undefined), rules = LANG.rules();
+      return { rules: Object.entries(rules).map(([k, v]) => ({ key: k, cn: v.cn, kind: v.kind, ok: (st[k] || {}).ok || 0, fail: (st[k] || {}).fail || 0, sh: (st[k] || {}).sh || 0, ...(k.startsWith("icon:") ? { svg: LANG.toSvg(LANG.ICON[k.slice(5)].draw, { sw: 2 }), risk: LANG.ICON[k.slice(5)].risk } : {}) })), handbook: LANG.handbook() };
+    }
+    if (op === "icons") { const sm = X.summary(app); return sm ? sm.ico || [] : []; }
+    // 它眼里的这一屏：照它理解的重新画一张（SVG），和真窗口截图并排给人看；画不像的地方圈出来。截图只在这一下用，不存不传
+    if (op === "redraw" || (op === "ghost" && a.mode === "redraw")) {
+      if (app && drv.windows) { try { const w = ((await drv.windows()) || []).find((z) => String(z.app || "").toLowerCase() === app.toLowerCase()); if (w && drv.focus) { await drv.focus(w.id); await sleep(300); } } catch (e) {} }
+      try { await sight.perceive({}); } catch (e) {}
+      const cur = sight.app(), fr = sight.frame();
+      if (!cur || !fr || !sight.world.win()) return { ok: false, note: "没认出现在前面是哪个软件" };
+      if (app && cur.toLowerCase() !== app.toLowerCase()) return { ok: false, note: `前面是「${cur}」，不是「${app}」：先把它打开` };
+      const rd = sight.redraw({ fresh: true }); if (!rd) return { ok: false, note: "画不出来" };
+      const svg = REDRAW.svg(rd.scene, { miss: rd.check }), W0 = rd.scene.win;
+      if (op === "ghost") {
+        if (!drv.intent) return { ok: false, note: "这台电脑上画不了（没有意图层）" };
+        const ms = Math.max(3000, Math.min(60000, +a.ms || 12000));
+        const shown = drv.intent({ op: "redraw", svg: REDRAW.svg(rd.scene, { miss: rd.check, labels: true }), x: W0.x / fr.w, y: W0.y / fr.h, w: W0.w / fr.w, h: W0.h / fr.h, title: `它眼里的「${cur}」：画得像 ${Math.round(rd.check.score * 100)}%`, ms });
+        return shown === false ? { ok: false, note: "意图层关着（pc_health overlay=true 打开），画不出来" } : { ok: true, app: cur, ms, score: rd.check.score };
+      }
+      let shot = null;
+      try { const im = RASTER.crop(fr, W0.x, W0.y, W0.w, W0.h), k = Math.min(1, 1100 / W0.w); shot = RASTER.toDataUrl(k < 1 ? RASTER.scale(im, Math.round(W0.w * k), Math.round(W0.h * k)) : im); } catch (e) { shot = null; }
+      const icons = rd.scene.items.filter((i) => i.t === "glyph").map((g) => ({ id: g.id, means: g.means, guess: g.guess ? (LANG.ICON[g.guess] || {}).cn : "", src: g.src, p: g.p, tip: g.tip, ad: g.ad, x: g.x, y: g.y, w: g.w, h: g.h }));
+      return { ok: true, app: cur, svg, shot, win: W0, score: rd.check.score, misses: rd.check.misses, cells: rd.check.cells, counts: rd.scene.counts, icons, marks: rd.scene.marks.map((m) => ({ t: m.t, x: m.x, y: m.y, w: m.w, h: m.h })) };
+    }
     if (op === "ghost") {
       if (!drv.intent) return { ok: false, note: "这台电脑上画不了（没有意图层）" };
       // 那个软件的窗口拿到前面（只是切换窗口，不点不按），看一眼认出窗口在哪
@@ -427,6 +455,102 @@ function create(o = {}) {
     }
     return null;
   }
+  // ---------- 潜在语言：广告别点、点图标以前想想它是什么、点完核对它是不是这个意思（实践验证）----------
+  function adGate(xel, a) {
+    if (!xel || !sightState || !sight || a.force) return null;
+    let ads = []; try { ads = sight.ads(); } catch (e) { return null; }
+    if (!xel.inAd || xel.adClose || /广告/.test(String(a.query || "") + String(a.label || ""))) return null;
+    const ad = ads[xel.inAd - 1], cl = ad && (ad.skip || ad.close);
+    note("ad-skip", { what: String(xel.label || "").slice(0, 20) });
+    try { const xa = sight.app(); if (xa) sight.exp.langNote({ app: xa, rule: "ad:" + (ad && ad.kind === "popup" ? "ad-skip" : "ad-label"), ok: true }); } catch (e) {}
+    return { ad: true, note: `没点：「${String(xel.label || "这里").slice(0, 16)}」在广告里（${ad ? ad.why : "像广告"}），点了多半会跳到广告页。` + (cl ? `要关这个广告点 ${cl.id} 号${ad.skip ? "「" + String(ad.skip.label || "跳过").slice(0, 8) + "」" : "小 ×"}。` : "") + "老师真要点它，再用 force=true" };
+  }
+  const textsNear = (el) => { if (!el || !el.box || !sight) return []; const r = { x: el.box.x - 340, y: el.box.y - 260, w: el.box.w + 680, h: el.box.h + 520 }; return sight.world.list(r).filter((e) => e.kind === "text").map((e) => String(e.label || e.text || "")).filter(Boolean); };
+  // 点了一个认得意思的图标以后：看到的结果和这个意思该有的结果对不对得上（设置 → 换一页 / 弹框、上面写着「设置」；表情 → 冒出一个面板……）
+  function verifyIcon(xel, xa, rr, before, heard) {
+    const j = xel && xel.icon; if (!j || !xa || !rr || !xel.shape || !xel.shape.code) return null;
+    const X = sight.exp, fresh = textsNear(xel).filter((t) => !before.includes(t)), seen = new Set([rr.res]);
+    if ((rr.res === "local" || rr.res === "away" || rr.res === "page") && fresh.length >= 2) seen.add("popup");
+    if (rr.res === "overlay") seen.add("popup");
+    if (heard && heard.heard) seen.add("sound");
+    if (heard && heard.pause && heard.quiet) seen.add("quiet");
+    const sh = xel.shape;
+    if (!j.id) { const ok = rr.res !== "none"; X.iconNote({ app: xa, code: sh.code, key: sh.key, path: sh.path, means: "名:" + j.cn, ok, fail: !ok }); return { ok, cn: j.cn }; }
+    const ic = LANG.ICON[j.id]; if (!ic || !(ic.expect || []).length) return null;
+    const ok = ic.expect.some((e) => seen.has(e) || (e === "focus" && (seen.has("local") || seen.has("away"))) || (e === "gone" && seen.has("page")) || (e === "any" && rr.res !== "none"));
+    const strong = ok && !!ic.hint && ic.hint.test([...fresh, sight.world.title() || ""].join(" "));
+    X.iconNote({ app: xa, code: sh.code, key: sh.key, path: sh.path, means: j.id, ok, fail: !ok, ...(strong ? { how: "ok" } : {}) });
+    X.langNote({ app: xa, rule: "icon:" + j.id, ok });
+    if (xel.hover && xel.hover.changed) X.langNote({ app: xa, rule: "cue:hover", ok: rr.res !== "none" });
+    return { ok, strong, means: j.id, cn: ic.cn, saw: [...seen].join("/") };
+  }
+  // 一小块截图（BGRA）复制出来（鼠标移上去前后比）
+  function cropOf(F, R) { const out = Buffer.alloc(R.w * R.h * 4); for (let y = 0; y < R.h; y++) { const sy = Math.min(F.h - 1, R.y + y); F.data.copy(out, y * R.w * 4, (sy * F.w + R.x) * 4, (sy * F.w + Math.min(F.w, R.x + R.w)) * 4); } return out; }
+  // 鼠标移上去前后：变没变、怎么变的（变亮 / 变暗 / 出现边框 / 出现下划线 / 变了颜色）
+  function hoverDiff(A, B, R, b) {
+    let n = 0, ch = 0, ring = 0, ringN = 0, low = 0, lowN = 0, dl = 0;
+    const L = (buf, i) => (buf[i + 2] * 77 + buf[i + 1] * 150 + buf[i] * 29) >> 8;
+    for (let y = 0; y < R.h; y++) for (let x = 0; x < R.w; x++) {
+      const i = (y * R.w + x) * 4, d = Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2]));
+      const edge = x < 3 || y < 3 || x >= R.w - 3 || y >= R.h - 3, bottom = y >= R.h - 6 && y < R.h - 1;
+      n++; if (edge) ringN++; if (bottom) lowN++;
+      if (d > 18) { ch++; if (edge) ring++; if (bottom) low++; dl += L(B, i) - L(A, i); }
+    }
+    const frac = ch / Math.max(1, n);
+    if (frac < 0.03) return { changed: false, how: "", frac: Math.round(frac * 100) / 100 };
+    const how = low / Math.max(1, ch) > 0.6 && low / Math.max(1, lowN) > 0.4 ? "出现下划线" : ring / Math.max(1, ch) > 0.55 && frac < 0.5 ? "出现边框" : dl / ch > 8 ? "变亮了" : dl / ch < -8 ? "变暗了" : "变了颜色";
+    return { changed: true, how, frac: Math.round(frac * 100) / 100 };
+  }
+  // 鼠标移上去看看（不点）：它会不会变、鼠标变成什么形状、停一会儿冒不冒出提示——提示就是软件自己说它叫什么
+  async function hoverProbe(el, opt = {}) {
+    if (!el || !el.box || !sight || !sight.frame()) return null;
+    const F0 = sight.frame(), b = el.box, R = { x: Math.max(0, Math.round(b.x - 4)), y: Math.max(0, Math.round(b.y - 4)), w: 0, h: 0 };
+    R.w = Math.max(4, Math.min(F0.w - R.x, Math.round(b.w + 8))); R.h = Math.max(4, Math.min(F0.h - R.y, Math.round(b.h + 8)));
+    const A = cropOf(F0, R), before = new Set(sight.world.list().filter((e) => e.kind === "text").map((e) => e.id));
+    const x = (b.x + b.w / 2) / F0.w, y = (b.y + b.h / 2) / F0.h;
+    await act({ kind: "look", label: "鼠标移到「" + String(el.label || "这个图标").slice(0, 12) + "」上看看" }, hm.moveTo(x, y));
+    await sleep(opt.feelMs || 180);
+    try { await sight.perceive(); } catch (e) {}
+    const F1 = sight.frame(), fb = F1 && F1.w === F0.w ? hoverDiff(A, cropOf(F1, R), R, b) : { changed: false, how: "" };
+    let cursor = null; try { const r = drv.probe ? await drv.probe({ x, y }) : null; cursor = (r && r.shape) || null; } catch (e) {}
+    let tip = "", tipEls = [];
+    if (opt.tip !== false) {
+      await sleep(opt.tipMs || 850);
+      try { await sight.perceive(); } catch (e) {}
+      const zone = { x: b.x - 170, y: b.y - 80, w: b.w + 340, h: b.h + 170 }, inEl = (e) => e.box.x >= b.x - 2 && e.box.y >= b.y - 2 && e.box.x + e.box.w <= b.x + b.w + 2 && e.box.y + e.box.h <= b.y + b.h + 2;
+      const fresh = sight.world.list(zone).filter((e) => e.kind === "text" && !before.has(e.id) && !inEl(e));
+      if (fresh.length && fresh.length <= 3) tipEls = fresh;
+      if (fresh.length && fresh.length <= 3) tip = fresh.map((e) => String(e.label || e.text || "")).join(" ").trim().slice(0, 24);
+    }
+    // 记下来：这个东西会动（多半能点）、软件叫它什么（下次不用再移上去看）
+    //   移上去以后那一块重新看过，世界里的它可能是个新对象（编号不变）：两个都记上，判断用新的
+    const live = sight.world.get(el.id), same = live && live !== el && live.box && Math.abs(live.box.x - b.x) <= 6 && Math.abs(live.box.y - b.y) <= 6 ? live : null;
+    el.hover = { changed: fb.changed, how: fb.how, cursor, tip, at: now() };
+    if (tip) el.tip = tip;
+    if (same) { same.hover = el.hover; if (tip) same.tip = tip; if (!(same.shape && same.shape.code) && el.shape && el.shape.code) same.shape = el.shape; }   // 移上去时底色变了，重看的那一下可能没抠出笔画：用移上去之前的长相
+    const xa = sight.app();
+    if (xa && el.shape && el.shape.code) {
+      if (tip) { const m = LANG.meaningOfWords(tip); sight.exp.iconNote({ app: xa, code: el.shape.code, key: el.shape.key, path: el.shape.path, means: m || "名:" + tip.slice(0, 16), how: "tip", tip }); sight.exp.langNote({ app: xa, rule: "cue:tooltip", ok: true }); }
+      if (el.icon && el.icon.id && tip) { const m = LANG.meaningOfWords(tip); if (m) sight.exp.langNote({ app: xa, rule: "icon:" + el.icon.id, ok: m === el.icon.id }); }
+    }
+    try { sight.rejudge(same || el); } catch (e) {}
+    if (tipEls.length) try { sight.noteTip(same || el, tipEls); } catch (e) {}
+    return el.hover;
+  }
+  // 要找的「设置」屏幕上没有：常藏在 ≡ / ⋯ / 头像点开的菜单里——点开看看，找到了就交回去点；没有就按 Esc 关上
+  async function hideFind(what, hides) {
+    for (const h of (hides || []).slice(0, 2)) {
+      const el = sight.world.get(h.n); if (!el || !el.box) continue;
+      const F = sight.frame(), x = (el.box.x + el.box.w / 2) / F.w, y = (el.box.y + el.box.h / 2) / F.h;
+      const ch = await clickChecked(x, y, { label: h.cn, query: h.cn, el, how: "lang" });
+      if (!ch || ch.refused || !ch.changed) continue;
+      let s2 = null; try { s2 = await sight.find(null, what, { noLang: false }); } catch (e) { s2 = null; }
+      if (s2 && s2.found) return { ...packSight(s2), opened: { n: h.n, cn: h.cn }, note: `「${what}」藏在 ${h.n} 号「${h.cn}」里，点开找到的` };
+      try { await keys("esc", { label: "没在这个菜单里，关上" }); } catch (e) {}
+      await calm(200, { max: 900 });
+    }
+    return null;
+  }
   function altsFor(el, xa, xw) {
     if (!el || !el.box) return [];
     const pool = sight.world.list().filter((e) => e !== el && e.kind === el.kind && !e.blocked && e.label && Math.abs(e.box.x - el.box.x) < 40 && (e.tone || "") !== (el.tone || ""));
@@ -574,6 +698,7 @@ function create(o = {}) {
         if (h) { ch.heard = h; if (h.heard && ch.changed === false) { ch.changed = true; ch.res = ch.res || "away"; } }
       } catch (e) { log("听：核对放没放起来出错：" + e.message); }
     }
+    if (ch && ch._ic) { const k = ch._ic; delete ch._ic; try { const v = verifyIcon(k.xel, k.xa, k.rr, k.near0, ch.heard); if (v) ch.icon = v; } catch (e) { log("核对图标的意思出错：" + e.message); } }
     return ch;
   }
   async function clickChecked0(x, y, a = {}) {
@@ -581,7 +706,10 @@ function create(o = {}) {
     if (settleOk() && o.checkClick !== false) {
       // 经验：这个东西（或这个软件里同种东西）单击没反应、双击才行——直接双击，省得大模型再来一轮
       const xa = sight.app(), xw = sight.world.win(), xel = worldElAt(x, y, a.el && a.el.id);
-      if (!a.force) { const g = gate(xel, xa, xw); if (g) return { refused: true, changed: false, ...g }; }
+      if (!a.force) { const g = gate(xel, xa, xw) || adGate(xel, a); if (g) return { refused: true, changed: false, ...g }; }
+      // 认出来是「发送 / 删除 / 打电话 / 付钱」这类图标：就算说法里没写，也当有风险的（倒数，老师能拦）
+      if (xel && xel.icon && xel.icon.sure && LANG.RISKY.has(xel.icon.risk) && !a.risky) a = { ...a, risky: true };
+      const near0 = xel && xel.icon ? textsNear(xel) : null;
       let dbl = null;
       if (!a.double && !a.button && xel && xa) { dbl = sight.exp.wantDouble({ app: xa, el: xel, win: xw }); if (dbl) a = { ...a, double: true }; }
       const pred = xel && xa ? sight.exp.predict({ app: xa, el: xel, win: xw }) : null;
@@ -608,7 +736,7 @@ function create(o = {}) {
             if (st2.changed) return { changed: true, settled: st2.stable, ms: st.ms + st2.ms, res: rr2.res, say: rr2.say, ov: rr2.ov, dbl: "单击没反应，双击了一下就好了（" + why + "，已经记住）" };
           }
         }
-        return { changed: st.changed, settled: st.stable, ms: st.ms, res: rr.res, say: rr.say, ov: rr.ov, ...(match ? { match } : {}), ...(dbl ? { dbl: dbl + "，按经验直接双击了" } : {}) };
+        return { changed: st.changed, settled: st.stable, ms: st.ms, res: rr.res, say: rr.say, ov: rr.ov, ...(match ? { match } : {}), ...(dbl ? { dbl: dbl + "，按经验直接双击了" } : {}), ...(near0 ? { _ic: { xel, xa, rr, near0 } } : {}) };
       } catch (e) { log("等画面稳没成：" + e.message); return null; }
     }
     let prevShot = null;
@@ -619,6 +747,7 @@ function create(o = {}) {
     let after = null; try { after = await drv.grab(); } catch (e) { return null; }
     return changeAround(prevShot, after, x, y);
   }
+  const iconSay = (ch) => (ch && ch.icon ? (ch.icon.ok ? `（图标「${ch.icon.cn}」的意思核对上了${ch.icon.strong ? "，打开的就是它" : ""}）` : `（以为是「${ch.icon.cn}」，结果不像：记下了，下次不这么认）`) : "");
   const NOCHANGE = "点了，但画面一点没变：多半没点中（位置不对、点到了不能点的地方），或者这个软件不认模拟点击。别当成已经成功——先 pc_look 看一眼，或换个说法 pc_find 再找、或用快捷键";
   // 点完是什么局面，说给大模型听（弹框了要先处理弹框，别再去点背后的东西）
   function clickSay(ch) {
@@ -810,6 +939,7 @@ function create(o = {}) {
       }
       let s2 = null;
       try { s2 = await sight.find(look && !visionBad ? look : null, what, { hint: a.hint }); } catch (e) { log("慧眼找东西出错，退回原来的找法：" + e.message); }
+      lastHides = s2 && !s2.found && s2.hides ? s2.hides : null;
       if (s2 && s2.found && s2.sure) return packSight(s2);
       if (s2 && s2.found && look && !visionBad && sight.frame()) {   // 看图模型框出来、但没对上本地框：画红圈核对一次
         const shot = sight.frame();
@@ -818,6 +948,8 @@ function create(o = {}) {
       // 看图模型已经看过整个窗口、说没有：原来的找法（再看三四次大图）多半也找不到，不白花时间
       // 经验拦下的：屏幕上认得出它，但在这个软件里点它老没反应——不再用老办法硬找，告诉大模型换个办法
       if (s2 && !s2.found && s2.advice) { failFinds++; return { found: false, note: s2.advice + "：别再点它，换个说法找别的入口，或者问老师", how: "经验" }; }
+      // 要关广告、但没认出广告自己的 × / 跳过：停下来说清楚——往下按名字找多半会找到窗口的「关闭」，点了把软件关了
+      if (s2 && !s2.found && s2.ad) { failFinds++; return { found: false, note: `${s2.why}：没点（窗口右上角的 × 会把整个软件关掉）。可以等它自己消失、按 Esc 试试，或者请老师点一下`, how: "慧眼" }; }
       if (s2 && !s2.found && s2.checked === "window") { failFinds++; return { found: false, note: `屏幕上没找到「${what}」（${s2.why}）：可能被挡住了、要滚动、或者要先打开别的界面`, how: "慧眼" }; }
       if (s2) log(`慧眼没找准「${what}」（${s2.why || s2.how || ""}），退回原来的找法`);
       lastSightFind = null;
@@ -829,7 +961,8 @@ function create(o = {}) {
     lastUi = { window: r.window, items };
     const vis = items.filter((it) => !it.cover);
     const want = core(what);
-    const ranked = vis.map((it) => { const b = score(it.name, what); return { it, s: b ? b + (want.scope ? (it.scope === want.scope ? 10 : -10) : SCOPE_BONUS[it.scope] || 0) : 0 }; }).filter((x) => x.s > 0).sort((p, q) => q.s - p.s);
+    const adAsk = /广告/.test(what);   // 要关广告：只认名字里带着广告 / 跳过的，别按「关闭」两个字对到窗口的 ×
+    const ranked = vis.filter((it) => !adAsk || /广告|跳过|skip|\bad\b/i.test(String(it.name || ""))).map((it) => { const b = score(it.name, what); return { it, s: b ? b + (want.scope ? (it.scope === want.scope ? 10 : -10) : SCOPE_BONUS[it.scope] || 0) : 0 }; }).filter((x) => x.s > 0).sort((p, q) => q.s - p.s);
     const pack = (it, how, sure = true) => {
       failFinds = 0;
       const c = { x: Math.round((it.x + it.w / 2) * 1000), y: Math.round((it.y + it.h / 2) * 1000) };
@@ -934,7 +1067,7 @@ function create(o = {}) {
     const xn = (ch && ch.dbl ? "；" + ch.dbl : "") + (ch && ch.match ? "（" + ch.match + "）" : "");
     if (ch && !ch.changed) return { ...r, clicked: true, changed: false, note: NOCHANGE + xn };
     const cs = clickSay(ch);
-    return { ...r, clicked: true, ...(ch ? { changed: true, ...(ch.res ? { result: ch.res } : {}), ...(ch.heard ? { heard: ch.heard } : {}) } : {}), note: (cs ? "找到并点了：" + cs : "找到并点了；看结果用 pc_see") + xn };
+    return { ...r, clicked: true, ...(ch ? { changed: true, ...(ch.res ? { result: ch.res } : {}), ...(ch.heard ? { heard: ch.heard } : {}), ...(ch.icon ? { icon: ch.icon } : {}) } : {}), note: (cs ? "找到并点了：" + cs : "找到并点了；看结果用 pc_see") + xn + iconSay(ch) };
   }
 
   // ---------- 执行命令 ----------
@@ -1322,9 +1455,12 @@ function create(o = {}) {
               const r2 = await scrollFind(a.what);
               if (r2) r = { ...r2, note: `翻着找到的（${r2.scrolled.id} ${r2.scrolled.dir === "down" ? "往下" : "往上"}翻了 ${r2.scrolled.times} 下）` };
             }
+            // 还是没有：潜在语言说「设置」常藏在 ≡ / ⋯ / 头像点开的菜单里——点开看看
+            if (!r.found && lastHides && lastHides.length && a.click !== false && (await sightOn())) { const r3 = await hideFind(a.what, lastHides); if (r3) r = r3; }
             if (r.found && a.click !== false) {
               if (r.sure === false) return { ...r, clicked: false, note: "找到一个像的，但核对时不太像，没点：换个说法再找（说清楚在窗口哪一块、长什么样），或者让老师点一下" };
               const cr = await clickFound(r, a);
+              if (r.opened) return { ...cr, opened: r.opened, note: r.note + "；" + (cr.note || "") };
               return r.scrolled ? { ...cr, scrolled: r.scrolled, note: r.note + "；" + (cr.note || "") } : cr;
             }
             return r;
@@ -1352,7 +1488,7 @@ function create(o = {}) {
             const mv = (moved ? `（你看完以后它挪了地方，按名字「${what}」重新找到才点的）` : "") + (ch && ch.dbl ? "；" + ch.dbl : "") + (ch && ch.match ? "（" + ch.match + "）" : "");
             if (ch && !ch.changed) return { ok: true, changed: false, note: NOCHANGE + mv };
             const cs = clickSay(ch);
-            return { ok: true, ...(ch ? { changed: true, ...(ch.res ? { result: ch.res } : {}), ...(ch.heard ? { heard: ch.heard } : {}) } : {}), note: (cs ? "点完了：" + cs : "点完了；看结果用 pc_see") + mv };
+            return { ok: true, ...(ch ? { changed: true, ...(ch.res ? { result: ch.res } : {}), ...(ch.heard ? { heard: ch.heard } : {}), ...(ch.icon ? { icon: ch.icon } : {}) } : {}), note: (cs ? "点完了：" + cs : "点完了；看结果用 pc_see") + mv + iconSay(ch) };
           } },
         { name: "pc_type", desc: "打字。into 写往哪个输入框打（比如「搜索框」「酷狗顶部的搜索框」）：会先找到它、用鼠标点进去再打；不写 into 就打在现在光标所在的地方。enter=true 打完按回车", params: { text: STR, into: STR, enter: { type: "boolean" } }, req: ["text"],
           say: (a) => (a.into ? `在「${String(a.into).slice(0, 16)}」里打「${String(a.text || "").slice(0, 16)}」` : `打字「${String(a.text || "").slice(0, 20)}」`),
@@ -1448,18 +1584,51 @@ function create(o = {}) {
             const v = ear.vol();
             return { ok: true, now: nowSay + (v.mute ? "（但电脑静音了）" : v.level === 0 ? "（但音量是 0）" : ""), recent: recent.map(heardLine), ...(v.level != null ? { volume: Math.round(v.level * 100) } : {}), ...(v.mute ? { mute: true } : {}) };
           } },
-        { name: "pc_explore", desc: "摸清这一页的结构（第一次用一个软件、不知道哪里能打字 / 能滚的时候用）：先看，拿不准的摸一下——鼠标移上去看形状、滚一格看哪块动（会滚回去）、点进空白处看光标闪不闪。不点按钮、不改东西；摸出来的记住，下次直接用", params: {},
+        { name: "pc_hover", desc: "鼠标移到一个东西上看看（不点）：它会不会变亮 / 变暗 / 出现底色（多半能点）、鼠标变成什么形状（小手 = 链接，I = 能打字）、停一会儿冒出来的提示（软件自己说它叫什么）。n 是 pc_see 的编号。拿不准一个图标是干什么的，先用这个，比瞎点安全", params: { n: INT }, req: ["n"],
+          say: (a) => `鼠标移到 ${a.n} 号上看看`,
+          run: async (a) => {
+            await need("把鼠标移到一个图标上看看（不点）");
+            if (!(await sightOn())) return { ok: false, note: "慧眼没开，看不了" };
+            busy("鼠标移上去看看"); await sight.perceive();
+            const el = sight.world.get(+a.n); if (!el || !el.box) return { ok: false, note: `没有 ${a.n} 号：先 pc_see 看一眼` };
+            const h = await hoverProbe(el); if (!h) return { ok: false, note: "没看成" };
+            const j = el.icon, cur = h.cursor === "hand" ? "；鼠标变成小手（链接）" : h.cursor === "ibeam" ? "；鼠标变成「I」（能打字）" : "";
+            return { ok: true, n: el.id, changed: h.changed, how: h.how, cursor: h.cursor, tip: h.tip, ...(j && j.sure ? { means: j.cn } : {}),
+              note: (h.tip ? `提示写着「${h.tip}」` : "没冒出提示") + "；" + (h.changed ? `鼠标移上去${h.how}：多半能点` : "鼠标移上去没变化（不一定能点）") + cur + (j && j.sure ? `；它是「${j.cn}」（${j.how}）` : j && j.cands && j.cands.length ? "；" + (require("./sight-icons").noteOf(j) || "") : "") };
+          } },
+        { name: "pc_explore", desc: "摸清这一页的结构（第一次用一个软件、不知道哪里能打字 / 能滚的时候用）：先看，拿不准的摸一下——鼠标移上去看形状、滚一格看哪块动（会滚回去）、点进空白处看光标闪不闪。不点按钮、不改东西；摸出来的记住，下次直接用；认不准的图标鼠标移上去看提示（软件自己说它叫什么）。icons 摸几个图标（默认 8）；try=true 再把认出来、只会弹菜单 / 面板的图标点一下核对意思（点完按 Esc），发送、删除这类不点", params: { icons: INT, try: { type: "boolean" } },
           say: () => "摸一摸这一页的结构",
-          run: async () => {
-            await need("摸一摸软件的结构（滚一格再滚回去、点一下空白处）");
+          run: async (a = {}) => {
+            await need("摸一摸软件的结构（滚一格再滚回去、点一下空白处、鼠标移到图标上看提示）");
             if (!(await sightOn())) return { ok: false, note: "慧眼没开，摸不了" };
             busy("摸一摸这一页");
             const regs = await structNow(true), out = [];
             for (const r of regs.filter((x) => x.role === "scroll" && x.conf >= 0.15 && !(x.how && x.how.wheel)).slice(0, 3)) out.push(await probeScroll(r));
             for (const r of regs.filter((x) => x.role === "type" && !x.field && x.conf >= 0.25 && !(x.how && x.how.caret)).slice(0, 2)) out.push(await probeType(r));
+            // 图标：认不准的鼠标移上去看看（不点）——软件自己会说它叫什么；移上去会变的多半能点
+            const xw = sight.world.win(); try { sight.ads(); } catch (e) {}
+            // 先摸完全认不出的，再摸只是「形状像」的（认定了、但没验证过）；摸过的不再摸
+            const rank = (e) => (!e.icon || !e.icon.sure ? 0 : 1);
+            const pool = sight.world.list(xw || undefined).filter((e) => e.kind !== "text" && !e.text && e.shape && e.shape.code && !(e.icon && e.icon.sure && e.icon.src !== "shape") && !e.inAd && !e.blocked && !(e.hover && e.hover.at))
+              .map((e, i) => ({ e, i })).sort((p, q) => rank(p.e) - rank(q.e) || p.i - q.i).map((x) => x.e);
+            const icons = [];
+            for (const e of pool.slice(0, a.icons == null ? 8 : Math.max(0, Math.min(20, a.icons | 0)))) { const h = await hoverProbe(e); if (h) icons.push({ n: e.id, tip: h.tip || "", changed: h.changed, how: h.how || "", cursor: h.cursor || "", means: e.icon && e.icon.sure ? e.icon.cn : "" }); }
+            // 实践验证（老师允许 try=true 才做）：形状认出来、只会弹出菜单 / 面板的图标点一下，看对不对，点完按 Esc 关上；发送、删除、打电话、录音这类一律不试
+            const tried = [];
+            if (a.try) {
+              await sight.perceive();
+              const cand = sight.world.list(xw || undefined).filter((e) => e.icon && e.icon.sure && e.icon.id && LANG.TRY_OK.has(LANG.ICON[e.icon.id].risk) && (LANG.ICON[e.icon.id].expect || []).every((x) => x === "popup" || x === "overlay") && !e.inAd && !e.blocked).slice(0, 3);
+              for (const e of cand) {
+                const F = sight.frame(), x = (e.box.x + e.box.w / 2) / F.w, y = (e.box.y + e.box.h / 2) / F.h;
+                const ch = await clickChecked(x, y, { label: e.label || e.icon.cn, query: e.icon.cn, el: e, how: "lang" });
+                tried.push({ n: e.id, means: e.icon.cn, ok: !!(ch && ch.icon && ch.icon.ok), saw: ch && ch.res });
+                if (ch && ch.changed) { try { await keys("esc", { label: "看完了，关上" }); } catch (x2) {} await calm(200, { max: 900 }); }
+              }
+            }
             try { sight.exp.flush(); } catch (e) {}
             const after = await structNow(true);
-            return { ok: true, probed: out, struct: STRUCT.describe(after, sight.world.win()) || "这一页没看出能滚、能打字的地方" };
+            const isay = icons.length ? `；摸了 ${icons.length} 个图标：` + icons.map((i) => `${i.n} 号${i.tip ? "提示「" + i.tip + "」" : i.means ? "是「" + i.means + "」" : ""}${i.changed ? "（移上去" + i.how + "，能点）" : ""}`).join("、") : "";
+            return { ok: true, probed: out, icons, ...(tried.length ? { tried } : {}), struct: (STRUCT.describe(after, sight.world.win()) || "这一页没看出能滚、能打字的地方") + isay };
           } },
         { name: "pc_look", desc: "截一张屏幕给能看图的模型看：question 写想知道什么（屏幕上开着什么、现在在哪个界面、刚才点对了没有）。要找东西的位置用 pc_find", params: { question: STR, find: STR },
           say: (a) => (a.find ? `在屏幕上找「${a.find}」` : "看一眼屏幕"),

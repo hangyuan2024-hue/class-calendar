@@ -131,6 +131,8 @@ function create(o = {}) {
     // 3. 本地 CV 把字的笔画框成了小块（落在一段字里面的）：不是控件，丢掉
     const texts0 = fresh.filter((e) => e.kind === "text");
     for (let i = fresh.length - 1; i >= 0; i--) { const c = fresh[i]; if (c.kind !== "text" && texts0.some((t) => covers(t.box, c.box) > 0.6 && area(c.box) < area(t.box) * 1.5)) fresh.splice(i, 1); }
+    //    字下面紧贴着的一道细线（链接的下划线）：也不是控件
+    for (let i = fresh.length - 1; i >= 0; i--) { const c = fresh[i]; if (c.kind === "text") continue; const thin = c.box.h <= 14 && c.box.w >= c.box.h * 1.4; if (thin && texts0.some((t) => c.box.y >= t.box.y + t.box.h * 0.6 && c.box.y <= t.box.y + t.box.h + 4 && Math.min(c.box.x + c.box.w, t.box.x + t.box.w) - Math.max(c.box.x, t.box.x) >= c.box.w * 0.7)) fresh.splice(i, 1); }
     //    字落在框里：这个框就是「写着这几个字」的控件；字块记下属于谁
     const ctrls = fresh.filter((e) => e.kind !== "text");
     for (const t of fresh.filter((e) => e.kind === "text")) {
@@ -146,7 +148,9 @@ function create(o = {}) {
     // 4. 找回旧编号、放进表里。记住它以前写着什么（搜索框打了字以后占位字没了，但它还是那个搜索框——人也是这么记的）
     //    这次新框出来的、和没重看的旧东西几乎重合的（同一个图标两种框法），不重复记
     const keep = [...els.values()].filter((x) => x.kind !== "text");
-    for (let i = fresh.length - 1; i >= 0; i--) { const e = fresh[i]; if (e.kind !== "text" && keep.some((x) => covers(x.box, e.box) > 0.7 || covers(e.box, x.box) > 0.7)) fresh.splice(i, 1); }
+    //    只算大小差不多的（面积差不到 2.5 倍）：一整条侧栏罩着里面的小图标不算「重复」——不然鼠标移上去、那一块重看以后，侧栏里的图标全没了
+    const dup = (x, e) => (covers(x.box, e.box) > 0.7 || covers(e.box, x.box) > 0.7) && Math.max(area(x.box), area(e.box)) <= Math.min(area(x.box), area(e.box)) * 2.5;
+    for (let i = fresh.length - 1; i >= 0; i--) { const e = fresh[i]; if (e.kind !== "text" && keep.some((x) => dup(x, e))) fresh.splice(i, 1); }
     for (const e of fresh) {
       const old = matchOld(e, gone);
       if (old) {
@@ -343,6 +347,7 @@ function create(o = {}) {
       if (CLICKY.has(e.kind) && e.kind !== "text") s += 0.03;               // 一样像：能点的控件优先于纯文字
       if (e.kind === "text" && e.owner && els.has(e.owner)) s -= 0.04;        // 字有主人：让给主人
       if (e.cover) s *= 0.3;
+      if (e.tipOf && e.tipOf !== e.id && els.has(e.tipOf)) s *= 0.4;         // 鼠标移上去冒出的提示：是那个图标的名字条，不是要点的东西
       scored.push({ el: e, score: Math.round(s * 1000) / 1000, t, k, g, r });
     }
     // 字对不上任何东西，但要的是一种控件（「搜索框」里已经打了别的字）：这一片里这种控件只有一个，就是它
