@@ -334,7 +334,29 @@ function create(opt = {}) {
       add({ kind: "icon", glyph: "close", name: "关闭", tip: "关闭", x: sx + sw - 32, y: sy + 16, w: 14, h: 14, color: [110, 110, 110], click: () => later(() => { st.wsettings = false; }) });
     }
   }
+  // ---------- 打字会出的毛病（测打字的稳当）----------
+  //   opt.ime：中文输入法开着——按 Unicode 送进来的英文字母被它截去当拼音，出来的是别的字（乱码）；drv.imeOff 关掉就好
+  //   opt.burstDrop：一下子送进来一长串（一次超过 8 个字）会丢字（每 6 个丢 1 个）
+  //   输入框支持 Ctrl+A 全选、退格、Ctrl+V 粘贴（剪贴板里是字的时候）
+  st.imeOpen = !!opt.ime; st.sel = false; st.clipText = null; st.typedRaw = [];
+  function garble(s0) {
+    st.typedRaw.push(s0);
+    let s = s0;
+    if (opt.burstDrop && s.length > 8) s = [...s].filter((c, i) => i % 6 !== 5).join("");
+    if (st.imeOpen) s = s.replace(/[A-Za-z]/g, (c) => "阿吧从的饿发个和"[c.toLowerCase().charCodeAt(0) % 8]);
+    return s;
+  }
+  // 往现在点进去的那个输入框里改字（f：旧字 → 新字）；全选着的时候先清空
+  function edit(f) {
+    const cur = WECHAT ? (st.focusIn === "search" ? st.wsearch : st.inputText) : st.search;
+    const nv = f(st.sel ? "" : cur); st.sel = false;
+    if (WECHAT) { if (st.focusIn === "search") { st.wsearch = nv.slice(0, 20); st.listScroll = 0; } else st.inputText = nv; } else st.search = nv.slice(0, 30);
+  }
   function key(vk) {
+    if (st.focused && st.ctrl && vk === 65) { st.sel = true; return; }                                       // Ctrl+A
+    if (st.focused && st.ctrl && vk === 86 && st.clipText != null) { const t = st.clipText; later(() => edit((v) => v + t), 30); return; }   // Ctrl+V（字）
+    if (st.focused && vk === 8) { later(() => edit((v) => v.slice(0, -1)), 20); return; }                     // 退格（全选着就是清空）
+    if (vk !== 16 && vk !== 17) st.sel = false;
     if (vk === 27 && (st.menu || st.emoji || st.wsettings)) { st.menu = null; st.emoji = false; if (st.wsettings) later(() => { st.wsettings = false; }); return; }
     if (WECHAT) {
       if (st.focused && st.focusIn === "search" && (vk === 13 || vk === 27)) { const m = vk === 13 ? listNames()[0] : null; later(() => { if (m) { st.chat = m; st.unread[m] = 0; st.msgOff = 0; } st.focused = false; st.focusIn = ""; st.wsearch = ""; }); return; }
@@ -474,6 +496,10 @@ function create(opt = {}) {
     watch: async (on) => { st.watching = !!on; return true; },
     onUser: (cb) => { listeners.add(cb); },
     clipFiles: async (paths) => { st.clip = paths.slice(); return true; },
+    imeOff: async () => { if (!opt.ime) return -1; const was = st.imeOpen ? 1 : 0; st.imeOpen = false; st.imeOffs = (st.imeOffs || 0) + 1; return opt.imeStuck ? (st.imeOpen = true, was) : was; },
+    imeRestore: async (v) => { if (Number(v) === 1) st.imeOpen = true; return true; },
+    clipText: async (t) => { const keep = { text: st.clipText, files: st.clip }; st.clipText = String(t); st.clip = null; st.pastes = (st.pastes || 0) + 1; return keep; },
+    clipRestore: async (keep) => { if (keep) { st.clipText = keep.text; st.clip = keep.files; } return true; },
     cursor: async () => ({ cursor: { ...st.cur } }),
     probe: async () => { flush(); return { shape: shapeAt(st.cur), caret: null }; },
     listen: async (on) => { st.audioOn = !!on; aLast = now(); return { ok: true, rate: SR }; },
@@ -500,7 +526,7 @@ function create(opt = {}) {
           if (dragStart(px, py)) { if (st.drag.kind === "move") st.lastBand = { px, py, t }; continue; }
         }
         if (e.t === "down") downs.push({ px: e.x * (SW - 1), py: e.y * (SH - 1) });
-        else if (e.t === "text") { if (st.focused) { const s = e.s; later(() => { if (WECHAT) { if (st.focusIn === "search") { st.wsearch = (st.wsearch + s).slice(0, 20); st.listScroll = 0; } else st.inputText += s; } else st.search = (st.search + s).slice(0, 30); }, 30); } }
+        else if (e.t === "text") { if (st.focused) { const s = garble(e.s); later(() => edit((v) => v + s), 30); } }
         else if (e.t === "wheel") { st.wheels++; wheel(e.d); }
         else if (e.t === "key" && e.vk === 17) st.ctrl = !!e.down;
         else if (e.t === "key" && e.vk === 91) st.winKey = !!e.down;
@@ -606,7 +632,9 @@ function create(opt = {}) {
     if (!v || rms < 0.01 || Math.abs(secs - v.secs) > v.secs * 0.35 + 0.6) return "";
     return v.text;
   }
-  return { st, drv, render, layout, where, waitIdle, user, typeUser, incoming, sound, fakeHear, W: SW, H: SH, WIN: WP, SONGS, textW, scale: SC };
+  // 测试用：别人把窗口挪了一下（不是捞小智挪的）
+  const moveWin = (dx, dy) => { XF = true; WP.x += Math.round(dx); WP.y += Math.round(dy); };
+  return { st, drv, render, layout, where, waitIdle, moveWin, user, typeUser, incoming, sound, fakeHear, W: SW, H: SH, WIN: WP, SONGS, textW, scale: SC };
 }
 
 // 「知道答案」的看图模型：靠 sight-gaze 传来的 meta（裁的哪块、几号框在哪）回答；answer(q) 给出正确位置（屏幕像素）

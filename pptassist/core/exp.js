@@ -484,7 +484,13 @@ function create(o = {}) {
   }
   // 这个东西点了通常是哪一种（次数最多的那种，至少点过 2 次、过半才算）
   function effMain(E) { const F = E && E.eff; if (!F) return null; const tot = Object.values(F).reduce((x, y) => x + y, 0); if (tot < 2) return null; const [k, n] = Object.entries(F).sort((p, q) => q[1] - p[1])[0]; return n / tot > 0.5 ? k : null; }
-  function effOfEl({ app, win, el } = {}) { const b = book(app); if (!b || !el) return null; const k = canonKey(b, el, relOf(el, win)); const E = b.els[k]; return E ? { eff: effMain(E), esc: E.esc || null } : null; }
+  function effOfEl({ app, win, el } = {}) { const b = book(app); if (!b || !el) return null; const k = canonKey(b, el, relOf(el, win), null, null, win); const E = b.els[k]; return E ? { eff: effMain(E), esc: E.esc || null } : null; }
+  // 点它以后，按记忆会冒出什么（「它眼里的样子」里，要点的东西旁边先画出它猜会出现的）
+  function expectShows({ app, win, el } = {}) {
+    const b = book(app); if (!b || !el) return [];
+    const E = b.els[canonKey(b, el, relOf(el, win), null, null, win)]; if (!E || !E.rv) return [];
+    return [...new Set(Object.keys(E.rv).filter((n) => rvP(E, n) >= 0.5).sort((p, q) => E.rv[q] - E.rv[p]).map((n) => showName(b, n, E)).filter((n) => n !== "一个图标"))].slice(0, 5);
+  }
   // ---------- 这个软件长什么样（底色、几大块的位置和颜色、主色）：画「它心里的样子」时先按记忆画，越看越像 ----------
   function lookNote(app, look) {
     const b = book(app); if (!b || !look) return null;
@@ -508,6 +514,14 @@ function create(o = {}) {
     touch(b); return X;
   }
   const winOf = (app) => { const b = book(app); return (b && b.win) || {}; };
+  // ---------- 打字：这个软件里一个字一个字打（keys）和粘贴（paste）哪个打得对 ----------
+  function typeNote(app, how, ok) {
+    const b = book(app); if (!b || ok == null) return null;
+    const T = b.typing || (b.typing = {}), X = T[how] || (T[how] = { ok: 0, fail: 0 }); if (ok) X.ok++; else X.fail++;
+    if (X.ok + X.fail > 20) { X.ok = Math.round(X.ok / 2); X.fail = Math.round(X.fail / 2); }
+    touch(b); return X;
+  }
+  const typeOf = (app) => { const b = book(app); return (b && b.typing) || {}; };
   // 按记忆点了它、该冒出来的没冒出来：记一笔（下次这条路就不那么信）
   function revealFail({ app, win, el, want } = {}) {
     const b = book(app); if (!b || !el || !want) return null;
@@ -974,7 +988,7 @@ function create(o = {}) {
   }
 
   return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book,
-    predict, hint, demo, closed, routeHere, reveal, revealFail, effOf, escNote, effOfEl, lookNote, lookOf, winNote, winOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
+    predict, hint, demo, closed, routeHere, reveal, revealFail, effOf, escNote, effOfEl, expectShows, lookNote, lookOf, winNote, winOf, typeNote, typeOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
 }
 
 module.exports = { create, belief, roleOf, catOf, ROLES, W };

@@ -140,7 +140,7 @@ function create(o = {}) {
   let realCur = null, lastPt = null;   // lastPt：最后一次把鼠标送去的地方（点、移上去看），鼠标多半还停在那儿   // 驱动报回来的真实光标位置（hm 生成动作时会先把自己的位置挪到目标上，手滑过去要从真实位置起步）
   // 右下角「它眼里的样子」：看过屏幕就排一次更新（另一个线程算），动手时标出要点哪；o.mind === false 不开
   let toolDepth = 0;   // 正在做的工具（> 0 时小窗先不算，等做完）
-  const mind = MIND.create({ driver: drv, sight: () => (sightState ? sight : null), log, now, enabled: o.mind !== false, busy: () => toolDepth > 0 });
+  const mind = MIND.create({ driver: drv, sight: () => (sightState ? sight : null), log, now, enabled: o.mind !== false, busy: () => toolDepth > 0, cursor: () => lastPt || realCur });
   let mindHideT = null;
   const hand = HAND.create({ driver: drv || {}, now, sleep, log, sight: () => (sightState ? sight : null), cursor: () => realCur || hm.current(), lead: o.handLead, fast: o.handFast, memFile: () => path.join(sightDir(), "纠正.json") });
 
@@ -423,7 +423,7 @@ function create(o = {}) {
     // 不拟人时：移到位后停 60 毫秒再按（有的软件要先收到"鼠标移到我上面了"才认点击）
     if (!hm.on) { const i = ev.findIndex((e) => e.t === "down"); if (i > 0) ev.splice(i, 0, { t: "sleep", ms: 60 }); }
     // 手：先在屏幕上圈出要点的地方、标上要点什么，光标滑过去再点（老师看得见、来得及拦）
-    await act({ kind: "click", x, y, from, label: a.label || "", query: a.query || "", box: a.box || null, el: a.el || null, double: !!a.double, button: a.button, risky: !!a.risky, confirmed: !!a.confirmed, unsure: !!a.unsure, win: a.win || "" }, ev);
+    await act({ kind: "click", x, y, from, label: a.label || "", query: a.query || "", box: a.box || null, el: a.el || null, double: !!a.double, button: a.button, risky: !!a.risky, confirmed: !!a.confirmed, unsure: !!a.unsure, win: a.win || "", retarget: a.retarget || null }, ev);
   }
   // 这些组合键会切换显示器（只用第二屏 = 主屏黑掉）、重启显卡驱动（黑屏一下）、锁屏、切虚拟桌面（窗口全「不见了」）：不按
   const DANGER = [["win", "p"], ["win", "ctrl", "shift", "b"], ["win", "l"], ["win", "ctrl", "d"], ["win", "ctrl", "f4"], ["win", "ctrl", "left"], ["win", "ctrl", "right"], ["ctrl", "alt", "delete"], ["ctrl", "alt", "del"]];
@@ -504,6 +504,74 @@ function create(o = {}) {
   //   还没认出长相的图标也占个位置（后来认出了名字不算新冒出来的）
   const visSnap = () => { if (!sight) return []; const w = sight.world.win(); const out = [], all = sight.world.list(w || undefined), c = curPx(); for (const e of all) { if (underCursor(e, c)) continue;
       if (e.kind !== "text" && !String(e.label || "").trim() && !(e.shape && e.shape.key)) { out.push({ n: "?", x: e.box.x + e.box.w / 2, y: e.box.y + e.box.h / 2, text: false }); continue; } if (e.tipOf || (e.kind === "text" && !(e.owner && (sight.world.get(e.owner) || {}).kind === "input") && tipLike(e, all) && !all.some((q) => q.kind === "input" && q.box.x <= e.box.x && q.box.y <= e.box.y && q.box.x + q.box.w >= e.box.x + e.box.w && q.box.y + q.box.h >= e.box.y + e.box.h && q.box.w > e.box.w + 60))) continue; const n = String(e.label || e.text || "").trim() || (e.kind !== "text" && e.shape && e.shape.key ? "ico:" + e.shape.key : ""); if (n) out.push({ n, x: e.box.x + e.box.w / 2, y: e.box.y + e.box.h / 2, text: e.kind === "text" }); } return out; };
+  // ---------- 打字（稳当版）：容易打成乱码的几个原因一个一个防 ----------
+  //   · 中文输入法开着：按 Unicode 送的英文字母会被它截去当拼音 → 打之前关掉输入法、打完按原样恢复（drv.imeOff / imeRestore）
+  //   · 还按着 Shift / Ctrl：字母变成快捷键 → Windows 那边打字前先松开真按着的
+  //   · 一下子送太多：有的软件丢字、错位 → 长的、带换行的直接粘贴（剪贴板原来的东西用完放回去）；不能粘贴时 8 个字一批
+  //   · 打完核对：那一格里看到的字和要打的对不上——那一格原来是空的，就全选、改用粘贴重打一次；原来有字的不乱删，照实告诉模型
+  //   · 这个软件里哪种打得对记下来（exp.typeOf），下次直接用对的那种
+  const typeNorm = (x) => TXT.norm(String(x || "").replace(/\s+/g, ""));
+  //   那一格往上多看 24 像素（打了字以后，认出来的「能打字的块」有时往下缩一截，第一行字就落在外面了）；长的一行字可以伸出右边
+  function textsIn(box) {
+    if (!sight || !box) return [];
+    const R = { x: box.x - 8, y: box.y - 24, w: box.w + 16, h: box.h + 32 };
+    return sight.world.list().filter((e) => e.kind === "text" && e.box && e.box.x >= R.x && e.box.x < R.x + R.w && e.box.y >= R.y && e.box.y + e.box.h <= R.y + R.h).sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+  }
+  async function doType(t, how, o2 = {}) {
+    let ime = -1; if (drv.imeOff) { try { ime = await drv.imeOff(); } catch (e) { ime = -1; } }
+    try {
+      if (how === "paste") {
+        const keep = await drv.clipText(t);
+        try { await act({ kind: "type", text: t, box: o2.box || null, label: o2.label || "" }, hm.keys([17, 86])); await sleep(250); }
+        finally { try { await drv.clipRestore(keep); } catch (e) {} }
+      } else await act({ kind: "type", text: t, box: o2.box || null, label: o2.label || "" }, hm.type(t));
+    } finally { if (ime === 1 && drv.imeRestore) { try { await drv.imeRestore(ime); } catch (e) {} } }
+  }
+  // 那一格里现在的字和要打的比：ok true 对上了 / false 打乱了 / null 看不出（没看见字、看图看不清）
+  async function typedCheck(t, boxPx, before) {
+    if (!sightState || !sight || !boxPx) return { ok: null };
+    try { await sight.perceive(); } catch (e) { return { ok: null }; }
+    const now = textsIn(boxPx), want = typeNorm(t), seen = now.map((e) => e.text || e.label || "").join("");
+    if (!now.length || !want) return { ok: null, seen: "" };
+    const got = typeNorm(seen), head = want.slice(0, Math.min(12, want.length));
+    const prior = typeNorm((before || []).map((e) => e.text || e.label || "").join(""));
+    if (got.includes(head) || TXT.sim(got.slice(-want.length), want) >= 0.8 || TXT.sim(got.slice(0, want.length), want) >= 0.8) return { ok: true, seen };
+    // 新冒出来的字（去掉原来就有的）和要打的一点都不像：打乱了
+    const fresh = prior && got.startsWith(prior) ? got.slice(prior.length) : got;
+    const sim = TXT.sim(fresh.slice(0, want.length + 4), want);
+    return { ok: sim < 0.5 ? false : null, seen, sim };
+  }
+  async function typeSafe(t, o2 = {}) {
+    const xa = sightState && sight ? sight.app() : null;
+    let mem = {}; try { mem = xa ? sight.exp.typeOf(xa) : {}; } catch (e) {}
+    const multiline = /\n/.test(String(t).replace(/\n+$/, ""));
+    const keysBad = mem.keys && mem.keys.fail > mem.keys.ok, pasteGood = mem.paste && mem.paste.ok > (mem.paste.fail || 0);
+    const how = drv.clipText && (t.length > 60 || multiline || (keysBad && pasteGood)) ? "paste" : "keys";
+    let boxPx = o2.boxPx || null;
+    // 没说往哪打（刚点进去就打）：上次点的地方在哪个能打字的块、输入框里，就核对那一格
+    if (!boxPx && lastPt && sightState && sight && sight.frame()) {
+      const F = sight.frame(), px = lastPt.x * F.w, py = lastPt.y * F.h, inR = (r) => r && px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+      const reg = (sight.structCached ? sight.structCached() : []).filter((R) => R && R.role === "type" && inR(R.rect)).sort((a, b) => a.rect.w * a.rect.h - b.rect.w * b.rect.h)[0];
+      const inp = sight.world.list().find((e) => e.kind === "input" && inR(e.box));
+      boxPx = reg ? reg.rect : inp ? inp.box : null;
+    }
+    const before = boxPx ? textsIn(boxPx) : null;
+    const emptyBefore = !before || !before.length || before.every((e) => e.owner && (sight.world.get(e.owner) || {}).kind === "input" && TXT.sim(e.text || "", (sight.world.get(e.owner) || {}).label || "") >= 0.8);
+    await doType(t, how, o2);
+    await calm(300, { max: 2000 });
+    let v = await typedCheck(t, boxPx, before);
+    if (xa && v.ok != null) try { sight.exp.typeNote(xa, how, v.ok); } catch (e) {}
+    // 打乱了，那一格原来是空的（或者只有灰字提示）：全选、粘贴重打
+    if (v.ok === false && drv.clipText && boxPx && (emptyBefore || !before.length)) {
+      log(`打字：打出来的和要打的对不上（${t.length} 个字），全选改用粘贴重打`);   // 打的字不记（只记个数）
+      await keys("ctrl+a", { label: "打乱了：全选这一格" }); await sleep(80);
+      await doType(t, "paste", o2); await calm(300, { max: 2000 });
+      const v2 = await typedCheck(t, boxPx, []);
+      if (xa && v2.ok != null) try { sight.exp.typeNote(xa, "paste", v2.ok); } catch (e) {}
+      return { how: "paste", repaired: true, ok: v2.ok, seen: v2.seen, was: v.seen };
+    }
+    return { how, ok: v.ok, seen: v.seen };
+  }
   // 做完一步以后屏幕上变了什么（一句话，给模型）：A 是做之前的 visSnap
   async function afterView(A) {
     // 先只比方块指纹（几毫秒）：和上次看的一样，就不用再细看
@@ -892,6 +960,7 @@ function create(o = {}) {
   async function clickChecked(x, y, a = {}) {
     const t0 = now(), want = String(a.label || a.name || lastWant || "");
     const ch = await clickChecked0(x, y, a);
+    if (ch && lastAimMoved) ch.aimMoved = true;
     if (ch && !ch.refused && playish(want, a)) {
       try {
         const h = await hearAfter(want, t0, ch);
@@ -901,7 +970,43 @@ function create(o = {}) {
     if (ch && ch._ic) { const k = ch._ic; delete ch._ic; try { const v = verifyIcon(k.xel, k.xa, k.rr, k.near0, ch.heard, k.all0); if (v) ch.icon = v; } catch (e) { log("核对图标的意思出错：" + e.message); } }
     return ch;
   }
+  // 要点的东西还在原地吗：先只比它那一块的方块指纹（几毫秒）；那块变了才重新看一眼，按编号、名字、形状找回它现在在哪
+  //   返回 null（没动）/ { dx, dy }（挪了，0～1）/ { gone, why }（找不到了）
+  //   strict（按下去前最后那一下）：光标刚滑到它上面，它自己变亮、旁边冒出提示条是正常的——要它四周（左右上下至少三边）都变了，才当成真挪了（窗口被拖、列表在滚）
+  async function freshAim(el, at, strict) {
+    if (!sightState || !sight || !el || !el.box) return null;
+    const F = sight.frame(); if (!F) return null;
+    let F0 = null, F1 = null; try { F0 = sight.world.hashes(); F1 = await sight.hashes(); } catch (e) { return null; }
+    const d = F0 && F1 ? FRAME.diff(F0, F1) : null;
+    if (!d) return null;
+    const b = el.box, pad = 6, T = F1.tile;
+    const hitTiles = d.filter((i) => { const x0 = (i % F1.cols) * T, y0 = ((i / F1.cols) | 0) * T; return x0 + T > b.x - pad && x0 < b.x + b.w + pad && y0 + T > b.y - pad && y0 < b.y + b.h + pad; });
+    if (!hitTiles.length) return null;
+    if (strict) {
+      const ch = new Set(d), sides = { l: 0, r: 0, u: 0, dn: 0 }, cx0 = b.x + b.w / 2, cy0 = b.y + b.h / 2;
+      for (const i of ch) {
+        const x0 = (i % F1.cols) * T + T / 2, y0 = ((i / F1.cols) | 0) * T + T / 2;
+        if (Math.abs(y0 - cy0) <= Math.max(T, b.h) && x0 < b.x - T / 2 && x0 > b.x - 3 * T) sides.l = 1;
+        if (Math.abs(y0 - cy0) <= Math.max(T, b.h) && x0 > b.x + b.w + T / 2 && x0 < b.x + b.w + 3 * T) sides.r = 1;
+        if (Math.abs(x0 - cx0) <= Math.max(T, b.w) && y0 < b.y - T / 2 && y0 > b.y - 3 * T) sides.u = 1;
+        if (Math.abs(x0 - cx0) <= Math.max(T, b.w) && y0 > b.y + b.h + T / 2 && y0 < b.y + b.h + 3 * T) sides.dn = 1;
+      }
+      if (sides.l + sides.r + sides.u + sides.dn < 3) return null;
+    }
+    try { await sight.perceive(); } catch (e) { return null; }
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2, lab = TXT.norm(el.label || el.text || "");
+    const same = (q) => q && q.box && q.kind === el.kind && (lab ? TXT.norm(q.label || q.text || "") === lab : (q.shape && el.shape && q.shape.key === el.shape.key));
+    let q = sight.world.get(el.id); if (!same(q)) q = null;
+    if (!q) q = sight.world.list().filter(same).sort((p1, p2) => Math.hypot(p1.box.x + p1.box.w / 2 - cx, p1.box.y + p1.box.h / 2 - cy) - Math.hypot(p2.box.x + p2.box.w / 2 - cx, p2.box.y + p2.box.h / 2 - cy))[0] || null;
+    if (!q) return { gone: true, why: `要点的「${String(el.label || el.text || "这个图标").slice(0, 12)}」刚才还在，现在那里变了、找不到它了` };
+    const nx = (q.box.x + q.box.w / 2) / F.w, ny = (q.box.y + q.box.h / 2) / F.h, dx = nx - at.x, dy = ny - at.y;
+    if (Math.abs(dx) * F.w < 3 && Math.abs(dy) * F.h < 3) return null;
+    log(`点之前核对：「${String(el.label || el.text || "图标").slice(0, 12)}」挪了 ${Math.round(dx * F.w)},${Math.round(dy * F.h)} 像素，跟着挪过去点`);
+    return { dx, dy };
+  }
+  let lastAimMoved = false;   // 上一次点之前核对时，要点的东西挪了地方（跟着挪过去点的）
   async function clickChecked0(x, y, a = {}) {
+    lastAimMoved = false;
     // 慧眼：点之前取一次方块指纹，点完一直看到画面稳下来（变了就等它变完；一直没变等到 0.5 秒为止）——不再固定等 650 毫秒、截两张整屏比
     if (settleOk() && o.checkClick !== false) {
       // 经验：这个东西（或这个软件里同种东西）单击没反应、双击才行——直接双击，省得大模型再来一轮
@@ -915,7 +1020,18 @@ function create(o = {}) {
       const pred = xel && xa ? sight.exp.predict({ app: xa, el: xel, win: xw }) : null;
       const ov0 = sight.overlay(), scr0 = sight.screen(), names0 = xel && xa ? visSnap() : null, title0 = sight.world.title ? sight.world.title() : "";
       const from = await before();
-      await clickAt(x, y, a);
+      // 按下去之前最后再核对一次它还在不在原地（见 freshAim）
+      const aimAt = { x, y };
+      // 先核对一次（模型看完屏幕到现在可能过了好几秒，列表滚了、窗口挪了）：挪了就跟着改；不见了就不点
+      if (xel && o.freshAim !== false) {
+        const r0 = await freshAim(xel, aimAt, false);
+        if (r0 && r0.gone) { log("点之前核对：" + r0.why); return { refused: true, changed: false, gone: true, note: r0.why + "：没点。先 pc_see 再看一眼" }; }
+        if (r0 && (r0.dx || r0.dy)) { aimAt.x += r0.dx; aimAt.y += r0.dy; x = aimAt.x; y = aimAt.y; lastAimMoved = true; }
+      }
+      const retarget = xel && o.freshAim !== false ? async () => { const r = await freshAim(xel, aimAt, true); if (r && !r.gone && (r.dx || r.dy)) { aimAt.x += r.dx; aimAt.y += r.dy; } return r; } : null;
+      try { await clickAt(x, y, { ...a, retarget }); }
+      catch (e) { if (e && e.code === "GONE") { log("点之前核对：" + e.message); return { refused: true, changed: false, gone: true, note: e.message + "：没点。先 pc_see 再看一眼" }; } throw e; }
+      if (aimAt.x !== x || aimAt.y !== y) { x = aimAt.x; y = aimAt.y; lastAimMoved = true; }
       if (!from) { await sleep(a.double ? 900 : 650); return null; }
       try {
         const near = { x: x * from.w, y: y * from.h, r: Math.max(from.w, from.h) * 0.08 };
@@ -1268,7 +1384,7 @@ function create(o = {}) {
     const ch = await clickChecked(it ? it.x + it.w / 2 : r.x / 1000, it ? it.y + it.h / 2 : r.y / 1000, { ...aim(r, it), how: lastSightFind && lastSightFind.tok > 0 ? "llm" : undefined, ...a });
     if (ch && ch.refused) return { ...r, clicked: false, refused: true, note: ch.note };
     if (ch && lastSightFind) { if (ch.changed) sight.confirm(lastSightFind); else sight.reject(lastSightFind); }   // 点对了：看图认出的图标记进词典
-    const xn = (ch && ch.dbl ? "；" + ch.dbl : "") + (ch && ch.match ? "（" + ch.match + "）" : "");
+    const xn = (ch && ch.dbl ? "；" + ch.dbl : "") + (ch && ch.match ? "（" + ch.match + "）" : "") + (ch && ch.aimMoved ? "（点之前它挪了地方，跟着挪过去点的）" : "");
     if (ch && !ch.changed) return { ...r, clicked: true, changed: false, note: NOCHANGE + xn };
     const cs = clickSay(ch);
     return { ...r, clicked: true, ...(ch ? { changed: true, ...(ch.res ? { result: ch.res } : {}), ...(ch.heard ? { heard: ch.heard } : {}), ...(ch.icon ? { icon: ch.icon } : {}) } : {}), note: (cs ? "找到并点了：" + cs : "找到并点了；看结果用 pc_see") + xn + iconSay(ch) };
@@ -1367,7 +1483,7 @@ function create(o = {}) {
         if (ch && ch.res === "overlay" && ERRISH.test(ch.say || "")) throw new Error(`点了「${tgt}」，弹出一个框：「${ch.say}」（背后变暗了）——后面几步先不做了`);
         return { changed: ch ? ch.changed : null };
       },
-      type: async (t) => { busy("打字"); const tt = String(t).slice(0, 2000); await act({ kind: "type", text: tt, box: lastSightFind && lastSightFind.box }, hm.type(tt)); },
+      type: async (t) => { busy("打字"); const tt = String(t).slice(0, 2000); const F = sightState && sight ? sight.frame() : null, b = lastSightFind && lastSightFind.box; const ty = await typeSafe(tt, { box: b, boxPx: F && b ? { x: b.x * F.w, y: b.y * F.h, w: b.w * F.w, h: b.h * F.h } : null }); if (ty.ok === false) throw new Error(`打出来的字不对（看到的是「${String(ty.seen).slice(0, 20)}」）`); },
       keys: async (k) => { parseKeys(k); busy("按 " + k); await keys(k, { confirmed: !!planOk }); },
       scroll: async (dir, n, x0, y0) => { busy("滚动"); await act({ kind: "scroll", x: x0, y: y0, from: await fromNow(), dir }, hm.scroll(x0, y0, (dir === "up" ? 1 : -1) * 120 * Math.max(1, Math.min(30, n || 5)), { aspect: aspect() })); },
       onStep: (i) => hand.step(i),
@@ -1849,7 +1965,7 @@ function create(o = {}) {
             await need(`点「${what}」，操作电脑上的软件`);
             busy("点「" + what + "」"); const ch = await clickChecked(px, py, { ...aimed, label: what, double: a.double, button: a.button, force: !!a.force, how: a.n == null || a.n === "" ? "llm" : undefined });
             if (ch && ch.refused) return { ok: false, clicked: false, refused: true, note: ch.note };
-            const mv = (moved ? `（你看完以后它挪了地方，按名字「${what}」重新找到才点的）` : "") + (ch && ch.dbl ? "；" + ch.dbl : "") + (ch && ch.match ? "（" + ch.match + "）" : "");
+            const mv = (moved ? `（你看完以后它挪了地方，按名字「${what}」重新找到才点的）` : "") + (ch && ch.aimMoved ? "（点之前它挪了地方，跟着挪过去点的）" : "") + (ch && ch.dbl ? "；" + ch.dbl : "") + (ch && ch.match ? "（" + ch.match + "）" : "");
             if (ch && !ch.changed) return { ok: true, changed: false, note: NOCHANGE + mv };
             const cs = clickSay(ch);
             return { ok: true, ...(ch ? { changed: true, ...(ch.res ? { result: ch.res } : {}), ...(ch.heard ? { heard: ch.heard } : {}), ...(ch.icon ? { icon: ch.icon } : {}) } : {}), note: (cs ? "点完了：" + cs : "点完了；看结果用 pc_see") + mv + iconSay(ch) };
@@ -1879,7 +1995,11 @@ function create(o = {}) {
               if (reg) { await clickInto(reg); await sleep(150); }
             }
             const F0 = reg && sight.frame(), rbox = reg && F0 ? { x: reg.rect.x / F0.w, y: reg.rect.y / F0.h, w: reg.rect.w / F0.w, h: reg.rect.h / F0.h } : null;
-            busy("打字"); const h0 = await before(); await act({ kind: "type", text: t, box: rbox || (clicked && lastSightFind ? lastSightFind.box : null), label: a.into || "" }, hm.type(t)); await calm(300, { from: h0, max: 2000 });
+            busy("打字");
+            const tb = rbox || (clicked && lastSightFind ? lastSightFind.box : null), Fx = F0 || (sightState && sight ? sight.frame() : null);
+            const tbPx = reg ? reg.rect : Fx && tb ? { x: tb.x * Fx.w, y: tb.y * Fx.h, w: tb.w * Fx.w, h: tb.h * Fx.h } : null;
+            const ty = await typeSafe(t, { box: tb, boxPx: tbPx, label: a.into || "" });
+            if (ty.ok === false) return { ok: false, typed: true, how: ty.how, note: `打出来的字不对：那一格里看到的是「${String(ty.seen).slice(0, 30)}」${ty.repaired ? "（已经全选、改用粘贴重打过一次，还是不对）" : "（那一格原来有字，没敢乱删）"}。看一眼再决定：要清掉就点进去 ctrl+a 再打` };
             // 打进去了没有：那一块里要看得到刚打的字（没进去就不按回车，免得发出去个空的、或者在别处按了回车）
             if (reg) {
               const inOk = await typedIn(reg, t);

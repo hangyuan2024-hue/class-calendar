@@ -125,15 +125,25 @@ public static class LgPc {
     bool ext = (vk >= 33 && vk <= 40) || vk == 45 || vk == 46 || vk == 91 || vk == 92 || vk == 93 || vk == 111 || vk == 144 || (vk >= 166 && vk <= 183);
     IN x = new IN(); x.type = 1; x.u.ki.wVk = (ushort)vk; x.u.ki.dwFlags = (down ? 0u : 2u) | (ext ? 1u : 0u); Send(x);
   }
+  // 打字：一个字一个字按 Unicode 送（KEYEVENTF_UNICODE）。
+  //   先松开 Shift / Ctrl / Alt / Win（还按着的话字母会变成快捷键、大写，看起来就是乱码）；
+  //   一长串连着送时每个字之间歇 2 毫秒（微信这类软件一下子收太多会丢字、错位）；emoji 这种两个半字的一起送
   public static void Text(string s) {
-    foreach (char ch in s) {
+    ReleaseHeld();
+    for (int i = 0; i < s.Length; i++) {
+      char ch = s[i];
       if (ch == '\\n') { Key(13, true); Key(13, false); continue; }
       if (ch == '\\r') continue;
       IN a = new IN(); a.type = 1; a.u.ki.wScan = ch; a.u.ki.dwFlags = 4; Send(a);
       IN b = new IN(); b.type = 1; b.u.ki.wScan = ch; b.u.ki.dwFlags = 4 | 2; Send(b);
+      if (char.IsHighSurrogate(ch)) continue;
+      if (s.Length > 1) System.Threading.Thread.Sleep(2);
     }
   }
   public static void Release() { foreach (int k in new int[] { 16, 17, 18, 91, 160, 161, 162, 163, 164, 165 }) Key(k, false); }
+  // 只松开真按着的（没按着的键送「松开」，有的软件会当成按了一下 Alt，打开菜单栏）
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  static void ReleaseHeld() { foreach (int k in new int[] { 16, 17, 18, 91, 92 }) if ((GetAsyncKeyState(k) & 0x8000) != 0) Key(k, false); }
 
   // ---------- 窗口 ----------
   static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
@@ -677,6 +687,27 @@ public static class LgProbe {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  // 输入法（中文输入法开着时，按 Unicode 送的字会被它截去拼音、变成乱码）：打字前关掉、打完按原样恢复
+  [DllImport("imm32.dll")] static extern IntPtr ImmGetDefaultIMEWnd(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+  static IntPtr ImeWnd() {
+    var gi = new GUITHREADINFO(); gi.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+    IntPtr fg = GetForegroundWindow(); uint pid; uint tid = GetWindowThreadProcessId(fg, out pid);
+    IntPtr t = fg; if (tid != 0 && GetGUIThreadInfo(tid, ref gi) && gi.hwndFocus != IntPtr.Zero) t = gi.hwndFocus;
+    return t == IntPtr.Zero ? IntPtr.Zero : ImmGetDefaultIMEWnd(t);
+  }
+  // 返回原来开没开：1 开着（已经关掉）、0 本来就关着、-1 不知道（没有输入法窗口、软件没响应）
+  public static int ImeOff() {
+    IntPtr w = ImeWnd(); if (w == IntPtr.Zero) return -1;
+    IntPtr r; if (SendMessageTimeout(w, 0x283, new IntPtr(5), IntPtr.Zero, 2, 300, out r) == IntPtr.Zero) return -1;   // WM_IME_CONTROL / IMC_GETOPENSTATUS，SMTO_ABORTIFHUNG
+    int open = r.ToInt64() != 0 ? 1 : 0;
+    if (open == 1) SendMessageTimeout(w, 0x283, new IntPtr(6), IntPtr.Zero, 2, 300, out r);                           // IMC_SETOPENSTATUS 关
+    return open;
+  }
+  public static bool ImeSet(int open) {
+    IntPtr w = ImeWnd(); if (w == IntPtr.Zero) return false;
+    IntPtr r; return SendMessageTimeout(w, 0x283, new IntPtr(6), new IntPtr(open), 2, 300, out r) != IntPtr.Zero;
+  }
   static readonly int[] IDS = { 32512, 32513, 32649, 32514, 32650, 32515, 32645, 32644, 32646, 32648 };
   static readonly string[] NAMES = { "arrow", "ibeam", "hand", "wait", "busy", "cross", "sizens", "sizewe", "sizeall", "no" };
   static string N(double v) { return v.ToString("0.####", CultureInfo.InvariantCulture); }
@@ -1161,6 +1192,8 @@ while ($true) {
       'uifast'  { Reply $q.id $true ([LgEye]::UiFast([long]$q.hwnd, [int]$q.max, [int]$q.scopes, [int]$q.ms)) }
       'watch'   { if ([bool]$q.on) { Reply $q.id $true ([LgHook]::Start()) } else { Reply $q.id $true ([LgHook]::Stop()) } }
       'cursor'  { Reply $q.id $true ([LgPc]::Stat()) }
+      'imeoff'  { if ($script:LgProbeOk) { Reply $q.id $true ([string]([LgProbe]::ImeOff())) } else { Reply $q.id $true '-1' } }
+      'imeset'  { if ($script:LgProbeOk) { Reply $q.id $true ($(if ([LgProbe]::ImeSet([int]$q.open)) { 'true' } else { 'false' })) } else { Reply $q.id $true 'false' } }
       'probe'   { if ($script:LgProbeOk) { Reply $q.id $true ([LgProbe]::At([double]$q.x, [double]$q.y, [bool]$q.uia)) } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
       'ear'     { if ($script:LgEarOk) { if ([bool]$q.on) { Reply $q.id $true ([LgEar]::Start()) } else { Reply $q.id $true ([LgEar]::Stop()) } } else { Reply $q.id $false ('ear: ' + $script:LgEarErr) } }
       'audio'   { if ($script:LgEarOk) { Reply $q.id $true ([LgEar]::Read()) } else { Reply $q.id $false ('ear: ' + $script:LgEarErr) } }
@@ -1544,6 +1577,25 @@ function create(o = {}) {
     watch: async (on) => req("watch", { on: !!on }, 6000),
     onUser: (cb) => { if (typeof cb === "function") userCbs.add(cb); },
     clipFiles: async (paths) => req("clipfiles", { paths: (paths || []).map(String).slice(0, 20) }, 10000),
+    // 打字前关掉输入法、打完恢复（返回原来开没开：1 / 0 / -1）
+    imeOff: async () => { try { return Number(await req("imeoff", {}, 2000)); } catch (e) { return -1; } },
+    imeRestore: async (v) => { if (Number(v) !== 1) return false; try { return !!(await req("imeset", { open: 1 }, 2000)); } catch (e) { return false; } },
+    // 粘贴打字：先记下剪贴板里原来的东西（字、网页格式、图片），放进要打的字；用完放回去（老师的剪贴板不被弄丢）
+    clipText: async (text) => {
+      const { clipboard } = require("electron"), fm = clipboard.availableFormats() || [];
+      const keep = { text: fm.some((f) => /text\/plain/.test(f)) ? clipboard.readText() : null, html: fm.some((f) => /text\/html/.test(f)) ? clipboard.readHTML() : null, image: fm.some((f) => /image\//.test(f)) ? clipboard.readImage() : null, files: fm.some((f) => /FileNameW|uri-list/i.test(f)) };
+      clipboard.writeText(String(text));
+      return keep;
+    },
+    clipRestore: async (keep) => {
+      if (!keep || keep.files) return false;   // 原来是复制的文件：放不回去（只记得字、网页格式、图片），就别动它
+      const { clipboard } = require("electron");
+      if (keep.image && !keep.image.isEmpty()) clipboard.write({ image: keep.image, ...(keep.text != null ? { text: keep.text } : {}) });
+      else if (keep.html) clipboard.write({ html: keep.html, ...(keep.text != null ? { text: keep.text } : {}) });
+      else if (keep.text != null) clipboard.writeText(keep.text);
+      else clipboard.clear();
+      return true;
+    },
     cursor: async () => statOf(await req("cursor", {}, 5000), 0),
     // 摸一摸：鼠标现在什么形状、系统光标在哪、（uia）这个点上的东西能不能滚 / 打字 / 点
     probe: async (p = {}) => { const c = await capsFn(); if (!c.probe) return null; return req("probe", { x: Number.isFinite(+p.x) ? +p.x : -1, y: Number.isFinite(+p.y) ? +p.y : -1, uia: !!p.uia }, 5000); },

@@ -126,6 +126,12 @@ function create(o = {}) {
       const rest = lead - (now() - t0);
       if (rest > 0) await waitWatching(rest);
       if (intr) throw stopErr();
+      // 按下去之前最后核对一次位置（it.retarget）：预览那零点几秒里列表还在滚、窗口挪了、东西换了位置——跟着挪过去点；不见了就不点
+      if (it.retarget) {
+        let rt = null; try { rt = await it.retarget(); } catch (e) { rt = null; }
+        if (rt && rt.gone) { show({ op: "clear" }); const e = new Error(rt.why || "要点的东西不见了"); e.code = "GONE"; throw e; }
+        if (rt && (rt.dx || rt.dy)) { ev = ev.map((q) => (q.x != null && q.y != null ? { ...q, x: Math.max(0, Math.min(1, q.x + rt.dx)), y: Math.max(0, Math.min(1, q.y + rt.dy)) } : q)); it = { ...it, x: it.x + rt.dx, y: it.y + rt.dy, moved: true }; show(view(it)); }
+      }
       if (!caps.captureSafe) { show({ op: "clear" }); await sleep(34); }   // 老 Windows 截屏会把意图层截进去：动手前收起
       else show({ op: "fire", kind: it.kind });
       const r = await inject(ev);

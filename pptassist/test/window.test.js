@@ -6,6 +6,9 @@
 //   5. 小窗不拖慢：主线程每次只花几毫秒拷像素；一连串看屏幕时，开着和关着事件循环最长卡住差不多
 //   6. 看懂操作逻辑：点 ≡ 是弹出一小块（Esc 能关），点侧栏「通讯录」是换页；两处同名（列表里一行、聊天框标题）点列表那行
 //   7. 打字、按键的结果带着「做完以后屏幕上变了什么」，模型不用再 pc_see；只挪光标的键不多等
+//   8. 打字不乱码：中文输入法、丢字、打乱了怎么补、记住这个软件要粘贴、剪贴板放回去
+//   9. 点之前最后核对位置：窗口挪了跟着点，东西没了不点
+//  10. 小窗实时、从理解生成：看完马上画、点之前画出猜会出现什么、光标
 "use strict";
 const assert = require("assert");
 const fs = require("fs");
@@ -147,6 +150,83 @@ function session(dir, opt = {}, extra = {}) {
     pc.stop();
   }
   ok("打字、按键的结果带着「做完以后屏幕上变了什么」（不用再 pc_see）；只挪光标的键不多等");
+
+  // ---------- 8. 打字不乱码 ----------
+  {
+    const cases = [["中文输入法开着（打字前关掉）", { ime: true }, "hello 你好 world"], ["输入法关不掉（打乱了：全选、粘贴重打）", { ime: true, imeStuck: true }, "hello 你好"], ["一下子太多会丢字（长的直接粘贴）", { burstDrop: true }, "这是一段比较长的话".repeat(8)]];
+    for (const [lab, opt, text] of cases) {
+      const { d, pc, by } = session(fs.mkdtempSync(path.join(os.tmpdir(), "wty-")), opt);
+      d.st.clipText = "老师原来复制的";
+      await by("pc_see").run({});
+      const r = await by("pc_type").run({ text, into: "聊天框" }); await d.waitIdle();
+      assert.equal(d.st.inputText, text, lab + "：打成了「" + d.st.inputText + "」" + JSON.stringify(r));
+      assert.equal(d.st.clipText, "老师原来复制的", lab + "：剪贴板放回去了");
+      if (opt.imeStuck) {
+        assert.ok(d.st.pastes === 1, "打乱了才粘贴");
+        const mem = pc.sight().exp.typeOf("Weixin"); assert.ok(mem.keys.fail === 1 && mem.paste.ok === 1, "记下这个软件一个字一个字打会乱：" + JSON.stringify(mem));
+        // 下次直接粘贴（不先打一遍乱的）
+        await by("pc_keys").run({ keys: "ctrl+a" }); await by("pc_keys").run({ keys: "backspace" }); await d.waitIdle();
+        const p0 = d.st.pastes, raw0 = d.st.typedRaw.length;
+        await by("pc_type").run({ text: "ok 好的", into: "聊天框" }); await d.waitIdle();
+        assert.ok(d.st.inputText === "ok 好的" && d.st.pastes === p0 + 1 && d.st.typedRaw.length === raw0, "记得这个软件要粘贴：直接粘贴");
+      }
+      pc.stop();
+    }
+    // 原来有字的那一格打乱了：不乱删，照实说
+    const { d, pc, by } = session(fs.mkdtempSync(path.join(os.tmpdir(), "wty-")), { ime: true, imeStuck: true });
+    await by("pc_see").run({});
+    await by("pc_type").run({ text: "你好", into: "聊天框" }); await d.waitIdle();
+    const r = await by("pc_type").run({ text: "abc", into: "聊天框" }); await d.waitIdle();
+    assert.ok(r.ok === false && /没敢乱删/.test(r.note) && d.st.inputText.startsWith("你好"), JSON.stringify(r) + " " + d.st.inputText);
+    pc.stop();
+  }
+  ok("打字不乱码：打字前关掉中文输入法（打完恢复）；还是乱了、那一格原来是空的：全选改用粘贴重打，并记住这个软件要粘贴；长的直接粘贴；剪贴板用完放回去；原来有字的不乱删");
+
+  // ---------- 9. 点之前最后核对位置 ----------
+  {
+    // 按下去前那零点几秒里窗口被挪了（光标已经滑到它上面）：跟着挪过去点
+    {
+      const { d, pc, by } = session(fs.mkdtempSync(path.join(os.tmpdir(), "waim-")));
+      await by("pc_see").run({});
+      let done = false; const i0 = d.drv.intent; d.drv.intent = (ev) => { if (!done && ev.op === "show" && ev.kind === "click") { done = true; d.moveWin(90, 40); } return i0(ev); };
+      const r = await by("pc_find").run({ what: "李四" }); await d.waitIdle();
+      assert.ok(d.st.chat === "李四" && /跟着挪过去点/.test(r.note), "预览时窗口被挪了：" + JSON.stringify(r));
+      pc.stop();
+    }
+    // 模型看完屏幕以后（过了一会儿才点）：窗口被挪了 → 照它给的坐标点，也跟着挪过去；要点的被筛掉了 → 不点
+    for (const [lab, mess, want] of [["看完以后窗口被挪了", (d) => d.moveWin(-120, 60), "李四"], ["看完以后列表被筛掉了", (d) => { d.st.wsearch = "张"; }, null]]) {
+      const { d, pc, by } = session(fs.mkdtempSync(path.join(os.tmpdir(), "waim-")));
+      const see = await by("pc_see").run({});
+      const m = /(\d+) \[字\] 李四 @(\d+),(\d+)/.exec(see.screen); assert.ok(m, "pc_see 里有李四");
+      mess(d); await d.waitIdle();
+      const r = await by("pc_click").run({ x: +m[2], y: +m[3] }); await d.waitIdle();
+      if (want) assert.ok(d.st.chat === want && /跟着挪过去点/.test(r.note), lab + "：" + JSON.stringify(r));
+      else assert.ok(r.ok === false && /找不到它了/.test(r.note) && d.st.chat === "张三", lab + "：" + JSON.stringify(r));
+      pc.stop();
+    }
+  }
+  ok("点之前核对位置：模型看完以后窗口挪了、预览那零点几秒里窗口挪了——都跟着挪过去点对了；要点的被筛掉了——不点，照实说；只是鼠标移上去变亮、冒提示不算挪");
+
+  // ---------- 10. 小窗实时、从理解生成 ----------
+  {
+    const { d, pc, by } = session(fs.mkdtempSync(path.join(os.tmpdir(), "wrt-")));
+    const sends = []; const m0 = d.drv.mind; d.drv.mind = (m) => { sends.push({ t: Date.now(), m }); return m0(m); };
+    const t0 = Date.now(); await by("pc_see").run({}); const t1 = Date.now();
+    await wait(300);
+    const first = sends.find((x) => x.m && x.t >= t0);
+    assert.ok(first && first.t - t1 < 250, "看完一眼 0.25 秒内就画出来：" + (first ? first.t - t1 : "没有") + " ms");
+    // 学会 ≡ 后面是什么，再点 ≡：先画出「我猜会出现」
+    for (let i = 0; i < 2; i++) { await by("pc_find").run({ what: "更多" }); await d.waitIdle(); await by("pc_keys").run({ keys: "esc" }); await d.waitIdle(); }
+    sends.length = 0;
+    await by("pc_find").run({ what: "更多" }); await d.waitIdle();
+    const ex = sends.find((x) => x.m && x.m.doing && x.m.doing.expect);
+    assert.ok(ex && ex.m.doing.expect.some((t) => /设|意见反馈|锁定/.test(t)), "点 ≡ 之前先画出它猜会出现什么：" + JSON.stringify(sends.map((x) => x.m && x.m.doing)));
+    assert.ok(sends.some((x) => x.m && x.m.cursor), "画出它的光标");
+    const st = pc.mind().stats();
+    assert.ok(st.maxFastMs <= 15 && st.fast >= 5, "每次按理解重新生成，主线程上最多：" + st.maxFastMs + " ms（" + st.fast + " 次）");
+    pc.stop();
+  }
+  ok("小窗实时、从理解生成：看完一眼 0.25 秒内画出来；点之前先画出按记忆猜会冒出什么；画出光标；每次生成主线程上最多十几毫秒");
 
   console.log("窗口和小窗：全部通过");
   process.exit(0);

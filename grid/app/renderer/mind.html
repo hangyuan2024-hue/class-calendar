@@ -55,7 +55,20 @@
       const col = k.t === "scroll" ? "#4ea3ff" : k.t === "type" ? "#3ecf8e" : k.t === "ad" ? "#ff5a5f" : "#c9d3de";
       out.push(`<rect x="${num(k.x)}" y="${num(k.y)}" width="${num(k.w)}" height="${num(k.h)}" rx="6" fill="none" stroke="${col}" stroke-width="2.5" stroke-dasharray="9 6"/>`);
     }
-    if (m.doing) { const d = m.doing, r = Math.max(14, Math.max(num(d.w), num(d.h)) * 0.7); out.push(`<circle class="ring" cx="${num(d.x)}" cy="${num(d.y)}" r="${r}" fill="none" stroke="#ff5a5f" stroke-width="4"/>`); }
+    if (m.doing && m.doing.x != null) {
+      const d = m.doing, r = Math.max(14, Math.max(num(d.w), num(d.h)) * 0.7);
+      out.push(`<circle class="ring" cx="${num(d.x)}" cy="${num(d.y)}" r="${r}" fill="none" stroke="#ff5a5f" stroke-width="4"/>`);
+      // 按记忆猜点了以后会冒出什么：虚线框里一行一行写出来（点完就知道猜得对不对）
+      if (Array.isArray(d.expect) && d.expect.length) {
+        const fs = Math.max(16, W / 46), lh = fs * 1.35, bw = Math.min(W * 0.4, fs * 9), bh = lh * (d.expect.length + 1) + fs * 0.5;
+        const bx = Math.min(W - bw - 4, num(d.x) + r + 6), by = Math.min(H - bh - 4, Math.max(4, num(d.y) - lh));
+        out.push(`<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="6" fill="rgba(16,21,28,.82)" stroke="#ff9f9f" stroke-width="2" stroke-dasharray="6 4"/>`);
+        out.push(`<text x="${bx + fs * 0.5}" y="${by + lh}" font-size="${fs}" fill="#ffb4b4">我猜会出现：</text>`);
+        d.expect.slice(0, 5).forEach((t, i) => out.push(`<text x="${bx + fs * 0.5}" y="${by + lh * (i + 2)}" font-size="${fs}" fill="#e9eef4">${esc(t)}</text>`));
+      }
+    }
+    // 它的光标
+    if (m.cursor) { const c = m.cursor, k = Math.max(1.4, W / 600); out.push(`<path d="M0 0 L0 17 L4.5 13 L7.5 20 L10 19 L7 12 L12.5 12 Z" transform="translate(${num(c.x)} ${num(c.y)}) scale(${k})" fill="#ffffff" stroke="#111" stroke-width="1.2" stroke-linejoin="round"/>`); }
     out.push("</svg>");
     document.getElementById("stage").innerHTML = out.join("");
     const pct = Math.max(0, Math.min(100, Math.round(num(m.score))));

@@ -81,7 +81,8 @@ function create(opt = {}) {
   // 打字:一个字一个字,间隔有快有慢,偶尔停一下(像在想/看);太长了(>60)就整段送,免得太慢
   function type(s, o = {}) {
     s = String(s || "");
-    if (!on || s.length > (o.maxPerChar || 60)) return [{ t: "text", s }];
+    // 太长了（>60）不一个字一个字慢慢打；但也不一下子整段送（有的软件一次收太多会丢字、错位）：8 个字一批，批之间歇一下
+    if (!on || s.length > (o.maxPerChar || 60)) { const ch = [...s], ev = []; for (let i = 0; i < ch.length; i += 8) { ev.push({ t: "text", s: ch.slice(i, i + 8).join("") }); if (i + 8 < ch.length) ev.push({ t: "sleep", ms: 25 }); } return ev.length ? ev : [{ t: "text", s }]; }
     const ev = [];
     for (const ch of s) {
       ev.push({ t: "text", s: ch });

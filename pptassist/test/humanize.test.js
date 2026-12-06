@@ -48,7 +48,7 @@ const sleeps = (ev) => ev.filter((e) => e.t === "sleep");
   assert.equal(chars.map((e) => e.s).join(""), "晴天 jay", "一个字一个字出,拼回来还是原文");
   assert.ok(chars.length === 6, "逐字");
   assert.ok(sleeps(ty).length >= 4 && sleeps(ty).some((s) => s.ms > 150), "字间有快有慢,偶尔多停一下");
-  assert.deepEqual(ht.type("x".repeat(200)), [{ t: "text", s: "x".repeat(200) }], "太长的整段送,不逐字(免得太慢)");
+  { const ev = ht.type("x".repeat(200)), tx = ev.filter((e) => e.t === "text"); assert.ok(tx.length === 25 && tx.every((e) => e.s.length === 8) && tx.map((e) => e.s).join("") === "x".repeat(200), "太长的不逐字(免得太慢)，也不一下子整段送(会丢字)：8 个一批"); }
   ok("打字:逐字出、间隔有快有慢、偶尔停顿;超长整段送");
 
   // ---------- 快捷键、滚动 ----------
