@@ -502,7 +502,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   ];
   const isPpt = new Set(PPT_NAMES);
   let tap = null;       // 考试的时候看它调了哪些工具
-  const agent = AGENT.create({ llm: o.llm, deck: () => (cur ? cur.d : null), tools, system: async (names) => { if (names && names.has("office_edit") && o.office && o.office.summary) officeNow = await o.office.summary(4000); return SYS(names); }, pick: pickSmart, onEvent: (e) => { if (tap) try { tap(e); } catch (x) {} if (o.onEvent) o.onEvent(e); }, maxRounds: (names) => (names && names.has("blender_run") ? o.blenderRounds || 60 : names && (names.has("pc_ui") || names.has("cmd_run")) ? o.pcRounds || 40 : o.maxRounds || 10), maxResult: o.maxResult || 3500,
+  const agent = AGENT.create({ llm: o.llm, deck: () => (cur ? cur.d : null), tools, system: async (names) => { if (names && names.has("office_edit") && o.office && o.office.summary) officeNow = await o.office.summary(4000); return SYS(names); }, pick: pickSmart, onEvent: (e) => { if (tap) try { tap(e); } catch (x) {} if (o.onEvent) o.onEvent(e); }, maxRounds: (names) => (names && names.has("blender_run") ? o.blenderRounds || 60 : names && ([...names].some((n) => /^pc_/.test(n)) || names.has("cmd_run")) ? o.pcRounds || 40 : o.maxRounds || 10), maxResult: o.maxResult || 3500,
     // 改了手上这份 PPT：马上存盘（界面上的预览跟着变）
     onChanged: async (name) => (isPpt.has(name) && cur ? saveCur() : null) });
 

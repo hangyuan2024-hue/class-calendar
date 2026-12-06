@@ -117,7 +117,7 @@
     clearShow();
     document.documentElement.style.setProperty("--c", color(ev));
     last = ev;
-    if (ev.kind === "click" || ev.kind === "scroll") {
+    if (ev.kind === "click" || ev.kind === "scroll" || ev.kind === "drag") {
       const x = ev.x * W(), y = ev.y * H();
       if (ev.box) shown.push(mk("frame", { left: px(ev.box.x * W() - 4), top: px(ev.box.y * H() - 4), width: px(ev.box.w * W() + 8), height: px(ev.box.h * H() + 8) }));
       const r = 22;

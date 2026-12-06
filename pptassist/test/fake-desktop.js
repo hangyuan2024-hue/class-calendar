@@ -35,7 +35,7 @@ function create(opt = {}) {
   const GRAY = new Set(opt.gray || []);   // opt.win：窗口挪个地方（测经验能不能换个位置照样用）
   const lag = opt.lag == null ? 90 : opt.lag;
   // ---------- 缩放、窗口大小：界面照 100%（逻辑坐标）画，出口换算成屏幕上的像素 ----------
-  const SC = opt.scale || 1, XF = SC !== 1 || !!opt.screen || !!opt.winSize;
+  const SC = opt.scale || 1; let XF = SC !== 1 || !!opt.screen || !!opt.winSize;   // 窗口被拖动 / 拉大 / 最大化以后也走这套换算
   const SW = opt.screen ? opt.screen.w : Math.round(W * SC), SH = opt.screen ? opt.screen.h : Math.round(H * SC);
   const WP = { w: opt.winSize ? opt.winSize.w : Math.round(WIN.w * SC), h: opt.winSize ? opt.winSize.h : Math.round(WIN.h * SC) };
   WP.x = Math.max(0, Math.min(SW - WP.w, Math.round(WIN.x * SC))); WP.y = Math.max(0, Math.min(SH - 48 * SC - WP.h, Math.round(WIN.y * SC)));
@@ -57,7 +57,7 @@ function create(opt = {}) {
   // 光标在「逻辑坐标」里的位置（悬停、滚轮、哪块能打字这些按 100% 的区域判断）
   const lcur = () => (XF ? { x: ux(st.cur.x * (SW - 1)), y: uy(st.cur.y * (SH - 1)) } : { x: st.cur.x * (W - 1), y: st.cur.y * (H - 1) });
   void r1;
-  const st = { page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, frames: 0, hashes: 0, uia: 0, inputs: 0, pending: [],
+  const st = { minds: [], mindNow: null, page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, frames: 0, hashes: 0, uia: 0, inputs: 0, pending: [],
     intents: [], inputLog: [], hung: false, hungInputs: 0, aliveCalls: 0, watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false, modal: null, modals: 0, blockedClicks: 0,
     chat: "张三", chats: { 张三: [{ me: false, text: "在吗" }], 张珊: [{ me: false, text: "明天几点开会" }], 李四: [], 文件传输助手: [] }, unread: {}, inputText: "", inputFiles: [], userClicks: [] };
   const WECHAT = opt.app === "wechat", TITLE = WECHAT ? "微信" : "酷狗音乐";
@@ -100,7 +100,7 @@ function create(opt = {}) {
       add({ kind: "icon", glyph: "refresh", name: "刷新", tip: "刷新", x: WIN.x + 222, y: WIN.y + 20, w: 20, h: 20, color: [225, 235, 250], click: () => later(() => { st.refreshed = (st.refreshed || 0) + 1; }) });
       add({ kind: "icon", glyph: "menu", name: "主菜单", tip: "主菜单", menuBtn: true, x: WIN.x + 1040, y: WIN.y + 20, w: 20, h: 20, color: [225, 235, 250], click: () => later(() => { st.menu = st.menu ? null : "main"; }) });
       add({ kind: "icon", glyph: "minimize", name: "最小化", tip: "最小化", x: WIN.x + 1118, y: WIN.y + 21, w: 16, h: 16, color: [255, 255, 255], click: () => {} });
-      add({ kind: "icon", glyph: "maximize", name: "最大化", tip: "最大化", x: WIN.x + 1144, y: WIN.y + 21, w: 16, h: 16, color: [255, 255, 255], click: () => {} });
+      add({ kind: "icon", glyph: "maximize", name: "最大化", tip: "最大化", x: WIN.x + 1144, y: WIN.y + 21, w: 16, h: 16, color: [255, 255, 255], click: () => later(() => maxToggle()) });
       add({ kind: "icon", glyph: "close", name: "关闭", tip: "关闭", x: WIN.x + 1170, y: WIN.y + 21, w: 16, h: 16, color: [255, 255, 255], click: () => {} });
     } else {
       add({ kind: "text", text: "—", x: WIN.x + 1120, y: WIN.y + 22, size: 14, color: [255, 255, 255] });
@@ -254,15 +254,20 @@ function create(opt = {}) {
     if (!st.chat) {
       add({ kind: "panel", x: px + 360, y: WIN.y + 300, w: 120, h: 100, color: [226, 226, 226] });
       if (G) {
-        [["minimize", "最小化", 1110], ["maximize", "最大化", 1140], ["close", "关闭", 1170]].forEach(([g, tip, dx]) => add({ kind: "icon", glyph: g, name: tip, tip, x: WIN.x + dx - 1200 + WIN.w, y: WIN.y + 5, w: 14, h: 14, color: [110, 110, 110], click: () => {} }));
+        [["minimize", "最小化", 1110], ["maximize", "最大化", 1140], ["close", "关闭", 1170]].forEach(([g, tip, dx]) => add({ kind: "icon", glyph: g, name: tip, tip, x: WIN.x + dx - 1200 + WIN.w, y: WIN.y + 5, w: 14, h: 14, color: [110, 110, 110], click: g === "maximize" ? () => later(() => maxToggle()) : g === "minimize" ? () => later(() => { st.wmin = true; }) : () => {} }));
       }
     } else {
       add({ kind: "text", text: st.wside && st.wside !== "聊天" ? st.wside : st.chat, x: px + 30, y: WIN.y + 20, size: 18, color: [20, 20, 20] });
       if (G) {
         add({ kind: "icon", glyph: "more", name: "聊天信息", tip: "聊天信息", x: WIN.x + WIN.w - 46, y: WIN.y + 30, w: 20, h: 20, color: [120, 120, 120], click: () => later(() => { st.winfo = !st.winfo; }) });
-        [["minimize", "最小化", 1110], ["maximize", "最大化", 1140], ["close", "关闭", 1170]].forEach(([g, tip, dx]) => add({ kind: "icon", glyph: g, name: tip, tip, x: WIN.x + dx - 1200 + WIN.w, y: WIN.y + 5, w: 14, h: 14, color: [110, 110, 110], click: () => {} }));
+        [["minimize", "最小化", 1110], ["maximize", "最大化", 1140], ["close", "关闭", 1170]].forEach(([g, tip, dx]) => add({ kind: "icon", glyph: g, name: tip, tip, x: WIN.x + dx - 1200 + WIN.w, y: WIN.y + 5, w: 14, h: 14, color: [110, 110, 110], click: g === "maximize" ? () => later(() => maxToggle()) : g === "minimize" ? () => later(() => { st.wmin = true; }) : () => {} }));
       }
       add({ kind: "panel", x: px, y: WIN.y + 58, w: WIN.x + WIN.w - px, h: 1, color: [220, 220, 220] });
+      // 侧栏切到「通讯录 / 收藏 / 聊天文件 / 朋友圈」：右边整块换成那一页（真微信就是这样；按 Esc 回不去，要点「聊天」才回来）
+      if (st.wside && st.wside !== "聊天") {
+        const ROWS = { 通讯录: ["新的朋友", "群聊", "标签", "公众号", "张三", "李四"], 收藏: ["全部收藏", "最近使用", "链接", "图片与视频"], 聊天文件: ["全部文件", "最近使用", "文档", "图片"], 朋友圈: ["朋友圈", "张三：周末去爬山", "李四：新年快乐"] }[st.wside] || [st.wside];
+        ROWS.forEach((t, i) => { add({ kind: "panel", x: px + 20, y: WIN.y + 80 + i * 52, w: 300, h: 44, color: [250, 250, 250] }); add({ kind: "text", text: t, x: px + 36, y: WIN.y + 92 + i * 52, size: 15, color: [30, 30, 30] }); });
+      } else {
       const allM = st.chats[st.chat], endM = allM.length - st.msgOff;
       allM.slice(Math.max(0, endM - 8), endM).forEach((m, i) => {
         const y = WIN.y + 90 + i * 56;
@@ -295,6 +300,7 @@ function create(opt = {}) {
       if (st.focused && st.focusIn !== "search" && Math.floor(now() / 530) % 2 === 0) add({ kind: "panel", x: px + 20 + (st.inputText ? textW(st.inputText, 15) + 1 : 0), y: WIN.y + 602 + st.inputFiles.length * 50, w: 1, h: 19, color: [20, 20, 20] });
       add({ kind: "button", x: WIN.x + WIN.w - 110, y: WIN.y + 708, w: 90, h: 30, color: [230, 230, 230], click: () => later(() => sendInput(), 30) });
       add({ kind: "text", text: "发送(S)", x: WIN.x + WIN.w - 95, y: WIN.y + 715, size: 14, color: [40, 160, 70] });
+      }
     }
     if (!G) return;
     // 表情面板（点表情冒出来，点别处收起）
@@ -375,6 +381,7 @@ function create(opt = {}) {
     // opt.photo：酷狗首页一张照片似的图（满是细碎的颜色、没有字、不是图标）——捞小智认不出它是什么，画回去对照时应该说「这一块没看懂」
     if (opt.photo && !WECHAT && st.page === "home") { let sd = 11; const rr = () => ((sd = (sd * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); const px0 = XF ? Math.round(mx(WIN.x + 210, true)) : WIN.x + 210, py0 = XF ? Math.round(my(WIN.y + 480, true)) : WIN.y + 80 + 400, PJ = Math.round(130 * SC), PI = Math.round(300 * SC); for (let j = 0; j < PJ; j++) for (let i = 0; i < PI; i++) { const b = Math.sin(i / 17) * 40 + Math.cos(j / 11) * 40; R.fill(img, px0 + i, py0 + j, 1, 1, [Math.max(0, Math.min(255, 120 + b + rr() * 90)), Math.max(0, Math.min(255, 90 + rr() * 110)), Math.max(0, Math.min(255, 140 - b + rr() * 80))]); } }
     // opt.anim：界面上一直在动的一块（滚动的歌词、频谱、轮播图），每 40 毫秒变一次
+    if (opt.mindShown && st.mindNow) { const k = st.minds.length; R.fill(img, MB.x, MB.y, MB.w, MB.h, [16, 21, 28]); for (let i = 0; i < 6; i++) R.fill(img, MB.x + 10 + i * 50, MB.y + 40 + ((k * 13 + i * 29) % 120), 40, 30, [(k * 41 + i * 70) % 256, 120, (k * 17) % 256]); }
     if (opt.anim) { const k = Math.floor(Date.now() / 40); for (let i = 0; i < 8; i++) R.fill(img, WIN.x + 900 + i * 24, WIN.y + 8, 20, 44, [(k * 37 + i * 50) % 256, (k * 91 + i * 20) % 256, 120]); }
     return img;
   }
@@ -402,6 +409,43 @@ function create(opt = {}) {
     return { w: Math.round(rect.w * k), h: Math.round(rect.h * k), lines: lines.map((l) => ({ t: l.words.map((q) => q.t).join(" "), x: f(l.x, rect.x), y: f(l.y, rect.y), w: Math.round(l.w * k), h: Math.round(l.h * k), ws: l.words.map((q) => [q.t, f(q.x, rect.x), f(q.y, rect.y), Math.round(q.w * k), Math.round(q.h * k)]) })) };
   }
   const wire = (img, data) => { const F = FRAME.tileHashes(img, 32, 2), b = Buffer.alloc(F.hash.length * 4); F.hash.forEach((v, i) => b.writeUInt32LE(v, i * 4)); return { w: img.w, h: img.h, tile: 32, cols: F.cols, rows: F.rows, hb: b.toString("base64"), ...(data ? { data: img.data } : {}) }; };
+  // ---------- 窗口本身：拖标题栏挪、拖右下角拉大、双击标题栏 / 点 □ 最大化和还原（Windows 的窗口逻辑）----------
+  //   标题栏：窗口顶上 34 像素里、不在别的能点的东西上的地方；拖之前要按住、动几下（超过 4 像素才算开始拖）
+  const MB = { x: SW - 352, y: SH - Math.round(48 * SC) - 276, w: 340, h: 264 };   // 「它眼里的样子」小窗在屏幕上的位置（右下角，任务栏上面）
+  st.wmax = false; st.wprev = null; st.drag = null; st.wmoves = 0; st.lastBand = null;
+  const WA = { x: 0, y: 0, w: SW, h: SH - Math.round(48 * SC) };   // 工作区（任务栏不算）
+  function maxToggle() { XF = true; if (st.wmax) { Object.assign(WP, st.wprev); st.wmax = false; } else { st.wprev = { ...WP }; Object.assign(WP, WA); st.wmax = true; } }
+  const inBand = (px, py) => px >= WP.x && px <= WP.x + WP.w && py >= WP.y && py <= WP.y + 34 * SC;
+  const inCorner = (px, py) => px >= WP.x + WP.w - 10 * SC && px <= WP.x + WP.w + 2 && py >= WP.y + WP.h - 10 * SC && py <= WP.y + WP.h + 2;
+  function dragStart(px, py) {
+    if (inCorner(px, py) && !st.wmax) { st.drag = { kind: "size", sx: px, sy: py, wp: { ...WP }, on: false }; return true; }
+    if (inBand(px, py) && !hit(px, py, false)) { st.drag = { kind: "move", sx: px, sy: py, wp: { ...WP }, on: false }; return true; }
+    return false;
+  }
+  function dragMove(px, py) {
+    const D = st.drag; if (!D) return;
+    const dx = px - D.sx, dy = py - D.sy;
+    if (!D.on && Math.hypot(dx, dy) < 4) return;
+    D.on = true; XF = true;
+    if (D.kind === "move") {
+      if (st.wmax) { st.wmax = false; const w0 = st.wprev ? st.wprev.w : D.wp.w, h0 = st.wprev ? st.wprev.h : D.wp.h; D.wp = { x: Math.round(D.sx - w0 / 2), y: 0, w: w0, h: h0 }; }   // 最大化的拖下来：先还原
+      WP.x = Math.round(Math.max(-WP.w + 80, Math.min(SW - 80, D.wp.x + dx))); WP.y = Math.round(Math.max(0, Math.min(WA.h - 30, D.wp.y + dy)));
+      WP.w = D.wp.w; WP.h = D.wp.h;
+    } else { WP.w = Math.round(Math.max(700 * SC, Math.min(SW - WP.x, D.wp.w + dx))); WP.h = Math.round(Math.max(480 * SC, Math.min(WA.h - WP.y, D.wp.h + dy))); }
+  }
+  // 拖到屏幕边上放开：贴左半边 / 右半边，拖到顶上：最大化（Windows 的「贴靠」）
+  function snapTo(side) { XF = true; if (!st.wmax && !st.wsnap) st.wprev = { ...WP }; st.wmax = false; st.wsnap = side; Object.assign(WP, side === "left" ? { x: 0, y: 0, w: Math.round(SW / 2), h: WA.h } : { x: SW - Math.round(SW / 2), y: 0, w: Math.round(SW / 2), h: WA.h }); }
+  function dragEnd() {
+    const D = st.drag; st.drag = null; if (D && D.on) st.wmoves++;
+    if (D && D.on && D.kind === "move") { const cx = st.cur.x * (SW - 1), cy = st.cur.y * (SH - 1); if (cx <= 2) snapTo("left"); else if (cx >= SW - 3) snapTo("right"); else if (cy <= 2) { st.wprev = { ...D.wp }; Object.assign(WP, WA); st.wmax = true; } else st.wsnap = null; }
+    return !!(D && D.on);
+  }
+  function winKey(vk) {
+    if (opt.noWinKeys) return;   // 有的电脑把「贴靠」快捷键关了
+    if (vk === 37) snapTo("left"); else if (vk === 39) snapTo("right");
+    else if (vk === 38) { if (!st.wmax) maxToggle(); }
+    else if (vk === 40) { if (st.wmax || st.wsnap) { st.wmax = false; st.wsnap = null; if (st.wprev) Object.assign(WP, st.wprev); } else st.wmin = true; }
+  }
   const hit = (px, py, dbl) => { const L = layout(); for (let i = L.length - 1; i >= 0; i--) { const w = L[i], ww = w.kind === "text" ? textW(w.text, w.size) : w.w, hh = w.kind === "text" ? w.size : w.h; if (px >= w.x && px <= w.x + ww && py >= w.y && py <= w.y + hh && (dbl ? w.dbl : w.click)) return w; } return null; };
 
   const drv = {
@@ -411,11 +455,12 @@ function create(opt = {}) {
     hashes: async () => { st.hashes++; return wire(render(), false); },
     ocr: async (rect, k) => ocr(rect, k),
     uiFast: async () => { st.uia++; return { window: TITLE, app: opt.appName || (WECHAT ? "Weixin" : "KuGou"), items: opt.uiaItems || [] }; },
-    winRect: async () => ({ x: WP.x, y: WP.y, w: WP.w, h: WP.h, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH, id: 7, title: TITLE, self: false }),
-    mask: async () => [],
+    winRect: async () => ({ x: WP.x, y: WP.y, w: WP.w, h: WP.h, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH, id: 7, title: TITLE, self: false, max: st.wmax }),
+    mask: async () => (opt.mindShown && st.mindNow ? [{ x: MB.x / SW, y: MB.y / SH, w: MB.w / SW, h: MB.h / SH }] : []),
     grab: async () => render(),
     aspect: () => SW / SH,
-    windows: async () => [{ id: 7, title: TITLE, app: opt.appName || (WECHAT ? "Weixin" : "KuGou"), active: true }],
+    windows: async () => [{ id: 7, title: TITLE, app: opt.appName || (WECHAT ? "Weixin" : "KuGou"), active: true, min: !!st.wmin, max: st.wmax, z: 0, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH }],
+    workArea: async () => ({ fx: 0, fy: 0, fw: 1, fh: WA.h / SH }),
     // 软件还活着吗：st.hung 时说没响应（1 好好的 / 0 没响应）
     alive: async () => { st.aliveCalls++; return st.hung ? 0 : 1; },
     // 手
@@ -423,6 +468,9 @@ function create(opt = {}) {
     setOverlay: (on) => { opt.overlay = !!on; return !!on; }, setHooks: (on) => { opt.hooks = !!on; if (!on) st.watching = false; return !!on; },
     health: () => ({ fake: true, overlay: opt.overlay !== false ? "开着" : "关掉了" }),
     intent: (ev) => { st.intents.push({ ...ev, t: Date.now() }); return true; },
+    // 「它眼里的样子」小窗：记下每次送来的画（测试看）；opt.mindShown：老 Windows 那样截得进去——画在截图右下角，慧眼要靠 mask 不看那块
+    mind: (m) => { st.minds.push(m ? { ...m, t: Date.now() } : null); st.mindNow = m; return true; },
+    mindOn: () => opt.mind !== false,
     watch: async (on) => { st.watching = !!on; return true; },
     onUser: (cb) => { listeners.add(cb); },
     clipFiles: async (paths) => { st.clip = paths.slice(); return true; },
@@ -443,10 +491,20 @@ function create(opt = {}) {
       const downs = [];
       for (const e of ev) {
         if (e.t === "move" || e.t === "moveq" || e.t === "down") st.cur = { x: e.x, y: e.y };
+        if ((e.t === "move" || e.t === "moveq") && st.drag) { dragMove(e.x * (SW - 1), e.y * (SH - 1)); continue; }
+        if (e.t === "up" && st.drag) { dragEnd(); continue; }
+        if (e.t === "down" && e.b === 0) {
+          const px = e.x * (SW - 1), py = e.y * (SH - 1), t = Date.now();
+          // 双击标题栏空白：最大化 / 还原
+          if (inBand(px, py) && !hit(px, py, false) && st.lastBand && t - st.lastBand.t < 500 && Math.hypot(px - st.lastBand.px, py - st.lastBand.py) < 8) { st.lastBand = null; st.drag = null; later(() => maxToggle()); continue; }
+          if (dragStart(px, py)) { if (st.drag.kind === "move") st.lastBand = { px, py, t }; continue; }
+        }
         if (e.t === "down") downs.push({ px: e.x * (SW - 1), py: e.y * (SH - 1) });
         else if (e.t === "text") { if (st.focused) { const s = e.s; later(() => { if (WECHAT) { if (st.focusIn === "search") { st.wsearch = (st.wsearch + s).slice(0, 20); st.listScroll = 0; } else st.inputText += s; } else st.search = (st.search + s).slice(0, 30); }, 30); } }
         else if (e.t === "wheel") { st.wheels++; wheel(e.d); }
         else if (e.t === "key" && e.vk === 17) st.ctrl = !!e.down;
+        else if (e.t === "key" && e.vk === 91) st.winKey = !!e.down;
+        else if (e.t === "key" && e.down && st.winKey && [37, 38, 39, 40].includes(e.vk)) winKey(e.vk);
         else if (e.t === "key" && e.down) key(e.vk);
       }
       if (downs.length) {

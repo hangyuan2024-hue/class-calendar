@@ -65,6 +65,10 @@
       "app/ai3d/**",
       "node_modules/sherpa-onnx-node/**",
       "app/tts-worker.js",
+      "app/ppt/mind-worker.js",
+      "app/ppt/sight-redraw.js",
+      "app/ppt/sight-shape.js",
+      "app/ppt/ui-lang.js",
       "node_modules/ffmpeg-static/**"
     ],
     "win": {

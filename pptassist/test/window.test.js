@@ -1,0 +1,153 @@
+// 窗口逻辑、「它眼里的样子」小窗、一串按键、看懂操作逻辑、少等（假桌面，没有看图模型）
+//   1. 挪窗口、最大化（双击标题栏）、还原、拉大、贴左半边（Win+←）；快捷键被关掉时拖到屏幕边上；拖得动的地方记住，下次先用
+//   2. pc_see 第一行说窗口现在是什么样
+//   3. 小窗：看过屏幕就更新（另一个线程算），画出底色、字、图标；要点的地方有红圈，做完收掉；关掉就一次都不送
+//   4. 小窗不影响干活：老 Windows 那样截得进去（右下角一直在变）——慧眼不看那一块，那里认不出东西；按 Esc 不会因为它一直变而多等
+//   5. 小窗不拖慢：主线程每次只花几毫秒拷像素；一连串看屏幕时，开着和关着事件循环最长卡住差不多
+//   6. 看懂操作逻辑：点 ≡ 是弹出一小块（Esc 能关），点侧栏「通讯录」是换页；两处同名（列表里一行、聊天框标题）点列表那行
+//   7. 打字、按键的结果带着「做完以后屏幕上变了什么」，模型不用再 pc_see；只挪光标的键不多等
+"use strict";
+const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const PC = require("../core/pc");
+const FD = require("../test/fake-desktop");
+
+const ok = (m) => console.log("✓ " + m);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function session(dir, opt = {}, extra = {}) {
+  const d = FD.create({ app: "wechat", glyphs: "line", ...opt });
+  const pc = PC.create({ driver: d.drv, workdir: dir, rng: () => 0.5, sight: true, debugFind: false, ...extra });
+  const T = pc.tools({ look: null });
+  return { d, pc, by: (n) => T.find((x) => x.name === n) };
+}
+
+(async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "window-"));
+
+  // ---------- 1. 窗口逻辑 ----------
+  {
+    const { d, pc, by } = session(dir);
+    await by("pc_see").run({});
+    const w0 = { ...d.WIN };
+    let r = await by("pc_window").run({ do: "move", where: "左上角" }); await d.waitIdle();
+    assert.ok(r.ok && /标题栏/.test(r.note), JSON.stringify(r)); assert.ok(d.WIN.x < w0.x - 100 && d.WIN.y < w0.y - 50, "真挪到左上：" + JSON.stringify(d.WIN));
+    assert.equal(d.st.wmoves, 1, "一次就拖动了");
+    r = await by("pc_window").run({ do: "maximize" }); await d.waitIdle();
+    assert.ok(r.ok && d.st.wmax && /最大化/.test(r.note), JSON.stringify(r));
+    r = await by("pc_window").run({ do: "maximize" }); assert.ok(r.ok && /已经是最大化/.test(r.note), "已经最大化了就不再动");
+    r = await by("pc_window").run({ do: "restore" }); await d.waitIdle();
+    assert.ok(r.ok && !d.st.wmax && d.WIN.w === w0.w, JSON.stringify(r));
+    r = await by("pc_window").run({ do: "resize", w: 700, h: 800 }); await d.waitIdle();
+    assert.ok(r.ok && Math.abs(d.WIN.w / d.W - 0.7) < 0.02 && Math.abs(d.WIN.h / d.H - 0.8) < 0.02, "拖右下角拉到 70% × 80%：" + JSON.stringify(d.WIN));
+    r = await by("pc_window").run({ do: "move", where: "右边" }); await d.waitIdle();
+    assert.ok(r.ok && /记得的那个地方/.test(r.note) && d.WIN.x + d.WIN.w >= d.W - 2, "拖得动的地方记住了，第二次先用：" + r.note);
+    r = await by("pc_window").run({ do: "snap_left" }); await d.waitIdle();
+    assert.ok(r.ok && d.WIN.x === 0 && Math.abs(d.WIN.w - d.W / 2) <= 1 && /Win\+←/.test(r.note), JSON.stringify(r));
+    // 2. pc_see 说窗口现在是什么样
+    const s = await by("pc_see").run({});
+    assert.match(String(s.screen).split("\n")[0], /^窗口：微信（贴在屏幕左半边）/);
+    pc.stop();
+    // 快捷键被关掉：拖到屏幕边上
+    const B = session(dir, { app: "kugou", noWinKeys: true });
+    await B.by("pc_see").run({});
+    r = await B.by("pc_window").run({ do: "snap_right" }); await B.d.waitIdle();
+    assert.ok(r.ok && /拖到屏幕右边/.test(r.note) && B.d.WIN.x + B.d.WIN.w >= B.d.W - 1, "Win+→ 不管用就拖到右边：" + JSON.stringify(r));
+    const mem = B.pc.sight().exp.winOf("KuGou");
+    assert.ok(mem["snap:keys"].fail === 1 && mem["snap:drag"].ok === 1 && mem.grab.ok >= 1, "记下哪种管用：" + JSON.stringify(mem));
+    B.pc.stop();
+  }
+  ok("窗口逻辑：拖标题栏挪、双击标题栏最大化 / 还原、拖右下角改大小、Win+← 贴左半边；快捷键关了就拖到屏幕边上；拖得动的地方记住；pc_see 说窗口现在的样子");
+
+  // ---------- 3. 小窗 ----------
+  {
+    const { d, pc, by } = session(dir);
+    await by("pc_see").run({}); await wait(1200);
+    let ms = d.st.minds.filter(Boolean);
+    assert.ok(ms.length >= 1, "看过屏幕就画");
+    const m = ms[ms.length - 1];
+    assert.ok(m.w === 1200 && m.h === 750 && m.bg && m.blocks.length >= 3 && m.texts.length >= 6 && m.glyphs.length >= 8, "画出底色、几大块、字、图标：" + JSON.stringify({ b: m.blocks.length, t: m.texts.length, g: m.glyphs.length }));
+    assert.ok(m.texts.some((t) => t.s === "张三") && m.glyphs.some((g) => g.named) && m.glyphs.some((g) => !g.named), "认得的图标、不认得的图标都画");
+    assert.ok(m.score > 30 && m.score <= 100 && /看懂：/.test(m.memory), JSON.stringify({ score: m.score, memory: m.memory }));
+    const st = pc.mind().stats(); assert.equal(st.inline, 0, "在另一个线程里算"); assert.ok(st.maxCopyMs < 30, "主线程只拷像素：" + st.maxCopyMs + " ms");
+    d.st.minds.length = 0;
+    await by("pc_find").run({ what: "设置" }); await wait(300);
+    const rings = d.st.minds.filter((x) => x && x.doing && x.doing.x != null);
+    assert.ok(rings.length >= 1 && rings.some((x) => /设|菜单|更多/.test(x.doing.label)), "要点的地方画红圈：" + JSON.stringify(rings.map((x) => x.doing.label)));
+    await wait(1300);
+    const lastM = d.st.minds.filter(Boolean).pop(); assert.ok(!lastM.doing, "做完红圈收掉");
+    pc.stop();
+    const off = session(dir, { mind: false });
+    await off.by("pc_see").run({}); await wait(900);
+    assert.equal(off.d.st.minds.length, 0, "关掉了：一次都不送"); off.pc.stop();
+  }
+  ok("「它眼里的样子」：看过屏幕就在另一个线程里算，画出底色、几大块、字、认得 / 不认得的图标；要点的地方红圈，做完收掉；关掉了一次都不送");
+
+  // ---------- 4. 小窗不影响干活（老 Windows：截得进去） ----------
+  {
+    const { d, pc, by } = session(dir, { mindShown: true });
+    await by("pc_see").run({}); await wait(1000); await by("pc_see").run({}); await wait(1000);
+    const W0 = pc.sight();
+    const MB = { x: d.W - 352, y: d.H - 48 - 276, w: 340, h: 264 };
+    const inMB = W0.world.list().filter((e) => { if (!e.box) return false; const cx = e.box.x + e.box.w / 2, cy = e.box.y + e.box.h / 2; return cx > MB.x && cx < MB.x + MB.w && cy > MB.y && cy < MB.y + MB.h; });
+    assert.equal(inMB.length, 0, "小窗那一块不看：" + JSON.stringify(inMB.map((e) => e.label || e.kind)));
+    assert.ok(d.st.minds.filter(Boolean).length >= 2, "小窗在变");
+    const t0 = Date.now(); await by("pc_keys").run({ keys: "esc" }); const tEsc = Date.now() - t0;
+    assert.ok(tEsc < 1800, "小窗一直在变，按 Esc 也不会一直等画面稳：" + tEsc + " ms");
+    pc.stop();
+  }
+  ok("小窗不影响干活：老 Windows 上截得进去、一直在变，慧眼不看那一块（认不出东西），按键也不会因为它多等");
+
+  // ---------- 5. 小窗不拖慢 ----------
+  {
+    const run = async (mindOn) => {
+      const { d, pc, by } = session(fs.mkdtempSync(path.join(os.tmpdir(), "wlat-")), mindOn ? {} : { mind: false });
+      let maxGap = 0, last = Date.now(); const tk = setInterval(() => { const n = Date.now(); maxGap = Math.max(maxGap, n - last - 10); last = n; }, 10);
+      const t0 = Date.now();
+      await by("pc_see").run({});
+      for (let i = 0; i < 3; i++) { await by("pc_keys").run({ keys: "esc" }); await by("pc_see").run({}); await wait(400); }
+      clearInterval(tk); const ms = Date.now() - t0, st = pc.mind().stats(); pc.stop(); return { maxGap, ms, n: d.st.minds.length, st };
+    };
+    const a = await run(true), b = await run(false);
+    assert.ok(a.n >= 2 && b.n === 0);
+    // 主线程上它自己花的：每次最多十几毫秒（拷像素、整理要画的东西、送出去）；最慢的分块在另一个线程
+    assert.ok(a.st.maxMainMs <= 25 && a.st.jobs >= 1, "小窗每次在主线程上最多花：" + a.st.maxMainMs + " ms");
+    assert.ok(a.ms <= b.ms * 1.2 + 300, `一共：开着 ${a.ms} ms，关着 ${b.ms} ms`);
+    ok(`小窗不拖慢：每次在主线程上最多花 ${a.st.maxMainMs} ms（算了 ${a.st.jobs} 次，最慢的在另一个线程）；同样几步 开着 ${a.ms} / 关着 ${b.ms} ms；事件循环最长卡住 ${a.maxGap} / ${b.maxGap} ms`);
+  }
+
+  // ---------- 6. 看懂操作逻辑 ----------
+  {
+    const { d, pc, by } = session(dir);
+    await by("pc_see").run({});
+    for (let i = 0; i < 2; i++) { await by("pc_find").run({ what: "更多", click: true }); await d.waitIdle(); await by("pc_keys").run({ keys: "esc" }); await d.waitIdle(); }
+    // 侧栏「通讯录」：换页
+    const at = (name) => { const w = d.where((q) => q.kind === "icon" && q.name === name); return { x: Math.round((w.x / d.W) * 1000), y: Math.round((w.y / d.H) * 1000) }; };
+    for (let i = 0; i < 2; i++) { await by("pc_click").run(at("通讯录")); await d.waitIdle(); await by("pc_click").run(at("聊天")); await d.waitIdle(); }
+    const L = pc.sight().exp.logic("Weixin").map((x) => x.say);
+    assert.ok(L.some((x) => /点「(菜单\/)?更多」弹出一小块/.test(x)), "≡ 是弹出一小块：" + JSON.stringify(L));
+    assert.ok(L.some((x) => /点「(我的\/联系人|通讯录)」是换一页/.test(x)), "通讯录是换页：" + JSON.stringify(L));
+    // 两处都叫「张三」（列表里一行、聊天框标题）：点列表那行
+    const r = await by("pc_find").run({ what: "张三", click: false });
+    assert.ok(r.found && /列表里那一行/.test(r.how) && r.y > 200, JSON.stringify(r));
+    pc.stop();
+  }
+  ok("看懂操作逻辑：点 ≡ 是弹出一小块、点「通讯录」是换一页（用点之前、点之后那两眼算，不多看）；两处同名点列表里那一行");
+
+  // ---------- 7. 打字、按键的结果带着屏幕变化 ----------
+  {
+    const { d, pc, by } = session(dir);
+    await by("pc_see").run({});
+    await by("pc_find").run({ what: "更多" }); await d.waitIdle();
+    const r = await by("pc_keys").run({ keys: "esc" });
+    assert.ok(/没了 .*设/.test(r.after), "按 Esc：说菜单里的东西没了：" + r.after);
+    const t0 = Date.now(); const r2 = await by("pc_keys").run({ keys: "Left Left Left Left" }); const tNav = Date.now() - t0;
+    assert.ok(r2.ok && r2.after && tNav < 1500, "只挪光标的键不多等：" + tNav + " ms");   // 不挪光标的键要多等「画面开始变」的 0.6 秒
+    pc.stop();
+  }
+  ok("打字、按键的结果带着「做完以后屏幕上变了什么」（不用再 pc_see）；只挪光标的键不多等");
+
+  console.log("窗口和小窗：全部通过");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

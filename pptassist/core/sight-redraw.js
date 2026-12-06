@@ -43,16 +43,17 @@ function blocks(img, W0) {
 
 // ---------- 场景：它理解的这一屏（坐标是截图像素）----------
 //   els：世界模型里这个窗口的东西（已经带了 shape / icon / tip / inAd）；panels：切出来的面板；regions：能滚 / 能打字的块；ads：广告
-function scene({ img, win, els = [], panels = [], regions = [], ads = [], overlay = null } = {}) {
+// opt.blocksOf / opt.styleOf：调用的人可以给算过的（「它眼里的样子」画面大体没变时不重新分块、同一段字不重新量颜色）
+function scene({ img, win, els = [], panels = [], regions = [], ads = [], overlay = null, blocksOf = null, styleOf = null } = {}) {
   const W0 = clipR(win || { x: 0, y: 0, w: img.w, h: img.h }, img.w, img.h), items = [], marks = [];
   items.push({ t: "rect", x: W0.x, y: W0.y, w: W0.w, h: W0.h, fill: median(img, W0), src: "window" });
-  for (const B of blocks(img, W0)) items.push({ t: "rect", x: B.x, y: B.y, w: B.w, h: B.h, fill: B.fill, src: "block" });
+  for (const B of (blocksOf ? blocksOf(img, W0) : blocks(img, W0))) items.push({ t: "rect", x: B.x, y: B.y, w: B.w, h: B.h, fill: B.fill, src: "block" });
   void panels;
   const boxes = [], texts = [], glyphs = [];
   for (const e of els) {
     if (!e.box) continue;
     if (e.kind === "text") {
-      const st = SH.textStyle(img, e.box); if (!st) continue;
+      const st = styleOf ? styleOf(img, e) : SH.textStyle(img, e.box); if (!st) continue;
       texts.push({ t: "text", x: r1(e.box.x), y: r1(e.box.y), w: r1(e.box.w), h: r1(e.box.h), s: String(e.text || e.label || ""), color: st.color, bold: st.bold, underline: st.underline, link: st.link, id: e.id, ad: !!e.inAd });
       continue;
     }

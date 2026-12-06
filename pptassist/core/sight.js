@@ -197,6 +197,7 @@ function create(o = {}) {
     gov.record("cap", t1 - t0); gov.record("hash", now() - t1);
     return { img, F };
   }
+  let winRaw = null;
   async function getHashes() {
     if (caps && caps.eye) { try { const F = FRAME.fromWire(await drv.hashes({ tile: 32, stride: 2 })); eyeFails = 0; return F; } catch (e) { eyeFailed(e); if (!drv.grab) throw e; } }
     return FRAME.tileHashes(await drv.grab(), 32, 2);
@@ -205,6 +206,7 @@ function create(o = {}) {
   async function winPx(W, H) {
     if (!drv.winRect) return null;
     let r = null; try { r = await drv.winRect(0); } catch (e) { return null; }
+    if (r && !r.self) winRaw = r;   // 留着：窗口是不是最大化、在屏幕哪块（pc_see 说窗口现在的样子，不再多问一次）
     if (r && r.id && !r.self) curHwnd = r.id;
     if (!r || r.self) return null;
     title = r.title || title;
@@ -421,7 +423,7 @@ function create(o = {}) {
       st.scene = scene;
       return st;
     })();
-    try { return await perceiving; } finally { perceiving = null; }
+    try { return await perceiving; } finally { perceiving = null; if (o.onPerceive) { try { o.onPerceive(); } catch (e) {} } }   // 看过一眼：告诉「它眼里的样子」可以更新了（它自己排队，不在这里算）
   }
 
   // ---------- 场面：弹窗挡着没有、字是什么颜色（sight-scene.js） ----------
@@ -483,6 +485,18 @@ function create(o = {}) {
     const a = sc[0], b = sc[1];
     return a.c.score >= 0.6 && (!b || a.s - b.s >= 0.1) ? a.c : null;
   }
+  // 同一个名字屏幕上有好几处（聊天对象的名字既是列表里的一行，又是右边聊天框的标题）：
+  //   点的是能点的那个——在能滚的列表里的那一行；窗口顶上那一条里的同名字是标题。只剩一个才算数
+  function tieBreak(r) {
+    const top = r.cands.filter((c) => c.score >= 0.95 && c.el && c.el.box);
+    if (top.length < 2 || top.length > 3) return null;
+    const regs = (struct() || []).filter((R) => R && R.rect && R.role === "scroll"), w = world.win() || { x: 0, y: 0, w: W_(), h: H_() };
+    const inList = (e) => regs.some((R) => e.box.x >= R.rect.x - 2 && e.box.y >= R.rect.y - 2 && e.box.x + e.box.w <= R.rect.x + R.rect.w + 2 && e.box.y + e.box.h <= R.rect.y + R.rect.h + 2);
+    const headerish = (e) => e.box.y + e.box.h / 2 - w.y <= Math.max(48, w.h * 0.1);
+    const pick = top.filter((c) => inList(c.el) && !headerish(c.el));
+    if (pick.length === 1 && top.some((c) => c !== pick[0] && headerish(c.el))) return pick[0];
+    return null;
+  }
   async function find(look, what, opt = {}) {
     stat.finds++;
     const T0 = now(), P = RELATE.parse(String(what || "").slice(0, 60));
@@ -507,6 +521,7 @@ function create(o = {}) {
     }
     const h = byHint(r, opt.hint);
     if (h) { stat.local++; return pack(h.el, "按上次做成时记住的位置认出来的", true, { ...base, ms: now() - T0 }); }
+    if (!r.confident && !opt.noTie) { const tb = tieBreak(r); if (tb && !(app && exp.veto({ app, el: tb.el, win: world.win() }))) { stat.local++; return pack(tb.el, "两处都叫这个名字：点的是列表里那一行（顶上那个是标题）", true, { ...base, ms: now() - T0 }); } }
     // 经验：在这个软件里做成过的（或者第一次用这个软件，按同类软件的经验猜）
     const xp = app && !opt.noExp ? exp.pick({ app, what, cands: r.cands, els: world.list(world.win() || undefined), win: world.win(), dist: LEX.distance }) : null;
     if (xp && !(advice && xp.el === r.best.el)) { stat.local++; stat.exp = (stat.exp || 0) + 1; stat.ms += now() - T0; return pack(xp.el, xp.why, !xp.transfer, { ...base, ms: now() - T0, exp: true, transfer: !!xp.transfer, ...(advice ? { advice } : {}) }); }
@@ -635,7 +650,7 @@ function create(o = {}) {
   return {
     ready, caps: getCaps, canSettle, perceive, find, confirm, reject, settle, hashes: getHashes, see, has, items,
     uiaAllowed, hung, setUia: (v) => { uiaOn = !!v; }, uiaOn: () => uiaOn, exp, screen: () => (app ? exp.screen(app) : null),
-    overlay: ovInfo, struct, structPanels: () => (structMemo ? structMemo.panels : []), ads: adsOf, redraw, rejudge: judgeEl, langPick, noteTip,
+    overlay: ovInfo, struct, structPanels: () => (structMemo ? structMemo.panels : []), structCached: () => (structMemo ? structMemo.regions : []), winRaw: () => winRaw, adsCached: () => (adsMemo ? adsMemo.ads : []), ads: adsOf, redraw, rejudge: judgeEl, langPick, noteTip,
     health: () => ({ ...health, gov: gov.metrics(), uiaOff: [...uiaWin.values()].filter((x) => x.off).map((x) => ({ app: x.app, why: x.off })), anim: animTiles.length }),
     world, lex, skills, gaze, gov,
     frame: () => frame, app: () => app, scene: () => scene,

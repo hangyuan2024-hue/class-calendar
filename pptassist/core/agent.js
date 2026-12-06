@@ -189,6 +189,8 @@ function create(opt) {
     for (const [w, re] of Object.entries(words)) if (re.test(n.slice(pre.length + 1)) && EXTRA.has(pre + "_" + w)) return pre + "_" + w;   // 按 words 的先后：删除在挪动前面（remove 里有 move）
     return null;
   }
+  // 一个工具结果的「指纹」：只看前一段（同一个动作、同样的结果 → 指纹一样；屏幕变了、找到了别的 → 不一样）
+  function sigOf(res) { let t; try { t = typeof res === "string" ? res : JSON.stringify(res); } catch (e) { t = String(res); } t = String(t || "").replace(/\d+(\.\d+)?\s*(ms|秒)/g, ""); let h = 0; for (let i = 0; i < Math.min(t.length, 4000); i++) h = (h * 31 + t.charCodeAt(i)) | 0; return h.toString(36); }
   // 电脑这边编的名字（pc_keyboard、pc_press、pc_screenshot、pc_input…）：按意思和带的参数换成真的那个，参数名也顺手对上
   function pcAlias(name, a) {
     const n = String(name || "").toLowerCase(); if (!n.startsWith("pc_")) return null;
@@ -202,11 +204,14 @@ function create(opt) {
     } else if (/type|input|write|text|enter/.test(t)) { if (textArg != null) { to = "pc_type"; args = { text: String(textArg), ...(A.into ? { into: A.into } : {}), ...(A.enter ? { enter: true } : {}) }; } }
     else if (/click|tap|mouse|press_button/.test(t)) to = "pc_click";
     else if (/scroll|wheel/.test(t)) to = "pc_scroll";
-    else if (/hover|move/.test(t)) to = "pc_hover";
+    else if (/hover|move/.test(t) && !/window/.test(t)) to = "pc_hover";
     else if (/screen|shot|capture|view|observe|look/.test(t)) to = has("pc_look") ? "pc_look" : "pc_see";
     else if (/find|locate|search/.test(t)) to = "pc_find";
     else if (/wait|sleep|pause|delay/.test(t)) to = "pc_wait";
     else if (/launch|start|open|run_app/.test(t)) to = "pc_open";
+    else if (has("pc_window") && (/maximi|minimi|resize|snap|drag|restore/.test(t) || (/window/.test(t) && (A.do || /move/.test(t))))) {
+      to = "pc_window"; const d = A.do || (/maximi/.test(t) ? "maximize" : /minimi/.test(t) ? "minimize" : /restore/.test(t) ? "restore" : /resize/.test(t) ? "resize" : /snap.*right|right/.test(t) ? "snap_right" : /snap/.test(t) ? "snap_left" : "move"); args = { ...A, do: d };
+    }
     else if (/window|switch|activate|focus/.test(t)) to = has("pc_focus") ? "pc_focus" : "pc_windows";
     return to && has(to) ? { to, args } : null;
   }
@@ -246,9 +251,14 @@ function create(opt) {
     try {
       await llm.start();
       // 回合数：可以按这句带了哪些工具定（Blender 的活一步一步做、每步核对，要的回合多）
+      //   以前做到这个数就停下来问「继续吗」——老师在等结果，停下来反倒打断。现在它只是「正常该用的回合数」：
+      //   还在往前走（动作有效果、结果在变）就接着做；真卡住了（同一个动作、同一个结果翻来覆去，或者连着几次都出错）才停下说清楚；
+      //   再大的活也有个上限（hardRounds，默认正常回合数的 6 倍、至少 120），免得模型兜圈子把钱花光
       const maxR = typeof opt.maxRounds === "function" ? opt.maxRounds(names) : (opt.maxRounds || 10);
-      let nudges = 0;
-      for (let round = 0; round < maxR; round++) {
+      const hardR = opt.hardRounds || Math.max(maxR * 6, 120);
+      const sigs = [];   // 每一回合做了什么、得到什么（用来看是不是在原地打转）
+      let nudges = 0, errRun = 0;
+      for (let round = 0; round < hardR; round++) {
         const sys = { role: "system", content: await sysOf(names) };
         // 带着改 PPT 的工具：mode = ppt（成品展示里会打开训练出来的「改 PPT」LoRA）
         // 一句话里步骤很多（Blender 一做几十步）：这一句里早先的工具结果压短，免得超出模型能看的长度；真超了就压得更狠再试一次
@@ -267,6 +277,8 @@ function create(opt) {
           continue;
         }
         if (!r.tool_calls.length) { emit({ type: "done", changed }); return; }
+        const roundSig = [];
+        let roundErr = 0, roundOk = 0;
         for (const c of r.tool_calls) {
           const pa = parseArgs(c.function.arguments);
           const a = pa.ok ? pa.value : {};
@@ -282,14 +294,28 @@ function create(opt) {
           try { res = await run(name, a); if (changes(name)) { changed++; if (opt.onChanged) { const x = await opt.onChanged(name, res, a); if (x && res && typeof res === "object") res = { ...res, ...x }; } } }
           catch (e) { ok = false; res = { error: e.message }; if (e.halt) res.halt = true; }
           emit({ type: "tool", stage: "done", name, args: a, say: sayOf(name, a), ok, result: res, changed: ok && changes(name) });
+          const bad = !ok || !!(res && (res.error || res.ok === false || res.changed === false || res.found === false || res.clicked === false));
+          roundSig.push((bad ? "!" : "") + name + JSON.stringify(a) + "→" + sigOf(res)); if (ok && !(res && res.error)) roundOk++; else roundErr++;
           // 工具说"别再试了,停下"(halt):直接收尾,把原因告诉老师,不让模型继续空转
           if (res && res.halt) { messages.push({ role: "tool", tool_call_id: c.id, name, content: JSON.stringify({ error: res.error }) }); emit({ type: "done", changed, note: res.error }); return; }
           messages.push({ role: "tool", tool_call_id: c.id, name, content: (res && typeof res.forModel === "string" ? res.forModel : JSON.stringify(res)).slice(0, opt.maxResult || 6000) });   // forModel：工具自己写好的给模型看的精简版（界面上的卡片用完整的结果）
           if (ac.aborted) break;
         }
         if (ac.aborted) { emit({ type: "done", stopped: true, changed }); return; }
+        // 卡住了吗：连着 4 回合全出错；同一个动作得到同一个没成的结果（出错、没变、没找到）最近 8 回合里 3 次；
+        //   同一个动作同样成功的结果（按 ↓ 在列表里一行一行往下走，每次都「没变」也算往前）要最近 10 回合里 8 次才算打转
+        errRun = roundOk ? 0 : errRun + (roundErr ? 1 : 0);
+        const sg = roundSig.join("|"); sigs.push(sg);
+        const badRound = roundSig.length && roundSig.every((x) => x.startsWith("!"));
+        const same = badRound ? sigs.slice(-8).filter((x) => x === sg).length : 0, sameOk = !badRound ? sigs.slice(-10).filter((x) => x === sg).length : 0;
+        if (errRun >= 4 || same >= 3 || sameOk >= 8) {
+          const why = errRun >= 4 ? "连着几次都没做成" : "同一个动作做了几遍、结果都一样，没有进展";
+          emit({ type: "done", changed, stuck: true, note: `${why}，先停下来：说一下该怎么做，或者说「继续」我换个办法再试` });
+          messages.push({ role: "user", content: `（系统：${why}，已经停下。老师再说话时，别重复刚才那个动作，换个办法。）` });
+          return;
+        }
       }
-      emit({ type: "done", changed, note: `一口气做了 ${maxR} 步，先停一下：看看做得对不对，说「继续」我接着做` });
+      emit({ type: "done", changed, note: `这件事已经做了 ${hardR} 步还没做完，先停下：看看做到哪了，说「继续」我接着做` });
     } catch (e) {
       emit({ type: "error", message: e.message });
       throw e;

@@ -74,7 +74,7 @@ const P = (v, ms = 20) => { const p = new Promise((r) => setTimeout(() => r(v), 
   // ---------- 一句话里做很多步：早先的工具结果压短；老师的话不会被挤掉；模型说太长了就压得更狠再试一次 ----------
   {
     const sent = []; let k = 0, threw = false;
-    const tc = (i) => ({ id: "s" + i, type: "function", function: { name: "big", arguments: "{}" } });
+    const tc = (i) => ({ id: "s" + i, type: "function", function: { name: "big", arguments: JSON.stringify({ step: i }) } });   // 一步一步不一样（一模一样的调用、一模一样的结果连着 8 次，现在算原地打转）
     const llm3 = { start: async () => {}, chat: (msgs) => {
       sent.push(msgs);
       if (k === 12 && !threw) { threw = true; const p = Promise.reject(new Error("AI 服务出错（400）：This model's maximum context length is 131072 tokens")); p.abort = () => {}; return p; }

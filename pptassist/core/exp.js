@@ -446,10 +446,27 @@ function create(o = {}) {
   // ---------- 每个按钮后面是什么：点完新冒出来的东西 ----------
   //   appeared：点完新出现的东西的名字（界面上的短字、按钮名，不要歌名聊天这种内容）；记在点的那个东西头上，几次里几次
   const okName = (n) => !!n && ((n.startsWith("ico:") && n.length <= 26) || (n.length <= 8 && !/\d{2,}/.test(n)));
-  function reveal({ app, win, el, appeared = [] } = {}) {
+  // 点了以后是哪一种（软件的操作逻辑）：
+  //   menu 弹出一小块（菜单、下拉、表情面板：原来的大多还在）；page 换页（原来的一大半没了、冒出一大批）；dialog 弹窗（上面盖了一层）；
+  //   window 换了个窗口（标题变了）；toggle 只是这里变了（选中、展开、开关）；none 画面没变
+  const EFF = ["menu", "page", "dialog", "window", "toggle", "none"];
+  const EFF_CN = { menu: "弹出一小块（菜单 / 面板）", page: "换一页（中间那块整个换掉）", dialog: "弹出一个框，盖在上面", window: "换到另一个窗口", toggle: "只是这里变了（选中 / 展开 / 开关）", none: "画面没变" };
+  //   spread：没了的那些东西铺得多开（占窗口宽、高的几成）——换页是一大块整个换掉，不看占全窗口东西的几成（左边列表没动也算换页）
+  function effOf({ appeared = [], gone = [], before = 0, overlay = false, winChanged = false, spread = null } = {}) {
+    if (winChanged) return "window";
+    if (overlay) return "dialog";
+    const a = appeared.length, g = gone.length;
+    if (!a && !g) return "none";
+    if (g >= 4 && a >= 3 && spread && spread.w >= 0.3 && spread.h >= 0.35) return "page";
+    if (before && g >= Math.max(4, before * 0.35)) return "page";
+    if (a >= 2 && g <= Math.max(1, a * 0.3)) return "menu";
+    return "toggle";
+  }
+  function reveal({ app, win, el, appeared = [], eff = null } = {}) {
     const b = book(app); if (!b || !el) return null;
     const E = upsert(b, el, win), rv = E.rv || (E.rv = {});
     E.rvN = (E.rvN || 0) + 1;
+    if (eff && EFF.includes(eff)) { const F = E.eff || (E.eff = {}); F[eff] = (F[eff] || 0) + 1; const tot = Object.values(F).reduce((x, y) => x + y, 0); if (tot > 30) for (const k of Object.keys(F)) { F[k] = Math.round(F[k] / 2); if (!F[k]) delete F[k]; } }
     const raw = E.rvRaw || (E.rvRaw = {});
     for (const t of new Set(appeared.map(String))) { const n = t.startsWith("ico:") ? t : TXT.norm(t); if (!okName(n) || n === E.name) continue; rv[n] = (rv[n] || 0) + 1; if (!t.startsWith("ico:") && t !== n && !raw[n]) raw[n] = t.replace(/\s+/g, " ").slice(0, 16); }
     for (const k of Object.keys(raw)) if (!rv[k]) delete raw[k];
@@ -459,6 +476,38 @@ function create(o = {}) {
     E.rvAt = now(); E.cls = clsOf(el, relOf(el, win) || E.rel); touch(b);
     return { key: E.key, n: E.rvN };
   }
+  // 它点开的东西按 Esc 关不关得上（关得上的，学的时候放心点开；关不上的换页类，学的时候别碰）
+  function escNote({ app, win, el, ok } = {}) {
+    const b = book(app); if (!b || !el) return null;
+    const E = upsert(b, el, win), X = E.esc || (E.esc = { ok: 0, fail: 0 }); if (ok) X.ok++; else X.fail++; touch(b);
+    return { key: E.key, ...X };
+  }
+  // 这个东西点了通常是哪一种（次数最多的那种，至少点过 2 次、过半才算）
+  function effMain(E) { const F = E && E.eff; if (!F) return null; const tot = Object.values(F).reduce((x, y) => x + y, 0); if (tot < 2) return null; const [k, n] = Object.entries(F).sort((p, q) => q[1] - p[1])[0]; return n / tot > 0.5 ? k : null; }
+  function effOfEl({ app, win, el } = {}) { const b = book(app); if (!b || !el) return null; const k = canonKey(b, el, relOf(el, win)); const E = b.els[k]; return E ? { eff: effMain(E), esc: E.esc || null } : null; }
+  // ---------- 这个软件长什么样（底色、几大块的位置和颜色、主色）：画「它心里的样子」时先按记忆画，越看越像 ----------
+  function lookNote(app, look) {
+    const b = book(app); if (!b || !look) return null;
+    const L = b.look || (b.look = { n: 0 });
+    L.n = Math.min(50, (L.n || 0) + 1);
+    const mix = (a, c) => (a ? a.map((v, i) => Math.round(v * 0.7 + c[i] * 0.3)) : c.slice());
+    if (look.bg) L.bg = mix(L.bg, look.bg);
+    if (look.accent) L.accent = mix(L.accent, look.accent);
+    if (Array.isArray(look.blocks) && look.blocks.length) L.blocks = look.blocks.slice(0, 16).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3), w: +q.w.toFixed(3), h: +q.h.toFixed(3), c: q.c }));
+    if (look.aspect) L.aspect = +look.aspect.toFixed(3);
+    L.at = now(); touch(b);
+    return L;
+  }
+  const lookOf = (app) => { const b = book(app); return (b && b.look) || null; };
+  // ---------- 窗口本身（Windows 的窗口逻辑）：从哪拖得动、怎么最大化管用 ----------
+  function winNote(app, what, ok, data = {}) {
+    const b = book(app); if (!b) return null;
+    const W0 = b.win || (b.win = {}), X = W0[what] || (W0[what] = { ok: 0, fail: 0 });
+    if (ok) X.ok++; else X.fail++;
+    if (ok && data.rx != null) { X.rx = +data.rx.toFixed(3); X.ry = Math.round(data.ry); }
+    touch(b); return X;
+  }
+  const winOf = (app) => { const b = book(app); return (b && b.win) || {}; };
   // 按记忆点了它、该冒出来的没冒出来：记一笔（下次这条路就不那么信）
   function revealFail({ app, win, el, want } = {}) {
     const b = book(app); if (!b || !el || !want) return null;
@@ -513,8 +562,11 @@ function create(o = {}) {
       if (!E.rv || !E.rvN) continue;
       const shown = [...new Set(Object.entries(E.rv).filter(([n]) => rvP(E, n) >= 0.5).sort((p, q) => q[1] - p[1]).map(([n]) => showName(b, n, E)).filter((n) => n !== "一个图标"))];
       const failed = Object.entries(E.rvF || {}).filter(([n, f]) => f >= 1 && rvP(E, n) < 0.5).map(([n]) => showName(b, n, E));
+      const ef = effMain(E);
+      if (ef && ef !== "none" && ef !== "menu") out.push({ kind: "eff", key: E.key, by: showEl(E), eff: ef, say: `点「${showEl(E)}」是${EFF_CN[ef]}` + (E.esc && E.esc.fail > E.esc.ok ? "，按 Esc 回不去" : "") });
+      else if (ef === "menu") out.push({ kind: "eff", key: E.key, by: showEl(E), eff: ef, say: `点「${showEl(E)}」${EFF_CN.menu}` + (E.esc ? (E.esc.ok >= E.esc.fail ? "，按 Esc 能关" : "，按 Esc 关不上") : "") });
       if (shown.length || failed.length) out.push({ kind: "reveal", key: E.key, by: showEl(E), shows: shown.slice(0, 6), gone: failed.slice(0, 4), n: E.rvN, say: (shown.length ? `点「${showEl(E)}」以后出现「${shown.slice(0, 4).join("、")}」（${E.rvN} 次）` : `点「${showEl(E)}」`) + (failed.length ? `；以前还会出「${failed.join("、")}」，最近没有了` : "") });
-      for (const n of shown) { if (!by.has(n)) by.set(n, []); by.get(n).push(E); }
+      if (ef !== "page") for (const n of shown) { if (!by.has(n)) by.set(n, []); by.get(n).push(E); }   // 换页的会冒出一整页东西：不拿来归纳「要先点什么才出现」
     }
     // 同一样东西，同一类里好几个都能让它出现：那是「先点这一类里的任意一个」
     const group = new Map();
@@ -922,7 +974,7 @@ function create(o = {}) {
   }
 
   return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book,
-    predict, hint, demo, closed, routeHere, reveal, revealFail, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
+    predict, hint, demo, closed, routeHere, reveal, revealFail, effOf, escNote, effOfEl, lookNote, lookOf, winNote, winOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
 }
 
 module.exports = { create, belief, roleOf, catOf, ROLES, W };

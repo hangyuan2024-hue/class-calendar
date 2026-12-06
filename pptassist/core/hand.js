@@ -66,6 +66,7 @@ function create(o = {}) {
     if (it.kind === "keys") { const k = keycaps(it.combo); return { ...base, keys: k, mean: it.mean || MEAN[normCombo(it.combo)] || "", box: it.box || null, text: (it.label || "按 " + k.join(" + ")) }; }
     if (it.kind === "type") return { ...base, typed: clip(it.text, 80), box: it.box || null, text: "将输入：" + clip(it.text, 30) };
     if (it.kind === "scroll") return { ...base, x: it.x, y: it.y, dir: it.dir || "down", text: it.dir === "up" ? "往上滚" : "往下滚" };
+    if (it.kind === "drag") return { ...base, x: it.x, y: it.y, from: cursor(), text: it.label || "按住拖动" };   // 拖窗口：在按住的地方画圈
     return { ...base, text: it.label || "" };
   }
   // 预览多久：找得准的短、看图才认出来的长；同一个键连按只预览第一下；快速模式最短

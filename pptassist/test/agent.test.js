@@ -119,6 +119,23 @@ const ok = (m) => console.log("✓ " + m);
   }
   ok("编了电脑工具名（pc_keyboard → pc_keys / pc_type，pc_screenshot → pc_look）：按意思和参数换成真的并告诉它真名，对不上的列出能用的");
 
+  // 不再「一口气做了 10 步，先停一下」：还在往前走就接着做；原地打转 / 连着出错才停下说清楚
+  {
+    const mkAg = (plan, tools) => { let k = 0; const ev = []; const ag = AG.create({ llm: { start: async () => {}, chat: async () => { const c = plan(k++); return c ? { content: "", tool_calls: [{ id: "t" + k, function: { name: c[0], arguments: JSON.stringify(c[1]) } }] } : { content: "做完了", tool_calls: [] }; } }, deck: () => null, tools, system: "s", onEvent: (e) => ev.push(e), maxRounds: 10, pick: () => new Set(tools.map((t) => t.name)) }); return { ag, ev, n: () => k }; };
+    let pos = 0;
+    const tools = [{ name: "pc_keys", desc: "k", params: {}, run: async (a) => ({ ok: true, keys: a.keys, after: "做完以后屏幕上的字和按钮没变" }) }, { name: "pc_click", desc: "c", params: {}, run: async () => ({ ok: true, changed: false, note: "点了，屏幕没变" }) }, { name: "pc_type", desc: "t", params: {}, run: async () => { throw new Error("找不到输入框"); } }];
+    // 一直按 ↓（结果每次都一样「没变」，但这是在往下走）：做到 7 次都不停；同样成功的结果连着 8 次才算打转
+    const A = mkAg((k) => (k < 7 ? ["pc_keys", { keys: "down" }] : k < 25 ? ["pc_keys", { keys: "down", n: k }] : null), tools); await A.ag.send("往下翻 25 行");
+    const d1 = A.ev.filter((e) => e.type === "done"); assert.equal(d1.length, 1); assert.ok(!d1[0].note && !d1[0].stuck, "一直有进展：不停下问，做完为止：" + JSON.stringify(d1[0])); assert.equal(A.n(), 26);
+    const B = mkAg((k) => (k < 30 ? ["pc_click", { x: 0.5, y: 0.5 }] : null), tools); await B.ag.send("点那里");
+    const d2 = B.ev.filter((e) => e.type === "done").pop(); assert.ok(d2.stuck && /没有进展/.test(d2.note), JSON.stringify(d2)); assert.equal(B.n(), 3, "同一个动作同一个结果第 3 次就停");
+    const C = mkAg((k) => (k < 30 ? ["pc_type", { text: "第" + k + "次" }] : null), tools); await C.ag.send("打字");
+    const d3 = C.ev.filter((e) => e.type === "done").pop(); assert.ok(d3.stuck && /没做成/.test(d3.note), JSON.stringify(d3)); assert.equal(C.n(), 4);
+    const D = mkAg((k) => (k < 30 ? ["pc_keys", { keys: "down" }] : null), tools); await D.ag.send("一直按");
+    const d4 = D.ev.filter((e) => e.type === "done").pop(); assert.ok(d4.stuck && D.n() === 8, "同样成功的结果连着 8 次：停下 " + D.n());
+  }
+  ok("不再做 10 步就停下问：有进展做到完（25 步）；同一个动作没成（没变、出错）3 次、连着 4 次出错、同样成功的结果连着 8 次才停下说明");
+
   fake.close(); llm.stop();
   console.log("AI 助手：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

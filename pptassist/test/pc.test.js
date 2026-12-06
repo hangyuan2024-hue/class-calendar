@@ -59,6 +59,13 @@ const by = (T, n) => T.find((t) => t.name === n);
   { const d2 = ev.filter((e) => e.t === "down"); assert.equal(d2.length, 2, "双击"); assert.ok(Math.abs(d2[0].x - 0.25) < 1e-9 && Math.abs(d2[0].y - 0.5) < 1e-9, "按在给的坐标上"); }
   ev.length = 0; await by(T, "pc_keys").run({ keys: "ctrl+a" });
   assert.deepEqual(ev.filter((e) => e.t === "key").map((e) => [e.vk, e.down]), [[17, true], [65, true], [65, false], [17, false]], "先按下再倒着松开");
+  // 一串键：「Left Left Left Left」（以前报「不认得这个键：leftleftleftleft」）、「down x3」、「ctrl+a, delete」
+  ev.length = 0; await by(T, "pc_keys").run({ keys: "Left Left Left Left" });
+  assert.deepEqual(ev.filter((e) => e.t === "key" && e.down).map((e) => e.vk), [37, 37, 37, 37], "按 4 下左");
+  ev.length = 0; await by(T, "pc_keys").run({ keys: "ctrl+a, delete" });
+  assert.deepEqual(ev.filter((e) => e.t === "key" && e.down).map((e) => e.vk), [17, 65, 46]);
+  assert.deepEqual(PC.keySeq("down x3"), [{ combo: "down", n: 3 }]); assert.deepEqual(PC.keySeq("{LEFT 4}"), [{ combo: "LEFT", n: 4 }]); assert.deepEqual(PC.keySeq("左 3下"), [{ combo: "左", n: 3 }]);
+  assert.throws(() => PC.keySeq("down*30 up*30"), /最多按 40 下/);
   ev.length = 0; await by(T, "pc_media").run({ action: "volume_down", times: 3 });
   assert.equal(ev.filter((e) => e.vk === 174 && e.down).length, 3);
   ev.length = 0; await by(T, "pc_scroll").run({ dir: "down", amount: 2 });

@@ -45,6 +45,7 @@ public static class LgPc {
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll", EntryPoint = "IsZoomed")] static extern bool IsZoomedW(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
@@ -138,7 +139,7 @@ public static class LgPc {
   static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
   static string App(uint pid) { try { return Process.GetProcessById((int)pid).ProcessName; } catch { return ""; } }
   public static string Windows() {
-    var b = new StringBuilder("["); IntPtr fg = GetForegroundWindow(); bool first = true;
+    var b = new StringBuilder("["); IntPtr fg = GetForegroundWindow(); bool first = true; int z = 0;
     EnumWindows((h, l) => {
       if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true;            // 看不见的、别的窗口带着的小窗口不要
       if ((GetWindowLong(h, -20) & 0x80) != 0) return true;                             // 工具窗口不要
@@ -146,7 +147,9 @@ public static class LgPc {
       string t = Title(h); if (t.Length == 0) return true;
       uint pid; GetWindowThreadProcessId(h, out pid); if (pid == self) return true;     // 捞小智自己的窗口不算
       if (!first) b.Append(','); first = false;
-      b.Append("{\\"id\\":" + h.ToInt64() + ",\\"title\\":" + J(t) + ",\\"app\\":" + J(App(pid)) + ",\\"active\\":" + (h == fg ? "true" : "false") + ",\\"min\\":" + (IsIconic(h) ? "true" : "false") + "}");
+      // 窗口的样子（窗口逻辑用）：最大化没有、第几层（0 = 最上面）、在屏幕哪块（0～1）
+      RC rr; string pos = ""; if (GetWindowRect(h, out rr)) pos = ",\\"fx\\":" + N(rr.L / (double)SW) + ",\\"fy\\":" + N(rr.T / (double)SH) + ",\\"fw\\":" + N((rr.R - rr.L) / (double)SW) + ",\\"fh\\":" + N((rr.B - rr.T) / (double)SH);
+      b.Append("{\\"id\\":" + h.ToInt64() + ",\\"title\\":" + J(t) + ",\\"app\\":" + J(App(pid)) + ",\\"active\\":" + (h == fg ? "true" : "false") + ",\\"min\\":" + (IsIconic(h) ? "true" : "false") + ",\\"max\\":" + (IsZoomedW(h) ? "true" : "false") + ",\\"z\\":" + (z++) + pos + "}");
       return true;
     }, IntPtr.Zero);
     return b.Append(']').ToString();
@@ -177,7 +180,7 @@ public static class LgPc {
     double W = SW, H = SH;
     return "{\\"x\\":" + r.L + ",\\"y\\":" + r.T + ",\\"w\\":" + (r.R - r.L) + ",\\"h\\":" + (r.B - r.T) +
       ",\\"fx\\":" + N(r.L / W) + ",\\"fy\\":" + N(r.T / H) + ",\\"fw\\":" + N((r.R - r.L) / W) + ",\\"fh\\":" + N((r.B - r.T) / H) +
-      ",\\"id\\":" + h.ToInt64() + ",\\"title\\":" + J(Title(h)) + ",\\"self\\":" + (wpid == self ? "true" : "false") + "}";
+      ",\\"id\\":" + h.ToInt64() + ",\\"title\\":" + J(Title(h)) + ",\\"self\\":" + (wpid == self ? "true" : "false") + ",\\"max\\":" + (IsZoomedW(h) ? "true" : "false") + "}";
   }
   // 这个点上最上面的是谁的窗口：被别的窗口挡住的按钮、图标不算（点下去点到的是挡着的那个）
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
@@ -1407,6 +1410,45 @@ function create(o = {}) {
   function intentHide() { if (o.intentLayer) { try { o.intentLayer.send({ op: "clear", all: true }); } catch (e) {} return; } if (intentWin && !intentWin.isDestroyed()) { if (intentReady) intentWin.webContents.executeJavaScript("window.lgIntent && window.lgIntent({op:'clear',all:true})").catch(() => {}); intentWin.hide(); } }
 
   // 动手的时候：捞小智缩下去、上方提示条；一会儿没动作恢复（core/pc.js 调）
+  // ---------- 「它眼里的样子」：右下角一个小窗，实时画出捞小智理解的软件界面 ----------
+  //   · 点不到（鼠标穿过去）、不抢焦点、不在任务栏、不在 pc_windows 的列表里（是捞小智自己的窗口）
+  //   · 它自己看不见：Windows 10 2004（19041）以后设「截屏看不见」（小、不透明，没有全屏透明窗口那种发黑的问题）；
+  //     更老的 Windows 截得进去——慧眼不看它那一块（mask），截整屏给看图模型时先把它藏起来
+  //   · 画什么由 core/mind.js 算好（在另一个线程里），这里只管显示；o.mind === false 不开
+  let mindWin = null, mindReady = false, mindLast = null, mindOff = o.mind === false ? "关掉了" : "", mindDims = null;
+  const mindProtected = () => winBuild() >= 19041 || o.mindProtect === true;
+  function mindBounds(aspect) {
+    const E = Elec(), wa = E.screen.getPrimaryDisplay().workArea, W = 340, ar = Math.max(0.5, Math.min(3, Number(aspect) || 1.6));
+    const H = Math.round(Math.max(150, Math.min(300, W / ar)) + 64);
+    return { x: wa.x + wa.width - W - 12, y: wa.y + wa.height - H - 12, width: W, height: H };
+  }
+  function mindLayer(aspect) {
+    if (mindOff || !isWin) return null;
+    const E = Elec(); if (!E || !E.BrowserWindow) return null;
+    if (!overlayCheck()) return null;
+    const B = mindBounds(aspect);
+    if (mindWin && !mindWin.isDestroyed()) { const b = mindWin.getBounds(); if (b.height !== B.height || b.x !== B.x || b.y !== B.y) mindWin.setBounds(B); mindDims = B; return mindWin; }
+    mindWin = new E.BrowserWindow({ ...B, frame: false, transparent: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      focusable: false, skipTaskbar: true, hasShadow: true, alwaysOnTop: true, show: false, backgroundColor: "#10151c", title: "捞小智 · 它眼里的样子",
+      webPreferences: { contextIsolation: true, sandbox: true } });
+    mindWin.setAlwaysOnTop(true, "screen-saver");
+    mindWin.setIgnoreMouseEvents(true);
+    if (mindProtected()) { try { mindWin.setContentProtection(true); } catch (e) {} }
+    mindDims = B;
+    mindWin.on("closed", () => { mindWin = null; mindReady = false; });
+    mindWin.loadFile(path.join(__dirname, "renderer", "mind.html")).then(() => { mindReady = true; if (mindWin && !mindWin.isDestroyed()) { mindWin.showInactive(); if (mindLast) put(mindLast); } }).catch(() => {});
+    const put = (m) => { if (mindWin && !mindWin.isDestroyed() && mindReady) mindWin.webContents.executeJavaScript(`window.draw && window.draw(${JSON.stringify(m)})`).catch(() => {}); };
+    mindWin._put = put;
+    return mindWin;
+  }
+  function mind(m) {
+    if (m == null) { mindLast = null; if (mindWin && !mindWin.isDestroyed()) mindWin.hide(); return true; }
+    mindLast = m;
+    const w = mindLayer(m.aspect); if (!w) return false;
+    if (!w.isVisible() && mindReady) w.showInactive();
+    if (w._put) w._put(m);
+    return true;
+  }
   let hidden = false, barWin = null, barText = "";
   const W = () => (o.win ? o.win() : null);
   const hideSelf = o.hideSelf || (() => { const w = W(); if (w && !w.isDestroyed() && !w.isMinimized()) w.minimize(); });
@@ -1449,8 +1491,9 @@ function create(o = {}) {
   }
   async function aside(fn) {
     const b = barWin && !barWin.isDestroyed() && barWin.isVisible() ? barWin : null;
-    if (b) b.hide();
-    try { return await fn(); } finally { if (b && !b.isDestroyed()) b.showInactive(); }
+    const m = !mindProtected() && mindWin && !mindWin.isDestroyed() && mindWin.isVisible() ? mindWin : null;   // 老 Windows：截整屏给看图模型前把小窗藏一下
+    if (b) b.hide(); if (m) m.hide();
+    try { return await fn(); } finally { if (b && !b.isDestroyed()) b.showInactive(); if (m && !m.isDestroyed()) m.showInactive(); }
   }
   // 截屏：主屏幕
   const capture = o.capture || (async (maxW) => {
@@ -1468,6 +1511,9 @@ function create(o = {}) {
   return {
     available: () => isWin,
     windows: async () => { const r = await req("windows"); return (Array.isArray(r) ? r : r ? [r] : []); },
+    // 工作区（屏幕去掉任务栏），0～1：窗口最大化、贴半边以后应该占的地方
+    workArea: async () => { try { const d = require("electron").screen.getPrimaryDisplay(), B = d.bounds, a = d.workArea; return { fx: (a.x - B.x) / B.width, fy: (a.y - B.y) / B.height, fw: a.width / B.width, fh: a.height / B.height }; } catch (e) { return null; } },
+    mind, mindOn: () => !mindOff && isWin, setMind: (on) => { mindOff = on ? "" : "关掉了"; if (!on && mindWin && !mindWin.isDestroyed()) mindWin.destroy(); return !!on; },
     focus: async (id) => !!(await req("focus", { hwnd: Number(id) || 0 })),
     // 把窗口放进一块地方（屏幕像素；操控台的舞台）：只挪位置和大小，不抢焦点
     place: async (id, r) => { const c = await capsFn(); if (!c.safe || !r || !(r.w > 0 && r.h > 0)) return false; return !!(await req("place", { hwnd: Number(id) || 0, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })); },
@@ -1522,6 +1568,8 @@ function create(o = {}) {
         if (barWin && !barWin.isDestroyed()) { const b = barWin.getBounds(); out.push({ x: (b.x - B.x) / B.width, y: (b.y - B.y) / B.height, w: b.width / B.width, h: b.height / B.height }); }
         // 老 Windows 上意图层会被截进去：它的提示条（顶上中间）不看
         if (!captureSafe() && intentWin && !intentWin.isDestroyed() && intentWin.isVisible()) out.push({ x: 0.5 - 340 / B.width, y: 40 / B.height, w: 680 / B.width, h: 70 / B.height });
+        // 老 Windows 上「它眼里的样子」小窗也截得进去：那一块不看（它一直在变，不挡着的话画面永远「没稳」）
+        if (!mindProtected() && mindWin && !mindWin.isDestroyed() && mindWin.isVisible()) { const b = mindWin.getBounds(); out.push({ x: (b.x - B.x) / B.width, y: (b.y - B.y) / B.height, w: b.width / B.width, h: b.height / B.height }); }
         return out;
       } catch (e) { return []; }
     },

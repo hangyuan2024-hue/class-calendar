@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<title>捞小智 · 它眼里的样子</title>
+<!-- 右下角的小窗：捞小智此刻「以为」这个软件长什么样（core/mind.js 算好、pcwin.js 送进来）。
+     看懂得越多，画得越像真的：底色和几大块的颜色、按钮的框、字、认出来的图标（绿 = 验证过，蓝 = 软件自己说的名字，黄 = 只是形状像），
+     认不出的图标是虚线框加「?」；能滚、能打字的地方、广告、弹窗标出来；它正要点的地方画一个红圈。
+     这个窗口点不到、不抢焦点，捞小智自己也看不见它（截屏时被排除，或者慧眼不看这一块）。 -->
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #10151c; color: #d9e1ea; font: 12px/1.35 "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif; overflow: hidden; user-select: none; }
+  .wrap { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; border: 1px solid #2a3442; }
+  .hd { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; background: #161d27; border-bottom: 1px solid #2a3442; flex: none; }
+  .ttl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9fb0c3; }
+  .ttl b { color: #e9eef4; font-weight: 600; }
+  .meter { width: 54px; height: 6px; border-radius: 3px; background: #273140; overflow: hidden; flex: none; }
+  .meter i { display: block; height: 100%; width: 0; background: #3ecf8e; transition: width .4s ease; }
+  .pct { width: 30px; text-align: right; font-variant-numeric: tabular-nums; color: #9fb0c3; flex: none; }
+  .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 4px; }
+  svg { max-width: 100%; max-height: 100%; display: block; border-radius: 3px; box-shadow: 0 0 0 1px #2a3442; }
+  .ft { flex: none; padding: 3px 8px 5px; border-top: 1px solid #2a3442; color: #9fb0c3; min-height: 30px; }
+  .ft div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ft .doing { color: #ffb4b4; }
+  .empty { color: #6c7a8b; text-align: center; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .ring { animation: pulse 1s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .ring { animation: none; } .meter i { transition: none; } }
+</style></head>
+<body><div class="wrap" role="img" aria-label="捞小智眼里的软件界面">
+  <div class="hd"><span class="ttl" id="ttl">它眼里的样子</span><span class="meter" title="看懂了多少"><i id="bar"></i></span><span class="pct" id="pct"></span></div>
+  <div class="stage" id="stage"><div class="empty">还没看屏幕</div></div>
+  <div class="ft" id="ft"></div>
+</div>
+<script>
+  "use strict";
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const hex = (c) => (Array.isArray(c) ? "#" + c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("") : "none");
+  const SRC = { learned: "#3ecf8e", user: "#3ecf8e", tip: "#4ea3ff", uia: "#4ea3ff", transfer: "#9b8cff", shape: "#f3c34b", place: "#f3c34b" };
+  const num = (v) => (Number.isFinite(+v) ? +v : 0);
+  // m：{ app, title, state, w, h, score, bg, blocks, boxes, texts, glyphs, marks, doing, logic, memory }（坐标是窗口里的像素）
+  window.draw = (m) => {
+    if (!m) return;
+    const W = Math.max(1, num(m.w)), H = Math.max(1, num(m.h)), out = [];
+    out.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" font-family="Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, sans-serif">`);
+    out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="${hex(m.bg || [40, 46, 56])}"/>`);
+    for (const b of m.blocks || []) out.push(`<rect x="${num(b.x)}" y="${num(b.y)}" width="${num(b.w)}" height="${num(b.h)}" fill="${hex(b.c)}"${b.mem ? ' opacity=".55"' : ""}/>`);
+    for (const b of m.boxes || []) out.push(`<rect x="${num(b.x)}" y="${num(b.y)}" width="${num(b.w)}" height="${num(b.h)}" rx="${num(b.r)}" fill="${b.fill ? hex(b.fill) : "none"}"${b.stroke ? ` stroke="${hex(b.stroke)}" stroke-width="1.5"` : ""}/>`);
+    for (const t of m.texts || []) out.push(`<text x="${num(t.x)}" y="${num(t.y) + num(t.h) * 0.84}" font-size="${Math.max(6, num(t.h) * 0.92)}" fill="${hex(t.c || [30, 30, 30])}"${t.b ? ' font-weight="700"' : ""} textLength="${Math.max(1, num(t.w))}" lengthAdjust="spacingAndGlyphs">${esc(t.s)}</text>`);
+    for (const g of m.glyphs || []) {
+      if (g.d) out.push(`<path d="${esc(g.d)}" transform="translate(${num(g.x)} ${num(g.y)}) scale(${num(g.w)} ${num(g.h)})" fill="${hex(g.c || [90, 90, 90])}" fill-rule="evenodd"/>`);
+      if (!g.named) out.push(`<rect x="${num(g.x) - 3}" y="${num(g.y) - 3}" width="${num(g.w) + 6}" height="${num(g.h) + 6}" rx="3" fill="none" stroke="#f3c34b" stroke-width="1.5" stroke-dasharray="3 2"/><text x="${num(g.x) + num(g.w) + 3}" y="${num(g.y) + 6}" font-size="12" fill="#f3c34b">?</text>`);
+      else if (g.label) out.push(`<circle cx="${num(g.x) + num(g.w) + 3}" cy="${num(g.y) - 2}" r="3" fill="${SRC[g.src] || "#e9edf2"}"/>`);
+    }
+    for (const k of m.marks || []) {
+      const col = k.t === "scroll" ? "#4ea3ff" : k.t === "type" ? "#3ecf8e" : k.t === "ad" ? "#ff5a5f" : "#c9d3de";
+      out.push(`<rect x="${num(k.x)}" y="${num(k.y)}" width="${num(k.w)}" height="${num(k.h)}" rx="6" fill="none" stroke="${col}" stroke-width="2.5" stroke-dasharray="9 6"/>`);
+    }
+    if (m.doing) { const d = m.doing, r = Math.max(14, Math.max(num(d.w), num(d.h)) * 0.7); out.push(`<circle class="ring" cx="${num(d.x)}" cy="${num(d.y)}" r="${r}" fill="none" stroke="#ff5a5f" stroke-width="4"/>`); }
+    out.push("</svg>");
+    document.getElementById("stage").innerHTML = out.join("");
+    const pct = Math.max(0, Math.min(100, Math.round(num(m.score))));
+    document.getElementById("bar").style.width = pct + "%";
+    document.getElementById("pct").textContent = pct + "%";
+    document.getElementById("ttl").innerHTML = `它眼里的<b>「${esc(m.title || m.app || "这个窗口")}」</b>${m.state ? " · " + esc(m.state) : ""}`;
+    const ft = [];
+    if (m.doing && m.doing.label) ft.push(`<div class="doing">正要：${esc(m.doing.label)}</div>`);
+    for (const l of (m.logic || []).slice(0, m.doing ? 1 : 2)) ft.push(`<div>我知道：${esc(l)}</div>`);
+    if (ft.length < 2 && m.memory) ft.push(`<div>${esc(m.memory)}</div>`);
+    document.getElementById("ft").innerHTML = ft.join("");
+  };
+</script>
+</body></html>
