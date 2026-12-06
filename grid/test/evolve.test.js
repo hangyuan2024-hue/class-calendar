@@ -56,7 +56,7 @@ const h = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 
     let out = "不知道";
     const ex = /计算：(.+?) = \?/.exec(u), md = /^(\d+) 除以 (\d+)，余数/.exec(u), gs = /有 (\d+) 个苹果，又买了 (\d+) 个/.exec(u), rd = /建于(\d+)年/.exec(u);
     if (ex) { let v; try { v = Function(`return ${ex[1].replace(/×/g, "*").replace(/÷/g, "/")}`)(); } catch (e) {} out = `一步一步算。\n答案：\\boxed{${m.temperature > 0.8 ? 999999 : +(+v).toFixed(6)}}`; }
-    else if (md) out = `答案：\\boxed{${m.temperature > 0.8 ? 99 : +md[1] % +md[2]}}`;
+    else if (md) out = `答案：\\boxed{${m.temperature > 0.8 ? 999999 : +md[1] % +md[2]}}`;   // 答错用 999999（以前用 99：随机出的题正确答案碰巧是 99 时会被当成答错）
     else if (gs) out = `答案：\\boxed{${h(u) % 100 < qa * 100 ? +gs[1] + +gs[2] : -1}}`;
     else if (rd) out = h(u) % 100 < qr * 100 ? `建于${rd[1]}年。` : "不清楚。";
     r.writeHead(200, { "Content-Type": "application/json" }); r.end(JSON.stringify({ choices: [{ message: { content: out } }] }));
@@ -104,7 +104,7 @@ const h = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 
   const outs = db.prepare("select o.name, o.key from outputs o join jobs j on j.id=o.job_id where j.name like '前沿搜题%'").all();
   const rows = [];
   for (const o of outs.filter((o) => /qa-math-search/.test(o.name))) for (const l of (await (await fetch(app.store.url("GET", o.key, 600))).text()).split("\n")) if (l.trim()) rows.push(JSON.parse(l));
-  assert.ok(rows.length && rows.every((r) => r.meta.src === "search" && r.meta.pass > 0 && r.meta.pass < 1 && !/999999|\\boxed\{99\}/.test(r.messages[2].content)), "留下的都是做对的那几遍");
+  assert.ok(rows.length && rows.every((r) => r.meta.src === "search" && r.meta.pass > 0 && r.meta.pass < 1 && !/999999/.test(r.messages[2].content)), "留下的都是做对的那几遍");
   assert.ok(outs.some((o) => /^frontier-/.test(o.name)), "前沿难题也交上来了");
   assert.ok(calls.some((c) => c.t > 0.8) && calls.some((c) => c.t <= 0.8), "同一道题用不同的温度做好几遍");
   ok(`前沿搜题：CPU 工位和空闲显卡各领各的；${res.length} 批、留下 ${rows.length} 条（只留做对的），全错的记进前沿难题；用现在发布的答题 LoRA 做；不下训练用的参数包`);

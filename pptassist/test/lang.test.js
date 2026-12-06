@@ -42,7 +42,9 @@ const mkPc = (d, dir) => PC.create({ driver: d.drv, workdir: dir || tmpDir(), rn
     assert.ok(A["ad-label"].test("广告") && A["ad-label"].test("推广") && !A["ad-label"].test("广告位招租") && A["ad-skip"].test("跳过3") && A["ad-skip"].test("5 秒后关闭") && A["ad-cta"].test("立即领取"));
     assert.ok(LANG.RISKY.has(LANG.ICON.send.risk) && LANG.RISKY.has(LANG.ICON.delete.risk) && LANG.TRY_OK.has(LANG.ICON.menu.risk) && !LANG.TRY_OK.has(LANG.ICON.like.risk), "风险分得清");
     // 给人看的那一份（潜在语言手册.md）和代码里的一样（改了 ui-lang.js 忘了重新生成会报出来）
-    assert.equal(fs.readFileSync(path.join(__dirname, "..", "潜在语言手册.md"), "utf8"), require("../scripts/handbook").text(), "潜在语言手册.md 和 ui-lang.js 对不上：跑一下 node scripts/handbook.js");
+    // （Windows 上 git 检出时可能把换行换成 \r\n：比内容，不比换行符）
+    const lf = (t) => String(t).replace(/\r\n/g, "\n");
+    assert.equal(lf(fs.readFileSync(path.join(__dirname, "..", "潜在语言手册.md"), "utf8")), lf(require("../scripts/handbook").text()), "潜在语言手册.md 和 ui-lang.js 对不上：跑一下 node scripts/handbook.js");
     ok(`手册：${LANG.ICONS.length} 种图标、${LANG.CUES.length} 条「能不能点」、${LANG.ADS.length} 条广告、${LANG.LAYOUT.length} 条「东西在哪」；文字对得上意思（「聊天文件」是文件夹不是聊天）；设置常藏在 ≡ / ⋯ 里`);
   }
 
