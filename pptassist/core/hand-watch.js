@@ -89,6 +89,41 @@ function analyze(inp = {}) {
   }
   return out("unknown", `你接手做了：${youDid.join("；") || "一些操作"}。我不太确定为什么打断我，告诉我接下来怎么办，或者说「接着做」`, "ask");
 }
+// ---------- 老师接手：是在帮我（教我、替我做这一步），还是暂时干别的？ ----------
+//   帮我：点的就是我要点的 / 计划里接下来要点的、我要找的东西被点出来了、把挡着我的框关了、很快就还给我、在操控台上点了「我来操作」
+//   干别的：切到别的软件去了、打了一大段字（我没要打字）、点了好几样和这件事无关的东西（别的会话、别的页面）、忙了很久、只是翻来翻去看
+//   两边分数差不到 2：拿不准，问一句。只从「帮我」里学（路线、纠正、哪块能滚 / 能打字）；「干别的」一样都不记——那是老师自己的事
+const brk = (t) => [...String(t || "").matchAll(/「([^」]{1,20})」/g)].map((m) => m[1]);
+function purposeOf(inp = {}, r = {}) {
+  const it = inp.intent || null, ev = inp.events || [], clicks = ev.filter((e) => e.k === "d");
+  const printable = ev.filter((e) => e.k === "kd" && e.p).length, wheels = ev.filter((e) => e.k === "w").length;
+  const words = [...new Set([it && it.label, it && it.query, ...(inp.plan || []).flatMap((p) => { const b = brk(p); return b.length ? b : [p]; }), ...(inp.goal || [])].filter(Boolean).map((t) => TXT.norm(String(t).replace(/^(点|双击|右键点|打|按)/, ""))).filter((t) => t && t.length <= 20))];
+  const related = (label) => { const n = TXT.norm(label || ""); return !!n && words.some((w) => w === n || TXT.sim(n, w) >= 0.8 || (w.length >= 2 && n.includes(w)) || (n.length >= 2 && w.includes(n))); };
+  const before = new Set((inp.before || []).map((t) => TXT.norm(t)));
+  const gotGoal = (inp.after || []).some((t) => !before.has(TXT.norm(t)) && related(t));
+  const relClicks = clicks.filter((c) => c.el && related(c.el.label)).length, otherClicks = clicks.filter((c) => c.el && c.el.label && !related(c.el.label)).length;
+  const ms = inp.ms || (ev.length ? ev[ev.length - 1].t - ev[0].t : 0);
+  const switched = inp.fgAfter && inp.fgBefore && inp.fgAfter !== inp.fgBefore;
+  const H = [], S = []; let h = 0, sd = 0;
+  const hp = (n, why) => { h += n; H.push(why); }, sp = (n, why) => { sd += n; S.push(why); };
+  if (inp.teach) hp(2, "在操控台上点了「我来操作」");
+  const wantType0 = it && (it.kind === "type" || (it.el && it.el.kind === "input"));
+  // 点了同一类里的另一个、接着又打了一大段字：不是在纠正我，是自己去跟别人聊了
+  const chatAway = r.kind === "correct" && printable >= 15 && !wantType0;
+  if (r.kind === "same") hp(3, "点的就是我正要点的"); else if (r.kind === "correct" && !chatAway) hp(3, "点了我要点的那一类里对的那个"); else if (r.kind === "retype") hp(3, "替我打了字"); else if (r.kind === "cancel") hp(2, "叫停了我这一步");
+  if (relClicks) hp(Math.min(4, relClicks * 2), `点了和这件事有关的「${clicks.filter((c) => c.el && related(c.el.label)).map((c) => c.el.label).slice(0, 2).join("」「")}」`);
+  if (gotGoal) hp(2, "要找的东西出来了");
+  if (inp.closedOverlay) hp(1, "把挡着的框关了");
+  if (ms && ms < 15000 && clicks.length <= 4 && printable < 15 && !switched) hp(1, "一会儿就做完了");
+  if (switched) sp(inp.backTo ? 2 : 4, `切到了「${String(inp.fgAfter).slice(0, 16)}」`);
+  const wantType = it && (it.kind === "type" || (it.el && it.el.kind === "input"));
+  if (printable >= 15 && !wantType) sp(3, `自己打了 ${printable} 个字`); else if (printable >= 4 && !wantType && !relClicks) sp(1, `打了 ${printable} 个字`);
+  if (otherClicks >= 5) sp(3, `点了 ${otherClicks} 样和这件事无关的东西`); else if (otherClicks >= 2) sp(2, `点了「${clicks.filter((c) => c.el && c.el.label && !related(c.el.label)).map((c) => c.el.label).slice(0, 2).join("」「")}」这些和这件事无关的`);
+  if (ms > 40000 && !relClicks) sp(2, `忙了 ${Math.round(ms / 1000)} 秒`); else if (ms > 15000 && !relClicks) sp(1, "忙了一阵");
+  if (!clicks.length && wheels >= 3 && !printable) sp(1, "翻来翻去在看");
+  const kind = h >= sd + 2 ? "help" : sd >= h + 2 ? "side" : "unclear";
+  return { kind, help: h, side: sd, why: (kind === "side" ? S : kind === "help" ? H : [...H, ...S]).slice(0, 3).join("、") };
+}
 function describeIntent(it) {
   if (it.kind === "click") return (it.double ? "双击" : it.button === "right" ? "右键点" : "点") + (it.label ? "「" + it.label + "」" : "");
   if (it.kind === "keys") return "按 " + (it.combo || "");
@@ -97,4 +132,4 @@ function describeIntent(it) {
   return it.label || "";
 }
 
-module.exports = { analyze, keyText, vkName, describeIntent };
+module.exports = { analyze, keyText, vkName, describeIntent, purposeOf };

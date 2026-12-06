@@ -116,7 +116,7 @@ function create(o = {}) {
 
   // ---------- 手：动手之前先亮意图；老师一碰鼠标键盘就停下、看懂为什么 ----------
   const sightDir = () => o.sightDir || path.join(workdir(), "慧眼记忆");
-  let realCur = null;   // 驱动报回来的真实光标位置（hm 生成动作时会先把自己的位置挪到目标上，手滑过去要从真实位置起步）
+  let realCur = null, lastPt = null;   // lastPt：最后一次把鼠标送去的地方（点、移上去看），鼠标多半还停在那儿   // 驱动报回来的真实光标位置（hm 生成动作时会先把自己的位置挪到目标上，手滑过去要从真实位置起步）
   const hand = HAND.create({ driver: drv || {}, now, sleep, log, sight: () => (sightState ? sight : null), cursor: () => realCur || hm.current(), lead: o.handLead, fast: o.handFast, memFile: () => path.join(sightDir(), "纠正.json") });
 
   // ---------- 诊断：每一步做了什么、花了多久（排查「软件卡死、黑屏」用；只记种类和耗时，不记打的字） ----------
@@ -391,6 +391,7 @@ function create(o = {}) {
     return realCur || hm.current();
   }
   async function clickAt(x, y, a = {}) {
+    lastPt = { x, y };
     const b = a.button === "right" ? 2 : a.button === "middle" ? 1 : 0;
     const from = await fromNow();
     const ev = hm.click(x, y, { b, double: a.double, aspect: aspect() });
@@ -465,11 +466,31 @@ function create(o = {}) {
     try { const xa = sight.app(); if (xa) sight.exp.langNote({ app: xa, rule: "ad:" + (ad && ad.kind === "popup" ? "ad-skip" : "ad-label"), ok: true }); } catch (e) {}
     return { ad: true, note: `没点：「${String(xel.label || "这里").slice(0, 16)}」在广告里（${ad ? ad.why : "像广告"}），点了多半会跳到广告页。` + (cl ? `要关这个广告点 ${cl.id} 号${ad.skip ? "「" + String(ad.skip.label || "跳过").slice(0, 8) + "」" : "小 ×"}。` : "") + "老师真要点它，再用 force=true" };
   }
+  // 现在窗口里看得见的名字（字、认出名字的控件；鼠标移上去冒出来的提示条不算）
+  //   withIcons：没名字的图标按形状码给一个「ico:编号」（这个按钮后面冒出了哪些还不认得的图标，也记下来）
+  const visNames = (withIcons) => { if (!sight) return []; const w = sight.world.win(); const out = []; for (const e of sight.world.list(w || undefined)) { if (e.tipOf) continue; const n = String(e.label || e.text || "").trim(); if (n) out.push(n); else if (withIcons && e.kind !== "text" && e.shape && e.shape.key) out.push("ico:" + e.shape.key); } return out; };
+  // 点之前、点之后各拍一张「什么在哪」：新冒出来的 = 新位置上的东西，或者同一个位置上换了的字（标题变成「设置」）；
+  //   原来就在、只是后来认出了名字的图标不算
+  // 像提示条的字：一小段字、外面紧紧套着一个小框、框里没别的字（菜单里的项在一大块面板里，不算）
+  const tipLike = (e, all) => { if (e.kind !== "text") return false; const b = e.box; const box = all.find((q) => q !== e && q.kind !== "text" && q.box.h <= 34 && q.box.w <= b.w + 44 && q.box.x <= b.x + 1 && q.box.y <= b.y + 1 && q.box.x + q.box.w >= b.x + b.w - 1 && q.box.y + q.box.h >= b.y + b.h - 1); return !!box && !all.some((t) => t !== e && t.kind === "text" && t.box.x >= box.box.x && t.box.y >= box.box.y && t.box.x + t.box.w <= box.box.x + box.box.w && t.box.y + t.box.h <= box.box.y + box.box.h); };
+  // 鼠标正下方偏右冒出来的一小段字：多半是鼠标停着冒出来的提示（Windows 的提示就出在那儿）
+  const curPx = () => { const F = sight && sight.frame(); const c = lastPt || realCur; return F && c ? { x: c.x * F.w, y: c.y * F.h } : null; };
+  const underCursor = (e, c) => !!c && e.kind === "text" && e.box.h <= 18 && e.box.x >= c.x - 40 && e.box.x <= c.x + 60 && e.box.y >= c.y + 6 && e.box.y <= c.y + 50;
+  //   还没认出长相的图标也占个位置（后来认出了名字不算新冒出来的）
+  const visSnap = () => { if (!sight) return []; const w = sight.world.win(); const out = [], all = sight.world.list(w || undefined), c = curPx(); for (const e of all) { if (underCursor(e, c)) continue;
+      if (e.kind !== "text" && !String(e.label || "").trim() && !(e.shape && e.shape.key)) { out.push({ n: "?", x: e.box.x + e.box.w / 2, y: e.box.y + e.box.h / 2, text: false }); continue; } if (e.tipOf || (e.kind === "text" && !(e.owner && (sight.world.get(e.owner) || {}).kind === "input") && tipLike(e, all) && !all.some((q) => q.kind === "input" && q.box.x <= e.box.x && q.box.y <= e.box.y && q.box.x + q.box.w >= e.box.x + e.box.w && q.box.y + q.box.h >= e.box.y + e.box.h && q.box.w > e.box.w + 60))) continue; const n = String(e.label || e.text || "").trim() || (e.kind !== "text" && e.shape && e.shape.key ? "ico:" + e.shape.key : ""); if (n) out.push({ n, x: e.box.x + e.box.w / 2, y: e.box.y + e.box.h / 2, text: e.kind === "text" }); } return out; };
+  const appearedOf = (A, B) => B.filter((q) => { const p = A.find((o) => Math.abs(o.x - q.x) <= 8 && Math.abs(o.y - q.y) <= 8); return !p || (q.text && p.text && TXT.norm(p.n) !== TXT.norm(q.n)); }).map((q) => q.n).filter((n) => n !== "?");
+  const allTexts = () => { if (!sight) return []; const w = sight.world.win(); return sight.world.list(w || undefined).filter((e) => e.kind === "text").map((e) => String(e.label || e.text || "")).filter(Boolean); };
   const textsNear = (el) => { if (!el || !el.box || !sight) return []; const r = { x: el.box.x - 340, y: el.box.y - 260, w: el.box.w + 680, h: el.box.h + 520 }; return sight.world.list(r).filter((e) => e.kind === "text").map((e) => String(e.label || e.text || "")).filter(Boolean); };
   // 点了一个认得意思的图标以后：看到的结果和这个意思该有的结果对不对得上（设置 → 换一页 / 弹框、上面写着「设置」；表情 → 冒出一个面板……）
-  function verifyIcon(xel, xa, rr, before, heard) {
+  function verifyIcon(xel, xa, rr, before, heard, all0) {
     const j = xel && xel.icon; if (!j || !xa || !rr || !xel.shape || !xel.shape.code) return null;
     const X = sight.exp, fresh = textsNear(xel).filter((t) => !before.includes(t)), seen = new Set([rr.res]);
+    // 窗口里别处新冒出来的字（点「设置」以后右边换成了设置页，标题写着「设置」——换的不是整页，但就是设置）
+    const freshAll = all0 ? allTexts().filter((t) => !all0.includes(t)) : [];
+    // 点完它自己没了（广告的小 ×、关掉的提示条）= 关掉了
+    const b0 = xel.box, still = b0 && sight.world.list().some((e) => e.kind !== "text" && e.box && Math.abs(e.box.x + e.box.w / 2 - (b0.x + b0.w / 2)) <= 6 && Math.abs(e.box.y + e.box.h / 2 - (b0.y + b0.h / 2)) <= 6);
+    if (b0 && !still && rr.res !== "none") { seen.add("gone"); seen.add("closed"); }
     if ((rr.res === "local" || rr.res === "away" || rr.res === "page") && fresh.length >= 2) seen.add("popup");
     if (rr.res === "overlay") seen.add("popup");
     if (heard && heard.heard) seen.add("sound");
@@ -478,11 +499,14 @@ function create(o = {}) {
     if (!j.id) { const ok = rr.res !== "none"; X.iconNote({ app: xa, code: sh.code, key: sh.key, path: sh.path, means: "名:" + j.cn, ok, fail: !ok }); return { ok, cn: j.cn }; }
     const ic = LANG.ICON[j.id]; if (!ic || !(ic.expect || []).length) return null;
     const ok = ic.expect.some((e) => seen.has(e) || (e === "focus" && (seen.has("local") || seen.has("away"))) || (e === "gone" && seen.has("page")) || (e === "any" && rr.res !== "none"));
-    const strong = ok && !!ic.hint && ic.hint.test([...fresh, sight.world.title() || ""].join(" "));
-    X.iconNote({ app: xa, code: sh.code, key: sh.key, path: sh.path, means: j.id, ok, fail: !ok, ...(strong ? { how: "ok" } : {}) });
-    X.langNote({ app: xa, rule: "icon:" + j.id, ok });
+    // 字可能读错一个（「设置」读成「设罝」）：短的一段字和这个意思的叫法像到 0.8 也算
+    const names = String(ic.cn || "").split(/\s*\/\s*/).filter(Boolean);
+    const hintHit = !!ic.hint && rr.res !== "none" && (ic.hint.test([...fresh, ...freshAll, sight.world.title() || ""].join(" ")) || [...fresh, ...freshAll].some((t) => t.length <= 8 && names.some((nm) => TXT.sim(t, nm) >= 0.8)));
+    const ok2 = ok || hintHit, strong = ok2 && hintHit;
+    X.iconNote({ app: xa, code: sh.code, key: sh.key, path: sh.path, means: j.id, ok: ok2, fail: !ok2, ...(strong ? { how: "ok" } : {}) });
+    X.langNote({ app: xa, rule: "icon:" + j.id, ok: ok2 });
     if (xel.hover && xel.hover.changed) X.langNote({ app: xa, rule: "cue:hover", ok: rr.res !== "none" });
-    return { ok, strong, means: j.id, cn: ic.cn, saw: [...seen].join("/") };
+    return { ok: ok2, strong, means: j.id, cn: ic.cn, saw: [...seen].join("/") + (hintHit && !ok ? "（新出现「" + String(freshAll.find((t) => ic.hint.test(t)) || "").slice(0, 8) + "」）" : "") };
   }
   // 一小块截图（BGRA）复制出来（鼠标移上去前后比）
   function cropOf(F, R) { const out = Buffer.alloc(R.w * R.h * 4); for (let y = 0; y < R.h; y++) { const sy = Math.min(F.h - 1, R.y + y); F.data.copy(out, y * R.w * 4, (sy * F.w + R.x) * 4, (sy * F.w + Math.min(F.w, R.x + R.w)) * 4); } return out; }
@@ -508,6 +532,7 @@ function create(o = {}) {
     R.w = Math.max(4, Math.min(F0.w - R.x, Math.round(b.w + 8))); R.h = Math.max(4, Math.min(F0.h - R.y, Math.round(b.h + 8)));
     const A = cropOf(F0, R), before = new Set(sight.world.list().filter((e) => e.kind === "text").map((e) => e.id));
     const x = (b.x + b.w / 2) / F0.w, y = (b.y + b.h / 2) / F0.h;
+    lastPt = { x, y };
     await act({ kind: "look", label: "鼠标移到「" + String(el.label || "这个图标").slice(0, 12) + "」上看看" }, hm.moveTo(x, y));
     await sleep(opt.feelMs || 180);
     try { await sight.perceive(); } catch (e) {}
@@ -537,9 +562,124 @@ function create(o = {}) {
     if (tipEls.length) try { sight.noteTip(same || el, tipEls); } catch (e) {}
     return el.hover;
   }
+  // 按记忆走：exp.plan 给一条路（点「≡」→ 冒出「设置」），一步一步点、每步看该冒出来的冒没冒出来；
+  //   没冒出来：记一笔（这条路下次不那么信），从现在这一屏重新规划（最多换三次路）
+  const findQuiet = async (what) => { try { const s = await sight.find(null, what, { noLang: false }); return s && s.found ? s : null; } catch (e) { return null; } };
+  async function planFind(what, opt = {}) {
+    const xa = sight && sight.app(); if (!xa) return null;
+    const done = [], tried = [];
+    for (let round = 0; round < 3; round++) {
+      const pl = sight.exp.plan({ app: xa, what, visible: visNames(), avoid: tried });
+      if (!pl) return done.length || tried.length ? { found: false, note: `按记忆走到一半没走通（${[...done, ...tried.map((t) => "「" + t + "」没用")].join("，")}）` } : null;
+      let broke = false;
+      for (let i = 0; i < pl.steps.length; i++) {
+        const stp = pl.steps[i], want = stp.reveals;
+        let s2 = null; try { s2 = await sight.find(null, stp.name, { hint: { label: stp.name, kind: stp.kind, rel: stp.rel }, noLang: false }); } catch (e) { s2 = null; }
+        if (!s2 || !s2.found) { tried.push(stp.name); broke = true; break; }
+        const ch = await clickChecked(s2.x, s2.y, { label: stp.name, query: stp.name, el: s2.el, how: "plan" });
+        if (!ch || ch.refused) return { found: false, refused: !!(ch && ch.refused), note: (ch && ch.note) || `按记忆要点「${stp.name}」，没点成` };
+        await calm(200, { max: 1200 });
+        const now2 = visNames(true).map((t) => (t.startsWith("ico:") ? t : TXT.norm(t))), wantN = want.startsWith("ico:") ? want : TXT.norm(want);
+        const ok = now2.some((t) => t === wantN || (!wantN.startsWith("ico:") && TXT.sim(t, wantN) >= 0.85)) || (wantN.startsWith("ico:") && !!(await findQuiet(what)));
+        done.push(`点「${stp.name}」${ok ? "" : "（没冒出「" + (want.startsWith("ico:") ? what : want) + "」）"}`);
+        if (!ok) { try { sight.exp.revealFail({ app: xa, win: sight.world.win(), el: s2.el, want }); } catch (e) {} tried.push(stp.name); broke = true; try { await keys("esc", { label: "不是这条路，关上" }); } catch (e) {} await calm(200, { max: 900 }); break; }
+      }
+      if (broke) continue;
+      let s3 = null; try { s3 = await sight.find(null, what, { noLang: false }); } catch (e) { s3 = null; }
+      if (s3 && s3.found) return { ...packSight(s3), planned: { steps: done, why: pl.why, p: pl.p }, note: `按记忆走的：${done.join(" → ")} → 找到「${what}」（依据：${pl.why}）` };
+      return { found: false, note: `按记忆走了（${done.join(" → ")}），但没认出「${what}」` };
+    }
+    return { found: false, note: `按记忆试了几条路都没走通（${tried.map((t) => "「" + t + "」").join("、")}）` };
+  }
+  // ---------- 没见过的软件：按目标先学 ----------
+  //   只点「打开看看」的东西（≡ ⋯ ⚙ 人像 ⓘ 帮助 展开 筛选 铃铛 聊天……）：点开 → 记下冒出了什么（exp.reveal）→ 要的有了就停；
+  //   没有就按 Esc 关上（不行再点它一下、或者点「返回」），核对回到了原来的样子，回不去就停下说清楚。
+  //   菜单里的项（「锁定」「清空聊天记录」……）不点，除非它就是要找的；有风险的、广告里的一律不点；会话列表里的一项只在要找的东西
+  //   这几样都打不开时点第一项（聊天软件里选中一个会话才会出现输入框、表情这些）
+  // 竖着一排、大小差不多的图标里的一个（侧栏标签页）：点了是换页，Esc 回不去
+  const tabLikeEl = (e) => { if (!sight || !e || !e.box) return false; const all = sight.world.list(sight.world.win() || undefined), cx = (q) => q.box.x + q.box.w / 2, cy = (q) => q.box.y + q.box.h / 2; return all.filter((q) => q !== e && q.kind !== "text" && Math.abs(cx(q) - cx(e)) <= 8 && Math.abs(cy(q) - cy(e)) <= 70 && Math.abs(q.box.w - e.box.w) <= 10).length >= 1; };
+  // 窗口右上角那一排小按钮（最小化 / 最大化 / 关闭）：认错成别的图标也不能拿来「学」——点了窗口就没了
+  const winCtlEl = (e) => { if (!sight || !e || !e.box) return false; const w = sight.world.win && sight.world.win(); const R = w && (w.box || w.rect || w); if (!R || R.w == null) return false; const cx = e.box.x + e.box.w / 2, cy = e.box.y + e.box.h / 2; return cy - R.y <= 26 && R.x + R.w - cx <= 140 && e.box.w <= 30 && e.box.h <= 30; };
+  const OPENERS = new Set(["menu", "more", "settings", "user", "info", "help", "expand", "sliders", "filter", "bell", "chat", "grid"]);
+  const nameSet = () => new Set(visNames().map((t) => TXT.norm(t)).filter(Boolean));
+  const sameish = (A, B) => { let both = 0; for (const x of A) if (B.has(x)) both++; return both / Math.max(1, Math.max(A.size, B.size)); };
+  async function learnFind(what, opt = {}) {
+    const xa = sight && sight.app(); if (!xa) return { ok: false, note: "没认出现在是哪个软件" };
+    log(`学：要找「${what || "（这一页）"}」`);
+    const budget = Math.max(1, Math.min(12, opt.max || 8)), goal = what ? TXT.norm(what) : "";
+    const have = () => goal && visNames().some((t) => { const n = TXT.norm(t); return n === goal || TXT.sim(n, goal) >= 0.85; });
+    const learned = [], skipped = [];
+    try { await sight.perceive(); } catch (e) {}
+    if (have()) return { ok: true, found: true, learned, note: `「${what}」屏幕上就有` };
+    // 认不准的图标先移上去看提示（提示就是它的名字），不点；打开一样东西以后新冒出来的也一样
+    const hoverUnknown = async (n) => {
+      const pool0 = sight.world.list(sight.world.win() || undefined).filter((e) => e.kind !== "text" && e.shape && e.shape.code && !(e.icon && e.icon.sure) && !e.inAd && !e.tipOf && !(e.hover && e.hover.at)).slice(0, n);
+      for (const e of pool0) { try { await hoverProbe(e, { tipMs: 700 }); } catch (x) {} if (have()) return; }
+      try { await sight.perceive(); } catch (e) {}
+    };
+    await hoverUnknown(6);
+    if (have()) return { ok: true, found: true, learned, note: `移上去看了提示，「${what}」就在这一屏` };
+    let stable = [];   // 上一次确认回到原样时的那一眼（这一眼有时刚刷新一半，少几样）
+    const hidesFor = goal ? new Set(LANG.meaningsIn(what).flatMap((m) => LANG.hidesBehind(m))) : new Set();
+    const tried = new Set();
+    const pick = () => {
+      try { sight.ads(); } catch (e) {}
+      const els = sight.world.list(sight.world.win() || undefined).filter((e) => e.kind !== "text" && !e.inAd && !e.blocked && !e.tipOf && !tried.has(TXT.norm(e.label || "") + "@" + Math.round(e.box.x / 20) + "," + Math.round(e.box.y / 20)));
+      const idOf = (e) => { const j = e.icon || {}; if (j.id) return j.id; const tipId = e.tip ? LANG.meaningOfWords(e.tip) : null; if (tipId) return tipId; const c = j.cands && j.cands[0]; return c && c.sim >= 0.42 ? c.id : null; };
+      const risky = (e) => { const id = idOf(e); return (id && LANG.RISKY.has((LANG.ICON[id] || {}).risk)) || /发送|删除|清空|退出|注销|锁定|支付|付款|转账|购买|卸载/.test(String(e.label || "") + String(e.tip || "")); };
+      // 竖着一排的图标（侧栏的标签页：聊天 / 通讯录 / 收藏……）是换页，按 Esc 回不去、也不知道原来选的是哪个：自己学的时候不点
+      const tabLike = tabLikeEl;
+      const cands = els.filter((e) => !risky(e) && OPENERS.has(idOf(e)) && !tabLike(e) && !winCtlEl(e)).map((e) => ({ e, id: idOf(e), r: (hidesFor.has(idOf(e)) ? 0 : 1) + (e.icon && e.icon.sure ? 0 : 0.5) }));
+      cands.sort((p, q) => p.r - q.r || p.e.box.y - q.e.box.y || p.e.box.x - q.e.box.x);
+      return cands[0] || null;
+    };
+    for (let i = 0; i < budget; i++) {
+      const c = pick(); log(`学：第 ${i + 1} 样 ${c ? "「" + (c.e.label || c.id) + "」" : "没有可以打开的了"}`); if (!c) break;
+      const e = c.e, label = String(e.label || (LANG.ICON[c.id] || {}).cn || "图标");
+      tried.add(TXT.norm(e.label || "") + "@" + Math.round(e.box.x / 20) + "," + Math.round(e.box.y / 20));
+      try { await sight.perceive(); } catch (x) {}
+      const before = nameSet(), snap0 = [...visSnap(), ...stable], F = sight.frame();
+      const ch = await clickChecked((e.box.x + e.box.w / 2) / F.w, (e.box.y + e.box.h / 2) / F.h, { label, query: label, el: e, how: "learn" });
+      if (!ch || ch.refused) { skipped.push(label); continue; }
+      await calm(200, { max: 1200 });
+      // 冒出来的：按位置比（原来就在、只是后来认出名字的图标不算）；先记下来，再移上去看新图标的提示
+      const shownNow = () => [...new Set(appearedOf(snap0, visSnap()).filter((t) => !t.startsWith("ico:")).map((t) => TXT.norm(t)).filter(Boolean))];
+      let shown = shownNow();
+      // 一样都没冒出来：可能是画面还没刷新完（菜单晚一帧才画出来）——再等一下看一眼
+      if (!shown.length) { await calm(300, { max: 1200 }); try { await sight.perceive(); } catch (x) {} shown = shownNow(); }
+      if (goal && !have()) await hoverUnknown(4);
+      learned.push({ opened: label, shows: shown.slice(0, 8) });
+      log(`学：「${label}」点开以后冒出 ${shown.length} 样（${shown.slice(0, 5).join("、")}）`);
+      if (have()) return { ok: true, found: true, learned, note: `学到了：点「${label}」以后出现「${what}」（记住了，下次直接走）` };
+      // 关上：Esc → 再点它一下 → 「返回」；核对回到原来的样子
+      // 回到原样：点开以后冒出来的都没了、原来的大多还在（小菜单只多三四样，光比总数分不出来）
+      // （按位置比：冒出来的字有的和原来那一屏的字一样——比如聊天记录面板里也有「你好」，光按名字比永远「还在」）
+      // 每次核对前先重新看一眼（不看的话用的是按键之前那一眼：明明 Esc 已经关上了，还以为开着，又去点它——反倒又打开了）
+      const back = async () => { try { await sight.perceive(); } catch (x) {} const nowS = nameSet(), still = appearedOf(snap0, visSnap()).filter((t) => !t.startsWith("ico:")); return still.length <= Math.floor(shown.length * 0.15) && sameish(nowS, before) >= (shown.length ? 0.8 : 0.9); };
+      if (!(await back())) { log("学：关上（Esc）"); try { await keys("esc", { label: "看完了，关上" }); } catch (x) {} await calm(200, { max: 900 }); }
+      if (!(await back())) { try { await sight.perceive(); const e2 = sight.world.list().find((q) => q.kind !== "text" && Math.abs(q.box.x - e.box.x) <= 8 && Math.abs(q.box.y - e.box.y) <= 8); if (e2) { const F2 = sight.frame(); await clickAt((e2.box.x + e2.box.w / 2) / F2.w, (e2.box.y + e2.box.h / 2) / F2.h, { label: "再点一下关上" }); await calm(200, { max: 900 }); } } catch (x) {} }
+      if (!(await back())) { let r = null; try { r = await sight.find(null, "返回", {}); } catch (x) {} if (r && r.found && r.sure) { await clickAt(r.x, r.y, { label: "返回" }); await calm(200, { max: 900 }); } }
+      if (!(await back())) return { ok: false, found: false, learned, note: `点开「${label}」看了，没退回原来的样子，先停下（学到的已经记下）` };
+      try { await sight.perceive(); } catch (x) {} stable = visSnap();
+    }
+    // 几样都打不开：聊天这类软件，要先选中会话里的一项才出现（输入框、表情……）——点第一项看看
+    if (goal && opt.rows !== false) {
+      let regs = []; try { regs = await structNow(false); } catch (e) { regs = []; }
+      // 能滚的那几块里，一行一行短字最多的那块是列表（窗口最左边那一竖排图标也「能滚」，但里面没有字）
+      const inInput = (e) => { const o2 = e.owner && sight.world.get(e.owner); return !!(o2 && o2.kind === "input") || sight.world.list().some((q) => q.kind === "input" && q.box.x <= e.box.x + 1 && q.box.y <= e.box.y + 1 && q.box.x + q.box.w >= e.box.x + e.box.w - 1 && q.box.y + q.box.h >= e.box.y + e.box.h - 1); };
+      const rowsIn = (r) => sight.world.list(r.rect).filter((e) => e.kind === "text" && e.label && e.label.length <= 8 && !e.inAd && !e.tipOf && !inInput(e));
+      const list = regs.filter((r) => r.role === "scroll" && r.rect).map((r) => ({ r, n: rowsIn(r).length })).filter((x) => x.n >= 2).sort((p, q) => q.n - p.n)[0];
+      if (list) {
+        const row = rowsIn(list.r).sort((p, q) => p.box.y - q.box.y)[0];
+        if (row) { const F = sight.frame(), label = String(row.label); const ch = await clickChecked((row.box.x + row.box.w / 2) / F.w, (row.box.y + row.box.h / 2) / F.h, { label, query: label, el: row, how: "learn" });
+          if (ch && !ch.refused) { await calm(200, { max: 1200 }); await hoverUnknown(6); learned.push({ opened: label, shows: [] }); if (have()) return { ok: true, found: true, learned, note: `学到了：先点列表里的一项（「${label}」）以后出现「${what}」（记住了）` }; } }
+      }
+    }
+    return { ok: true, found: false, learned, ...(skipped.length ? { skipped } : {}), note: learned.length ? `打开看了 ${learned.length} 样（${learned.map((l) => "「" + l.opened + "」").join("、")}），都记下了${goal ? "，没找到「" + what + "」" : ""}` : "这一屏没有可以放心点开看看的东西" };
+  }
   // 要找的「设置」屏幕上没有：常藏在 ≡ / ⋯ / 头像点开的菜单里——点开看看，找到了就交回去点；没有就按 Esc 关上
   async function hideFind(what, hides) {
-    for (const h of (hides || []).slice(0, 2)) {
+    for (const h of (hides || []).filter((x) => { const q = sight.world.get(x.n); return !tabLikeEl(q) && !winCtlEl(q); }).slice(0, 2)) {
       const el = sight.world.get(h.n); if (!el || !el.box) continue;
       const F = sight.frame(), x = (el.box.x + el.box.w / 2) / F.w, y = (el.box.y + el.box.h / 2) / F.h;
       const ch = await clickChecked(x, y, { label: h.cn, query: h.cn, el, how: "lang" });
@@ -698,7 +838,7 @@ function create(o = {}) {
         if (h) { ch.heard = h; if (h.heard && ch.changed === false) { ch.changed = true; ch.res = ch.res || "away"; } }
       } catch (e) { log("听：核对放没放起来出错：" + e.message); }
     }
-    if (ch && ch._ic) { const k = ch._ic; delete ch._ic; try { const v = verifyIcon(k.xel, k.xa, k.rr, k.near0, ch.heard); if (v) ch.icon = v; } catch (e) { log("核对图标的意思出错：" + e.message); } }
+    if (ch && ch._ic) { const k = ch._ic; delete ch._ic; try { const v = verifyIcon(k.xel, k.xa, k.rr, k.near0, ch.heard, k.all0); if (v) ch.icon = v; } catch (e) { log("核对图标的意思出错：" + e.message); } }
     return ch;
   }
   async function clickChecked0(x, y, a = {}) {
@@ -709,11 +849,11 @@ function create(o = {}) {
       if (!a.force) { const g = gate(xel, xa, xw) || adGate(xel, a); if (g) return { refused: true, changed: false, ...g }; }
       // 认出来是「发送 / 删除 / 打电话 / 付钱」这类图标：就算说法里没写，也当有风险的（倒数，老师能拦）
       if (xel && xel.icon && xel.icon.sure && LANG.RISKY.has(xel.icon.risk) && !a.risky) a = { ...a, risky: true };
-      const near0 = xel && xel.icon ? textsNear(xel) : null;
+      const near0 = xel && xel.icon ? textsNear(xel) : null, all0 = near0 ? allTexts() : null;
       let dbl = null;
       if (!a.double && !a.button && xel && xa) { dbl = sight.exp.wantDouble({ app: xa, el: xel, win: xw }); if (dbl) a = { ...a, double: true }; }
       const pred = xel && xa ? sight.exp.predict({ app: xa, el: xel, win: xw }) : null;
-      const ov0 = sight.overlay(), scr0 = sight.screen();
+      const ov0 = sight.overlay(), scr0 = sight.screen(), names0 = xel && xa ? visSnap() : null;
       const from = await before();
       await clickAt(x, y, a);
       if (!from) { await sleep(a.double ? 900 : 650); return null; }
@@ -722,6 +862,8 @@ function create(o = {}) {
         const st = await sight.settle({ from, near, max: a.double ? 3500 : 2500, grace: a.double ? 700 : 500 });
         const rr = await resultOf(st, { from, near, ov0, scr0 });
         if (xel && xa) sight.exp.outcome({ app: xa, win: xw, el: xel, act: a.double ? "double" : "click", changed: st.changed, ms: st.ms, how: a.how, res: rr.res, say: rr.say });
+        // 这个按钮后面是什么：点完新冒出来的名字（下次要找它们，就知道先点这个）
+        if (xel && xa && names0 && rr.res !== "none") { try { sight.exp.reveal({ app: xa, win: xw, el: xel, appeared: appearedOf(names0, visSnap()) }); } catch (e) {} }
         // 和点之前猜的比：一样就放心；不一样记下来（下一次就更准）
         const match = pred && pred.seen >= 2 ? (pred.res === rr.res ? "和经验预料的一样" : `和以前不一样（以前多半${sight.exp.RESCN[pred.res]}）`) : "";
         // 摸索：单击没反应，而同类软件里这种东西要双击——双击试一下，成了就记成这个软件自己的经验
@@ -736,7 +878,7 @@ function create(o = {}) {
             if (st2.changed) return { changed: true, settled: st2.stable, ms: st.ms + st2.ms, res: rr2.res, say: rr2.say, ov: rr2.ov, dbl: "单击没反应，双击了一下就好了（" + why + "，已经记住）" };
           }
         }
-        return { changed: st.changed, settled: st.stable, ms: st.ms, res: rr.res, say: rr.say, ov: rr.ov, ...(match ? { match } : {}), ...(dbl ? { dbl: dbl + "，按经验直接双击了" } : {}), ...(near0 ? { _ic: { xel, xa, rr, near0 } } : {}) };
+        return { changed: st.changed, settled: st.stable, ms: st.ms, res: rr.res, say: rr.say, ov: rr.ov, ...(match ? { match } : {}), ...(dbl ? { dbl: dbl + "，按经验直接双击了" } : {}), ...(near0 ? { _ic: { xel, xa, rr, near0, all0 } } : {}) };
       } catch (e) { log("等画面稳没成：" + e.message); return null; }
     }
     let prevShot = null;
@@ -930,6 +1072,7 @@ function create(o = {}) {
     what = String(what || "").trim().slice(0, 60);
     if (!what) throw new Error("写要找什么，比如「播放按钮」「网易云音乐的桌面图标」");
     lastWant = what; lastSightFind = null;
+    try { if (hand.goal) hand.goal([what]); } catch (e) {}   // 老师接手时拿来比：他点的和我要找的有没有关系
     // 0. 慧眼：本机认字 + 端口 + 世界模型（毫秒级、不用看图模型）；拿不准才让看图模型看一小块。没找准就往下走原来的找法
     if (await sightOn()) {
       // 老师纠正过的说法（我要点「张珊」、老师点了「张三」）：先按纠正过的找
@@ -1209,6 +1352,7 @@ function create(o = {}) {
   // 在一块里滚 n 格，核对这一块挪没挪、挪了多少
   async function wheelIn(reg, dir, n = 1) {
     const p = sxy(reg);
+    lastPt = { x: p.x, y: p.y };
     await act({ kind: "look", label: "鼠标移到" + (reg.id || "那一块") }, hm.moveTo(p.x, p.y)); await sleep(90);
     try { await sight.perceive(); } catch (e) {}
     const A = sight.frame(), h0 = await before();
@@ -1303,8 +1447,14 @@ function create(o = {}) {
     } catch (e) {}
     return n;
   }
-  function learnTeacher(rep) {
-    if (rep && rep.feel) learnFeel(rep.feel);
+  let heldTeach = null;   // 拿不准老师是在教我还是忙自己的：先不记，老师说「是教你的」再记
+  function learnTeacher(rep, force) {
+    const pur = rep && rep.purpose ? rep.purpose.kind : "help";
+    if (!force && pur === "side") { heldTeach = null; return null; }
+    // 拿不准：软件本身是什么样（哪块能滚、哪块能打字，只有位置和次数）照样记；路线、纠正这些「该怎么做」先不记，等老师说
+    if (!force && pur === "unclear") { heldTeach = rep; if (rep.feel) learnFeel(rep.feel); return null; }
+    if (force && rep && rep.correctionHeld) { try { hand.learn(rep.correctionHeld.want, rep.correctionHeld.got, sight && sight.app ? sight.app() : "", { kind: rep.correctionHeld.kind }); } catch (e) {} }
+    if (rep && rep.feel && !(force && pur === "unclear")) learnFeel(rep.feel);
     if (!rep || !sightState || !sight || !sight.app() || !(rep.demo || rep.closedOverlay)) return null;
     let watched = null;
     try {
@@ -1331,7 +1481,8 @@ function create(o = {}) {
       } catch (x) {}
     }
     const watched = learnTeacher(rep);
-    return { ok: false, interrupted: true, kind: rep.kind, understood: rep.understood, iWasAbout: rep.iWasAbout, youDid: rep.youDid, next: NEXT[rep.next] || rep.next,
+    const pur = rep.purpose || null;
+    return { ok: false, interrupted: true, kind: rep.kind, ...(pur ? { purpose: pur.kind, purposeWhy: pur.why } : {}), understood: rep.understood, iWasAbout: rep.iWasAbout, youDid: rep.youDid, next: NEXT[rep.next] || rep.next,
       ...(rep.correction ? { learned: `以后说「${rep.correction.want}」先找「${rep.correction.got}」` } : {}),
       ...(watched ? { watched: `看你做了一遍，记下来了：${watched.say}（下次在这个界面先照这个来）` } : {}),
       note: "老师打断了你：先照 understood 理解老师为什么打断、做了什么，再按 next 决定；不要原样重做被打断的那一步。跟老师说话时用一两句话说你明白了什么" };
@@ -1455,12 +1606,22 @@ function create(o = {}) {
               const r2 = await scrollFind(a.what);
               if (r2) r = { ...r2, note: `翻着找到的（${r2.scrolled.id} ${r2.scrolled.dir === "down" ? "往下" : "往上"}翻了 ${r2.scrolled.times} 下）` };
             }
+            // 还是没有：按记忆走（以前点什么以后冒出过它），每一步核对，走不通换一条
+            if (!r.found && a.click !== false && r.how !== "经验" && (await sightOn())) { const rp = await planFind(a.what); if (rp && rp.found) r = rp; else if (rp && rp.note) r = { ...r, planNote: rp.note }; }
             // 还是没有：潜在语言说「设置」常藏在 ≡ / ⋯ / 头像点开的菜单里——点开看看
             if (!r.found && lastHides && lastHides.length && a.click !== false && (await sightOn())) { const r3 = await hideFind(a.what, lastHides); if (r3) r = r3; }
+            // 还是没有、又没有看图模型：像第一次用这个软件的人一样，把能放心点开的打开看看（学到的记住），找到了再点
+            if (!r.found && a.click !== false && r.how !== "经验" && a.learn !== false && (!look || visionBad) && (await sightOn())) {
+              const L = await learnFind(a.what, { max: 6 });
+              log(`学完：${L ? L.note : "（没结果）"}`);
+              if (L && L.found) { const r4 = await find(look, a.what); if (r4.found) r = { ...r4, opened: { learned: L.learned.map((l) => l.opened) }, note: L.note }; }
+              else if (L && L.learned && L.learned.length) r = { ...r, learnNote: L.note };
+            }
             if (r.found && a.click !== false) {
               if (r.sure === false) return { ...r, clicked: false, note: "找到一个像的，但核对时不太像，没点：换个说法再找（说清楚在窗口哪一块、长什么样），或者让老师点一下" };
               const cr = await clickFound(r, a);
               if (r.opened) return { ...cr, opened: r.opened, note: r.note + "；" + (cr.note || "") };
+              if (r.planned) return { ...cr, planned: r.planned, note: r.note + "；" + (cr.note || "") };
               return r.scrolled ? { ...cr, scrolled: r.scrolled, note: r.note + "；" + (cr.note || "") } : cr;
             }
             return r;
@@ -1595,6 +1756,36 @@ function create(o = {}) {
             const j = el.icon, cur = h.cursor === "hand" ? "；鼠标变成小手（链接）" : h.cursor === "ibeam" ? "；鼠标变成「I」（能打字）" : "";
             return { ok: true, n: el.id, changed: h.changed, how: h.how, cursor: h.cursor, tip: h.tip, ...(j && j.sure ? { means: j.cn } : {}),
               note: (h.tip ? `提示写着「${h.tip}」` : "没冒出提示") + "；" + (h.changed ? `鼠标移上去${h.how}：多半能点` : "鼠标移上去没变化（不一定能点）") + cur + (j && j.sure ? `；它是「${j.cn}」（${j.how}）` : j && j.cands && j.cands.length ? "；" + (require("./sight-icons").noteOf(j) || "") : "") };
+          } },
+        { name: "pc_remember", desc: "老师接手以后，我拿不准他是在教我还是在忙自己的事（interrupted 里 purpose=unclear），先没记。老师说「刚才是教你的 / 记下来」就 ok=true（把刚才看到的路线、纠正、哪块能滚 / 能打字记下来）；说「不是、我忙我的」就 ok=false（扔掉）",
+          params: { ok: { type: "boolean" } }, req: ["ok"], say: (a) => (a.ok ? "记下老师刚才教的" : "不记刚才的"),
+          run: async (a) => {
+            if (!heldTeach) return { ok: false, note: "没有等着记的" };
+            const rep = heldTeach; heldTeach = null;
+            if (!a.ok) return { ok: true, note: "好，刚才那些不记" };
+            const w = learnTeacher(rep, true);
+            return { ok: true, note: w ? `记下来了：${w.say}` : "记下来了" };
+          } },
+        { name: "pc_learn", desc: "第一次用一个软件、或者要的东西不知道在哪：像人一样先学——认不准的图标移上去看提示，把 ≡ ⋯ ⚙ 头像 ⓘ 这类「打开看看」的东西一个个点开，记下里面有什么，再按 Esc 关上、核对回到原样。what 写要找的（找到就停；不写就把这一页能打开的都看一遍）；max 最多打开几样（默认 8）。有风险的（发送、删除、锁定……）、广告里的、菜单里的项一律不点。学到的记住，下次 pc_plan / pc_find 直接走",
+          params: { what: STR, max: INT }, say: (a) => (a.what ? `先学一下「${String(a.what).slice(0, 16)}」在哪` : "把这一页学一遍"),
+          run: async (a) => {
+            await need("学一下这个软件怎么用"); if (!(await sightOn())) return { ok: false, note: "慧眼没开，学不了" };
+            busy(a.what ? "学「" + String(a.what).slice(0, 12) + "」在哪" : "学这一页");
+            return learnFind(a.what ? String(a.what).slice(0, 30) : "", { max: a.max });
+          } },
+        { name: "pc_plan", desc: "动手之前按记忆想一想：要的东西（what）现在屏幕上没有时，以前点什么以后冒出过它、一步步怎么走到（比如「点 ≡ → 冒出 设置」），每一步有几次里几次的依据；也说这个软件里学到的逻辑（什么要先做什么才出现）。只想不点。pc_find 找不到时会自己照着走",
+          params: { what: STR }, req: ["what"], say: (a) => `想想怎么找到「${String(a.what || "").slice(0, 20)}」`,
+          run: async (a) => {
+            if (!(await sightOn())) return { ok: false, note: "慧眼没开，没有记忆可用" };
+            try { await sight.perceive(); } catch (e) {}
+            const xa = sight.app(); if (!xa) return { ok: false, note: "没认出现在是哪个软件" };
+            const vis = visNames(), here = vis.some((t) => TXT.sim(TXT.norm(t), TXT.norm(a.what)) >= 0.85);
+            const pl = sight.exp.plan({ app: xa, what: a.what, visible: vis });
+            const lg = sight.exp.logic(xa).filter((x) => x.kind === "needs" && x.shows.some((n) => TXT.sim(n, TXT.norm(a.what)) >= 0.85)).map((x) => x.say);
+            if (here) return { ok: true, here: true, note: `「${a.what}」现在屏幕上就有，直接 pc_find` };
+            if (!pl) return { ok: true, plan: null, logic: lg, note: `记忆里没有「${a.what}」是点什么以后出来的（${xa} 里还没见过）：可以 pc_learn what=「${a.what}」先学一下，或者问老师` };
+            return { ok: true, plan: pl.steps.map((st) => ({ click: st.name, then: st.reveals, p: st.p })), p: pl.p, logic: lg,
+              note: `按记忆：${pl.steps.map((st) => "点「" + st.name + "」").join(" → ")} → 就有「${pl.target}」（把握 ${Math.round(pl.p * 100)}%；${pl.why}）${lg.length ? "。" + lg[0] : ""}` };
           } },
         { name: "pc_explore", desc: "摸清这一页的结构（第一次用一个软件、不知道哪里能打字 / 能滚的时候用）：先看，拿不准的摸一下——鼠标移上去看形状、滚一格看哪块动（会滚回去）、点进空白处看光标闪不闪。不点按钮、不改东西；摸出来的记住，下次直接用；认不准的图标鼠标移上去看提示（软件自己说它叫什么）。icons 摸几个图标（默认 8）；try=true 再把认出来、只会弹菜单 / 面板的图标点一下核对意思（点完按 Esc），发送、删除这类不点", params: { icons: INT, try: { type: "boolean" } },
           say: () => "摸一摸这一页的结构",

@@ -176,7 +176,7 @@ function create(o = {}) {
     if (!active || !sig) return;   // （老师「我来操作」时 intr 早就有了，上面一行就记了）
     const s = sight();
     let ov0 = null; try { ov0 = s && s.overlay ? s.overlay() : null; } catch (x) {}
-    intr = { at: now(), intent: cur || last, plan: plan ? plan.slice(Math.max(0, planAt)) : null, events: [], before: texts(), fgBefore: s ? s.world.title() : null, ov0: !!ov0 };
+    intr = { at: now(), intent: cur || last, plan: plan ? plan.slice(Math.max(0, planAt)) : null, goal: goalWords, events: [], before: texts(), fgBefore: s ? s.world.title() : null, ov0: !!ov0 };
     record(e);
     show({ op: "clear" }); show({ op: "toast", text: "你接手了，我先停下，在旁边看着", tone: "info" });
     log("手：老师接手了");
@@ -232,6 +232,13 @@ function create(o = {}) {
     if (s && !still) { try { rep.demo = demoSteps(intr.events, s); } catch (x) {} }
     if (!still) { try { const f = feelOf(intr.events); if (f) rep.feel = f; } catch (x) {} }
     if (s && intr.ov0) { try { rep.closedOverlay = !(s.overlay && s.overlay()); } catch (x) {} }
+    // 在帮我，还是暂时干别的（只从帮我的里面学；干别的不记、等老师忙完）
+    try {
+      rep.purpose = WATCH.purposeOf({ intent: intr.intent, events: intr.events, plan: intr.plan || [], goal: intr.goal || [], before: intr.before, after, fgBefore: intr.fgBefore, fgAfter, ms: now() - intr.at, teach: !!intr.teach, closedOverlay: !!rep.closedOverlay }, rep);
+      if (rep.purpose.kind === "side" && !still) { rep.next = "wait"; rep.understood = `看起来你在忙自己的事（${rep.purpose.why}），不是在教我——这些我不记。忙完了跟我说一声「接着做」`; }
+      else if (rep.purpose.kind === "unclear" && !still && rep.demo && rep.next !== "abort") rep.understood = rep.understood.replace(/。?$/, "。") + `（刚才你是在教我，还是忙自己的事？是教我的话说一声，我就记下来）`;
+    } catch (x) {}
+    if (rep.purpose && rep.purpose.kind !== "help" && rep.correction) { rep.correctionHeld = rep.correction; delete rep.correction; rep.understood = rep.understood.replace(/我记住了：[^。]*。/, ""); }
     if (rep.correction && !still) {
       // 记下老师点的那个东西在窗口里的位置：同一个名字屏幕上有两处（会话列表里的「张三」、聊天标题的「张三」）时按位置挑
       let rel = null; const F = s && s.frame && s.frame(), wr = s && s.world.win(), b = rep.correction.box;
@@ -301,7 +308,7 @@ function create(o = {}) {
     if (on) {
       if (!caps.hooks) return false;
       const s = sight(); let ov0 = null; try { ov0 = s && s.overlay ? s.overlay() : null; } catch (x) {}
-      intr = { at: now(), intent: intent ? { kind: "click", label: String(intent).slice(0, 40) } : null, plan: null, events: [], before: texts(), fgBefore: s ? s.world.title() : null, ov0: !!ov0, teach: true };
+      intr = { at: now(), intent: intent ? { kind: "click", label: String(intent).slice(0, 40) } : null, plan: null, goal: goalWords, events: [], before: texts(), fgBefore: s ? s.world.title() : null, ov0: !!ov0, teach: true };
       await watch(true);
       return true;
     }
@@ -316,6 +323,8 @@ function create(o = {}) {
     if (cd) { clearTimeout(cd.t); const r = cd.resolve; cd = null; r(false); }
     if (caps && caps.on) { show({ op: "clear", all: true }); if (!intr) await watch(false); }
   }
+  let goalWords = [];
+  function goal(words) { goalWords = (words || []).filter(Boolean).map((t) => String(t).slice(0, 20)).slice(0, 8); if (intr) intr.goal = goalWords; }
   function showPlan(steps) { plan = (steps || []).slice(0, 30).map((t) => clip(t, 40)); planAt = 0; if (caps && caps.overlay && caps.captureSafe) show({ op: "plan", steps: plan, at: 0 }); }
   function step(i) { planAt = i; if (plan && caps && caps.overlay && caps.captureSafe) show({ op: "plan", steps: plan, at: i }); }
   function say(text, tone) { show({ op: "toast", text: clip(text, 60), tone: tone || "info" }); }
@@ -336,7 +345,7 @@ function create(o = {}) {
   function dismiss() { intr = null; clearTimeout(perT); show({ op: "clear" }); }
 
   return {
-    act, countdown, start, stop, user, observe, dismiss, correction, learn, forget, plan: showPlan, step, say, describe, teach,
+    act, countdown, start, stop, user, observe, dismiss, correction, learn, forget, plan: showPlan, step, say, describe, teach, goal,
     caps: getCaps, recheck, interrupted: () => intr, busy: () => active, setFast: (v) => { fast = !!v; }, setSpeed, lead: L,
     // 老师多久没动鼠标键盘了（几条线同时做时，老师一动所有线先停：core/conductor.js）
     idleMs: () => (lastPhys ? now() - lastPhys : Infinity),

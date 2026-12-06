@@ -13,7 +13,16 @@ const CONF = { sim: 0.5, margin: 0.08 };
 const SIZE = { min: 9, max: 72 };
 // 一个东西的形状：框、笔画、形状码、轮廓（一个东西只算一次，换了样子才重算）
 function shapeOf(img, el) {
-  const b = el && el.box; if (!img || !b) return null;
+  const r = shapeIn(img, el && el.box);
+  // 框得太紧（放大以后常见：框正好卡在图标的笔画上）：边上的笔画被当成按钮的底色、少画一笔——放宽一点再看一次，哪次认得更像用哪次
+  if (r && r.ct && r.ct.shape && r.ct.shape !== "none" && el.box.w <= 48 && el.box.h <= 48) {
+    const b = el.box, m = Math.max(2, Math.round(Math.max(b.w, b.h) * 0.12)), r2 = shapeIn(img, { x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m });
+    if (r2 && r2.code && r2.ct && r2.ct.shape === "none") { const top = (c) => { const g = c && c.code ? SH.guess(c.code, { top: 1 }) : []; return g.length ? g[0].sim : 0; }; if (top(r2) > top(r) + 0.15) return r2; }
+  }
+  return r;
+}
+function shapeIn(img, b) {
+  if (!img || !b) return null;
   const ct = SH.container(img, b);
   if (b.w < SIZE.min || b.h < SIZE.min || b.w > 360 || b.h > 140) return { ct };
   const g = SH.glyphOf(img, b, { container: ct });
@@ -49,10 +58,10 @@ function judge(el, sh, ctx = {}) {
   let pick = null;
   const offer = (o) => { if (o && (!pick || o.p > pick.p)) pick = o; };
   if (el.name) { const id = LANG.meaningOfWords(el.name); if (id) offer({ id, p: 0.88, src: "uia", how: `读控件读到「${String(el.name).slice(0, 12)}」` }); }
-  if (el.tip) { const id = LANG.meaningOfWords(el.tip); offer(id ? { id, p: 0.9, src: "tip", how: `鼠标移上去提示「${el.tip}」` } : { id: null, cn: String(el.tip).slice(0, 16), p: 0.86, src: "tip", how: `鼠标移上去提示「${el.tip}」` }); }
+  if (el.tip) { const id = LANG.meaningOfWords(el.tip); offer(id ? { id, cn: String(el.tip).slice(0, 16), p: 0.9, src: "tip", how: `鼠标移上去提示「${el.tip}」` } : { id: null, cn: String(el.tip).slice(0, 16), p: 0.86, src: "tip", how: `鼠标移上去提示「${el.tip}」` }); }
   if (sh && sh.code && ctx.exp && ctx.app) {
     let L = null; try { L = ctx.exp.iconOf({ app: ctx.app, code: sh.code, key: sh.key }); } catch (e) { L = null; }
-    if (L && L.p >= 0.55) { const named = L.means.startsWith("名:"); offer({ id: named ? null : L.means, cn: named ? L.means.slice(2) : undefined, p: L.p, src: "learned", how: learnedHow(L), ekey: L.key }); }
+    if (L && L.p >= 0.55) { const named = L.means.startsWith("名:"); offer({ id: named ? null : L.means, cn: named ? L.means.slice(2) : L.tip || undefined, p: L.p, src: "learned", how: learnedHow(L), ekey: L.key }); }
     else if (!L) { let T = null; try { T = ctx.exp.iconAny({ app: ctx.app, code: sh.code, key: sh.key }); } catch (e) { T = null; } if (T) offer({ id: T.means, p: T.p, src: "transfer", how: `在「${T.from}」里学过是「${(LANG.ICON[T.means] || {}).cn || T.means}」` }); }
   }
   if (cands.length) {

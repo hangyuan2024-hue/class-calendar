@@ -103,6 +103,22 @@ const ok = (m) => console.log("✓ " + m);
   }
   ok("接着以前的对话聊：记录放回去，半截的工具调用去掉，图片换成一句话");
 
+  // 电脑这边编了工具名（pc_keyboard、pc_screenshot、pc_input…）：按意思和参数换成真的，告诉它真名；对不上的照样说有哪些
+  {
+    const got = [], mk = (name) => ({ name, desc: name, params: {}, run: async (a) => { got.push([name, a]); return { ok: true }; } });
+    const tools = ["pc_keys", "pc_type", "pc_click", "pc_see", "pc_look", "pc_find", "pc_scroll"].map(mk);
+    const calls = [["pc_keyboard", { keys: "ctrl+a" }], ["pc_keyboard", { text: "你好" }], ["pc_press_key", { key: "enter" }], ["pc_screenshot", {}], ["pc_input_text", { content: "abc", into: "搜索" }], ["pc_teleport", {}]];
+    let k = 0; const ev = [];
+    const ag = AG.create({ llm: { start: async () => {}, chat: async () => (k++ === 0 ? { content: "", tool_calls: calls.map(([n2, a], i) => ({ id: "c" + i, function: { name: n2, arguments: JSON.stringify(a) } })) } : { content: "好了", tool_calls: [] }) }, deck: () => null, tools, system: "s", onEvent: (e) => ev.push(e), pick: () => new Set(tools.map((t) => t.name)) });
+    await ag.send("全选");
+    assert.deepEqual(got.map((g) => g[0]), ["pc_keys", "pc_type", "pc_keys", "pc_look", "pc_type"]);
+    assert.deepEqual(got[0][1], { keys: "ctrl+a" }); assert.deepEqual(got[1][1], { text: "你好" }); assert.deepEqual(got[2][1], { keys: "enter" }); assert.deepEqual(got[4][1], { text: "abc", into: "搜索" });
+    const done = ev.filter((e) => e.type === "tool" && e.stage === "done");
+    assert.ok(done[0].ok && /当成「pc_keys」/.test(done[0].result.note), "告诉它真名：" + JSON.stringify(done[0].result));
+    assert.equal(done[5].ok, false); assert.match(done[5].result.error, /没有「pc_teleport」/); assert.match(done[5].result.error, /pc_keys/);
+  }
+  ok("编了电脑工具名（pc_keyboard → pc_keys / pc_type，pc_screenshot → pc_look）：按意思和参数换成真的并告诉它真名，对不上的列出能用的");
+
   fake.close(); llm.stop();
   console.log("AI 助手：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

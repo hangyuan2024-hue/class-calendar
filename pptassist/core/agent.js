@@ -189,6 +189,27 @@ function create(opt) {
     for (const [w, re] of Object.entries(words)) if (re.test(n.slice(pre.length + 1)) && EXTRA.has(pre + "_" + w)) return pre + "_" + w;   // 按 words 的先后：删除在挪动前面（remove 里有 move）
     return null;
   }
+  // 电脑这边编的名字（pc_keyboard、pc_press、pc_screenshot、pc_input…）：按意思和带的参数换成真的那个，参数名也顺手对上
+  function pcAlias(name, a) {
+    const n = String(name || "").toLowerCase(); if (!n.startsWith("pc_")) return null;
+    const t = n.slice(3), A = a && typeof a === "object" ? a : {}, has = (k) => EXTRA.has(k);
+    const keysArg = A.keys || A.key || A.combo || A.hotkey || A.shortcut || A.keystroke || A.press;
+    const textArg = A.text != null ? A.text : A.content != null ? A.content : A.value != null ? A.value : A.string != null ? A.string : A.input;
+    let to = null, args = A;
+    if (/key|press|hotkey|shortcut|stroke/.test(t) && !/text/.test(t)) {
+      if (keysArg) { to = "pc_keys"; args = { keys: String(keysArg), ...(A.times ? { times: A.times } : {}) }; }
+      else if (textArg != null) { to = "pc_type"; args = { text: String(textArg), ...(A.into ? { into: A.into } : {}), ...(A.enter ? { enter: true } : {}) }; }
+    } else if (/type|input|write|text|enter/.test(t)) { if (textArg != null) { to = "pc_type"; args = { text: String(textArg), ...(A.into ? { into: A.into } : {}), ...(A.enter ? { enter: true } : {}) }; } }
+    else if (/click|tap|mouse|press_button/.test(t)) to = "pc_click";
+    else if (/scroll|wheel/.test(t)) to = "pc_scroll";
+    else if (/hover|move/.test(t)) to = "pc_hover";
+    else if (/screen|shot|capture|view|observe|look/.test(t)) to = has("pc_look") ? "pc_look" : "pc_see";
+    else if (/find|locate|search/.test(t)) to = "pc_find";
+    else if (/wait|sleep|pause|delay/.test(t)) to = "pc_wait";
+    else if (/launch|start|open|run_app/.test(t)) to = "pc_open";
+    else if (/window|switch|activate|focus/.test(t)) to = has("pc_focus") ? "pc_focus" : "pc_windows";
+    return to && has(to) ? { to, args } : null;
+  }
   function unknown(name) {
     const pre = String(name || "").split("_")[0], same = [...EXTRA.keys()].filter((k) => k.startsWith(pre + "_"));
     return new Error(`没有「${name}」这个工具，别编工具名。` + (same.length ? `能用的是：${same.join("、")}。` : "") + (pre === "blender" ? "加文字、加形状这类没有专门工具的，都用 blender_run 写代码（比如 lx.add('text', name='地面文字', text='捞小智', size=1, loc=(0,0,0.01)) 再 lx.mat(...)）。" : ""));
@@ -196,6 +217,8 @@ function create(opt) {
   async function run(name, a) {
     if (EXTRA.has(name)) return EXTRA.get(name).run(a);
     if (!PPT_NAMES.has(name)) {
+      const pa = pcAlias(name, a);
+      if (pa) { const r = await EXTRA.get(pa.to).run(pa.args); const hint = `（没有「${name}」这个工具，当成「${pa.to}」做了；下次直接用「${pa.to}」）`; return r && typeof r === "object" && !Array.isArray(r) ? { ...r, note: (r.note ? r.note + " " : "") + hint } : r; }
       const alt = aliasOf(name);
       if (alt && !(alt === "blender_run" && !(a && (a.code || a.script || a.python || a.source)))) return EXTRA.get(alt).run(a);
       throw unknown(name);

@@ -12,6 +12,10 @@
 //     停 0.6 秒冒出提示（软件自己说它叫什么）。微信多一竖排图标（聊天、通讯录、收藏、聊天文件、朋友圈，最下面 ≡ 更多 → 菜单里有「设置」→ 设置窗口），
 //     聊天右上角 ⋯（聊天信息）、输入框上面一排（表情 → 表情面板、文件、截图、聊天记录）、窗口右上角 — □ ×；酷狗顶部多 ‹ › 刷新、≡ 主菜单、— □ ×
 //   · opt.ads：酷狗首页一条横幅广告（左上角写着「广告」、右上角一个小 ×、中间「立即领取」）；点横幅进「会员活动页」，点小 × 关掉
+//   · opt.blank：微信刚打开、还没选中任何会话——右边只有一块灰底（没有标题、聊天记录、工具栏、输入区、发送）；点一个会话才出来
+//   · opt.scale（1.25 / 1.5，屏幕缩放）、opt.screen { w, h }（屏幕多大）、opt.winSize { w, h }（窗口多大）：界面照 100% 画，
+//     再像真软件那样换算——靠左 / 靠上的跟着左上角，靠右 / 靠下的跟着右下角，横跨的面板跟着拉宽，字和图标按比例放大
+//   · opt.settingsIn="info"：微信「改版」了——≡ 菜单里没有「设置」了，挪到了右上角 ⋯（聊天信息）那一栏的最下面
 //   · opt.adPopup：一打开就弹一个开屏广告，右上角「跳过 3」倒数；点跳过关掉，点广告本身进「会员活动页」
 "use strict";
 const R = require("../core/raster");
@@ -30,6 +34,29 @@ function create(opt = {}) {
   const CAT = [...SONGS, ...(opt.extraSongs || [])];
   const GRAY = new Set(opt.gray || []);   // opt.win：窗口挪个地方（测经验能不能换个位置照样用）
   const lag = opt.lag == null ? 90 : opt.lag;
+  // ---------- 缩放、窗口大小：界面照 100%（逻辑坐标）画，出口换算成屏幕上的像素 ----------
+  const SC = opt.scale || 1, XF = SC !== 1 || !!opt.screen || !!opt.winSize;
+  const SW = opt.screen ? opt.screen.w : Math.round(W * SC), SH = opt.screen ? opt.screen.h : Math.round(H * SC);
+  const WP = { w: opt.winSize ? opt.winSize.w : Math.round(WIN.w * SC), h: opt.winSize ? opt.winSize.h : Math.round(WIN.h * SC) };
+  WP.x = Math.max(0, Math.min(SW - WP.w, Math.round(WIN.x * SC))); WP.y = Math.max(0, Math.min(SH - 48 * SC - WP.h, Math.round(WIN.y * SC)));
+  const inWin = (x, y) => x >= WIN.x - 1 && x <= WIN.x + WIN.w + 1 && y >= WIN.y - 1 && y <= WIN.y + WIN.h + 1;
+  // 一条边换算：在窗口里，靠左半边的跟着窗口左边，靠右半边的跟着右边；窗口外的（桌面、任务栏）按屏幕同样算
+  const mx = (v, win) => win ? (v - WIN.x < WIN.w / 2 ? WP.x + (v - WIN.x) * SC : WP.x + WP.w - (WIN.x + WIN.w - v) * SC) : (v < W / 2 ? v * SC : SW - (W - v) * SC);
+  const my = (v, win) => win ? (v - WIN.y < WIN.h / 2 ? WP.y + (v - WIN.y) * SC : WP.y + WP.h - (WIN.y + WIN.h - v) * SC) : (v < H / 2 ? v * SC : SH - (H - v) * SC);
+  const ux = (p) => { if (p >= WP.x && p <= WP.x + WP.w) return p - WP.x < WP.w / 2 ? WIN.x + (p - WP.x) / SC : WIN.x + WIN.w - (WP.x + WP.w - p) / SC; return p < SW / 2 ? p / SC : W - (SW - p) / SC; };
+  const uy = (p) => { if (p >= WP.y && p <= WP.y + WP.h) return p - WP.y < WP.h / 2 ? WIN.y + (p - WP.y) / SC : WIN.y + WIN.h - (WP.y + WP.h - p) / SC; return p < SH / 2 ? p / SC : H - (SH - p) / SC; };
+  const r1 = (v) => Math.round(v * 10) / 10;
+  function xform(w) {
+    const tw = w.kind === "text" ? textW(w.text, w.size) : w.w, th = w.kind === "text" ? w.size : w.h, win = inWin(w.x + tw / 2, w.y + th / 2) || inWin(w.x + tw / 2, w.y);   // 从窗口边上开始往外的（列表下面那一截）也跟着窗口
+    if (w.kind === "text") { const size = Math.max(6, Math.round(w.size * SC)), nw = textW(w.text, size), cx = w.x + tw / 2 - (win ? WIN.x : 0), cy = w.y + th / 2 - (win ? WIN.y : 0);
+      const x = cx < (win ? WIN.w : W) / 2 ? mx(w.x, win) : mx(w.x + tw, win) - nw, y = cy < (win ? WIN.h : H) / 2 ? my(w.y, win) : my(w.y + th, win) - size; return { ...w, x: Math.round(x), y: Math.round(y), size }; }
+    if (w.kind === "icon" || w.kind === "button") { const nw = Math.round(w.w * SC), nh = Math.round(w.h * SC); return { ...w, x: Math.round(mx(w.x + w.w / 2, win) - nw / 2), y: Math.round(my(w.y + w.h / 2, win) - nh / 2), w: nw, h: nh }; }
+    const x0 = mx(w.x, win), x1 = mx(w.x + w.w, win), y0 = my(w.y, win), y1 = my(w.y + w.h, win);
+    return { ...w, x: Math.round(x0), y: Math.round(y0), w: Math.max(1, Math.round(x1 - x0)), h: Math.max(1, Math.round(y1 - y0)) };
+  }
+  // 光标在「逻辑坐标」里的位置（悬停、滚轮、哪块能打字这些按 100% 的区域判断）
+  const lcur = () => (XF ? { x: ux(st.cur.x * (SW - 1)), y: uy(st.cur.y * (SH - 1)) } : { x: st.cur.x * (W - 1), y: st.cur.y * (H - 1) });
+  void r1;
   const st = { page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, frames: 0, hashes: 0, uia: 0, inputs: 0, pending: [],
     intents: [], inputLog: [], hung: false, hungInputs: 0, aliveCalls: 0, watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false, modal: null, modals: 0, blockedClicks: 0,
     chat: "张三", chats: { 张三: [{ me: false, text: "在吗" }], 张珊: [{ me: false, text: "明天几点开会" }], 李四: [], 文件传输助手: [] }, unread: {}, inputText: "", inputFiles: [], userClicks: [] };
@@ -39,6 +66,7 @@ function create(opt = {}) {
   Object.assign(st, { menu: null, wsettings: false, winfo: false, emoji: false, wside: "", adClosed: false, adPop: !!opt.adPopup, hoverKey: "", hoverSince: 0 });
   // 会话很多（opt.chats）：列表要往下滚才看得到后面的（「文件传输助手」常在下面）；{ name, msgs } 可以带语音消息 { me:false, voice:{ secs, text } }
   if (opt.chats) { st.chats = {}; for (const c of opt.chats) { const nm = typeof c === "string" ? c : c.name; st.chats[nm] = typeof c === "string" ? [{ me: false, text: "好的" }] : (c.msgs || []).slice(); } st.chat = Object.keys(st.chats)[0]; }
+  if (opt.blank) st.chat = null;
   Object.assign(st, { listScroll: 0, msgOff: 0, focusIn: "", wsearch: "", audioOn: false, sounds: [], lastVoice: null, mute: !!opt.mute, vol: opt.vol == null ? 0.6 : opt.vol, wheels: 0 });
   const listNames = () => { const all = Object.keys(st.chats); return st.wsearch ? all.filter((n) => n.includes(st.wsearch)) : all; };
   const listeners = new Set();
@@ -56,7 +84,7 @@ function create(opt = {}) {
     add({ kind: "panel", x: 0, y: H - 48, w: W, h: 48, color: [30, 30, 30] });                                // 任务栏
     for (let i = 0; i < 6; i++) add({ kind: "icon", x: 12 + i * 56, y: H - 40, w: 32, h: 32, color: [200, 200, 200], name: "任务栏图标" + i });
     add({ kind: "text", text: "10:24", x: W - 70, y: H - 32, size: 14, color: [230, 230, 230] });
-    if (WECHAT) { wechat(add); return hoverFx(L); }
+    if (WECHAT) { wechat(add); const L2 = hoverFx(L); return XF ? L2.map(xform) : L2; }
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, color: [247, 247, 247] });
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: 60, color: [30, 120, 220] });
     add({ kind: "text", text: "酷狗音乐", x: WIN.x + 20, y: WIN.y + 20, size: 18, color: [255, 255, 255] });
@@ -154,12 +182,13 @@ function create(opt = {}) {
       add({ kind: "text", text: st.modal.btn, x: px + pw / 2 - 45, y: py + 141, size: 15, color: [255, 255, 255] });
       add({ kind: "text", text: "×", x: px + pw - 34, y: py + 14, size: 18, color: [120, 120, 120], click: () => later(() => { st.modal = null; }) });
     }
-    return hoverFx(L);
+    const L3 = hoverFx(L);
+    return XF ? L3.map(xform) : L3;
   }
   // 鼠标停在一个能点的图标 / 按钮 / 菜单项上：它的底色变亮（深色背景上）或变暗（浅色背景上）；停够 0.6 秒，旁边冒出提示
   function hoverFx(L) {
     if (!G) return L;
-    const cp = { x: st.cur.x * (W - 1), y: st.cur.y * (H - 1) }, inR = (w, m = 3) => cp.x >= w.x - m && cp.x <= w.x + w.w + m && cp.y >= w.y - m && cp.y <= w.y + w.h + m;
+    const cp = lcur(), inR = (w, m = 3) => cp.x >= w.x - m && cp.x <= w.x + w.w + m && cp.y >= w.y - m && cp.y <= w.y + w.h + m;
     let hi = -1;
     for (let i = L.length - 1; i >= 0; i--) {
       const w = L[i], ww = w.kind === "text" ? { x: w.x, y: w.y, w: textW(w.text, w.size), h: w.size } : w;
@@ -218,47 +247,55 @@ function create(opt = {}) {
     add({ kind: "input", x: WIN.x + 66, y: WIN.y + 14, w: 240, h: 28, color: [255, 255, 255], border: sOn ? [7, 193, 96] : [215, 215, 215], click: () => { st.focused = true; st.focusIn = "search"; } });
     if (st.wsearch) add({ kind: "text", text: st.wsearch, x: WIN.x + 76, y: WIN.y + 20, size: 13, color: [30, 30, 30] });
     else add({ kind: "text", text: "搜索", x: WIN.x + 76, y: WIN.y + 20, size: 13, color: [170, 170, 170] });
-    const tot = names.length * 64, vis = LB - LT, cp = { x: st.cur.x * (W - 1), y: st.cur.y * (H - 1) };
+    const tot = names.length * 64, vis = LB - LT, cp = lcur();
     if (tot > vis && cp.x >= WIN.x + 56 && cp.x < WIN.x + 350 && cp.y >= LT && cp.y < LB) add({ kind: "panel", x: WIN.x + 342, y: LT + Math.round(st.listScroll / tot * vis), w: 5, h: Math.max(24, Math.round(vis / tot * vis)), color: [190, 190, 190] });
     const px = WIN.x + 360;
-    add({ kind: "text", text: st.wside && st.wside !== "聊天" ? st.wside : st.chat, x: px + 30, y: WIN.y + 20, size: 18, color: [20, 20, 20] });
-    if (G) {
-      add({ kind: "icon", glyph: "more", name: "聊天信息", tip: "聊天信息", x: WIN.x + WIN.w - 46, y: WIN.y + 30, w: 20, h: 20, color: [120, 120, 120], click: () => later(() => { st.winfo = !st.winfo; }) });
-      [["minimize", "最小化", 1110], ["maximize", "最大化", 1140], ["close", "关闭", 1170]].forEach(([g, tip, dx]) => add({ kind: "icon", glyph: g, name: tip, tip, x: WIN.x + dx - 1200 + WIN.w, y: WIN.y + 5, w: 14, h: 14, color: [110, 110, 110], click: () => {} }));
-    }
-    add({ kind: "panel", x: px, y: WIN.y + 58, w: WIN.x + WIN.w - px, h: 1, color: [220, 220, 220] });
-    const allM = st.chats[st.chat], endM = allM.length - st.msgOff;
-    allM.slice(Math.max(0, endM - 8), endM).forEach((m, i) => {
-      const y = WIN.y + 90 + i * 56;
-      const t = m.file ? m.file : m.voice ? m.voice.secs + "\"" : m.text, tw = textW(t, 15) + 24 + (m.file ? 34 : 0) + (m.voice ? 40 + m.voice.secs * 6 : 0), play = m.voice ? () => playVoice(m.voice) : undefined;
-      if (!m.me) {
-        add({ kind: "panel", x: px + 20, y, w: 36, h: 36, color: [220, 120, 90] });
-        add({ kind: "panel", x: px + 66, y, w: tw, h: 38, color: [255, 255, 255], click: play });
-        if (m.voice) add({ kind: "icon", name: "语音", shape: "ring", x: px + 76, y: y + 10, w: 18, h: 18, color: [90, 90, 90], click: play });
-        add({ kind: "text", text: t, x: px + 78 + (m.voice ? 26 : 0), y: y + 11, size: 15, color: [30, 30, 30], click: play });
-      } else {
-        const x1 = WIN.x + WIN.w - 70;
-        add({ kind: "panel", x: x1 + 14, y, w: 36, h: 36, color: [90, 160, 220] });
-        add({ kind: "panel", x: x1 - tw, y, w: tw, h: 38, color: m.file ? [255, 255, 255] : [149, 236, 105] });
-        if (m.file) add({ kind: "panel", x: x1 - tw + 10, y: y + 8, w: 22, h: 22, color: [70, 120, 220] });
-        add({ kind: "text", text: t, x: x1 - tw + 12 + (m.file ? 34 : 0), y: y + 11, size: 15, color: [30, 30, 30] });
+    // 还没选中会话（opt.blank 刚打开）：右边只有一块灰底和一个淡淡的标志；窗口右上角的按钮照样有
+    if (!st.chat) {
+      add({ kind: "panel", x: px + 360, y: WIN.y + 300, w: 120, h: 100, color: [226, 226, 226] });
+      if (G) {
+        [["minimize", "最小化", 1110], ["maximize", "最大化", 1140], ["close", "关闭", 1170]].forEach(([g, tip, dx]) => add({ kind: "icon", glyph: g, name: tip, tip, x: WIN.x + dx - 1200 + WIN.w, y: WIN.y + 5, w: 14, h: 14, color: [110, 110, 110], click: () => {} }));
       }
-    });
-    // 工具栏 + 输入区 + 发送
-    add({ kind: "panel", x: px, y: WIN.y + 550, w: WIN.x + WIN.w - px, h: 1, color: [220, 220, 220] });
-    add({ kind: "icon", name: "表情", shape: "ring", tip: "表情", x: px + 20, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: G ? () => later(() => { st.emoji = !st.emoji; }) : () => {} });
-    add({ kind: "icon", name: "文件", shape: "gear", tip: "发送文件", x: px + 56, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: () => {} });
-    if (G) {
-      add({ kind: "icon", glyph: "scissors", name: "截图", tip: "截图", x: px + 92, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: () => {} });
-      add({ kind: "icon", glyph: "chat", name: "聊天记录", tip: "聊天记录", x: px + 128, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: () => later(() => { st.history = !st.history; }) });
+    } else {
+      add({ kind: "text", text: st.wside && st.wside !== "聊天" ? st.wside : st.chat, x: px + 30, y: WIN.y + 20, size: 18, color: [20, 20, 20] });
+      if (G) {
+        add({ kind: "icon", glyph: "more", name: "聊天信息", tip: "聊天信息", x: WIN.x + WIN.w - 46, y: WIN.y + 30, w: 20, h: 20, color: [120, 120, 120], click: () => later(() => { st.winfo = !st.winfo; }) });
+        [["minimize", "最小化", 1110], ["maximize", "最大化", 1140], ["close", "关闭", 1170]].forEach(([g, tip, dx]) => add({ kind: "icon", glyph: g, name: tip, tip, x: WIN.x + dx - 1200 + WIN.w, y: WIN.y + 5, w: 14, h: 14, color: [110, 110, 110], click: () => {} }));
+      }
+      add({ kind: "panel", x: px, y: WIN.y + 58, w: WIN.x + WIN.w - px, h: 1, color: [220, 220, 220] });
+      const allM = st.chats[st.chat], endM = allM.length - st.msgOff;
+      allM.slice(Math.max(0, endM - 8), endM).forEach((m, i) => {
+        const y = WIN.y + 90 + i * 56;
+        const t = m.file ? m.file : m.voice ? m.voice.secs + "\"" : m.text, tw = textW(t, 15) + 24 + (m.file ? 34 : 0) + (m.voice ? 40 + m.voice.secs * 6 : 0), play = m.voice ? () => playVoice(m.voice) : undefined;
+        if (!m.me) {
+          add({ kind: "panel", x: px + 20, y, w: 36, h: 36, color: [220, 120, 90] });
+          add({ kind: "panel", x: px + 66, y, w: tw, h: 38, color: [255, 255, 255], click: play });
+          if (m.voice) add({ kind: "icon", name: "语音", shape: "ring", x: px + 76, y: y + 10, w: 18, h: 18, color: [90, 90, 90], click: play });
+          add({ kind: "text", text: t, x: px + 78 + (m.voice ? 26 : 0), y: y + 11, size: 15, color: [30, 30, 30], click: play });
+        } else {
+          const x1 = WIN.x + WIN.w - 70;
+          add({ kind: "panel", x: x1 + 14, y, w: 36, h: 36, color: [90, 160, 220] });
+          add({ kind: "panel", x: x1 - tw, y, w: tw, h: 38, color: m.file ? [255, 255, 255] : [149, 236, 105] });
+          if (m.file) add({ kind: "panel", x: x1 - tw + 10, y: y + 8, w: 22, h: 22, color: [70, 120, 220] });
+          add({ kind: "text", text: t, x: x1 - tw + 12 + (m.file ? 34 : 0), y: y + 11, size: 15, color: [30, 30, 30] });
+        }
+      });
+      // 工具栏 + 输入区 + 发送
+      add({ kind: "panel", x: px, y: WIN.y + 550, w: WIN.x + WIN.w - px, h: 1, color: [220, 220, 220] });
+      add({ kind: "icon", name: "表情", shape: "ring", tip: "表情", x: px + 20, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: G ? () => later(() => { st.emoji = !st.emoji; }) : () => {} });
+      add({ kind: "icon", name: "文件", shape: "gear", tip: "发送文件", x: px + 56, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: () => {} });
+      if (G) {
+        add({ kind: "icon", glyph: "scissors", name: "截图", tip: "截图", x: px + 92, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: () => {} });
+        add({ kind: "icon", glyph: "chat", name: "聊天记录", tip: "聊天记录", x: px + 128, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: () => later(() => { st.history = !st.history; }) });
+      }
+      add({ kind: "panel", x: px, y: WIN.y + 590, w: WIN.x + WIN.w - px, h: 110, color: [245, 245, 245], ibeam: true, click: () => { st.focused = true; st.focusIn = "compose"; } });
+      if (st.inputFiles.length) st.inputFiles.forEach((f, i) => { add({ kind: "panel", x: px + 20, y: WIN.y + 600 + i * 50, w: 300, h: 44, color: [255, 255, 255] }); add({ kind: "panel", x: px + 30, y: WIN.y + 610 + i * 50, w: 22, h: 24, color: [70, 120, 220] }); add({ kind: "text", text: require("path").basename(f), x: px + 62, y: WIN.y + 614 + i * 50, size: 14, color: [30, 30, 30] }); });
+      if (st.inputText) add({ kind: "text", text: st.inputText, x: px + 20, y: WIN.y + 604 + st.inputFiles.length * 50, size: 15, color: [30, 30, 30] });
+      // 光标：点进输入区以后一闪一闪（亮 530 毫秒、灭 530 毫秒；微信自己画的，系统不知道光标在哪）
+      if (st.focused && st.focusIn !== "search" && Math.floor(now() / 530) % 2 === 0) add({ kind: "panel", x: px + 20 + (st.inputText ? textW(st.inputText, 15) + 1 : 0), y: WIN.y + 602 + st.inputFiles.length * 50, w: 1, h: 19, color: [20, 20, 20] });
+      add({ kind: "button", x: WIN.x + WIN.w - 110, y: WIN.y + 708, w: 90, h: 30, color: [230, 230, 230], click: () => later(() => sendInput(), 30) });
+      add({ kind: "text", text: "发送(S)", x: WIN.x + WIN.w - 95, y: WIN.y + 715, size: 14, color: [40, 160, 70] });
     }
-    add({ kind: "panel", x: px, y: WIN.y + 590, w: WIN.x + WIN.w - px, h: 110, color: [245, 245, 245], ibeam: true, click: () => { st.focused = true; st.focusIn = "compose"; } });
-    if (st.inputFiles.length) st.inputFiles.forEach((f, i) => { add({ kind: "panel", x: px + 20, y: WIN.y + 600 + i * 50, w: 300, h: 44, color: [255, 255, 255] }); add({ kind: "panel", x: px + 30, y: WIN.y + 610 + i * 50, w: 22, h: 24, color: [70, 120, 220] }); add({ kind: "text", text: require("path").basename(f), x: px + 62, y: WIN.y + 614 + i * 50, size: 14, color: [30, 30, 30] }); });
-    if (st.inputText) add({ kind: "text", text: st.inputText, x: px + 20, y: WIN.y + 604 + st.inputFiles.length * 50, size: 15, color: [30, 30, 30] });
-    // 光标：点进输入区以后一闪一闪（亮 530 毫秒、灭 530 毫秒；微信自己画的，系统不知道光标在哪）
-    if (st.focused && st.focusIn !== "search" && Math.floor(now() / 530) % 2 === 0) add({ kind: "panel", x: px + 20 + (st.inputText ? textW(st.inputText, 15) + 1 : 0), y: WIN.y + 602 + st.inputFiles.length * 50, w: 1, h: 19, color: [20, 20, 20] });
-    add({ kind: "button", x: WIN.x + WIN.w - 110, y: WIN.y + 708, w: 90, h: 30, color: [230, 230, 230], click: () => later(() => sendInput(), 30) });
-    add({ kind: "text", text: "发送(S)", x: WIN.x + WIN.w - 95, y: WIN.y + 715, size: 14, color: [40, 160, 70] });
     if (!G) return;
     // 表情面板（点表情冒出来，点别处收起）
     if (st.emoji) {
@@ -273,12 +310,13 @@ function create(opt = {}) {
       const ix = WIN.x + WIN.w - 270;
       add({ kind: "panel", x: ix, y: WIN.y + 58, w: 270, h: WIN.h - 58, color: [250, 250, 250], click: () => {} });
       ["查找聊天记录", "消息免打扰", "置顶聊天", "清空聊天记录"].forEach((t, i) => add({ kind: "text", text: t, x: ix + 20, y: WIN.y + 90 + i * 44, size: 14, color: [50, 50, 50] }));
+      if (opt.settingsIn === "info") add({ kind: "text", text: "设置", x: ix + 20, y: WIN.y + 90 + 4 * 44, size: 14, color: [50, 50, 50], menuItem: true, click: () => later(() => { st.winfo = false; st.wsettings = true; }) });
     }
     // ≡ 更多 → 菜单
     if (st.menu === "more") {
       const qx = WIN.x + 60, qy = WIN.y + WIN.h - 172;
       add({ kind: "panel", x: qx, y: qy, w: 150, h: 130, color: [255, 255, 255], click: () => {} });
-      [["设置", () => later(() => { st.menu = null; st.wsettings = true; })], ["意见反馈", () => later(() => { st.menu = null; })], ["锁定", () => later(() => { st.menu = null; st.locked = true; })]].forEach(([t, fn], i) => add({ kind: "text", text: t, x: qx + 18, y: qy + 16 + i * 38, size: 14, color: [30, 30, 30], click: fn, menuItem: true }));
+      [...(opt.settingsIn === "info" ? [] : [["设置", () => later(() => { st.menu = null; st.wsettings = true; })]]), ["意见反馈", () => later(() => { st.menu = null; })], ["锁定", () => later(() => { st.menu = null; st.locked = true; })]].forEach(([t, fn], i) => add({ kind: "text", text: t, x: qx + 18, y: qy + 16 + i * 38, size: 14, color: [30, 30, 30], click: fn, menuItem: true }));
     }
     // 设置窗口（右上角 × 关掉）
     if (st.wsettings) {
@@ -326,7 +364,7 @@ function create(opt = {}) {
     else R.fill(img, x, y, w.w, w.h, c);
   }
   function render() {
-    const L = layout(), img = R.make(W, H, [0, 0, 0]);
+    const L = layout(), img = R.make(SW, SH, [0, 0, 0]);
     for (const w of L) {
       if (w.kind === "panel" || w.kind === "button") R.fill(img, w.x, w.y, w.w, w.h, w.color);
       else if (w.kind === "scrim") R.fill(img, w.x, w.y, w.w, w.h, w.color, w.a);
@@ -335,7 +373,7 @@ function create(opt = {}) {
       else if (w.kind === "text") drawText(img, w);
     }
     // opt.photo：酷狗首页一张照片似的图（满是细碎的颜色、没有字、不是图标）——捞小智认不出它是什么，画回去对照时应该说「这一块没看懂」
-    if (opt.photo && !WECHAT && st.page === "home") { let sd = 11; const rr = () => ((sd = (sd * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); const px0 = WIN.x + 210, py0 = WIN.y + 80 + 400; for (let j = 0; j < 130; j++) for (let i = 0; i < 300; i++) { const b = Math.sin(i / 17) * 40 + Math.cos(j / 11) * 40; R.fill(img, px0 + i, py0 + j, 1, 1, [Math.max(0, Math.min(255, 120 + b + rr() * 90)), Math.max(0, Math.min(255, 90 + rr() * 110)), Math.max(0, Math.min(255, 140 - b + rr() * 80))]); } }
+    if (opt.photo && !WECHAT && st.page === "home") { let sd = 11; const rr = () => ((sd = (sd * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); const px0 = XF ? Math.round(mx(WIN.x + 210, true)) : WIN.x + 210, py0 = XF ? Math.round(my(WIN.y + 480, true)) : WIN.y + 80 + 400, PJ = Math.round(130 * SC), PI = Math.round(300 * SC); for (let j = 0; j < PJ; j++) for (let i = 0; i < PI; i++) { const b = Math.sin(i / 17) * 40 + Math.cos(j / 11) * 40; R.fill(img, px0 + i, py0 + j, 1, 1, [Math.max(0, Math.min(255, 120 + b + rr() * 90)), Math.max(0, Math.min(255, 90 + rr() * 110)), Math.max(0, Math.min(255, 140 - b + rr() * 80))]); } }
     // opt.anim：界面上一直在动的一块（滚动的歌词、频谱、轮播图），每 40 毫秒变一次
     if (opt.anim) { const k = Math.floor(Date.now() / 40); for (let i = 0; i < 8; i++) R.fill(img, WIN.x + 900 + i * 24, WIN.y + 8, 20, 44, [(k * 37 + i * 50) % 256, (k * 91 + i * 20) % 256, 120]); }
     return img;
@@ -373,10 +411,10 @@ function create(opt = {}) {
     hashes: async () => { st.hashes++; return wire(render(), false); },
     ocr: async (rect, k) => ocr(rect, k),
     uiFast: async () => { st.uia++; return { window: TITLE, app: opt.appName || (WECHAT ? "Weixin" : "KuGou"), items: opt.uiaItems || [] }; },
-    winRect: async () => ({ x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, fx: WIN.x / W, fy: WIN.y / H, fw: WIN.w / W, fh: WIN.h / H, id: 7, title: TITLE, self: false }),
+    winRect: async () => ({ x: WP.x, y: WP.y, w: WP.w, h: WP.h, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH, id: 7, title: TITLE, self: false }),
     mask: async () => [],
     grab: async () => render(),
-    aspect: () => W / H,
+    aspect: () => SW / SH,
     windows: async () => [{ id: 7, title: TITLE, app: opt.appName || (WECHAT ? "Weixin" : "KuGou"), active: true }],
     // 软件还活着吗：st.hung 时说没响应（1 好好的 / 0 没响应）
     alive: async () => { st.aliveCalls++; return st.hung ? 0 : 1; },
@@ -405,7 +443,7 @@ function create(opt = {}) {
       const downs = [];
       for (const e of ev) {
         if (e.t === "move" || e.t === "moveq" || e.t === "down") st.cur = { x: e.x, y: e.y };
-        if (e.t === "down") downs.push({ px: e.x * (W - 1), py: e.y * (H - 1) });
+        if (e.t === "down") downs.push({ px: e.x * (SW - 1), py: e.y * (SH - 1) });
         else if (e.t === "text") { if (st.focused) { const s = e.s; later(() => { if (WECHAT) { if (st.focusIn === "search") { st.wsearch = (st.wsearch + s).slice(0, 20); st.listScroll = 0; } else st.inputText += s; } else st.search = (st.search + s).slice(0, 30); }, 30); } }
         else if (e.t === "wheel") { st.wheels++; wheel(e.d); }
         else if (e.t === "key" && e.vk === 17) st.ctrl = !!e.down;
@@ -432,10 +470,10 @@ function create(opt = {}) {
     const ev = { ...e };
     if (st.watching) for (const cb of listeners) cb(ev);
     if (e.k === "d") {
-      const px = e.x * (W - 1), py = e.y * (H - 1);
+      const px = e.x * (SW - 1), py = e.y * (SH - 1);
       st.userClicks.push({ px, py });
       const w = hit(px, py, !!e.double) || (e.double ? hit(px, py, false) : null);
-      if (st.focused && !(w && (w.kind === "input" || (WECHAT && py > WIN.y + 590)))) st.focused = false;
+      if (st.focused && !(w && (w.kind === "input" || (WECHAT && (XF ? uy(py) : py) > WIN.y + 590)))) st.focused = false;
       if (w) (e.double && w.dbl ? w.dbl : w.click)();
     } else if (e.k === "kd" && e.vk) key(e.vk);
     else if (e.k === "w") { if (e.x != null) st.cur = { x: e.x, y: e.y }; wheel(e.d || -120); }
@@ -448,17 +486,17 @@ function create(opt = {}) {
   // 滚轮：在哪块上滚就滚哪块（会话列表一格 80 像素；消息区一格一条消息，往上滚看以前的）；别的地方滚了没反应
   function wheel(d) {
     if (!WECHAT) return;
-    const px = st.cur.x * (W - 1), py = st.cur.y * (H - 1), k = d / 120;
+    const { x: px, y: py } = lcur(), k = d / 120;
     if (px >= WIN.x + 56 && px < WIN.x + 350 && py >= WIN.y + 56 && py < WIN.y + WIN.h) {
       const max = Math.max(0, listNames().length * 64 - (WIN.h - 56));
       later(() => { st.listScroll = Math.max(0, Math.min(max, st.listScroll - Math.round(k * 80))); }, 20);
-    } else if (px >= WIN.x + 360 && py >= WIN.y + 59 && py < WIN.y + 550) {
+    } else if (st.chat && px >= WIN.x + 360 && py >= WIN.y + 59 && py < WIN.y + 550) {
       const max = Math.max(0, st.chats[st.chat].length - 8);
       later(() => { st.msgOff = Math.max(0, Math.min(max, st.msgOff + Math.sign(k) * Math.max(1, Math.round(Math.abs(k))))); }, 20);
     }
   }
   // 鼠标形状：输入框、输入区上是「I」，别的地方是箭头
-  const shapeAt = (p) => { const px = p.x * (W - 1), py = p.y * (H - 1), L = layout(); for (let i = L.length - 1; i >= 0; i--) { const w = L[i], ww = w.kind === "text" ? textW(w.text, w.size) : w.w, hh = w.kind === "text" ? w.size : w.h; if (px >= w.x && px <= w.x + ww && py >= w.y && py <= w.y + hh) { if (w.ibeam || w.kind === "input") return "ibeam"; if (w.kind === "link") return "hand"; if (w.kind !== "text" && w.kind !== "panel") return "arrow"; } } return "arrow"; };
+  const shapeAt = (p) => { const px = p.x * (SW - 1), py = p.y * (SH - 1), L = layout(); for (let i = L.length - 1; i >= 0; i--) { const w = L[i], ww = w.kind === "text" ? textW(w.text, w.size) : w.w, hh = w.kind === "text" ? w.size : w.h; if (px >= w.x && px <= w.x + ww && py >= w.y && py <= w.y + hh) { if (w.ibeam || w.kind === "input") return "ibeam"; if (w.kind === "link") return "hand"; if (w.kind !== "text" && w.kind !== "panel") return "arrow"; } } return "arrow"; };
   // ---------- 声音：电脑放出来的（回环录音，16k 单声道）+ 每个软件自己的音量表（每 20 毫秒一个峰值） ----------
   const SR = 16000;
   let aLast = 0, seed = 7;
@@ -510,7 +548,7 @@ function create(opt = {}) {
     if (!v || rms < 0.01 || Math.abs(secs - v.secs) > v.secs * 0.35 + 0.6) return "";
     return v.text;
   }
-  return { st, drv, render, layout, where, waitIdle, user, typeUser, incoming, sound, fakeHear, W, H, WIN, SONGS, textW };
+  return { st, drv, render, layout, where, waitIdle, user, typeUser, incoming, sound, fakeHear, W: SW, H: SH, WIN: WP, SONGS, textW, scale: SC };
 }
 
 // 「知道答案」的看图模型：靠 sight-gaze 传来的 meta（裁的哪块、几号框在哪）回答；answer(q) 给出正确位置（屏幕像素）
