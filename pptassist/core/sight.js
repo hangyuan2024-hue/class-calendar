@@ -27,6 +27,7 @@ const UIDETECT = require("./uidetect");
 const RASTER = require("./raster");
 const EXP = require("./exp");
 const SCENE = require("./sight-scene");
+const STRUCT = require("./sight-struct");
 
 const KN = { text: "字", button: "按钮", input: "输入框", icon: "图标", item: "列表项", tab: "标签页", menu: "菜单", link: "链接", check: "勾选框", radio: "单选", combo: "下拉框", slider: "滑块", bar: "条", doc: "文档", menubar: "菜单栏", toggle: "开关" };
 
@@ -494,14 +495,29 @@ function create(o = {}) {
       const hit = world.has(opt.find, scope);
       d = { ...d, text: hit.length ? `有「${opt.find}」的：` + hit.slice(0, 12).map((e) => `${e.id} [${KN[e.kind] || e.kind}] ${String(e.label || e.value || "").slice(0, 30)} @${Math.round(((e.box.x + e.box.w / 2) / W_()) * 1000)},${Math.round(((e.box.y + e.box.h / 2) / H_()) * 1000)}`).join("；") : `屏幕上没认出「${opt.find}」`, count: hit.length };
     }
-    return { ...d, ms: st.total, mode: st.mode, items: items(), ...(ov ? { overlay: ov } : {}) };
+    let sr = [];
+    if (!ov && !opt.find && opt.struct !== false) { try { sr = struct(); const sd = STRUCT.describe(sr, xw); if (sd) d = { ...d, text: d.text + "\n" + sd }; } catch (e) { log("慧眼：看结构出错：" + e.message); } }
+    return { ...d, ms: st.total, mode: st.mode, items: items(), ...(ov ? { overlay: ov } : {}), ...(sr.length ? { struct: sr.map((r) => ({ id: r.id, role: r.role, rect: r.rect, conf: r.conf, how: r.how, more: r.more || null, end: r.end || null })) } : {}) };
   }
   async function has(text, opt = {}) { await perceive(); return world.has(text, opt.scope).length > 0; }
+  // ---------- 结构：哪块能滚、哪块能打字（sight-struct.js 看出来的 + 经验本里摸过、老师做过、用成过的）----------
+  //   画面没变就不重算；弹窗挡着时背后的结构用不上，不报
+  let structMemo = null;
+  function struct(opt = {}) {
+    const xw = world.win(); if (!frame || !xw) return [];
+    const key = scene + "|" + (app || "") + "|" + ((app && exp.screen(app)) || "") + "|" + (opt.learnedOnly ? 1 : 0);
+    if (!opt.fresh && structMemo && structMemo.key === key) return structMemo.regions;
+    const cands = STRUCT.passive({ img: frame, win: xw, els: world.list() });
+    let learned = []; try { learned = app ? exp.structOf({ app, win: xw }) : []; } catch (e) {}
+    const regions = STRUCT.merge(cands, learned);
+    structMemo = { key, regions, panels: cands.panels };
+    return regions;
+  }
 
   return {
     ready, caps: getCaps, canSettle, perceive, find, confirm, reject, settle, hashes: getHashes, see, has, items,
     uiaAllowed, hung, setUia: (v) => { uiaOn = !!v; }, uiaOn: () => uiaOn, exp, screen: () => (app ? exp.screen(app) : null),
-    overlay: ovInfo,
+    overlay: ovInfo, struct, structPanels: () => (structMemo ? structMemo.panels : []),
     health: () => ({ ...health, gov: gov.metrics(), uiaOff: [...uiaWin.values()].filter((x) => x.off).map((x) => ({ app: x.app, why: x.off })), anim: animTiles.length }),
     world, lex, skills, gaze, gov,
     frame: () => frame, app: () => app, scene: () => scene,

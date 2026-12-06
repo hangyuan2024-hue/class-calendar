@@ -513,6 +513,14 @@
     if (e.type === "exam") { endBot(); said = ""; add("sh-msg me", esc(`第 ${e.no} / ${e.total} 题：${e.q}`)); return; }
     if (e.type === "ear") { onEar(e); return; }
     if (e.type === "prep") { if (S) S.prep = e.prep; paintPrep(e.prep); if (e.prep.open && S && !e.prep.running) refresh(); return; }
+    // 语音消息里像是让捞小智做事：先给老师看，老师点「照做」才当成老师自己说的话发出去；「不用」就算了
+    if (e.type === "heard-ask") {
+      const el = add("sh-step run", ""), who = { weixin: "微信", wechat: "微信" }[String(e.app || "").toLowerCase()] || e.app || "";
+      el.innerHTML = esc(`${who ? who + "的" : ""}语音里说：「${e.text}」——要我照做吗？`) + `<div style="margin-top:6px;display:flex;gap:8px"><button data-k="do" style="padding:3px 12px;border-radius:6px;border:0;background:#2f7de1;color:#fff;cursor:pointer">照做</button><button data-k="no" style="padding:3px 12px;border-radius:6px;border:1px solid #888;background:transparent;color:inherit;cursor:pointer">不用</button></div>`;
+      el.querySelector('[data-k="do"]').onclick = () => { el.remove(); send(e.text); };
+      el.querySelector('[data-k="no"]').onclick = () => el.remove();
+      scroll(); return;
+    }
     if (e.type === "note") { if (shown) { const k = "note"; const el = steps.get(k) || add("sh-step run", ""); steps.set(k, el); el.textContent = e.text; scroll(); } return; }
     if (e.type === "delta") { if (!cl.on) avMode("talk"); if (IX) IX.replyStart(); }
     if (e.type === "delta") { const n = steps.get("note"); if (n) { n.remove(); steps.delete("note"); } return botText(e.text); }

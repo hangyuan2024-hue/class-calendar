@@ -13,6 +13,15 @@ const ROLES = new Set(["search", "play", "pause", "next", "prev", "playall", "se
 const UI_NAME = /^[一-龥A-Za-z ]{1,6}$/;
 const CAP = 10;
 const int = (v, a = 0, b = 1000) => Math.max(a, Math.min(b, Math.round(+v || 0)));
+// 结构（哪块能滚、能打字）凭什么知道的、声音听到以后屏幕上出了什么：只认这几种
+const ST_HOW = ["seen", "wheel", "caret", "cursor", "teacher", "uia", "use"], SND_OUT = ["badge", "list", "overlay", "title", "none"];
+// 两个声音指纹像不像（和 pptassist/core/ear.js 的一样：开头对齐前后错两帧，同一个键差一个半音也算）
+function fpSim(a, b) {
+  if (!a || !b || !a.length || !b.length) return 0;
+  const na = a.filter(Boolean).length, nb = b.filter(Boolean).length; let best = 0;
+  for (let s = -2; s <= 2; s++) { let hit = 0; for (let i = 0; i < a.length; i++) { const j = i + s; if (j < 0 || j >= b.length || !a[i] || !b[j]) continue; if (Math.abs(a[i] - b[j]) <= 1) hit++; } best = Math.max(best, hit / ((na + nb) / 2)); }
+  return best;
+}
 const f01 = (v) => Math.round(Math.max(0, Math.min(1, +v || 0)) * 1000) / 1000;
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
 const okKey = (k) => typeof k === "string" && k.length <= 40 && !/[\u0000-\u001f]/.test(k);
@@ -69,7 +78,24 @@ function clean(snap) {
     if (!Object.keys(res).length) continue;
     cls[k] = { res, ov: int(c.ov), detour: Math.min(int(c.detour), int(c.ov)), ...(typeof c.say === "string" && /^[一-龥A-Za-z ]{2,8}$/.test(c.say) ? { say: c.say } : {}) };
   }
-  return { app, cat: /^(music|chat|office|browser|files|other)$/.test(snap.cat) ? snap.cat : "other", v: 1, els, scr, edges, quirks: { dbl }, cls };
+  // 结构：键只能是「scroll@列,行」「type@列,行」；位置 0～1；凭什么知道的只认那几种、次数封顶；不带任何字
+  const st = {};
+  for (const [k, r] of Object.entries(snap.st || {}).slice(0, 40)) {
+    if (!r || typeof r !== "object" || !/^(scroll|type)@\d,\d$/.test(k) || r.role !== k.split("@")[0] || !r.rel) continue;
+    const rel = { x: f01(r.rel.x), y: f01(r.rel.y), w: f01(r.rel.w), h: f01(r.rel.h) }; if (!(rel.w > 0.02 && rel.h > 0.02)) continue;
+    const how = {}; for (const h of ST_HOW) if (r.how && r.how[h]) how[h] = int(r.how[h]);
+    if (!Object.keys(how).length) continue;
+    st[k] = { role: r.role, rel, how, ok: int(r.ok), fail: int(r.fail), ...(r.step > 0 ? { step: int(r.step, 1, 2000) } : {}), ...(/^(down|up|both)$/.test(r.more) ? { more: r.more } : {}) };
+  }
+  // 声音：指纹（每一帧最响的是钢琴上第几个键，最多 40 帧）+ 听到以后屏幕上出了什么的次数；不带声音本身
+  const snd = {};
+  for (const [k, x] of Object.entries(snap.snd || {}).slice(0, 20)) {
+    if (!x || !Array.isArray(x.fp) || x.fp.length > 40 || x.fp.some((v) => !Number.isInteger(v) || v < 0 || v > 127) || x.fp.filter(Boolean).length < 3) continue;
+    const out = {}; for (const r of SND_OUT) if (x.out && x.out[r]) out[r] = int(x.out[r]);
+    if (!Object.keys(out).length) continue;
+    snd[String(k).replace(/[^\w]/g, "").slice(0, 16) || "s"] = { fp: x.fp.slice(), kind: x.kind === "chime" ? "chime" : "other", out };
+  }
+  return { app, cat: /^(music|chat|office|browser|files|other)$/.test(snap.cat) ? snap.cat : "other", v: 1, els, scr, edges, quirks: { dbl }, cls, st, snd };
 }
 
 const median = (a) => { const s = [...a].sort((p, q) => p - q), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
@@ -149,8 +175,27 @@ function merge(rows, verdicts = [], o = {}) {
     x.devs.add(device); dc.set(k, x);
   }
   const cls = {}; for (const [k, x] of dc) if (verdict.get(k) !== false && (x.devs.size >= minDev || verdict.get(k) === true)) { const say = [...x.says.entries()].sort((p, q) => q[1] - p[1])[0]; cls[k] = { res: x.res, ov: x.ov, detour: x.detour, ...(say ? { say: say[0] } : {}), devices: x.devs.size }; }
+  // ---- 结构：同一块（键一样）每台最多算 CAP 次；两台以上都摸到过才发；老师判过的照判 ----
+  const dst = new Map();
+  for (const { device, snap } of snaps) for (const [k, r] of Object.entries(snap.st || {})) {
+    const x = dst.get(k) || { role: r.role, rel: r.rel, how: {}, ok: 0, fail: 0, step: [], more: new Map(), devs: new Set() };
+    for (const [h, v] of Object.entries(r.how || {})) x.how[h] = (x.how[h] || 0) + Math.min(CAP, v);
+    x.ok += Math.min(CAP, r.ok || 0); x.fail += Math.min(CAP, r.fail || 0); if (r.step) x.step.push(r.step); if (r.more) x.more.set(r.more, (x.more.get(r.more) || 0) + 1);
+    x.devs.add(device); dst.set(k, x);
+  }
+  const st = {};
+  for (const [k, x] of dst) { const vk = "st:" + k; if (verdict.get(vk) === false || !(x.devs.size >= minDev || verdict.get(vk) === true)) continue; const more = [...x.more.entries()].sort((p, q) => q[1] - p[1])[0]; st[k] = { key: vk, role: x.role, rel: x.rel, how: x.how, ok: x.ok, fail: x.fail, ...(x.step.length ? { step: x.step.sort((p, q) => p - q)[x.step.length >> 1] } : {}), ...(more ? { more: more[0] } : {}), devices: x.devs.size }; }
+  // ---- 声音：指纹对得上的算一个；两台以上都听到过才发 ----
+  const gs = [];
+  for (const { device, snap } of snaps) for (const x of Object.values(snap.snd || {})) {
+    let g = gs.find((q) => fpSim(q.fp, x.fp) >= 0.6); if (!g) { g = { fp: x.fp, kind: x.kind, out: {}, devs: new Set() }; gs.push(g); }
+    for (const [r, v] of Object.entries(x.out || {})) g.out[r] = (g.out[r] || 0) + Math.min(CAP, v);
+    g.devs.add(device);
+  }
+  const snd = {};
+  gs.forEach((g, i) => { const vk = "snd:" + i; if (verdict.get(vk) !== false && (g.devs.size >= minDev || verdict.get(vk) === true)) snd["s" + i] = { key: vk, fp: g.fp, kind: g.kind, out: g.out, devices: g.devs.size }; });
   const cats = new Map(); for (const { snap } of snaps) cats.set(snap.cat, (cats.get(snap.cat) || 0) + 1);
-  return { app, cat: [...cats.entries()].sort((p, q) => q[1] - p[1])[0][0], v: 1, devices: new Set(snaps.map((r) => r.device)).size, els, scr, edges, quirks: { dbl }, cls, dropped: dropped.length, ...(o.withDropped ? { droppedList: dropped.slice(0, 300) } : {}) };
+  return { app, cat: [...cats.entries()].sort((p, q) => q[1] - p[1])[0][0], v: 1, devices: new Set(snaps.map((r) => r.device)).size, els, scr, edges, quirks: { dbl }, cls, st, snd, dropped: dropped.length, ...(o.withDropped ? { droppedList: dropped.slice(0, 300) } : {}) };
 }
 
-module.exports = { clean, merge, CAP, ROLES, KINDS };
+module.exports = { clean, merge, CAP, ROLES, KINDS, fpSim };

@@ -1,0 +1,73 @@
+{
+ "at": "2026-12-06T01:51:12.664Z",
+ "n": 12,
+ "offscreenAt": [
+  13,
+  14,
+  28,
+  16,
+  18,
+  30,
+  13,
+  12,
+  22,
+  12,
+  23,
+  13
+ ],
+ "detect": {
+  "listIoU": 0.925,
+  "composeIoU": 0.887,
+  "extraScroll": 0,
+  "extraType": 0
+ },
+ "negatives": [
+  {
+   "page": "酷狗首页",
+   "scroll": 0,
+   "typeBlank": 0,
+   "fields": 1
+  },
+  {
+   "page": "酷狗搜索结果",
+   "scroll": 1,
+   "typeBlank": 0,
+   "fields": 1
+  }
+ ],
+ "policies": {
+  "new-chat": {
+   "n": 12,
+   "sent": 12,
+   "opened": 12,
+   "wrong": 0,
+   "calls": 2,
+   "sec": 5.9
+  },
+  "new-field": {
+   "n": 12,
+   "sent": 12,
+   "opened": 12,
+   "wrong": 0,
+   "calls": 2,
+   "sec": 5.9
+  },
+  "old-plain": {
+   "n": 12,
+   "sent": 0,
+   "opened": 0,
+   "wrong": 0,
+   "calls": 17,
+   "sec": 6.4
+  },
+  "old-smart": {
+   "n": 12,
+   "sent": 12,
+   "opened": 12,
+   "wrong": 0,
+   "calls": 7.8,
+   "sec": 4.4
+  }
+ },
+ "ms": 274774
+}

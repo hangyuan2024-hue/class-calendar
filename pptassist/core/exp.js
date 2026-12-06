@@ -92,6 +92,8 @@ function create(o = {}) {
     if (!b || typeof b !== "object" || !b.els) b = { app: String(app), cat: "", v: 1, n: 0, created: now(), at: now(), els: {}, scr: {}, edges: {}, quirks: { dbl: {} }, seq: 0 };
     if (!b.cls) b.cls = {};          // 长得像的一类东西点了会怎样（预测用）
     if (!b.routes) b.routes = [];    // 老师示范过的路线
+    if (!b.st) b.st = {};            // 软件的结构：哪块能滚、哪块能打字（凭什么知道的、用成过几次）
+    if (!b.snd) b.snd = {};          // 这个软件的提示音（指纹）：听到以后屏幕上出了什么
     books.set(k, b);
     return b;
   }
@@ -412,9 +414,65 @@ function create(o = {}) {
     const b = book(app);
     // 判一类东西的预测（经验地图「点了会怎样」那一栏）：不对 → 这一类的统计整个忘掉（每个东西自己点过的还留着）；对 → 记一笔老师确认过
     if (b && b.cls && b.cls[key]) { if (ok) b.cls[key].ok = (b.cls[key].ok || 0) + 1; else delete b.cls[key]; touch(b); return { key, cls: true, ok: !!ok }; }
+    // 判一个声音的意思（经验地图「声音」那一栏）：对 → 记一笔；不对 → 忘掉
+    if (b && b.snd && b.snd[key]) { if (ok) b.snd[key].vok = (b.snd[key].vok || 0) + 1; else delete b.snd[key]; touch(b); return { key, snd: true, ok: !!ok }; }
+    // 判一块结构（经验地图「结构」那一栏）：对 → 记一笔老师确认过；不对 → 这一块忘掉
+    if (b && b.st && b.st[key]) { if (ok) b.st[key].vok = (b.st[key].vok || 0) + 1; else delete b.st[key]; touch(b); return { key, st: true, ok: !!ok }; }
     const E = b && b.els[key]; if (!E) return null;
     if (ok) E.ev.user++; else E.ev.no++;
     E.at = now(); touch(b); return { key, ...belief(E.ev, E.at, now()) };
+  }
+
+  // ---------- 结构：哪块能滚、哪块能打字（sight-struct.js 看出来、pc.js 摸出来、老师做过、用成过）----------
+  //   按「软件」记，位置是相对窗口的；记着在哪几屏见过（这一屏见过的直接用，别的屏要看起来对得上才用：聊天换了个人，输入区还在老地方）
+  const relIou = (a, b) => { if (!a || !b) return 0; const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y), x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h); if (x1 <= x0 || y1 <= y0) return 0; const i = (x1 - x0) * (y1 - y0); return i / (a.w * a.h + b.w * b.h - i); };
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  const STRUCT_HOW = ["seen", "wheel", "caret", "cursor", "teacher", "uia", "use", "shared"];
+  function structNote({ app, win, rect, role, how, ok, fail, step, more, end, name, why } = {}) {
+    const b = book(app); if (!b || !win || !rect || !(role === "scroll" || role === "type")) return null;
+    const rel = relOf({ box: rect }, win); if (!rel || rel.w < 0.02 || rel.h < 0.02) return null;
+    const sid = screen(b.app);
+    let R = null, bj = 0;
+    for (const x of Object.values(b.st)) { if (x.role !== role) continue; const j = relIou(x.rel, rel); if (j > bj) { bj = j; R = x; } }
+    if (!R || bj < 0.45) { const key = role + "@" + cell(rel) + "#" + (++b.seq); R = b.st[key] = { key, role, rel: { x: r3(rel.x), y: r3(rel.y), w: r3(rel.w), h: r3(rel.h) }, how: {}, n: 0, ok: 0, fail: 0, scr: [], at: now(), created: now() }; stat.struct = (stat.struct || 0) + 1; }
+    else if (how === "wheel" || how === "caret" || how === "teacher") R.rel = { x: r3(rel.x), y: r3(rel.y), w: r3(rel.w), h: r3(rel.h) };   // 摸出来的边界比看出来的准
+    if (how && STRUCT_HOW.includes(how)) R.how[how] = (R.how[how] || 0) + 1;
+    R.n++; if (ok) R.ok++; if (fail) R.fail++;
+    if (step > 0) R.step = Math.round(step);
+    if (more) { R.more = more; if (end === undefined) R.end = null; }   // 往这边滚动了：不在头上了
+    if (end !== undefined) { R.end = end || null; if (end === "top") R.more = "down"; else if (end === "bottom") R.more = "up"; }
+    if (name && /^[一-龥A-Za-z ]{1,8}$/.test(name)) R.name = name;
+    if (why) R.why = String(why).slice(0, 40);
+    if (sid && !R.scr.includes(sid)) R.scr = [...R.scr, sid].slice(-6);
+    R.at = now(); touch(b); return { key: R.key, n: R.n };
+  }
+  function structOf({ app, win } = {}) {
+    const b = book(app); if (!b || !win) return [];
+    const sid = screen(b.app);
+    return Object.values(b.st).map((R) => ({ key: R.key, role: R.role, rect: { x: win.x + R.rel.x * win.w, y: win.y + R.rel.y * win.h, w: R.rel.w * win.w, h: R.rel.h * win.h }, how: { ...R.how, ...(R.vok ? { teacher: (R.how.teacher || 0) + R.vok } : {}) }, ok: R.ok, fail: R.fail, step: R.step || 0, more: R.more || null, end: R.end || null, name: R.name || "", why: R.why || "", here: !!(sid && R.scr.includes(sid)) || !R.scr.length }));
+  }
+
+  // ---------- 声音：这个软件的这个提示音（指纹，ear.js）听到以后，屏幕上出了什么（红点 / 列表最上面变了 / 弹框 / 什么也没变）----------
+  //   听过两三次都一样，下次一听就知道是什么意思，不用先看
+  const SOUND_OUT = ["badge", "list", "overlay", "title", "none"];
+  const SOUND_SAY = { badge: "来了新消息（出了红点）", list: "列表最上面变了（多半来了新消息）", overlay: "弹出了一个框", title: "窗口标题变了", none: "只是响一声，屏幕上没变" };
+  const fpSim = (a, b) => require("./ear").fpSim(a, b);
+  function soundFind(b, fp) { let S = null, bs = 0; for (const x of Object.values(b.snd || {})) { const v = fpSim(x.fp, fp); if (v > bs) { bs = v; S = x; } } return bs >= 0.6 ? S : null; }
+  function soundNote({ app, fp, key, out, kind } = {}) {
+    const b = book(app); if (!b || !Array.isArray(fp) || fp.filter(Boolean).length < 3 || !SOUND_OUT.includes(out)) return null;
+    let S = soundFind(b, fp);
+    if (!S) { const k = "snd" + (++b.seq); S = b.snd[k] = { key: k, fp: fp.slice(0, 40).map((v) => Math.max(0, Math.min(127, v | 0))), sig: String(key || "").slice(0, 60), kind: kind || "chime", n: 0, out: {}, at: now(), created: now() }; stat.sounds = (stat.sounds || 0) + 1; }
+    S.n++; S.out[out] = (S.out[out] || 0) + 1; S.at = now(); touch(b);
+    return { key: S.key, n: S.n };
+  }
+  function soundOf({ app, fp } = {}) {
+    const b = book(app); if (!b || !fp) return null;
+    const S = soundFind(b, fp); if (!S) return null;
+    const out = { ...S.out }; if (S.sh) for (const [k, v] of Object.entries(S.sh.out || {})) out[k] = (out[k] || 0) + v * 0.5;
+    const n = Object.values(out).reduce((a, v) => a + v, 0) + (S.vok || 0);
+    const best = Object.entries(out).sort((x, y) => y[1] - x[1])[0]; if (!best) return null;
+    const hit = best[1] + (S.vok || 0), p = (hit + 0.5) / (n + 2.5);
+    return { key: S.key, n: Math.round(n * 10) / 10, out: best[0], hit: Math.round(hit * 10) / 10, p: Math.round(p * 100) / 100, say: SOUND_SAY[best[0]], local: S.n || 0 };
   }
 
   // ---------- 用经验：找东西时帮忙挑、拦住老出错的 ----------
@@ -540,7 +598,17 @@ function create(o = {}) {
     // 长得像的一类点了会怎样：只有种类、颜色、第几列和结果的次数；弹框里写的字只留像界面上固定的短字（「歌曲暂无音源」），别的不交
     const cls = {};
     for (const [k, C] of Object.entries(b.cls || {})) if (C.n >= 2) cls[k] = { res: Object.fromEntries(Object.entries(C.res).filter(([r]) => RES.includes(r)).map(([r, v]) => [r, Math.round(v)])), ov: C.ov || 0, detour: C.detour || 0, ...(C.say && /^[一-龥A-Za-z ]{2,8}$/.test(C.say) ? { say: C.say } : {}) };
-    return { app: b.app, cat: b.cat || catOf(b.app), v: 1, els, scr, edges, quirks: { dbl: b.quirks.dbl || {} }, cls };
+    // 结构：只交哪块（相对窗口的位置）、能滚还是能打字、凭什么知道的次数、一格多少像素；不带任何字
+    const st = {};
+    for (const R of Object.values(b.st || {})) {
+      const own = Object.entries(R.how || {}).filter(([k]) => k !== "shared" && k !== "seen").reduce((a, [, v]) => a + v, 0);
+      if (!own) continue;
+      st[R.role + "@" + cell(R.rel)] = { role: R.role, rel: R.rel, how: Object.fromEntries(Object.entries(R.how).filter(([k]) => k !== "shared" && STRUCT_HOW.includes(k)).map(([k, v]) => [k, Math.min(30, v)])), ok: Math.min(30, R.ok), fail: Math.min(30, R.fail), ...(R.step ? { step: R.step } : {}), ...(R.more ? { more: R.more } : {}) };
+    }
+    // 声音：只交指纹（每一帧最响的音是哪个键）和「听到以后屏幕上出了什么」的次数；不带任何声音本身、不带字
+    const snd = {};
+    for (const S of Object.values(b.snd || {})) if (S.n >= 2) snd[S.key] = { fp: S.fp, kind: S.kind, out: Object.fromEntries(Object.entries(S.out).filter(([k]) => SOUND_OUT.includes(k)).map(([k, v]) => [k, Math.min(30, v)])) };
+    return { app: b.app, cat: b.cat || catOf(b.app), v: 1, els, scr, edges, quirks: { dbl: b.quirks.dbl || {} }, cls, st, snd };
   }
   // 别的电脑分享来的（调度中心合并过的）：记在单独的 shOk / shFail 里，分量打折；自己的经验永远排前面
   function adopt(shared) {
@@ -562,6 +630,25 @@ function create(o = {}) {
       C.sh = { res: Object.fromEntries(Object.entries(S.res || {}).filter(([r]) => RES.includes(r)).map(([r, v]) => [r, Math.min(30, Math.max(0, +v || 0))])), ov: Math.min(30, +S.ov || 0), detour: Math.min(30, +S.detour || 0), say: typeof S.say === "string" ? S.say.slice(0, 12) : "" };
       n++;
     }
+    // 别的电脑学到的声音意思：分量打一半
+    for (const S of Object.values(shared.snd || {})) {
+      if (!S || !Array.isArray(S.fp) || S.fp.length > 40 || S.fp.filter(Boolean).length < 3 || S.fp.some((v) => typeof v !== "number" || v < 0 || v > 127)) continue;
+      let X = soundFind(b, S.fp);
+      if (!X) { const k = "snd" + (++b.seq); X = b.snd[k] = { key: k, fp: S.fp.slice(), sig: "", kind: S.kind === "chime" ? "chime" : "other", n: 0, out: {}, at: now(), created: now() }; }
+      X.sh = { out: Object.fromEntries(Object.entries(S.out || {}).filter(([k]) => SOUND_OUT.includes(k)).map(([k, v]) => [k, Math.min(30, Math.max(0, +v || 0))])) };
+      n++;
+    }
+    // 别的电脑摸出来的结构：只当「可能」（经验地图上标「别的电脑学的」），自己摸一下才算数
+    for (const [k, S] of Object.entries(shared.st || {})) {
+      if (!S || typeof S !== "object" || !/^(scroll|type)@\d,\d$/.test(k) || !(S.role === "scroll" || S.role === "type") || !S.rel) continue;
+      const rel = { x: clamp01(+S.rel.x || 0), y: clamp01(+S.rel.y || 0), w: clamp01(+S.rel.w || 0), h: clamp01(+S.rel.h || 0) }; if (!(rel.w > 0.02 && rel.h > 0.02)) continue;
+      let R = Object.values(b.st).find((x) => x.role === S.role && relIou(x.rel, rel) >= 0.45);
+      if (!R) { const key = S.role + "@" + cell(rel) + "#" + (++b.seq); R = b.st[key] = { key, role: S.role, rel, how: {}, n: 0, ok: 0, fail: 0, scr: [], at: now(), created: now() }; }
+      R.how.shared = Math.min(30, Math.max(R.how.shared || 0, Object.values(S.how || {}).reduce((a, v) => a + Math.min(30, Math.max(0, +v || 0)), 0)));
+      if (S.step > 0 && !R.step) R.step = Math.min(2000, Math.round(+S.step));
+      if ((S.more === "down" || S.more === "up" || S.more === "both") && !R.more) R.more = S.more;
+      n++;
+    }
     if (!b.cat || b.cat === "other") b.cat = shared.cat || b.cat;
     touch(b);
     return n;
@@ -581,6 +668,8 @@ function create(o = {}) {
       // 预测：长得像的一类点了会怎样（自己的 + 别的电脑分享来的）
       cls: Object.entries(b.cls || {}).map(([k, C]) => ({ key: k, cn: clsCn(k), n: Math.round(C.n * 10) / 10, res: C.res, ov: C.ov || 0, detour: C.detour || 0, say: C.say || "", at: C.at, ...(C.sh ? { sh: C.sh } : {}) })),
       routes: (b.routes || []).map((r) => ({ ...r })),
+      snd: Object.values(b.snd || {}).map((S) => { const m = soundOf({ app: b.app, fp: S.fp }) || {}; return { key: S.key, sig: S.sig, kind: S.kind, fp: S.fp, n: S.n, out: S.out, vok: S.vok || 0, at: S.at, sh: S.sh || null, means: m.out || null, say: m.say || "", p: m.p || 0 }; }),
+      st: Object.values(b.st || {}).map((R) => ({ key: R.key, role: R.role, rel: R.rel, how: R.how, n: R.n, ok: R.ok, fail: R.fail, step: R.step || 0, more: R.more || null, end: R.end || null, name: R.name || "", why: R.why || "", scr: R.scr, vok: R.vok || 0, at: R.at })),
       quirks: b.quirks,
       seen: Object.entries(b.seen || {}).filter(([k]) => !b.els[k]).map(([k, v]) => ({ key: k, name: v.name, kind: v.kind, rel: v.rel, n: v.n, shell: shellW(b, k) <= 0.4 })),
     };
@@ -615,7 +704,7 @@ function create(o = {}) {
   }
 
   return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book,
-    predict, hint, demo, closed, routeHere, knownOverlay, clsOf, clsCn, RES, RESCN };
+    predict, hint, demo, closed, routeHere, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY };
 }
 
 module.exports = { create, belief, roleOf, catOf, ROLES, W };

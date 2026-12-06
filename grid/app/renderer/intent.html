@@ -57,6 +57,12 @@
   .ghost.mid b { color: #f3c34b; } .ghost.bad b { color: #ff5a5f; }
   .ghost-h { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 10px; background: rgba(5,6,7,.9); border: 1px solid rgba(233,237,242,.25); font-size: 13px; font-weight: 600; white-space: nowrap; }
   .ghost-h small { color: #8b95a3; font-weight: 400; margin-left: 10px; }
+  /* 结构：能滚的蓝框（右边一根滚动条）、能打字的绿框（左上一根闪的光标）；拿不准的虚线 */
+  .ghost.st { border-radius: 8px; } .ghost.st.scroll { border-color: #4ea3ff; background: rgba(78,163,255,.07); } .ghost.st.type { border-color: #3ecf8e; background: rgba(62,207,142,.07); }
+  .ghost.st.unsure { border-style: dashed; } .ghost.st b { top: auto; bottom: 4px; left: 6px; } .ghost.st.scroll b { color: #4ea3ff; } .ghost.st.type b { color: #3ecf8e; }
+  .ghost.st.scroll::after { content: ""; position: absolute; right: 4px; top: 6px; width: 3px; height: 28%; border-radius: 2px; background: #4ea3ff; }
+  .ghost.st.type::after { content: ""; position: absolute; left: 10px; top: 10px; width: 2px; height: 18px; background: #3ecf8e; animation: lgBlink 1.06s steps(1) infinite; }
+  @keyframes lgBlink { 50% { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style></head>
 <body>
@@ -180,14 +186,14 @@
   function ghost(ev) {
     ghostEnd();
     for (const it of (ev.items || []).slice(0, 120)) {
-      const p = +it.p || 0, cls = p >= 0.75 ? "ghost" : p >= 0.5 ? "ghost mid" : "ghost bad";
+      const p = +it.p || 0, cls = it.role === "scroll" || it.role === "type" ? `ghost st ${it.role}${p >= 0.7 ? "" : " unsure"}` : p >= 0.75 ? "ghost" : p >= 0.5 ? "ghost mid" : "ghost bad";
       const g = mk(cls, { left: px(it.x * W()), top: px(it.y * H()), width: px(Math.max(10, it.w * W())), height: px(Math.max(8, it.h * H())) }, null, FX);
       const lab = String(it.label || "").slice(0, 16);
       if (lab) { const t = document.createElement("b"); t.textContent = `${lab} ${Math.round(p * 100)}%${it.shared ? " ⇄" : ""}`; g.appendChild(t); }
       ghostEls.push(g);
     }
     const h = mk("ghost-h", null, ev.title || "经验对照", FX), sm = document.createElement("small");
-    sm.textContent = "白 = 可信　黄 = 拿不准　红 = 老出错　⇄ = 别的电脑也这么学"; h.appendChild(sm);
+    sm.textContent = "白 = 可信　黄 = 拿不准　红 = 老出错　⇄ = 别的电脑也这么学" + ((ev.items || []).some((it) => it.role) ? "　蓝 = 能滚　绿 = 能打字" : ""); h.appendChild(sm);
     ghostEls.push(h);
     ghostT = setTimeout(ghostEnd, Math.max(2000, ev.ms || 12000));
   }

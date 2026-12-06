@@ -66,6 +66,29 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
     assert.ok(!m.cls["text|gray|1|m"], "管理员说不对：这一类不发");
     ok("点了会怎样（一类）：调度中心只收「种类|颜色|第几列|哪一带」和六种结果，弹框的字只留界面上那种短字；两台都见过才发、一台最多算 10 次、说不对的不发");
   }
+  // ---------- 结构（哪块能滚、能打字）和声音（听到以后会怎样）：洗、合并 ----------
+  {
+    const raw = (st, snd) => ({ app: "Weixin", cat: "chat", els: {}, scr: {}, edges: {}, quirks: { dbl: {} }, cls: {}, st, snd });
+    const fpW = [88, 88, 88, 88, 88, 88, 93, 93, 93, 93, 93, 93, 93, 93, 93, 93, 93, 93], fpQ = [84, 84, 84, 84, 0, 0, 84, 84, 84, 84, 0, 0, 84, 84, 84, 84];
+    const A = P.clean(raw({ "scroll@1,4": { role: "scroll", rel: { x: 0.047, y: 0.075, w: 0.245, h: 0.925 }, how: { wheel: 50, seen: 1, hack: 9 }, ok: 3, step: 80, more: "down", name: "张三的聊天" },
+      "type@5,6": { role: "type", rel: { x: 0.3, y: 0.79, w: 0.7, h: 0.15 }, how: { caret: 2 }, ok: 1 }, "type@5,6<x>": { role: "type", rel: { x: 0.3, y: 0.79, w: 0.7, h: 0.15 }, how: { caret: 1 } },
+      "scroll@2,2": { role: "type", rel: { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, how: { wheel: 1 } }, "type@1,1": { role: "type", rel: { x: 0.1, y: 0.1, w: 0.001, h: 0.2 }, how: { caret: 1 } } },
+      { snd2: { fp: fpW, kind: "chime", out: { badge: 40, hack: 3 }, say: "张三：在吗" }, bad: { fp: [88, "x", 93], out: { badge: 1 } }, q: { fp: fpQ, kind: "chime", out: { none: 2 } } }));
+    assert.deepEqual(Object.keys(A.st).sort(), ["scroll@1,4", "type@5,6"], "结构的键只认「scroll / type @列,行」，角色要和键对得上，太小的不要：" + JSON.stringify(Object.keys(A.st)));
+    assert.ok(A.st["scroll@1,4"].how.wheel === 50 && !A.st["scroll@1,4"].how.hack && !A.st["scroll@1,4"].name && A.st["scroll@1,4"].step === 80, "凭什么知道的只认那几种，不带名字");
+    assert.ok(Object.keys(A.snd).length === 2 && !JSON.stringify(A.snd).includes("张三") && !A.snd.snd2.out.hack, "声音：只有指纹和次数，不带字：" + JSON.stringify(A.snd));
+    const B = P.clean(raw({ "scroll@1,4": { role: "scroll", rel: { x: 0.047, y: 0.075, w: 0.245, h: 0.925 }, how: { teacher: 1 }, step: 80 } }, { s9: { fp: fpW.slice(1), kind: "chime", out: { badge: 2 } } }));
+    let m = P.merge([{ device: 1, snap: A }]);
+    assert.ok(!Object.keys(m.st).length && !Object.keys(m.snd).length, "一台说了不算");
+    m = P.merge([{ device: 1, snap: A }, { device: 2, snap: B }]);
+    const sx = m.st["scroll@1,4"], sn = Object.values(m.snd)[0];
+    assert.ok(sx && sx.devices === 2 && sx.how.wheel === P.CAP && sx.how.teacher === 1 && sx.step === 80 && sx.key === "st:scroll@1,4" && !m.st["type@5,6"], "结构：两台都摸到过才发，一台最多算 10 次：" + JSON.stringify(m.st));
+    assert.ok(Object.keys(m.snd).length === 1 && sn.devices === 2 && sn.out.badge === P.CAP + 2, "声音：指纹对得上的算一个（一台的指纹少了一帧也对得上）：" + JSON.stringify(m.snd));
+    m = P.merge([{ device: 1, snap: A }, { device: 2, snap: B }], [{ key: "st:scroll@1,4", ok: false }, { key: sn.key, ok: false }]);
+    assert.ok(!m.st["scroll@1,4"] && !Object.keys(m.snd).length, "管理员说不对：不发");
+    assert.ok(P.fpSim(fpW, fpW) === 1 && P.fpSim(fpW, fpQ) === 0, "指纹比对");
+    ok("结构和声音：调度中心只收位置、能滚还是能打字、凭什么知道的次数（不带名字）；声音只收指纹和「听到以后怎样」的次数（不带字）；两台都有才发、一台最多算 10 次、说不对的不发");
+  }
   // ---------- 界面和路线：各台的地标集合归到一起 ----------
   {
     const mk = (anch, extra = []) => P.clean(snap([...["搜索@3,0", "我的音乐@0,1", "最近播放@0,2", "设置@7,0", ...extra].map((k) => el(k, { kind: k.startsWith("搜索") ? "input" : "text", role: k.startsWith("搜索") ? "search" : "" }))], {
@@ -180,6 +203,11 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
       const xx = { label: "×", kind: "text", box: { x: 700, y: 300, w: 14, h: 16 }, closeGuess: true };
       for (const g of gs) { X.outcome({ app: "KuGou", win, el: g, act: "double", changed: true, res: "overlay", say: "歌曲暂无音源" }); X.outcome({ app: "KuGou", win, el: xx, changed: true, res: "closed" }); }
       X.demo({ app: "KuGou", win, steps: [{ el: xx, act: "click", res: "closed" }, { el: E2("稻香", "text", 220, 200, 160, 24), act: "double" }], intent: "双击「晴天」" });
+      // 结构：列表滚过（一格 80 像素）、搜索框点进去光标闪过；声音：叮咚以后出红点
+      X.structNote({ app: "KuGou", win, rect: { x: 300, y: 210, w: 300, h: 680 }, role: "scroll", how: "wheel", ok: 1, step: 80, more: "down" });
+      X.structNote({ app: "KuGou", win, rect: { x: 720, y: 160, w: 300, h: 34 }, role: "type", how: "caret", ok: 1 });
+      X.structNote({ app: "KuGou", win, rect: { x: 1100, y: 300, w: 200, h: 200 }, role: "scroll", how: "seen" });
+      for (let i = 0; i < 3; i++) X.soundNote({ app: "KuGou", fp: [88, 88, 88, 88, 88, 88, 93, 93, 93, 93, 93, 93, 93, 93], out: "badge", kind: "chime" });
       const data = { list: { apps: X.list(), share: false, canShare: false }, sm: { ...X.summary("KuGou"), skills: [] }, au: X.audit("KuGou") };
       await pg.addInitScript((d) => { const later = (v) => new Promise((r) => setTimeout(() => r(JSON.parse(JSON.stringify(v))), 5)); window.lgExp = { label: "这台电脑的经验库", local: true, list: () => later(d.list), summary: () => later(d.sm), audit: () => later(d.au), verdict: (a, k, okk) => { window.__v = [a, k, okk]; return later({ ok: true }); }, share: (on) => later({ share: on, canShare: false }), ghost: () => later({ ok: true, app: "KuGou", shown: 3, ms: 12000 }) }; }, data);
       await pg.goto("file://" + path.join(__dirname, "..", "shared", "exp-map.html")); await pg.waitForSelector(".el", { timeout: 8000 });
@@ -189,6 +217,18 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
       assert.ok(/点灰色的列表里的字（第 \d 列）/.test(preds) && /弹框挡住「歌曲暂无音源」/.test(preds) && /白跑 2 次/.test(preds), "「点了会怎样」：一类东西点了会弹什么、白跑几次：" + preds);
       assert.ok(/点「×」 → 双击「稻香」/.test(routes) && /老师 1 次/.test(routes), "「老师示范过」：一下一下列出来：" + routes);
       assert.ok((await pg.textContent("#audit")).includes("举一反三"), "举一反三学来的也放进「需要你看一眼」");
+      // 结构：线框上画出来（摸过的实线、看样子的虚线），左边一条一条写凭什么知道的；点一块，右边写证据；说「不对」交给经验库
+      const sts = await pg.$$eval(".st", (n) => n.map((x) => x.dataset.role + ":" + x.dataset.sure));
+      assert.ok(sts.length === 3 && sts.includes("scroll:1") && sts.includes("type:1") && sts.includes("scroll:0"), "线框上的结构：" + sts.join(" "));
+      const stt = await pg.textContent("#structs");
+      assert.ok(/↕ 能滚：\S+一栏滚过 1 次/.test(stt) && /滚过 1 次.*一格约 80 像素/.test(stt) && /⌶ 能打字/.test(stt) && /点进去光标闪过/.test(stt) && /还拿不准/.test(stt), "「结构」：" + stt);
+      await pg.click('.st[data-role="type"]'); await pg.waitForTimeout(80);
+      assert.ok(/点进去 1 次都看到光标一闪一闪/.test(await pg.textContent("#detail")), "点一块：右边写凭什么知道的");
+      await pg.click("#vn"); await pg.waitForTimeout(100);
+      const vst = await pg.evaluate(() => window.__v);
+      assert.ok(vst[0] === "KuGou" && /^type@/.test(vst[1]) && vst[2] === false, "说「不对」交给经验库：" + JSON.stringify(vst));
+      const snt = await pg.textContent("#sounds");
+      assert.ok(/E6 → A6/.test(snt) && /听到过 3 次，100% 以后来了新消息（出了红点）/.test(snt) && (await pg.$$('#sounds svg.fp rect[height="6"]')).length === 14, "「声音」：指纹画成卷帘、听到以后会怎样：" + snt);
       await pg.click('.el[data-key^="搜索"]'); await pg.click("#vn"); await pg.waitForTimeout(100);
       assert.deepEqual(await pg.evaluate(() => window.__v), ["KuGou", data.sm.els.find((e) => e.name === "搜索").key, false], "点「不对」交给经验库");
       assert.deepEqual(errs, [], "页面没有报错：" + errs.join("；"));

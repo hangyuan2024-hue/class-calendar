@@ -83,6 +83,12 @@
   .dev { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; border-bottom: 1px solid var(--line); color: var(--dim); }
   .dev b { color: var(--ink); font-weight: 500; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* 结构（能滚 / 能打字）和声音 */
+.st { cursor: pointer; } .st:hover rect.sbox, .st.sel rect.sbox { stroke-width: 3; }
+.caret { animation: lgBlink 1.06s steps(1) infinite; } @keyframes lgBlink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
+.fp { display: block; margin: 6px 0 2px; }
+.card.sel { outline: 1px solid var(--acc); }
 </style>
 </head>
 <body>
@@ -99,6 +105,8 @@
   <h2>需要你看一眼</h2><div id="audit"></div>
   <h2 style="margin-top:18px">点了会怎样</h2><div id="preds"></div>
   <h2 style="margin-top:18px">老师示范过</h2><div id="routes"></div>
+  <h2 style="margin-top:18px">结构 <span class="muted" style="letter-spacing:0;font-weight:400">哪块能滚、哪块能打字</span></h2><div id="structs"></div>
+  <h2 style="margin-top:18px">声音 <span class="muted" style="letter-spacing:0;font-weight:400">听到以后会怎样</span></h2><div id="sounds"></div>
   <h2 style="margin-top:18px">脾气</h2><div id="quirks"></div>
   <h2 style="margin-top:18px">技能</h2><div id="skills"></div>
   <div id="fleet" hidden><h2 style="margin-top:18px">各台电脑交的</h2><div id="devs"></div></div>
@@ -122,6 +130,41 @@ const AUDIT = { llm: "大模型说的", flaky: "时灵时不灵", disagree: "和
 // ---------- 点了会怎样（和 core/exp.js 同一套：六种局面；长得像的一类按「种类|颜色|第几列|哪一带」分） ----------
 const RES = [["away", "别处变了", "#7fe3a5"], ["page", "换了一页", "#59d8ff"], ["local", "这里变了", "#9aa7ff"], ["overlay", "弹框挡住", "#f3c34b"], ["closed", "关掉框", "#8b95a3"], ["none", "没反应", "#ff5a5f"]];
 const RESN = Object.fromEntries(RES.map(([k, t]) => [k, t]));
+// ---------- 结构和声音 ----------
+const STC = { scroll: "#4ea3ff", type: "#3ecf8e" }, SNDSAY = { badge: "来了新消息（出了红点）", list: "列表最上面变了（多半来了新消息）", overlay: "弹出了一个框", title: "窗口标题变了", none: "只是响一声，屏幕上没变" };
+const HOWN = { wheel: "滚过", caret: "点进去光标闪过", cursor: "鼠标移上去变成 I", teacher: "老师做过", uia: "软件自己说的", use: "用成过", seen: "看样子", shared: "别的电脑学的" };
+// 一块结构有多可信（和 pptassist/core/sight-struct.js 的 confOf 一样）：摸过的最可信，看样子的最不可信
+function stConf(r) {
+  const h = r.how || {}; let c = 0.3;
+  if (h.wheel || h.caret) c = 0.95; else if (h.teacher || h.uia) c = 0.9; else if (h.use && r.ok) c = 0.9; else if (h.cursor) c = 0.75; else if (h.shared) c = 0.5;
+  if (r.vok) c = Math.max(c, 0.95);
+  if (r.fail) c *= Math.pow(0.6, r.fail);
+  return Math.round(c * 100) / 100;
+}
+function stWhere(rel) {
+  const cx = rel.x + rel.w / 2, cy = rel.y + rel.h / 2, tall = rel.h >= 0.6, wide = rel.w >= 0.6;
+  const h = cx < 0.36 ? "左边" : cx > 0.64 ? "右边" : "中间", v = cy < 0.33 ? "上面" : cy > 0.67 ? "下面" : "中间";
+  if (tall && !wide) return h + "一栏"; if (wide && !tall) return v + "一块"; if (tall && wide) return "大块";
+  return ((h === "中间" ? "" : h) + (v === "中间" ? "" : v)) || "正中间";
+}
+function stWhy(r) {
+  const h = r.how || {}, w = [];
+  for (const k of ["wheel", "caret", "teacher", "uia", "cursor", "use", "seen", "shared"]) if (h[k]) w.push(`${HOWN[k]}${k === "seen" || k === "shared" ? "" : " " + h[k] + " 次"}`);
+  if (r.step) w.push(`一格约 ${r.step} 像素`);
+  if (r.end === "bottom") w.push("上次滚到底了"); else if (r.end === "top") w.push("上次在最上面"); else if (r.more === "down") w.push("往下还有"); else if (r.more === "up") w.push("往上还有");
+  if (r.fail) w.push(`失败过 ${r.fail} 次`);
+  return w.join("，") || "看样子";
+}
+const NOTE = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"], noteName = (m) => NOTE[m % 12] + (Math.floor(m / 12) - 1);
+function sndName(x) { const ns = []; for (const v of x.fp || []) if (v && ns[ns.length - 1] !== v) ns.push(v); return (ns.length <= 4 ? ns.map(noteName).join(" → ") : ns.slice(0, 3).map(noteName).join(" → ") + " …") + `（${ns.length} 个音）`; }
+// 指纹画成小小的卷帘：横着是时间（每格 20 毫秒），竖着是音高
+function fpSvg(fp) {
+  const v = (fp || []).filter(Boolean); if (!v.length) return "";
+  const lo = Math.min(...v) - 2, hi = Math.max(...v) + 2, W = Math.min(220, fp.length * 6), H = 38, cw = W / fp.length, yOf = (n) => (hi - n) / (hi - lo) * (H - 8) + 1;
+  // 横着是时间（每格 20 毫秒），竖着是音高；同一个音连成一条
+  return `<svg class="fp" width="${W}" height="${H}" aria-label="声音指纹：横着是时间，竖着是音高"><rect x="0" y="0" width="${W}" height="${H}" rx="4" fill="#f5b041" fill-opacity="0.06"/>${fp.map((n, i) => n ? `<rect x="${(i * cw).toFixed(1)}" y="${yOf(n).toFixed(1)}" width="${(cw + 0.6).toFixed(1)}" height="6" fill="#f5b041"/>` : "").join("")}</svg>`;
+}
+function sndStat(x) { const out = x.out || {}, tot = Object.values(out).reduce((a, v) => a + v, 0) || 1, best = x.means || (Object.entries(out).sort((p, q) => q[1] - p[1])[0] || [""])[0]; return { tot, best, pct: Math.round(((out[best] || 0) / tot) * 100) }; }
 const clsCn = (k) => { const [kind, tone, col, band] = String(k).split("|"); return `${{ gray: "灰色的", color: "彩色的" }[tone] || ""}${{ text: "列表里的字", item: "列表项", icon: "图标", button: "按钮", input: "输入框", tab: "标签页", menu: "菜单", link: "链接", check: "勾选框" }[kind] || kind}（${band === "t" ? "顶上" : band === "b" ? "底下" : ""}第 ${(+col || 0) + 1} 列）`; };
 const resBar = (res) => { const tot = Object.values(res || {}).reduce((a, v) => a + v, 0) || 1; return `<div class="rbar">${RES.filter(([k]) => res && res[k]).map(([k, t, c]) => `<i style="width:${(res[k] / tot) * 100}%;background:${c}" title="${t} ${res[k]}"></i>`).join("")}</div><div class="rlg">${RES.filter(([k]) => res && res[k]).map(([k, t, c]) => `<span style="--c:${c}">${t} ${Math.round(res[k] * 10) / 10}</span>`).join("")}</div>`; };
 const whereOf = (r) => { if (!r) return ""; const cx = r.x + r.w / 2, cy = r.y + r.h / 2, h = cx < 0.33 ? "左" : cx > 0.67 ? "右" : "", v = cy < 0.25 ? "上" : cy > 0.75 ? "下" : ""; return h && v ? h + v : h || v || "中"; };
@@ -152,6 +195,8 @@ function serverSource() {
       for (const d of r.dropped || []) if (d.rel) els.push({ ...d, dropped: true, ev: { shOk: (d.ev || {}).ok || 0, shFail: (d.ev || {}).fail || 0, no: d.why === "老师说不对" ? 1 : 0 } });
       for (const e of els) Object.assign(e, belief(e.ev));
       return { app: pool.app || app, cat: pool.cat, shared: true, devices: pool.devices, els, scr: Object.values(pool.scr || {}), edges: Object.values(pool.edges || {}), quirks: pool.quirks || { dbl: {} }, perDevice: r.devices || [], verdicts: r.verdicts || [],
+        st: Object.entries(pool.st || {}).map(([k, r]) => ({ key: r.key || "st:" + k, role: r.role, rel: r.rel, how: r.how || {}, ok: r.ok || 0, fail: r.fail || 0, step: r.step || 0, more: r.more || null, devices: r.devices || 0 })),
+        snd: Object.values(pool.snd || {}).map((x) => ({ key: x.key, fp: x.fp, kind: x.kind, out: x.out || {}, n: Object.values(x.out || {}).reduce((a, v) => a + v, 0), devices: x.devices || 0 })),
         cls: Object.entries(pool.cls || {}).map(([k, c]) => ({ key: k, cn: clsCn(k), n: Object.values(c.res || {}).reduce((a, v) => a + v, 0), res: c.res, ov: c.ov || 0, detour: c.detour || 0, say: c.say || "", devices: c.devices || 0 })), routes: [] };
     },
     audit: async (app, sm) => {
@@ -170,7 +215,7 @@ function serverSource() {
 const src = window.lgExp || serverSource();
 $("#src").textContent = src.label || "这台电脑的经验库";
 
-let cur = null, sel = null, filter = null, appList = [], onScr = null;   // onScr：路线图里点了哪个界面，线框只画这个界面认得的东西
+let cur = null, sel = null, filter = null, appList = [], onScr = null, selSt = null;   // onScr：路线图里点了哪个界面，线框只画这个界面认得的东西
 async function boot() {
   let L;
   try { L = await src.list(); } catch (e) { $("#apps").innerHTML = `<span class="muted">读不到：${esc(e.message)}</span>`; return; }
@@ -229,6 +274,20 @@ function drawMap() {
   g("rect", { x: ox, y: oy, width: w, height: TB, rx: 10, fill: "#0d1217" });
   g("text", { x: ox + 14, y: oy + 18, fill: "#8b95a3", "font-size": 12 }).textContent = `${cur.app}　·　${cur.els.filter((e) => !e.dropped).length} 个东西　·　${cur.scr.length} 个界面${cur.shared ? "　·　" + (cur.devices || 0) + " 台电脑合起来的" : ""}`;
   for (let i = 1; i < 8; i++) { g("line", { x1: ox + (w * i) / 8, y1: oy + TB, x2: ox + (w * i) / 8, y2: oy + h, stroke: "#0e1318" }); g("line", { x1: ox, y1: oy + TB + ((h - TB) * i) / 8, x2: ox + w, y2: oy + TB + ((h - TB) * i) / 8, stroke: "#0e1318" }); }
+  // 结构：哪块能滚（蓝，右边一根滚动条和 ↕）、哪块能打字（绿，一根一闪一闪的光标）；摸过的实线，看样子的虚线；点一下看凭什么知道的
+  for (const r of (cur.st || []).filter((x) => x.rel)) {
+    const x = ox + r.rel.x * w, y = oy + TB + r.rel.y * (h - TB), ww = Math.max(18, r.rel.w * w), hh = Math.max(14, r.rel.h * (h - TB)), c = stConf(r), col = STC[r.role] || "#888";
+    const grp = g("g", { class: "st" + (selSt === r.key ? " sel" : ""), "data-key": r.key, "data-role": r.role, "data-sure": c >= 0.7 ? 1 : 0, tabindex: 0, role: "button", "aria-label": `${r.role === "scroll" ? "能滚" : "能打字"}：${stWhere(r.rel)}，${stWhy(r)}` });
+    g("rect", { class: "sbox", x, y, width: ww, height: hh, rx: 7, fill: col, "fill-opacity": (0.04 + 0.07 * c).toFixed(3), stroke: col, "stroke-opacity": (0.35 + 0.55 * c).toFixed(2), "stroke-width": 1.5, "stroke-dasharray": c >= 0.7 ? "" : "7 5" }, grp);
+    if (r.role === "scroll") {
+      g("rect", { x: x + ww - 8, y: y + 6, width: 3, height: Math.max(10, hh * 0.28), rx: 1.5, fill: col, "fill-opacity": 0.8 }, grp);
+      if (hh > 34) g("text", { x: x + ww - 18, y: y + hh / 2 + 5, fill: col, "font-size": 15, "text-anchor": "middle" }, grp).textContent = "↕";
+    } else g("line", { class: "caret", x1: x + 12, y1: y + Math.min(hh / 2, 16) - 8, x2: x + 12, y2: y + Math.min(hh / 2, 16) + 8, stroke: col, "stroke-width": 2 }, grp);
+    if (ww >= 60 && hh >= 18) g("text", { x: x + (r.role === "type" ? 20 : 6), y: y + hh - 6, fill: col, "font-size": 11, "fill-opacity": 0.9 }, grp).textContent = (r.role === "scroll" ? "能滚" : "能打字") + (c < 0.7 ? "？" : "") + (r.step ? ` · 一格 ${r.step}px` : "") + (r.devices ? ` · ${r.devices} 台` : "");
+    g("title", {}, grp).textContent = `${r.role === "scroll" ? "能滚" : "能打字"}（${Math.round(c * 100)}%）：${stWhy(r)}`;
+    grp.onclick = () => pickSt(r.key);
+    grp.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pickSt(r.key); } };
+  }
   // 看到过、没点过的地标：淡淡地画在后面，认得出哪是侧边栏、哪是播放条（外壳更淡）
   const scrSet = onScr ? new Set((cur.scr.find((x) => x.id === onScr) || { anchors: [] }).anchors) : null;
   const placed = [], free = (r) => !placed.some((q) => r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + r.h);
@@ -259,6 +318,30 @@ function drawMap() {
   }
   applyFilter();
   if (sel) document.querySelectorAll(".el").forEach((n) => n.classList.toggle("sel", n.dataset.key === sel));
+}
+// 点一块结构：线框上标出来，右边写凭什么知道的、在哪几屏见过
+function pickSt(key) {
+  selSt = key;
+  document.querySelectorAll(".st").forEach((n) => n.classList.toggle("sel", n.dataset.key === key));
+  const r = (cur.st || []).find((x) => x.key === key); if (!r) return;
+  const c = stConf(r), col = STC[r.role], h = r.how || {};
+  const lines = [];
+  if (h.wheel) lines.push(`滚过 ${h.wheel} 次：滚一格以后，这一块平移了${r.step ? "约 " + r.step + " 像素" : ""}，别的地方没动`);
+  if (h.caret) lines.push(`点进去 ${h.caret} 次都看到光标一闪一闪`);
+  if (h.cursor) lines.push(`鼠标移上去变成「I」形 ${h.cursor} 次`);
+  if (h.teacher) lines.push(`老师在这里${r.role === "scroll" ? "滚过" : "打过字"} ${h.teacher} 次`);
+  if (h.uia) lines.push(`软件自己（UI Automation）说${r.role === "scroll" ? "能滚" : "能输入"} ${h.uia} 次`);
+  if (h.use) lines.push(`用成过 ${h.use} 次（${r.role === "scroll" ? "滚着找到了要找的东西" : "打的字真进去了"}）`);
+  if (h.seen) lines.push(r.role === "scroll" ? "看样子：一行一行的排到了边上 / 有滚动条" : "看样子：挨着「发送」这种按钮的一片空白，或者是输入框");
+  if (h.shared) lines.push("别的电脑学的（自己摸一下才算数）");
+  if (r.fail) lines.push(`失败过 ${r.fail} 次（滚了没动 / 点进去没光标 / 字没进去）`);
+  const scrs = (r.scr || []).map((id) => (cur.scr || []).find((x) => x.id === id)).filter(Boolean).map((x) => scrName(x));
+  $("#detail").innerHTML = `<div class="big" style="color:${col}">${Math.round(c * 100)}%</div><div class="muted">${r.role === "scroll" ? "能滚" : "能打字"}　·　${esc(stWhere(r.rel))}${c < 0.7 ? "　·　还拿不准" : ""}</div>
+    <h2>凭什么知道的</h2><div class="why">${lines.map((l) => "· " + esc(l)).join("<br>")}</div>
+    ${scrs.length ? `<h2>在哪几屏见过</h2><div class="why">${scrs.map(esc).join("、")}</div>` : ""}
+    <div class="btns"><button class="b yes" id="vy">对</button><button class="b no" id="vn">不对</button></div>
+    <div class="note">说「不对」：这一块忘掉，下次不当它能${r.role === "scroll" ? "滚" : "打字"}；说「对」：记一笔老师确认过。</div>`;
+  $("#vy").onclick = () => judge(r.key, true); $("#vn").onclick = () => judge(r.key, false);
 }
 function pick(key) {
   sel = key;
@@ -295,7 +378,7 @@ function pick(key) {
 async function judge(key, ok) {
   try { await src.verdict(cur.app, key, ok); } catch (e) { toast("没改成：" + e.message); return; }
   toast(ok ? "记下了：对" : "记下了：不对");
-  const k = sel; await open(cur.app); if (k && cur.els.some((e) => e.key === k)) pick(k);
+  const k = sel, ks = selSt; await open(cur.app); if (k && cur.els.some((e) => e.key === k)) pick(k); if (ks && (cur.st || []).some((x) => x.key === ks)) pickSt(ks);
 }
 
 // ---------- 一个界面画成小线框（预测的下一屏用）：地标按学到的位置画；弹窗界面：背后压暗、中间画弹窗和它说的话 ----------
@@ -345,6 +428,16 @@ function drawSide(audit, skills) {
   // 老师示范过的路线
   const rts = (cur.routes || []).slice(0, 6), scrById = new Map((cur.scr || []).map((x) => [x.id, x]));
   $("#routes").innerHTML = rts.length ? rts.map((r) => `<div class="card"><b>${esc((r.names || []).join(" → "))}</b><span class="tag teach">老师 ${r.n} 次</span><div class="why">在「${esc(scrName(scrById.get(r.from)))}」${r.intent ? "，当时我正要" + esc(r.intent) : ""}；下次到这个界面先照这个来</div></div>`).join("") : '<div class="muted">老师接手时做的，会一下一下记在这里。</div>';
+  // 结构：可信的在前；点卡片在线框上标出来；对 / 不对交给经验库
+  const sts = (cur.st || []).filter((r) => r.rel).slice().sort((a, b) => stConf(b) - stConf(a)).slice(0, 8);
+  $("#structs").innerHTML = sts.length ? sts.map((r, i) => `<div class="card click${selSt === r.key ? " sel" : ""}" data-i="${i}"><b style="color:${STC[r.role]}">${r.role === "scroll" ? "↕ 能滚" : "⌶ 能打字"}${stConf(r) < 0.7 ? "（还拿不准）" : ""}：${esc(stWhere(r.rel))}</b>${r.devices ? `<span class="tag">${r.devices} 台</span>` : ""}${r.vok ? '<span class="tag teach">老师确认过</span>' : ""}`
+    + `<div class="why">${esc(stWhy(r))}</div><div class="btns"><button class="b yes" data-ok="1">对</button><button class="b no" data-ok="0">不对</button></div></div>`).join("") : '<div class="muted">还没摸过：用这个软件时滚一滚、打打字，或者让它「摸一摸这一页」，就知道哪块能滚、哪块能打字。</div>';
+  document.querySelectorAll("#structs .card").forEach((n) => { const r = sts[+n.dataset.i]; n.onclick = (ev) => { const b = ev.target.closest("button[data-ok]"); if (b) { ev.stopPropagation(); judge(r.key, b.dataset.ok === "1"); } else pickSt(r.key); }; });
+  // 声音：听到以后屏幕上会怎样；指纹画成小卷帘
+  const sds = (cur.snd || []).filter((x) => x.fp && x.fp.length).slice(0, 6);
+  $("#sounds").innerHTML = sds.length ? sds.map((x, i) => { const st = sndStat(x); return `<div class="card" data-i="${i}"><b style="color:#f5b041">🔔 ${esc(sndName(x))}</b>${x.devices ? `<span class="tag">${x.devices} 台</span>` : ""}${x.vok ? '<span class="tag teach">老师确认过</span>' : ""}`
+    + `<div class="why">听到过 ${Math.round(st.tot * 10) / 10} 次，${st.pct}% 以后${esc(SNDSAY[st.best] || st.best)}</div>${fpSvg(x.fp)}<div class="btns"><button class="b yes" data-ok="1">对</button><button class="b no" data-ok="0">不对</button></div></div>`; }).join("") : '<div class="muted">还没听过：开着「主动帮忙」盯着微信，叮咚几声以后就知道这个声音是什么意思。</div>';
+  document.querySelectorAll("#sounds .card").forEach((n) => { const x = sds[+n.dataset.i]; n.querySelectorAll("button[data-ok]").forEach((b) => (b.onclick = () => judge(x.key, b.dataset.ok === "1"))); });
   const q = Object.entries((cur.quirks && cur.quirks.dbl) || {}).filter(([, v]) => v.ok >= 1);
   $("#quirks").innerHTML = q.length ? q.map(([k, v]) => { const [kind, col] = k.split("@"); const sure = v.ok >= 2 && v.single >= 1 && v.ok > (v.fail || 0) * 2; return `<div class="card"><b>第 ${(+col || 0) + 1} 列的${esc(KIND[kind] || kind)}</b><span class="tag${sure ? "" : " quirk"}">${sure ? "要双击" : "还在看"}</span><div class="why">单击没反应 ${v.single || 0} 次，双击成 ${v.ok || 0} 次、败 ${v.fail || 0} 次${v.devices ? "，" + v.devices + " 台电脑" : ""}</div></div>`; }).join("") : '<div class="muted">还没发现特别的脾气。</div>';
   $("#skills").innerHTML = skills.length ? skills.map((s) => `<div class="card"><b>${esc(s.name)}</b><span class="tag">${s.ok || 0} 成 / ${s.fail || 0} 败</span><div class="why">${esc((s.apps && s.apps.length ? s.apps : [s.app]).filter(Boolean).join("、"))}${s.steps ? ` · ${s.steps} 步` : ""}${s.vars && s.vars.length ? "　要填：" + esc(s.vars.join("、")) : ""}</div></div>`).join("") : `<div class="muted">${src.server ? "技能只存在各台电脑上，不共享。" : "还没有存成技能的流程。"}</div>`;

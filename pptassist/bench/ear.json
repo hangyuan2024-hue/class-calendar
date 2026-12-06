@@ -1,0 +1,151 @@
+{
+ "at": "2026-12-06T02:32:51.692Z",
+ "A": {
+  "clean": {
+   "acc": 1,
+   "confusion": {
+    "chime": {
+     "chime": 30
+    },
+    "speech": {
+     "speech": 30
+    },
+    "music": {
+     "music": 30
+    }
+   }
+  },
+  "20dB": {
+   "acc": 1,
+   "confusion": {
+    "chime": {
+     "chime": 30
+    },
+    "speech": {
+     "speech": 30
+    },
+    "music": {
+     "music": 30
+    }
+   }
+  },
+  "10dB": {
+   "acc": 1,
+   "confusion": {
+    "chime": {
+     "chime": 30
+    },
+    "speech": {
+     "speech": 30
+    },
+    "music": {
+     "music": 30
+    }
+   }
+  },
+  "5dB": {
+   "acc": 0.667,
+   "confusion": {
+    "chime": {
+     "chime": 30
+    },
+    "speech": {
+     "music": 30
+    },
+    "music": {
+     "music": 30
+    }
+   }
+  }
+ },
+ "B": {
+  "clean": 1,
+  "overMusic+6dB": {
+   "sub": 1,
+   "raw": 0.613,
+   "n": 80
+  },
+  "overMusic0dB": {
+   "sub": 0.775,
+   "raw": 0.25,
+   "n": 80
+  },
+  "overMusic-6dB": {
+   "sub": 0,
+   "raw": 0,
+   "n": 80
+  }
+ },
+ "C": {
+  "visOnly": 0.5,
+  "visPlusEar": 1,
+  "per": {
+   "正常放起来": {
+    "vis": "4/4",
+    "both": "4/4",
+    "ms": 1728
+   },
+   "没有音源（弹框）": {
+    "vis": "4/4",
+    "both": "4/4",
+    "ms": 806
+   },
+   "电脑静音了": {
+    "vis": "0/4",
+    "both": "4/4",
+    "ms": 1959
+   },
+   "看着在放其实没声": {
+    "vis": "0/4",
+    "both": "4/4",
+    "ms": 2711
+   }
+  },
+  "n": 16
+ },
+ "D": {
+  "overMusic+6dB": {
+   "ours": {
+    "chime": 1,
+    "speechAsChime": 0.017,
+    "nChime": 60,
+    "nSpeech": 60
+   },
+   "old": {
+    "chime": 0.933,
+    "speechAsChime": 0,
+    "nChime": 60,
+    "nSpeech": 60
+   }
+  },
+  "overMusic0dB": {
+   "ours": {
+    "chime": 1,
+    "speechAsChime": 0,
+    "nChime": 60,
+    "nSpeech": 60
+   },
+   "old": {
+    "chime": 0.633,
+    "speechAsChime": 0,
+    "nChime": 60,
+    "nSpeech": 60
+   }
+  },
+  "overMusic-6dB": {
+   "ours": {
+    "chime": 0.7,
+    "speechAsChime": 0.017,
+    "nChime": 60,
+    "nSpeech": 60
+   },
+   "old": {
+    "chime": 0,
+    "speechAsChime": 0,
+    "nChime": 60,
+    "nSpeech": 60
+   }
+  }
+ },
+ "ms": 98177
+}

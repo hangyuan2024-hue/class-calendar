@@ -194,7 +194,8 @@ function create(o = {}) {
       if (s) { try { ev.scr = s.screen ? s.screen() : null; const ov = s.overlay ? s.overlay() : null; ev.ov = ov ? { from: ov.from || null, say: ov.say || "" } : null; } catch (x) {} }
       freshen();
     }
-    if (e.k === "w" && intr.events.length && intr.events[intr.events.length - 1].k === "w") return;
+    // 连着滚的几下并成一下（记位置和一共滚了多少，教结构用：这一块能滚）
+    if (e.k === "w" && intr.events.length) { const pw = intr.events[intr.events.length - 1]; if (pw.k === "w" && (pw.x == null || e.x == null || Math.hypot(pw.x - e.x, pw.y - e.y) < 0.03)) { pw.d = (pw.d || -120) + (e.d || -120); pw.n = (pw.n || 1) + 1; return; } }
     intr.events.push(ev);
     if (intr.events.length > 200) intr.events.shift();
   }
@@ -229,6 +230,7 @@ function create(o = {}) {
     if (still) { rep.next = "wait"; rep.understood = "你还在忙，我先不动。" + rep.understood.replace(/。?$/, "。") + "忙完了跟我说一声「接着做」"; }
     // 看老师做：老师点的每一下，点之前在哪个界面、点完到了哪个界面、是不是弹了框 / 关了框（交给经验库记，见 pc.js）
     if (s && !still) { try { rep.demo = demoSteps(intr.events, s); } catch (x) {} }
+    if (!still) { try { const f = feelOf(intr.events); if (f) rep.feel = f; } catch (x) {} }
     if (s && intr.ov0) { try { rep.closedOverlay = !(s.overlay && s.overlay()); } catch (x) {} }
     if (rep.correction && !still) {
       // 记下老师点的那个东西在窗口里的位置：同一个名字屏幕上有两处（会话列表里的「张三」、聊天标题的「张三」）时按位置挑
@@ -242,6 +244,18 @@ function create(o = {}) {
     return rep;
   }
 
+  // 老师滚了哪儿、点了哪儿以后打了字（只记位置和按了几下，不记打了什么）→ pc.js 记成结构：这块能滚、这块能打字
+  function feelOf(events) {
+    const wheels = [], typed = [];
+    let last = null, n = 0;
+    for (const e of events || []) {
+      if (e.k === "w" && e.x != null) wheels.push({ x: e.x, y: e.y, d: e.d || -120, n: e.n || 1 });
+      else if (e.k === "d") { if (last && n >= 2) typed.push({ x: last.x, y: last.y, n }); last = e; n = 0; }
+      else if (e.k === "kd" && e.p) n++;
+    }
+    if (last && n >= 2) typed.push({ x: last.x, y: last.y, n });
+    return wheels.length || typed.length ? { wheels: wheels.slice(0, 10), typed: typed.slice(0, 6) } : null;
+  }
   function demoSteps(events, s) {
     const clicks = (events || []).filter((e) => e.k === "d" && e.el);
     if (!clicks.length) return null;

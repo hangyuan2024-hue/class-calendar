@@ -531,7 +531,7 @@ public static class LgHook {
           }
           else if (msg == 0x201 || msg == 0x204 || msg == 0x207) Push("{\"k\":\"d\",\"b\":" + (msg == 0x201 ? 0 : msg == 0x204 ? 2 : 1) + xy + "}");
           else if (msg == 0x202 || msg == 0x205 || msg == 0x208) Push("{\"k\":\"u\"" + xy + "}");
-          else if (msg == 0x20A || msg == 0x20E) Push("{\"k\":\"w\"}");
+          else if (msg == 0x20A || msg == 0x20E) Push("{\"k\":\"w\",\"d\":" + unchecked((short)(d.data >> 16)) + (msg == 0x20E ? ",\"h\":1" : "") + xy + "}");   // 滚轮：滚了多少、在哪儿（教结构：老师在这块滚过）
         }
       }
     } catch { }
@@ -648,6 +648,304 @@ public static class LgSafe {
     int[] ks = new int[] { 160, 161, 162, 163, 164, 165, 91, 92 };
     foreach (int k in ks) { if ((GetAsyncKeyState(k) & 0x8000) != 0) { Key(k, false); n++; } }
     return n;
+  }
+}
+`;
+
+// 摸一摸（鼠标形状、系统光标、这个点上的东西能干什么）和听（系统输出的回环录音 + 每个软件的音量表）：各自单独编译，编不过只是少了这个本事
+const PROBE = String.raw`
+using System;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Automation;
+
+// 摸一摸（LgProbe，单独编译：编不过只是少了这个本事）：鼠标现在是什么形状（「I」= 写字的地方、手 = 链接）、系统光标在哪、
+// 这个点上的东西 UI Automation 说它能干什么（能滚 / 能打字 / 能点）
+public static class LgProbe {
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int x; public int y; }
+  [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public POINT pt; }
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int l; public int t; public int r; public int b; }
+  [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int cbSize; public int flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RECT rcCaret; }
+  [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
+  [DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr hinst, IntPtr id);
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO gi);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  static readonly int[] IDS = { 32512, 32513, 32649, 32514, 32650, 32515, 32645, 32644, 32646, 32648 };
+  static readonly string[] NAMES = { "arrow", "ibeam", "hand", "wait", "busy", "cross", "sizens", "sizewe", "sizeall", "no" };
+  static string N(double v) { return v.ToString("0.####", CultureInfo.InvariantCulture); }
+  static string Box(System.Windows.Rect r, double sw, double sh) {
+    if (r.IsEmpty || double.IsInfinity(r.Width)) return "null";
+    return "{\"x\":" + N(r.X / sw) + ",\"y\":" + N(r.Y / sh) + ",\"w\":" + N(r.Width / sw) + ",\"h\":" + N(r.Height / sh) + "}";
+  }
+  public static string At(double x, double y, bool uia) {
+    var sb = new StringBuilder("{");
+    double sw = Math.Max(1, GetSystemMetrics(0) - 1), sh = Math.Max(1, GetSystemMetrics(1) - 1);
+    var ci = new CURSORINFO(); ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+    string shape = "other";
+    if (GetCursorInfo(ref ci)) {
+      if (ci.hCursor == IntPtr.Zero || (ci.flags & 1) == 0) shape = "hidden";
+      else for (int i = 0; i < IDS.Length; i++) if (LoadCursor(IntPtr.Zero, new IntPtr(IDS[i])) == ci.hCursor) { shape = NAMES[i]; break; }
+    }
+    sb.Append("\"shape\":\"").Append(shape).Append('"');
+    // 系统光标：用系统光标的软件才有（记事本、大多数输入框）；自己画光标的（微信）这里没有，要靠看它闪不闪
+    var gi = new GUITHREADINFO(); gi.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+    uint pid; uint tid = GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    if (tid != 0 && GetGUIThreadInfo(tid, ref gi) && gi.hwndCaret != IntPtr.Zero) {
+      var p = new POINT(); p.x = gi.rcCaret.l; p.y = gi.rcCaret.t; ClientToScreen(gi.hwndCaret, ref p);
+      sb.Append(",\"caret\":{\"x\":").Append(N(p.x / sw)).Append(",\"y\":").Append(N(p.y / sh)).Append(",\"w\":").Append(N(Math.Max(1, gi.rcCaret.r - gi.rcCaret.l) / sw)).Append(",\"h\":").Append(N((gi.rcCaret.b - gi.rcCaret.t) / sh)).Append('}');
+    }
+    if (uia && x >= 0 && y >= 0) {
+      try {
+        var el = AutomationElement.FromPoint(new System.Windows.Point(x * sw, y * sh));
+        if (el != null) {
+          object o;
+          var ct = el.Current.ControlType;
+          string ctn = ct != null ? ct.ProgrammaticName.Replace("ControlType.", "") : "";
+          bool edit = ct == ControlType.Edit || ct == ControlType.Document;
+          if (!edit && el.TryGetCurrentPattern(ValuePattern.Pattern, out o)) edit = !((ValuePattern)o).Current.IsReadOnly && (ct == ControlType.ComboBox || ct == ControlType.Custom || ct == ControlType.Pane);
+          bool inv = el.TryGetCurrentPattern(InvokePattern.Pattern, out o) || el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out o);
+          // 能滚：这个点上的东西、或者往上几层里有能竖着滚的
+          string sbox = "null"; bool scroll = false;
+          var walker = TreeWalker.ControlViewWalker; var cur = el;
+          for (int k = 0; k < 8 && cur != null; k++) {
+            if (cur.TryGetCurrentPattern(ScrollPattern.Pattern, out o) && ((ScrollPattern)o).Current.VerticallyScrollable) { scroll = true; sbox = Box(cur.Current.BoundingRectangle, sw, sh); break; }
+            cur = walker.GetParent(cur);
+          }
+          sb.Append(",\"uia\":{\"type\":\"").Append(ctn).Append("\",\"edit\":").Append(edit ? "true" : "false").Append(",\"invoke\":").Append(inv ? "true" : "false")
+            .Append(",\"scroll\":").Append(scroll ? "true" : "false").Append(",\"sbox\":").Append(sbox).Append(",\"box\":").Append(Box(el.Current.BoundingRectangle, sw, sh)).Append('}');
+        }
+      } catch { }
+    }
+    return sb.Append('}').ToString();
+  }
+}
+`;
+const EARCS = String.raw`
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+// 听（LgEar，单独编译：编不过只是听不到）：系统输出的回环录音（Windows 自带的 WASAPI loopback，不是麦克风），
+// 换成 16k 单声道放在内存里最近 30 秒；每 20 毫秒读一次每个软件自己的音量表（谁在出声）；总音量、静音没有。不存文件、不上传
+public static class LgEar {
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumeratorCo { }
+  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceEnumerator {
+    void EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
+    void GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
+  }
+  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDevice {
+    void Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+  }
+  [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioClient {
+    void Initialize(int shareMode, int streamFlags, long bufferDuration, long periodicity, IntPtr format, IntPtr sessionGuid);
+    void GetBufferSize(out uint frames);
+    void GetStreamLatency(out long latency);
+    void GetCurrentPadding(out uint padding);
+    void IsFormatSupported(int shareMode, IntPtr format, out IntPtr closest);
+    void GetMixFormat(out IntPtr format);
+    void GetDevicePeriod(out long defPeriod, out long minPeriod);
+    void Start();
+    void Stop();
+    void Reset();
+    void SetEventHandle(IntPtr handle);
+    void GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+  }
+  [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioCaptureClient {
+    void GetBuffer(out IntPtr data, out uint frames, out uint flags, out ulong devPos, out ulong qpcPos);
+    void ReleaseBuffer(uint frames);
+    void GetNextPacketSize(out uint frames);
+  }
+  [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioSessionManager2 {
+    void GetAudioSessionControl(IntPtr sessionGuid, int flags, out IntPtr ctl);
+    void GetSimpleAudioVolume(IntPtr sessionGuid, int flags, out IntPtr vol);
+    void GetSessionEnumerator(out IAudioSessionEnumerator e);
+  }
+  [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioSessionEnumerator {
+    void GetCount(out int n);
+    void GetSession(int i, [MarshalAs(UnmanagedType.IUnknown)] out object s);
+  }
+  [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioSessionControl2 {
+    void GetState(out int state);
+    void GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+    void SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string name, IntPtr ctx);
+    void GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string path);
+    void SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string path, IntPtr ctx);
+    void GetGroupingParam(out Guid g);
+    void SetGroupingParam(IntPtr g, IntPtr ctx);
+    void RegisterAudioSessionNotification(IntPtr n);
+    void UnregisterAudioSessionNotification(IntPtr n);
+    void GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    void GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    void GetProcessId(out uint pid);
+    [PreserveSig] int IsSystemSoundsSession();
+  }
+  [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioMeterInformation { void GetPeakValue(out float peak); }
+  [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioEndpointVolume {
+    void RegisterControlChangeNotify(IntPtr n);
+    void UnregisterControlChangeNotify(IntPtr n);
+    void GetChannelCount(out uint n);
+    void SetMasterVolumeLevel(float db, IntPtr ctx);
+    void SetMasterVolumeLevelScalar(float v, IntPtr ctx);
+    void GetMasterVolumeLevel(out float db);
+    void GetMasterVolumeLevelScalar(out float v);
+    void SetChannelVolumeLevel(uint ch, float db, IntPtr ctx);
+    void SetChannelVolumeLevelScalar(uint ch, float v, IntPtr ctx);
+    void GetChannelVolumeLevel(uint ch, out float db);
+    void GetChannelVolumeLevelScalar(uint ch, out float v);
+    void SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, IntPtr ctx);
+    void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+  }
+
+  const int RATE = 16000;
+  static readonly object L = new object();
+  static Thread th; static volatile bool run; static string err = "";
+  static readonly short[] ring = new short[RATE * 70]; static long wpos = 0, rpos = 0;
+  static readonly Dictionary<string, List<byte>> meters = new Dictionary<string, List<byte>>(); static int blk = 0;
+  static float vol = -1; static int mute = -1;
+  static int srcRate = 48000, srcCh = 2, bits = 32; static bool isFloat = true;
+  static double resStep = 3, frac = 0, acc = 0; static int accN = 0;
+  static float[] fbuf = new float[0]; static short[] sbuf = new short[0];
+  static readonly List<KeyValuePair<string, IAudioMeterInformation>> sess = new List<KeyValuePair<string, IAudioMeterInformation>>();
+  static readonly Dictionary<uint, string> pname = new Dictionary<uint, string>();
+  static string Js(string s) { return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ") + "\""; }
+
+  public static string Start() {
+    lock (L) {
+      if (run) return "{\"ok\":true}";
+      run = true; err = ""; wpos = 0; rpos = 0; meters.Clear(); blk = 0;
+      th = new Thread(Loop); th.IsBackground = true; th.SetApartmentState(ApartmentState.MTA); th.Start();
+    }
+    for (int i = 0; i < 30 && run && err == "" && wpos == 0 && blk == 0; i++) Thread.Sleep(20);
+    return "{\"ok\":" + (err == "" ? "true" : "false") + ",\"err\":" + Js(err) + ",\"rate\":" + srcRate + ",\"ch\":" + srcCh + ",\"bits\":" + bits + "}";
+  }
+  public static string Stop() { run = false; var t = th; if (t != null) t.Join(1500); th = null; return "{\"ok\":true}"; }
+  public static string Read() {
+    lock (L) {
+      long n = wpos - rpos; if (n > RATE * 10) { rpos = wpos - RATE * 10; n = RATE * 10; }
+      var b = new byte[n * 2];
+      for (long i = 0; i < n; i++) { short s = ring[(rpos + i) % ring.Length]; b[i * 2] = (byte)(s & 0xFF); b[i * 2 + 1] = (byte)((s >> 8) & 0xFF); }
+      rpos = wpos;
+      var sb = new StringBuilder();
+      sb.Append("{\"rate\":").Append(RATE).Append(",\"n\":").Append(n).Append(",\"pcm\":\"").Append(Convert.ToBase64String(b)).Append("\",\"blk\":").Append(blk).Append(",\"sess\":{");
+      bool first = true;
+      foreach (var kv in meters) { if (!first) sb.Append(','); first = false; sb.Append(Js(kv.Key)).Append(":\"").Append(Convert.ToBase64String(kv.Value.ToArray())).Append('"'); }
+      sb.Append("},\"vol\":").Append(vol.ToString("0.###", CultureInfo.InvariantCulture)).Append(",\"mute\":").Append(mute).Append(",\"on\":").Append(run ? "true" : "false").Append(",\"err\":").Append(Js(err)).Append('}');
+      meters.Clear(); blk = 0;
+      return sb.ToString();
+    }
+  }
+  static void Push(double v) {
+    int s = (int)Math.Round(v * 32767); if (s > 32767) s = 32767; else if (s < -32768) s = -32768;
+    lock (L) { ring[wpos % ring.Length] = (short)s; wpos++; }
+  }
+  // 混音格式（一般是 32 位浮点、48k、双声道）→ 16k 单声道：几个声道取平均，按比例每 resStep 个点取一次平均
+  static void Take(IntPtr data, int n, bool silent) {
+    int cnt = n * srcCh;
+    if (!silent) {
+      if (isFloat && bits == 32) { if (fbuf.Length < cnt) fbuf = new float[cnt]; Marshal.Copy(data, fbuf, 0, cnt); }
+      else if (!isFloat && bits == 16) { if (sbuf.Length < cnt) sbuf = new short[cnt]; Marshal.Copy(data, sbuf, 0, cnt); }
+      else silent = true;
+    }
+    for (int i = 0; i < n; i++) {
+      double v = 0;
+      if (!silent) { for (int c = 0; c < srcCh; c++) v += isFloat ? fbuf[i * srcCh + c] : sbuf[i * srcCh + c] / 32768.0; v /= srcCh; }
+      acc += v; accN++; frac += 1.0;
+      if (frac >= resStep) { frac -= resStep; Push(acc / accN); acc = 0; accN = 0; }
+    }
+  }
+  static string ProcName(uint pid) {
+    string s; if (pname.TryGetValue(pid, out s)) return s;
+    try { s = Process.GetProcessById((int)pid).ProcessName; } catch { s = "pid" + pid; }
+    pname[pid] = s; return s;
+  }
+  static void Sessions(IAudioSessionManager2 sm) {
+    foreach (var kv in sess) { try { Marshal.ReleaseComObject(kv.Value); } catch { } }
+    sess.Clear();
+    IAudioSessionEnumerator en = null;
+    try {
+      sm.GetSessionEnumerator(out en); int n; en.GetCount(out n);
+      for (int i = 0; i < n; i++) {
+        object o; en.GetSession(i, out o);
+        var c2 = o as IAudioSessionControl2; var mi = o as IAudioMeterInformation;
+        if (c2 == null || mi == null) continue;
+        uint pid = 0; try { c2.GetProcessId(out pid); } catch { }
+        string name = c2.IsSystemSoundsSession() == 0 ? "System" : ProcName(pid);
+        sess.Add(new KeyValuePair<string, IAudioMeterInformation>(name, mi));
+      }
+    } catch { }
+    finally { if (en != null) { try { Marshal.ReleaseComObject(en); } catch { } } }
+  }
+  static void Meter(IAudioEndpointVolume ev, bool volNow) {
+    var val = new Dictionary<string, byte>();
+    foreach (var kv in sess) {
+      float p = 0; try { kv.Value.GetPeakValue(out p); } catch { }
+      byte bv = (byte)Math.Min(255, Math.Max(0, (int)(p * 255))); byte old;
+      if (!val.TryGetValue(kv.Key, out old) || bv > old) val[kv.Key] = bv;
+    }
+    lock (L) {
+      foreach (var kv in val) { List<byte> l; if (!meters.TryGetValue(kv.Key, out l)) { l = new List<byte>(); for (int i = 0; i < blk; i++) l.Add(0); meters[kv.Key] = l; } l.Add(kv.Value); }
+      foreach (var kv in meters) if (!val.ContainsKey(kv.Key)) kv.Value.Add(0);
+      blk++;
+    }
+    if (volNow && ev != null) { try { float v; ev.GetMasterVolumeLevelScalar(out v); vol = v; bool m; ev.GetMute(out m); mute = m ? 1 : 0; } catch { } }
+  }
+  static void Loop() {
+    IAudioClient ac = null; IAudioCaptureClient cc = null; IAudioSessionManager2 sm = null; IAudioEndpointVolume ev = null;
+    try {
+      var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
+      IMMDevice dev; en.GetDefaultAudioEndpoint(0, 1, out dev);          // eRender, eMultimedia
+      object o;
+      Guid iac = typeof(IAudioClient).GUID; dev.Activate(ref iac, 23, IntPtr.Zero, out o); ac = (IAudioClient)o;
+      Guid ism = typeof(IAudioSessionManager2).GUID; try { dev.Activate(ref ism, 23, IntPtr.Zero, out o); sm = (IAudioSessionManager2)o; } catch { sm = null; }
+      Guid iev = typeof(IAudioEndpointVolume).GUID; try { dev.Activate(ref iev, 23, IntPtr.Zero, out o); ev = (IAudioEndpointVolume)o; } catch { ev = null; }
+      IntPtr pf; ac.GetMixFormat(out pf);
+      int tag = Marshal.ReadInt16(pf, 0) & 0xFFFF; srcCh = Marshal.ReadInt16(pf, 2); srcRate = Marshal.ReadInt32(pf, 4); bits = Marshal.ReadInt16(pf, 14);
+      isFloat = tag == 3 || (tag == 0xFFFE && Marshal.ReadInt32(pf, 24) == 3);
+      resStep = srcRate / (double)RATE;
+      ac.Initialize(0, 0x00020000, 2000000, 0, pf, IntPtr.Zero);         // 共享模式 + 回环（AUDCLNT_STREAMFLAGS_LOOPBACK），缓冲 200 毫秒
+      Marshal.FreeCoTaskMem(pf);
+      Guid icc = typeof(IAudioCaptureClient).GUID; ac.GetService(ref icc, out o); cc = (IAudioCaptureClient)o;
+      ac.Start();
+      var sw = Stopwatch.StartNew(); long lastMeter = -100, lastSess = -5000, tick = 0;
+      while (run) {
+        Thread.Sleep(5);
+        uint pk; cc.GetNextPacketSize(out pk);
+        while (pk > 0 && run) {
+          IntPtr data; uint n, flags; ulong p1, p2;
+          cc.GetBuffer(out data, out n, out flags, out p1, out p2);
+          Take(data, (int)n, (flags & 2) != 0);                            // AUDCLNT_BUFFERFLAGS_SILENT
+          cc.ReleaseBuffer(n);
+          cc.GetNextPacketSize(out pk);
+        }
+        long t = sw.ElapsedMilliseconds;
+        if (sm != null && t - lastSess >= 1000) { lastSess = t; Sessions(sm); }
+        while (t - lastMeter >= 20) { lastMeter = lastMeter < 0 ? t : lastMeter + 20; Meter(ev, (tick++ % 25) == 0); }
+      }
+      try { ac.Stop(); } catch { }
+    } catch (Exception e) { err = e.Message; }
+    finally {
+      run = false;
+      foreach (var kv in sess) { try { Marshal.ReleaseComObject(kv.Value); } catch { } }
+      sess.Clear();
+      foreach (var c in new object[] { cc, ac, sm, ev }) { if (c != null) { try { Marshal.ReleaseComObject(c); } catch { } } }
+    }
   }
 }
 `;
@@ -777,11 +1075,23 @@ function Lg-Caps {
   $e = 'false'; if ($script:eyeOk) { $e = 'true' }
   $o = 'false'; if ($script:ocr -ne $null) { $o = 'true' }
   $sf = 'false'; if ($script:safeOk) { $sf = 'true' }
-  return '{"eye":' + $e + ',"ocr":' + $o + ',"safe":' + $sf + ',"lang":' + (Lg-Js $script:ocrLang) + ',"max":' + [int]$script:ocrMax + ',"err":' + (Lg-Js (($script:eyeErr + ' ' + $script:ocrErr + ' ' + $script:safeErr).Trim())) + '}'
+  $pb = 'false'; if ($script:LgProbeOk) { $pb = 'true' }
+  $er = 'false'; if ($script:LgEarOk) { $er = 'true' }
+  return '{"eye":' + $e + ',"ocr":' + $o + ',"safe":' + $sf + ',"probe":' + $pb + ',"ear":' + $er + ',"lang":' + (Lg-Js $script:ocrLang) + ',"max":' + [int]$script:ocrMax + ',"err":' + (Lg-Js (($script:eyeErr + ' ' + $script:ocrErr + ' ' + $script:safeErr).Trim())) + '}'
 }
 `;
 const psq = (v) => String(v == null ? "" : v).replace(/'/g, "''");
 const PS_EYE = (pid, f = {}) => PS_EYE_SRC.replace("__PID__", String(Number(pid) || 0)).replace("__EYECS__", psq(f.eyeCs)).replace("__EYEDLL__", psq(f.eyeDll));
+
+// 一个单独编译的小工具：有编好的 DLL 就直接加载，没有就现编；编不过只是少了这个本事（$script:<类名>Ok 是 false）
+const PS_UNIT = (name, cls, cs, dll, refs) => `# ---------- ${name}（${cls}，单独编译：编不过也不影响别的） ----------
+$script:${cls}Ok = $false; $script:${cls}Err = ''
+try {
+  $ul = $false
+  if ('${psq(dll)}' -and (Test-Path -LiteralPath '${psq(dll)}')) { try { Add-Type -Path '${psq(dll)}'; $ul = $true } catch { } }
+  if (-not $ul) { if (-not ('${psq(cs)}' -and (Test-Path -LiteralPath '${psq(cs)}'))) { throw 'no source' }; Add-Type -Path '${psq(cs)}' ${refs} -IgnoreWarnings }
+  $script:${cls}Ok = $true
+} catch { $script:${cls}Err = '${cls}: ' + [string]$_.Exception.Message }`;
 
 const PS = (pid, f = {}) => `
 $ErrorActionPreference = 'Stop'
@@ -812,6 +1122,8 @@ try {
   }
   $script:safeOk = $true
 } catch { $script:safeErr = 'safe: ' + [string]$_.Exception.Message }
+${PS_UNIT("摸一摸", "LgProbe", f.probeCs, f.probeDll, "-ReferencedAssemblies $refs")}
+${PS_UNIT("听", "LgEar", f.earCs, f.earDll, "")}
 # 截屏、认字、读控件都在这个线程上：让它比别的软件低一档，电脑忙的时候先让要操作的软件跑（钩子线程另外是最高）
 try { [System.Threading.Thread]::CurrentThread.Priority = [System.Threading.ThreadPriority]::BelowNormal } catch { }
 $ErrorActionPreference = 'Continue'
@@ -846,6 +1158,9 @@ while ($true) {
       'uifast'  { Reply $q.id $true ([LgEye]::UiFast([long]$q.hwnd, [int]$q.max, [int]$q.scopes, [int]$q.ms)) }
       'watch'   { if ([bool]$q.on) { Reply $q.id $true ([LgHook]::Start()) } else { Reply $q.id $true ([LgHook]::Stop()) } }
       'cursor'  { Reply $q.id $true ([LgPc]::Stat()) }
+      'probe'   { if ($script:LgProbeOk) { Reply $q.id $true ([LgProbe]::At([double]$q.x, [double]$q.y, [bool]$q.uia)) } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
+      'ear'     { if ($script:LgEarOk) { if ([bool]$q.on) { Reply $q.id $true ([LgEar]::Start()) } else { Reply $q.id $true ([LgEar]::Stop()) } } else { Reply $q.id $false ('ear: ' + $script:LgEarErr) } }
+      'audio'   { if ($script:LgEarOk) { Reply $q.id $true ([LgEar]::Read()) } else { Reply $q.id $false ('ear: ' + $script:LgEarErr) } }
       'clipfiles' { Reply $q.id $true (Lg-ClipFiles $q.paths) }
       'input'   {
         $slept = 0; $sf = 0; $held = @{}
@@ -916,10 +1231,11 @@ const BUILTIN = { 记事本: "notepad.exe", 计算器: "calc.exe", 画图: "mspa
 function cachePaths(dir) {
   const fs = require("fs"), path = require("path"), crypto = require("crypto");
   const H = (t) => crypto.createHash("sha1").update(t).digest("hex").slice(0, 12);
-  const hp = H(CS), he = H(EYE), hs = H(SAFE);
-  const f = { dir, pcCs: path.join(dir, `lgpc-${hp}.cs`), pcDll: path.join(dir, `lgpc-${hp}.dll`), eyeCs: path.join(dir, `lgeye-${he}.cs`), eyeDll: path.join(dir, `lgeye-${he}.dll`), safeCs: path.join(dir, `lgsafe-${hs}.cs`), safeDll: path.join(dir, `lgsafe-${hs}.dll`) };
+  const hp = H(CS), he = H(EYE), hs = H(SAFE), hb = H(PROBE), ha = H(EARCS);
+  const f = { dir, pcCs: path.join(dir, `lgpc-${hp}.cs`), pcDll: path.join(dir, `lgpc-${hp}.dll`), eyeCs: path.join(dir, `lgeye-${he}.cs`), eyeDll: path.join(dir, `lgeye-${he}.dll`), safeCs: path.join(dir, `lgsafe-${hs}.cs`), safeDll: path.join(dir, `lgsafe-${hs}.dll`),
+    probeCs: path.join(dir, `lgprobe-${hb}.cs`), probeDll: path.join(dir, `lgprobe-${hb}.dll`), earCs: path.join(dir, `lgear-${ha}.cs`), earDll: path.join(dir, `lgear-${ha}.dll`) };
   try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
-  for (const [k, src] of [["pcCs", CS], ["eyeCs", EYE], ["safeCs", SAFE]]) { try { if (!fs.existsSync(f[k])) fs.writeFileSync(f[k], "\ufeff" + src, "utf8"); } catch (e) {} }
+  for (const [k, src] of [["pcCs", CS], ["eyeCs", EYE], ["safeCs", SAFE], ["probeCs", PROBE], ["earCs", EARCS]]) { try { if (!fs.existsSync(f[k])) fs.writeFileSync(f[k], "\ufeff" + src, "utf8"); } catch (e) {} }
   return f;
 }
 // 后台把 C# 编成 DLL（另开一个 PowerShell，编到临时名字，JS 等它退出再改成正式名字：编到一半断了也不会留下坏的 DLL）
@@ -930,8 +1246,24 @@ function buildScript(jobs) {
   return lines.join("\r\n") + "\r\n";
 }
 
+// 回环录音取回来的一段 → { rate, t0, t1, pcm: Float32Array, sess: { 软件: Float32Array(每 20 毫秒的峰值) }, vol }
+//   没有声音时回环录音不给数据：按时间补上安静（不然声音和时间对不上）
+function decodeAudioWith(r, state, nowMs) {
+  if (!r || typeof r !== "object") return null;
+  const raw = Buffer.from(String(r.pcm || ""), "base64"), n = raw.length >> 1, rate = +r.rate || 16000;
+  const t1 = nowMs, dur = n / rate * 1000, gap = state.last ? Math.max(0, Math.min(10000, t1 - state.last - dur)) : 0;
+  const pad = gap > 60 ? Math.round(gap / 1000 * rate) : 0, pcm = new Float32Array(pad + n);
+  for (let i = 0; i < n; i++) pcm[pad + i] = raw.readInt16LE(i * 2) / 32768;
+  const sess = {}, blk = Math.ceil(pcm.length / (rate * 0.02)), padB = Math.round(pad / (rate * 0.02));
+  for (const [k, v] of Object.entries(r.sess || {})) { const b = Buffer.from(String(v), "base64"), a = new Float32Array(blk); for (let i = 0; i < b.length && padB + i < blk; i++) a[padB + i] = b[i] / 255; sess[k] = a; }
+  state.last = t1;
+  return { rate, t0: t1 - pcm.length / rate * 1000, t1, pcm, sess, vol: { level: r.vol >= 0 ? +r.vol : null, mute: r.mute === 1 ? true : r.mute === 0 ? false : null }, err: r.err || "" };
+}
+
 function create(o = {}) {
   const log = o.log || (() => {});
+  let earLast = 0; const earState = { get last() { return earLast; }, set last(v) { earLast = v; } };
+  const decodeAudio = (r) => decodeAudioWith(r, earState, Date.now());
   const isWin = (o.platform || process.platform) === "win32";
   let p = null, buf = "", seq = 0, ready = null, lastSize = null, cache = null, capsP = null, frameSeq = 0, ocrSeq = 0;
   const wait = new Map();
@@ -947,6 +1279,7 @@ function create(o = {}) {
     if (!fsx.existsSync(f.pcDll)) jobs.push({ cs: f.pcCs, dll: f.pcDll, tmp: f.pcDll + "." + process.pid + ".tmp.dll" });
     if (!fsx.existsSync(f.eyeDll)) jobs.push({ cs: f.eyeCs, dll: f.eyeDll, tmp: f.eyeDll + "." + process.pid + ".tmp.dll", drawing: true });
     if (f.safeDll && !fsx.existsSync(f.safeDll)) jobs.push({ cs: f.safeCs, dll: f.safeDll, tmp: f.safeDll + "." + process.pid + ".tmp.dll" });
+    for (const k of ["probe", "ear"]) if (f[k + "Dll"] && !fsx.existsSync(f[k + "Dll"])) jobs.push({ cs: f[k + "Cs"], dll: f[k + "Dll"], tmp: f[k + "Dll"] + "." + process.pid + ".tmp.dll" });
     if (!jobs.length) return;
     const ps1 = pathx.join(tmp(), `lgbuild-${process.pid}.ps1`);
     try { fsx.writeFileSync(ps1, "\ufeff" + buildScript(jobs), "utf8"); } catch (e) { return; }
@@ -1166,6 +1499,11 @@ function create(o = {}) {
     onUser: (cb) => { if (typeof cb === "function") userCbs.add(cb); },
     clipFiles: async (paths) => req("clipfiles", { paths: (paths || []).map(String).slice(0, 20) }, 10000),
     cursor: async () => statOf(await req("cursor", {}, 5000), 0),
+    // 摸一摸：鼠标现在什么形状、系统光标在哪、（uia）这个点上的东西能不能滚 / 打字 / 点
+    probe: async (p = {}) => { const c = await capsFn(); if (!c.probe) return null; return req("probe", { x: Number.isFinite(+p.x) ? +p.x : -1, y: Number.isFinite(+p.y) ? +p.y : -1, uia: !!p.uia }, 5000); },
+    // 听：开 / 关系统输出的回环录音；audio 取回上次以后的声音（16k 单声道）和每个软件的音量表
+    listen: async (on) => { const c = await capsFn(); if (!c.ear) return { ok: false, why: "这台电脑上回环录音没编出来" }; earLast = 0; return req("ear", { on: !!on }, 8000); },
+    audio: async () => decodeAudio(await req("audio", {}, 8000)),
     frame: async (a = {}) => {
       const file = pathx.join(tmp(), `lgframe-${process.pid}-${frameSeq++ % 2}.raw`);
       const r = await grabbing(() => req("frame", { file, tile: a.tile || 32, stride: a.stride || 2 }, 15000));
@@ -1241,4 +1579,4 @@ function create(o = {}) {
   };
 }
 
-module.exports = { create, bestApp, clean, statOf, BUILTIN, CS, PS, EYE, SAFE, PS_EYE, cachePaths, buildScript };
+module.exports = { create, bestApp, clean, statOf, BUILTIN, CS, PS, EYE, SAFE, PROBE, EARCS, PS_EYE, PS_UNIT, cachePaths, buildScript, decodeAudioWith };

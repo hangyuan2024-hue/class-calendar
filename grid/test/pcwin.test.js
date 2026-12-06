@@ -316,6 +316,62 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(/const captureSafe = \(\) => o\.captureSafe === true/.test(read("app/pcwin.js")), "要显式打开才设截屏看不见");
     ok("手的稳定性（Windows 那层）：LgSafe 单独编译（静态检查过：括号、方法、声明、没有新写法）；没响应的检查；按键带扫描码；切窗口不按 Alt；一批里按下的键在 finally 里松开；截屏限速；钩子线程最高、截屏线程低一档；意图层默认不设截屏看不见、没有显卡合成不开、GPU 崩了马上关；排查开关");
   }
+  // ================= 摸一摸（LgProbe）和听（LgEar）：单独编译、静态检查；声音解码；Windows 上真编一遍 =================
+  {
+    const ps = P.PS(9, { probeCs: "C:\\c\\p.cs", probeDll: "C:\\c\\p.dll", earCs: "C:\\c\\e.cs", earDll: "C:\\c\\e.dll" }), bad = [];
+    for (const [name, src] of [["LgProbe", P.PROBE], ["LgEar", P.EARCS]]) {
+      let st = [], line = 1;
+      for (let i = 0; i < src.length; i++) {
+        const ch = src[i];
+        if (ch === "\n") { line++; continue; }
+        if (ch === "/" && src[i + 1] === "/") { while (i < src.length && src[i] !== "\n") i++; line++; continue; }
+        if (ch === '"') { i++; while (i < src.length && src[i] !== '"') { if (src[i] === "\\") i++; i++; } continue; }
+        if (ch === "'") { i++; while (i < src.length && src[i] !== "'") { if (src[i] === "\\") i++; i++; } continue; }
+        if ("({[".includes(ch)) st.push([ch, line]);
+        else if (")}]".includes(ch)) { const o2 = st.pop(); if (!o2 || "({[".indexOf(o2[0]) !== ")}]".indexOf(ch)) bad.push(`${name} 第 ${line} 行 ${ch} 配不上`); }
+      }
+      if (st.length) bad.push(name + " 括号没闭合：" + st.map((x) => x[0] + "@" + x[1]).join(" "));
+      for (const m of new Set([...ps.matchAll(new RegExp(`\\[${name}\\]::(\\w+)\\(`, "g"))].map((x) => x[1]))) if (!new RegExp(`public static [\\w<>\\[\\]]+ ${m}\\(`).test(src)) bad.push(`PowerShell 调了 ${name} 里没有的方法：` + m);
+      const code = src.replace(/\/\/[^\n]*/g, "");
+      if (/\$"|\?\.|\bout var\b|\bnameof\(|=>\s*[^;{]*;\s*$/m.test(code)) bad.push(name + " 用了 C# 6 以后的写法（Windows PowerShell 5.1 编不了）");
+      for (const f of [...code.matchAll(/\b([A-Z]\w+)\(/g)].map((x) => x[1]).filter((f) => /^(GetCursorInfo|LoadCursor|GetGUIThreadInfo|GetForegroundWindow|GetWindowThreadProcessId|ClientToScreen|GetSystemMetrics)$/.test(f))) if (!new RegExp(`static extern [\\w]+ ${f}\\(`).test(code)) bad.push(`${name} 用了没声明的系统函数 ${f}`);
+    }
+    // COM 接口：方法的顺序就是虚表顺序，少一个、多一个都会调错（关键的几个对一下）
+    const ac = /interface IAudioClient \{([\s\S]*?)\n  \}/.exec(P.EARCS)[1].match(/void (\w+)\(/g).map((x) => x.slice(5, -1));
+    if (ac.join(",") !== "Initialize,GetBufferSize,GetStreamLatency,GetCurrentPadding,IsFormatSupported,GetMixFormat,GetDevicePeriod,Start,Stop,Reset,SetEventHandle,GetService") bad.push("IAudioClient 顺序不对：" + ac);
+    const sc = /interface IAudioSessionControl2 \{([\s\S]*?)\n  \}/.exec(P.EARCS)[1].match(/(void|int) (\w+)\(/g).map((x) => x.split(" ")[1].slice(0, -1));
+    if (sc.indexOf("GetProcessId") !== 11 || sc.indexOf("IsSystemSoundsSession") !== 12) bad.push("IAudioSessionControl2 顺序不对：" + sc);
+    const ev = /interface IAudioEndpointVolume \{([\s\S]*?)\n  \}/.exec(P.EARCS)[1].match(/void (\w+)\(/g).map((x) => x.slice(5, -1));
+    if (ev.indexOf("GetMasterVolumeLevelScalar") !== 6 || ev.indexOf("GetMute") !== 12) bad.push("IAudioEndpointVolume 顺序不对：" + ev);
+    assert.deepEqual(bad, [], bad.join("\n"));
+    assert.ok(/'probe'   \{ if \(\$script:LgProbeOk\)/.test(ps) && /'audio'   \{ if \(\$script:LgEarOk\)/.test(ps) && /"probe":' \+ \$pb \+ ',"ear":' \+ \$er/.test(ps), "命令和本事都接上了");
+    assert.ok(!/麦克风|eCapture|GetDefaultAudioEndpoint\(1,/.test(P.EARCS.replace(/\/\/[^\n]*/g, "")) && /GetDefaultAudioEndpoint\(0, 1/.test(P.EARCS) && /0x00020000/.test(P.EARCS), "只录系统输出（回环），不开麦克风");
+    // 声音解码：16 位 → 浮点；中间没数据的那段按时间补上安静；音量表跟着往后挪
+    const st = { last: 0 }, pcm = Buffer.alloc(3200 * 2); pcm.writeInt16LE(16384, 0);
+    const r1 = P.decodeAudioWith({ rate: 16000, pcm: pcm.toString("base64"), sess: { WeChat: Buffer.from([0, 255, 128]).toString("base64") }, vol: 0.5, mute: 0 }, st, 10000);
+    assert.ok(r1.pcm.length === 3200 && Math.abs(r1.pcm[0] - 0.5) < 1e-3 && r1.t1 === 10000 && r1.t0 === 9800 && r1.vol.level === 0.5 && r1.vol.mute === false && Math.abs(r1.sess.WeChat[1] - 1) < 1e-6, "第一段");
+    const r2 = P.decodeAudioWith({ rate: 16000, pcm: pcm.toString("base64"), sess: { WeChat: Buffer.from([255]).toString("base64") }, vol: -1, mute: -1 }, st, 11000);
+    assert.ok(r2.pcm.length === 16000 && r2.pcm[12800] > 0.49 && r2.pcm[0] === 0 && r2.t0 === 10000 && r2.vol.level === null && r2.vol.mute === null && r2.sess.WeChat[40] === 1 && r2.sess.WeChat[0] === 0, "隔了一秒才来 0.2 秒：前面补 0.8 秒安静");
+    // Windows 上真的编一遍（CI 在 Windows 上跑）：五个小工具都要编得过；摸一摸、听真的调一下（CI 机器可能没有声卡：打不开要好好说，不能崩）
+    if (process.platform === "win32") {
+      const { execFileSync } = require("child_process"), os = require("os"), dir = fs.mkdtempSync(path.join(os.tmpdir(), "lgcs-"));
+      const refs = "$refs=@([System.Windows.Automation.AutomationElement].Assembly.Location,[System.Windows.Automation.ControlType].Assembly.Location,[System.Windows.Rect].Assembly.Location)";
+      const lines = ["$ErrorActionPreference='Stop'", "Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Drawing", refs];
+      for (const [name, src, how] of [["LgPc", P.CS, "-ReferencedAssemblies $refs"], ["LgEye", P.EYE, "-ReferencedAssemblies ($refs + @([System.Drawing.Bitmap].Assembly.Location))"], ["LgSafe", P.SAFE, ""], ["LgProbe", P.PROBE, "-ReferencedAssemblies $refs"], ["LgEar", P.EARCS, ""]]) {
+        const f = path.join(dir, name + ".cs"); fs.writeFileSync(f, "\ufeff" + src, "utf8");
+        lines.push(`try { Add-Type -Path '${f}' ${how} -IgnoreWarnings; 'BUILT ${name}' } catch { 'FAIL ${name} ' + $_.Exception.Message }`);
+      }
+      lines.push("try { 'PROBE ' + [LgProbe]::At(0.5, 0.5, $true) } catch { 'PROBEERR ' + $_.Exception.Message }");
+      lines.push("try { 'EARSTART ' + [LgEar]::Start(); Start-Sleep -Milliseconds 400; 'EARREAD ' + [LgEar]::Read(); 'EARSTOP ' + [LgEar]::Stop() } catch { 'EARERR ' + $_.Exception.Message }");
+      const ps1 = path.join(dir, "build.ps1"); fs.writeFileSync(ps1, "\ufeff" + lines.join("\r\n"), "utf8");
+      const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1], { encoding: "utf8", timeout: 240000 });
+      for (const n of ["LgPc", "LgEye", "LgSafe", "LgProbe", "LgEar"]) assert.ok(out.includes("BUILT " + n), n + " 在 Windows 上编不过：\n" + out);
+      const pr = /PROBE (\{.*\})/.exec(out); assert.ok(pr && JSON.parse(pr[1]).shape, "摸一摸真的调了：" + out);
+      const es = /EARSTART (\{.*\})/.exec(out), er = /EARREAD (\{.*\})/.exec(out); assert.ok(es && er && typeof JSON.parse(es[1]).ok === "boolean" && JSON.parse(er[1]).rate === 16000, "听真的调了（打不开也要好好回答）：" + out);
+      ok("Windows 上真的编了一遍：LgPc、LgEye、LgSafe、LgProbe、LgEar 都编得过；摸一摸、听都真的调了：" + JSON.parse(es[1]).ok + (JSON.parse(es[1]).err ? "（" + JSON.parse(es[1]).err.slice(0, 40) + "）" : ""));
+    }
+    ok("摸一摸（鼠标形状、系统光标、这个点能不能滚 / 打字）和听（只录系统输出的回环、每个软件的音量表、总音量和静音）：各自单独编译，静态检查过、COM 接口顺序对过；声音解码、没数据的那段补安静");
+  }
   console.log("操作电脑（Windows 那层）：全部通过");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -28,6 +28,10 @@ function create(opt = {}) {
     intents: [], inputLog: [], hung: false, hungInputs: 0, aliveCalls: 0, watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false, modal: null, modals: 0, blockedClicks: 0,
     chat: "张三", chats: { 张三: [{ me: false, text: "在吗" }], 张珊: [{ me: false, text: "明天几点开会" }], 李四: [], 文件传输助手: [] }, unread: {}, inputText: "", inputFiles: [], userClicks: [] };
   const WECHAT = opt.app === "wechat", TITLE = WECHAT ? "微信" : "酷狗音乐";
+  // 会话很多（opt.chats）：列表要往下滚才看得到后面的（「文件传输助手」常在下面）；{ name, msgs } 可以带语音消息 { me:false, voice:{ secs, text } }
+  if (opt.chats) { st.chats = {}; for (const c of opt.chats) { const nm = typeof c === "string" ? c : c.name; st.chats[nm] = typeof c === "string" ? [{ me: false, text: "好的" }] : (c.msgs || []).slice(); } st.chat = Object.keys(st.chats)[0]; }
+  Object.assign(st, { listScroll: 0, msgOff: 0, focusIn: "", wsearch: "", audioOn: false, sounds: [], lastVoice: null, mute: !!opt.mute, vol: opt.vol == null ? 0.6 : opt.vol, wheels: 0 });
+  const listNames = () => { const all = Object.keys(st.chats); return st.wsearch ? all.filter((n) => n.includes(st.wsearch)) : all; };
   const listeners = new Set();
   const now = () => Date.now();
   // 动作的结果慢半拍才出现在屏幕上（真软件都这样）
@@ -121,26 +125,38 @@ function create(opt = {}) {
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: 56, h: WIN.h, color: [46, 46, 46] });
     add({ kind: "panel", x: WIN.x + 10, y: WIN.y + 20, w: 36, h: 36, color: [90, 160, 220] });
     add({ kind: "panel", x: WIN.x + 56, y: WIN.y, w: 294, h: WIN.h, color: [232, 232, 232] });
-    add({ kind: "input", x: WIN.x + 66, y: WIN.y + 14, w: 240, h: 28, color: [255, 255, 255], border: [215, 215, 215] });
-    add({ kind: "text", text: "搜索", x: WIN.x + 76, y: WIN.y + 20, size: 13, color: [170, 170, 170] });
-    Object.keys(st.chats).forEach((name, i) => {
-      const y = WIN.y + 56 + i * 64, msgs = st.chats[name], lastM = msgs[msgs.length - 1];
-      add({ kind: "panel", x: WIN.x + 56, y, w: 294, h: 64, color: name === st.chat ? [200, 200, 200] : [232, 232, 232], click: () => later(() => { st.chat = name; st.unread[name] = 0; st.focused = false; }) });
+    // 会话列表：滚轮在列表上能滚；露出一半的那一行照样画（被上面的搜索栏、下面的窗口边挡住），像真软件那样裁掉；鼠标停在列表上才显出细细的滚动条
+    const LT = WIN.y + 56, LB = WIN.y + WIN.h, open = (name) => () => later(() => { st.chat = name; st.unread[name] = 0; st.focused = false; st.focusIn = ""; st.msgOff = 0; st.wsearch = ""; });
+    const names = listNames();
+    names.forEach((name, i) => {
+      const y = LT + i * 64 - st.listScroll, msgs = st.chats[name], lastM = msgs[msgs.length - 1];
+      if (y + 64 <= LT || y >= LB) return;
+      add({ kind: "panel", x: WIN.x + 56, y, w: 294, h: 64, color: name === st.chat ? [200, 200, 200] : [232, 232, 232], click: open(name) });
       add({ kind: "panel", x: WIN.x + 68, y: y + 12, w: 40, h: 40, color: [[220, 120, 90], [120, 170, 90], [90, 130, 210], [80, 180, 140]][i % 4] });
       if (st.unread[name]) add({ kind: "panel", x: WIN.x + 100, y: y + 6, w: 14, h: 14, color: [235, 60, 60] });
-      add({ kind: "text", text: name, x: WIN.x + 118, y: y + 14, size: 15, color: [30, 30, 30], click: () => later(() => { st.chat = name; st.unread[name] = 0; st.focused = false; }) });
-      if (lastM) add({ kind: "text", text: (lastM.file ? "[文件]" : lastM.text).slice(0, 12), x: WIN.x + 118, y: y + 40, size: 12, color: [150, 150, 150] });
+      add({ kind: "text", text: name, x: WIN.x + 118, y: y + 14, size: 15, color: [30, 30, 30], click: open(name) });
+      if (lastM) add({ kind: "text", text: (lastM.file ? "[文件]" : lastM.voice ? "[语音]" : lastM.text).slice(0, 12), x: WIN.x + 118, y: y + 40, size: 12, color: [150, 150, 150] });
     });
+    add({ kind: "panel", x: WIN.x + 56, y: WIN.y, w: 294, h: 56, color: [232, 232, 232], click: () => {} });            // 搜索栏挡住滚上去的那一截
+    add({ kind: "panel", x: WIN.x + 56, y: LB, w: 294, h: 70, color: [40, 90, 140], click: () => {} });                 // 窗口下边以外是桌面
+    const sOn = st.focused && st.focusIn === "search";
+    add({ kind: "input", x: WIN.x + 66, y: WIN.y + 14, w: 240, h: 28, color: [255, 255, 255], border: sOn ? [7, 193, 96] : [215, 215, 215], click: () => { st.focused = true; st.focusIn = "search"; } });
+    if (st.wsearch) add({ kind: "text", text: st.wsearch, x: WIN.x + 76, y: WIN.y + 20, size: 13, color: [30, 30, 30] });
+    else add({ kind: "text", text: "搜索", x: WIN.x + 76, y: WIN.y + 20, size: 13, color: [170, 170, 170] });
+    const tot = names.length * 64, vis = LB - LT, cp = { x: st.cur.x * (W - 1), y: st.cur.y * (H - 1) };
+    if (tot > vis && cp.x >= WIN.x + 56 && cp.x < WIN.x + 350 && cp.y >= LT && cp.y < LB) add({ kind: "panel", x: WIN.x + 342, y: LT + Math.round(st.listScroll / tot * vis), w: 5, h: Math.max(24, Math.round(vis / tot * vis)), color: [190, 190, 190] });
     const px = WIN.x + 360;
     add({ kind: "text", text: st.chat, x: px + 30, y: WIN.y + 20, size: 18, color: [20, 20, 20] });
     add({ kind: "panel", x: px, y: WIN.y + 58, w: WIN.x + WIN.w - px, h: 1, color: [220, 220, 220] });
-    st.chats[st.chat].slice(-8).forEach((m, i) => {
+    const allM = st.chats[st.chat], endM = allM.length - st.msgOff;
+    allM.slice(Math.max(0, endM - 8), endM).forEach((m, i) => {
       const y = WIN.y + 90 + i * 56;
-      const t = m.file ? m.file : m.text, tw = textW(t, 15) + 24 + (m.file ? 34 : 0);
+      const t = m.file ? m.file : m.voice ? m.voice.secs + "\"" : m.text, tw = textW(t, 15) + 24 + (m.file ? 34 : 0) + (m.voice ? 40 + m.voice.secs * 6 : 0), play = m.voice ? () => playVoice(m.voice) : undefined;
       if (!m.me) {
         add({ kind: "panel", x: px + 20, y, w: 36, h: 36, color: [220, 120, 90] });
-        add({ kind: "panel", x: px + 66, y, w: tw, h: 38, color: [255, 255, 255] });
-        add({ kind: "text", text: t, x: px + 78, y: y + 11, size: 15, color: [30, 30, 30] });
+        add({ kind: "panel", x: px + 66, y, w: tw, h: 38, color: [255, 255, 255], click: play });
+        if (m.voice) add({ kind: "icon", name: "语音", shape: "ring", x: px + 76, y: y + 10, w: 18, h: 18, color: [90, 90, 90], click: play });
+        add({ kind: "text", text: t, x: px + 78 + (m.voice ? 26 : 0), y: y + 11, size: 15, color: [30, 30, 30], click: play });
       } else {
         const x1 = WIN.x + WIN.w - 70;
         add({ kind: "panel", x: x1 + 14, y, w: 36, h: 36, color: [90, 160, 220] });
@@ -153,14 +169,17 @@ function create(opt = {}) {
     add({ kind: "panel", x: px, y: WIN.y + 550, w: WIN.x + WIN.w - px, h: 1, color: [220, 220, 220] });
     add({ kind: "icon", name: "表情", shape: "ring", x: px + 20, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: () => {} });
     add({ kind: "icon", name: "文件", shape: "gear", x: px + 56, y: WIN.y + 562, w: 20, h: 20, color: [110, 110, 110], click: () => {} });
-    add({ kind: "panel", x: px, y: WIN.y + 590, w: WIN.x + WIN.w - px, h: 110, color: [245, 245, 245], click: () => { st.focused = true; } });
+    add({ kind: "panel", x: px, y: WIN.y + 590, w: WIN.x + WIN.w - px, h: 110, color: [245, 245, 245], ibeam: true, click: () => { st.focused = true; st.focusIn = "compose"; } });
     if (st.inputFiles.length) st.inputFiles.forEach((f, i) => { add({ kind: "panel", x: px + 20, y: WIN.y + 600 + i * 50, w: 300, h: 44, color: [255, 255, 255] }); add({ kind: "panel", x: px + 30, y: WIN.y + 610 + i * 50, w: 22, h: 24, color: [70, 120, 220] }); add({ kind: "text", text: require("path").basename(f), x: px + 62, y: WIN.y + 614 + i * 50, size: 14, color: [30, 30, 30] }); });
     if (st.inputText) add({ kind: "text", text: st.inputText, x: px + 20, y: WIN.y + 604 + st.inputFiles.length * 50, size: 15, color: [30, 30, 30] });
+    // 光标：点进输入区以后一闪一闪（亮 530 毫秒、灭 530 毫秒；微信自己画的，系统不知道光标在哪）
+    if (st.focused && st.focusIn !== "search" && Math.floor(now() / 530) % 2 === 0) add({ kind: "panel", x: px + 20 + (st.inputText ? textW(st.inputText, 15) + 1 : 0), y: WIN.y + 602 + st.inputFiles.length * 50, w: 1, h: 19, color: [20, 20, 20] });
     add({ kind: "button", x: WIN.x + WIN.w - 110, y: WIN.y + 708, w: 90, h: 30, color: [230, 230, 230], click: () => later(() => sendInput(), 30) });
     add({ kind: "text", text: "发送(S)", x: WIN.x + WIN.w - 95, y: WIN.y + 715, size: 14, color: [40, 160, 70] });
   }
   function key(vk) {
     if (WECHAT) {
+      if (st.focused && st.focusIn === "search" && (vk === 13 || vk === 27)) { const m = vk === 13 ? listNames()[0] : null; later(() => { if (m) { st.chat = m; st.unread[m] = 0; st.msgOff = 0; } st.focused = false; st.focusIn = ""; st.wsearch = ""; }); return; }
       if (vk === 86 && st.ctrl && st.focused && st.clip) st.inputFiles = st.clip.slice();
       else if (vk === 13 && st.focused && (st.inputText || st.inputFiles.length)) later(() => sendInput(), 30);
       else if (vk === 27) st.focused = false;
@@ -252,6 +271,9 @@ function create(opt = {}) {
     onUser: (cb) => { listeners.add(cb); },
     clipFiles: async (paths) => { st.clip = paths.slice(); return true; },
     cursor: async () => ({ cursor: { ...st.cur } }),
+    probe: async () => { flush(); return { shape: shapeAt(st.cur), caret: null }; },
+    listen: async (on) => { st.audioOn = !!on; aLast = now(); return { ok: true, rate: SR }; },
+    audio: async () => { if (!st.audioOn) return null; flush(); const t1 = now(), t0 = Math.max(aLast, t1 - 10000); aLast = t1; const { pcm, sess } = audioChunk(t0, t1); return { rate: SR, t0, t1, pcm: st.mute ? new Float32Array(pcm.length) : pcm, sess, vol: { level: st.vol, mute: st.mute } }; },
     focus: async (id) => { st.focused = (st.focused || []).concat(Number(id) || 0); return true; },
     place: async (id, r) => { st.placed = (st.placed || []).concat({ id: Number(id) || 0, r }); return true; },
     open: async (t) => ({ ok: true, kind: "app", opened: t }),
@@ -266,7 +288,8 @@ function create(opt = {}) {
       for (const e of ev) {
         if (e.t === "move" || e.t === "moveq" || e.t === "down") st.cur = { x: e.x, y: e.y };
         if (e.t === "down") downs.push({ px: e.x * (W - 1), py: e.y * (H - 1) });
-        else if (e.t === "text") { if (st.focused) { const s = e.s; later(() => { if (WECHAT) st.inputText += s; else st.search = (st.search + s).slice(0, 30); }, 30); } }
+        else if (e.t === "text") { if (st.focused) { const s = e.s; later(() => { if (WECHAT) { if (st.focusIn === "search") { st.wsearch = (st.wsearch + s).slice(0, 20); st.listScroll = 0; } else st.inputText += s; } else st.search = (st.search + s).slice(0, 30); }, 30); } }
+        else if (e.t === "wheel") { st.wheels++; wheel(e.d); }
         else if (e.t === "key" && e.vk === 17) st.ctrl = !!e.down;
         else if (e.t === "key" && e.down) key(e.vk);
       }
@@ -294,10 +317,79 @@ function create(opt = {}) {
       if (st.focused && !(w && (w.kind === "input" || (WECHAT && py > WIN.y + 590)))) st.focused = false;
       if (w) (e.double && w.dbl ? w.dbl : w.click)();
     } else if (e.k === "kd" && e.vk) key(e.vk);
+    else if (e.k === "w") { if (e.x != null) st.cur = { x: e.x, y: e.y }; wheel(e.d || -120); }
   }
   function typeUser(text) { for (const ch of [...text]) { if (st.watching) for (const cb of listeners) cb({ k: "kd", vk: 0, p: 1 }); if (st.focused) st.inputText += ch; } }
-  function incoming(from, text) { st.chats[from] = st.chats[from] || []; st.chats[from].push({ me: false, text }); if (from !== st.chat) st.unread[from] = (st.unread[from] || 0) + 1; }
-  return { st, drv, render, layout, where, waitIdle, user, typeUser, incoming, W, H, WIN, SONGS, textW };
+  function incoming(from, text) {
+    st.chats[from] = st.chats[from] || []; st.chats[from].push({ me: false, text }); if (from !== st.chat) st.unread[from] = (st.unread[from] || 0) + 1;
+    if (!opt.noChime) sound("Weixin", opt.chime || "wechat", 600, 60);
+  }
+  // 滚轮：在哪块上滚就滚哪块（会话列表一格 80 像素；消息区一格一条消息，往上滚看以前的）；别的地方滚了没反应
+  function wheel(d) {
+    if (!WECHAT) return;
+    const px = st.cur.x * (W - 1), py = st.cur.y * (H - 1), k = d / 120;
+    if (px >= WIN.x + 56 && px < WIN.x + 350 && py >= WIN.y + 56 && py < WIN.y + WIN.h) {
+      const max = Math.max(0, listNames().length * 64 - (WIN.h - 56));
+      later(() => { st.listScroll = Math.max(0, Math.min(max, st.listScroll - Math.round(k * 80))); }, 20);
+    } else if (px >= WIN.x + 360 && py >= WIN.y + 59 && py < WIN.y + 550) {
+      const max = Math.max(0, st.chats[st.chat].length - 8);
+      later(() => { st.msgOff = Math.max(0, Math.min(max, st.msgOff + Math.sign(k) * Math.max(1, Math.round(Math.abs(k))))); }, 20);
+    }
+  }
+  // 鼠标形状：输入框、输入区上是「I」，别的地方是箭头
+  const shapeAt = (p) => { const px = p.x * (W - 1), py = p.y * (H - 1), L = layout(); for (let i = L.length - 1; i >= 0; i--) { const w = L[i], ww = w.kind === "text" ? textW(w.text, w.size) : w.w, hh = w.kind === "text" ? w.size : w.h; if (px >= w.x && px <= w.x + ww && py >= w.y && py <= w.y + hh) { if (w.ibeam || w.kind === "input") return "ibeam"; if (w.kind === "link") return "hand"; if (w.kind !== "text" && w.kind !== "panel") return "arrow"; } } return "arrow"; };
+  // ---------- 声音：电脑放出来的（回环录音，16k 单声道）+ 每个软件自己的音量表（每 20 毫秒一个峰值） ----------
+  const SR = 16000;
+  let aLast = 0, seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const CHIME = {   // 各家的提示音（像，不是真的）
+    wechat: (t) => (t < 0.13 ? Math.sin(2 * Math.PI * 1318.5 * t) * Math.exp(-t * 14) : t < 0.55 ? Math.sin(2 * Math.PI * 1760 * t) * Math.exp(-(t - 0.13) * 8) : 0) * 0.4,
+    ding: (t) => (t < 0.7 ? (Math.sin(2 * Math.PI * 880 * t) + 0.5 * Math.sin(2 * Math.PI * 1760 * t)) * Math.exp(-t * 6) * 0.3 : 0),
+    qq: (t) => (t < 0.36 && t % 0.12 < 0.07 ? Math.sin(2 * Math.PI * 1046.5 * t) * 0.3 : 0),
+  };
+  function music(t) {
+    const C = [[261.6, 329.6, 392], [220, 261.6, 329.6], [174.6, 220, 261.6], [196, 246.9, 293.7]][Math.floor(t / 2) % 4];
+    let s = 0; for (const f of C) s += Math.sin(2 * Math.PI * f * t) + 0.4 * Math.sin(4 * Math.PI * f * t) + 0.15 * Math.sin(6 * Math.PI * f * t);
+    const b = t % 0.5, kick = b < 0.15 ? Math.sin(2 * Math.PI * (55 + 60 * Math.exp(-b * 30)) * b) * Math.exp(-b * 20) : 0;
+    const hb = (t + 0.25) % 0.5, hat = hb < 0.04 ? (rnd() * 2 - 1) * Math.exp(-hb * 80) : 0;
+    return 0.05 * s + 0.3 * kick + 0.1 * hat;
+  }
+  // 说话（像）：嗓音（基频 130～220Hz 慢慢变调）过两个共振峰；一秒四五个音节，音节之间短停顿，七个音节停一下
+  function speech(t, sd, ph) {
+    const syl = 0.21, k = Math.floor(t / syl), u = (t % syl) / syl;
+    const f0 = 165 + 35 * Math.sin(2 * Math.PI * 0.6 * t + sd) + 18 * Math.sin(k * 1.9 + sd);
+    ph.v += 2 * Math.PI * f0 / SR;
+    if (u > 0.78 || k % 7 === 6) return 0;
+    const env = Math.sin(Math.PI * u / 0.78), V = [[730, 1090], [270, 2290], [300, 870], [530, 1840], [570, 840], [440, 1020]][(k + sd) % 6];
+    let s = 0; for (let h = 1; h * f0 < 3800; h++) { const f = h * f0; s += (1 / (1 + ((f - V[0]) / 100) ** 2) + 0.7 / (1 + ((f - V[1]) / 140) ** 2) + 0.03) * Math.sin(h * ph.v); }
+    return 0.12 * env * s;
+  }
+  function sound(app, kind, dur = 600, after = 30) { st.sounds.push({ app, kind, t0: now() + after, dur, sd: (st.sounds.length * 3 + 1) % 5, ph: { v: 0 } }); }
+  function playVoice(v) { later(() => { st.lastVoice = { ...v, at: now() }; sound("Weixin", "speech", v.secs * 1000, 80); }, 60); }
+  function audioChunk(t0, t1) {
+    const n = Math.max(0, Math.round((t1 - t0) / 1000 * SR)), pcm = new Float32Array(n), blk = Math.round(SR * 0.02), nb = Math.ceil(n / blk), sess = {};
+    const meter = (app) => sess[app] || (sess[app] = new Float32Array(nb));
+    const playing = !WECHAT && st.playing && !st.paused && !opt.silentPlay;   // opt.silentPlay：看着在放（按钮、标题都对），其实没出声（卡在缓冲、输出设备坏了）
+    for (let i = 0; i < n; i++) {
+      const tm = t0 + i * 1000 / SR, b = Math.floor(i / blk); let mix = 0;
+      if (playing) { const v = music(tm / 1000), m = meter("KuGou"); mix += v; if (Math.abs(v) > m[b]) m[b] = Math.abs(v); }
+      for (const s of st.sounds) { if (tm < s.t0 || tm >= s.t0 + s.dur) continue; const tt = (tm - s.t0) / 1000, v = s.kind === "speech" ? speech(tt, s.sd, s.ph) : (CHIME[s.kind] || CHIME.ding)(tt), m = meter(s.app); mix += v; if (Math.abs(v) > m[b]) m[b] = Math.abs(v); }
+      pcm[i] = mix + (rnd() * 2 - 1) * 0.002;
+    }
+    st.sounds = st.sounds.filter((s) => s.t0 + s.dur > t1);
+    return { pcm, sess };
+  }
+  // 「听写」：真的听写在 grid/app/hear.js（FunASR）；这里只认得最近放的那条语音（时长对得上、真有声音才算听到）
+  function fakeHear(wav) {
+    const b = Buffer.from(wav); st.heard = (st.heard || 0) + 1;
+    if (b.length < 44 || b.toString("ascii", 0, 4) !== "RIFF") return "";
+    const rate = b.readUInt32LE(24), n = (b.length - 44) >> 1; let e = 0; for (let i = 0; i < n; i++) { const v = b.readInt16LE(44 + i * 2) / 32768; e += v * v; }
+    const secs = n / rate, rms = Math.sqrt(e / Math.max(1, n)), v = st.lastVoice;
+    st.heardSecs = secs;
+    if (!v || rms < 0.01 || Math.abs(secs - v.secs) > v.secs * 0.35 + 0.6) return "";
+    return v.text;
+  }
+  return { st, drv, render, layout, where, waitIdle, user, typeUser, incoming, sound, fakeHear, W, H, WIN, SONGS, textW };
 }
 
 // 「知道答案」的看图模型：靠 sight-gaze 传来的 meta（裁的哪块、几号框在哪）回答；answer(q) 给出正确位置（屏幕像素）
