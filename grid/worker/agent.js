@@ -891,6 +891,7 @@ function create(opt) {
       if (/^#\s*needs:.*\bllm\b/m.test(rc.source)) {
         if (!opt.llm) throw new Error("这台电脑的客户端太旧，跑不了本地大模型");
         c.needsLlm = true;
+        if (opt.llm.touch) { try { opt.llm.touch(); } catch (e) {} }   // 一知道要用就先报一次平安（不等第一次续租；电脑忙时计时器会晚）
         c.note = "准备本地大模型…";
         // lazy：配方自己决定什么时候开（比如先训练、训完再开大模型考试），这里不先开
         // 成组的活：帮手的显卡（rpc-server）都连上了再开大模型，模型按层分到几台上
