@@ -231,7 +231,7 @@ function create(o) {
     if (has("mindmap")) for (const t of mindmapTools) names.add(t.name);
     if (has("blender")) for (const t of blenderTools) names.add(t.name);
     if (has("browse")) for (const t of browserTools) names.add(t.name);
-    if (has("pc")) for (const t of pcTools) names.add(t.name);
+    if (has("pc")) for (const t of pcTools) if (PC_FACE.has(t.name)) names.add(t.name);   // 模型只看见大脑的这几个（看、做、看图、听）；别的是本机自己用的
     if (has("pc") || has("cmd")) for (const t of cmdTools) names.add(t.name);   // 操作软件时也可能要执行命令（反过来不带鼠标键盘）
     if (scheduleTools.length && (has("schedule") || SCHED.RE.test(text))) for (const t of scheduleTools) names.add(t.name);
     if (teamMode || has("big") || RE_BIG.test(text) || text.length > 120) names.add("team_work");
@@ -306,7 +306,7 @@ function create(o) {
     const hasBlender = names ? names.has("blender_run") : blenderTools.length > 0;
     const hasOffice = names ? names.has("office_edit") : officeTools.length > 0;
     const hasBrowser = names ? names.has("browser_open") : browserTools.length > 0;
-    const hasPc = names ? (names.has("pc_ui") || names.has("cmd_run")) : pcAll.length > 0;
+    const hasPc = names ? (names.has("pc_do") || names.has("cmd_run")) : pcAll.length > 0;
     return `你是「捞小智」，捞捞课程表的校园智能体：会讲题、会做 PPT 和改 PPT、会帮师生办教务的事。
 
 你会${hasCheck ? "四" : "三"}类事，按对方说的挑：
@@ -344,7 +344,7 @@ ${names && names.has("schedule_add") ? `定时任务：对方说「每天 / 每�
    · Blender 的代码只写在 blender_run 里，回答里不要贴代码，用一句话说做了什么。
 ` : ""}${hasOffice ? `六、${officeNow ? "（现在电脑上：" + officeNow + "。）\n" : ""}${OFFICE.RULES}
 ` : ""}${hasBrowser ? `七、${BROWSE.RULES}
-` : ""}${hasPc ? `八、${o.pc.RULES}${names && !names.has("pc_ui") ? "\n（这一句只带了执行命令的工具；要操作软件的话告诉对方说清楚要操作哪个软件。）" : ""}
+` : ""}${hasPc ? `八、${o.pc.RULES}${names && !names.has("pc_do") ? "\n（这一句只带了执行命令的工具；要操作软件的话告诉对方说清楚要操作哪个软件。）" : ""}
 （命令默认在「${o.pc.workdir()}」里执行，你写的文件也放这里。）
 ` : ""}回答用简体中文，口语化；不要输出 JSON 和代码（公式的 LaTeX、讲题时的代码除外）。
 回答要有内容：讲题、讲知识至少讲清楚一个完整的点——是什么、为什么、举一个具体的例子（五到八句话）。对方说了想学什么就直接讲下去，不要只说一两句就反问「你从哪一步开始」；讲完一个点，最后再问一句要不要接着讲下一步。办事、闲聊照常简短。${hasTeam ? `
@@ -462,6 +462,9 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const PC = require("./pc");
   const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look }) : [];
   const pcTools = pcAll.filter((t) => t.name.startsWith("pc_")), cmdTools = pcAll.filter((t) => !t.name.startsWith("pc_"));
+  // 和模型打交道的是大脑（core/brain.js）：pc_do 看和做、pc_look 看图、pc_listen 听；pc_click、pc_find 这些是大脑底下的手眼，模型不直接用
+  //   另外几个是老师直接交代的事（不是一步一步点）：盯着微信发文件、快慢、看学会了什么、电脑卡了查一查
+  const PC_FACE = new Set(["pc_do", "pc_look", "pc_listen", "pc_watch", "pc_speed", "pc_learned", "pc_health"]);
   // 宏观并行（core/conductor.js）：长任务拆成几条线，在几个软件里同时做（gui 线用的还是上面这些 pc 工具，确认框照旧）
   //   gui / cmd 线用现在的大脑（要会用工具、看得懂屏幕）；查资料、动脑的线用干活模型（便宜）
   const CONDUCT = require("./conductor");

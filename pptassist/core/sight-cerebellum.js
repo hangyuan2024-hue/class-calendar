@@ -13,18 +13,29 @@
 //     双击 第一首歌
 "use strict";
 
+// 动作：中文、英文，和「大脑」用的短写（core/brain.js：o f c dc rc t k s w ?）
 const ACTS = {
-  open: /^(打开|启动|运行|open|launch)$/i, focus: /^(切换到|切换|切到|focus|switch)$/i,
-  click: /^(点击|点|单击|click|tap)$/i, double: /^(双击|double|dblclick)$/i, right: /^(右键|右击|右键点击|rightclick|right)$/i,
-  type: /^(输入|打字|填写|填|type|input)$/i, keys: /^(按键|按|快捷键|keys|key|press)$/i, scroll: /^(滚动|滚|scroll)$/i,
-  wait: /^(等待|等|wait)$/i, check: /^(确认|检查|核对|check|assert)$/i,
+  open: /^(打开|启动|运行|open|launch|o)$/i, focus: /^(切换到|切换|切到|focus|switch|f)$/i,
+  click: /^(点击|点|单击|click|tap|c)$/i, double: /^(双击|double|dblclick|dc)$/i, right: /^(右键|右击|右键点击|rightclick|right|rc)$/i,
+  type: /^(输入|打字|填写|填|type|input|t)$/i, keys: /^(按键|按|快捷键|keys|key|press|k)$/i, scroll: /^(滚动|滚|scroll|s)$/i,
+  wait: /^(等待|等|wait|w)$/i, check: /^(确认|检查|核对|check|assert|\?)$/i,
 };
+// 「+"字"」= 出现、「-"字"」= 消失（短写）；后面可跟「 5s」等几秒
+const APPEAR = /^([+-])\s*(.+?)(?:\s+(\d+(?:\.\d+)?)\s*s)?$/i;
 const unq = (s) => String(s || "").trim().replace(/^["“「『]|["”」』]$/g, "");
 
 // 一行中文 → 一步
 function parseLine(line) {
   let s = String(line || "").trim().replace(/^\d+[.、)）]\s*/, "");
-  if (!s || /^#|^\/\//.test(s)) return null;
+  if (!s || /^\/\//.test(s) || /^#(?!\d)/.test(s)) return null;   // 「#12」开头是编号（点它），别的 # 开头是注释
+  // 「… => +"设置"」：这一步做完应该看到 / 不再看到什么
+  let expect = null;
+  const ex = s.match(/^(.*?)\s*=>\s*([+-].+)$/);
+  if (ex) { s = ex[1]; const m2 = ex[2].trim().match(APPEAR); if (m2) expect = { [m2[1] === "+" ? "expectAppear" : "expectGone"]: unq(m2[2]), ...(m2[3] ? { timeout: +m2[3] } : {}) }; }
+  const st0 = parseLine0(s);
+  return st0 && expect ? { ...st0, ...expect } : st0;
+}
+function parseLine0(s) {
   const m = s.match(/^(\S+)\s*(.*)$/); if (!m) return null;
   const head = m[1], rest = m[2].trim();
   const act = Object.keys(ACTS).find((k) => ACTS[k].test(head));
@@ -34,20 +45,21 @@ function parseLine(line) {
   if (act === "right") step.button = "right";
   if (act === "type") {
     let r = rest;
-    if (/\s*(回车|enter)\s*$/i.test(r)) { step.enter = true; r = r.replace(/\s*(回车|enter)\s*$/i, ""); }
+    if (/\s*(回车|enter|⏎)\s*$/i.test(r)) { step.enter = true; r = r.replace(/\s*(回车|enter|⏎)\s*$/i, ""); }
     const into = r.match(/^(.*?)\s*(?:到|进|在|into|in)\s*(.+)$/);
     const quoted = r.match(/^["“「『](.*?)["”」』]\s*(?:(?:到|进|在|into|in)\s*(.+))?$/);
     if (quoted) { step.text = quoted[1]; if (quoted[2]) step.into = unq(quoted[2]); }
     else if (into && into[1]) { step.text = unq(into[1]); step.into = unq(into[2]); }
     else step.text = unq(r);
   } else if (act === "keys") {
-    const t = rest.match(/^(.+?)\s*(\d+)\s*次$/); step.keys = t ? t[1].trim() : rest; if (t) step.times = +t[2];
+    const t = rest.match(/^(.+?)\s*(\d+)\s*(?:次|x)$/i); step.keys = t ? t[1].trim() : rest; if (t) step.times = +t[2];
   } else if (act === "scroll") {
-    const t = rest.match(/^(上|下|up|down)?\s*(\d+)?\s*(?:格)?\s*(?:在\s*(.+))?$/i) || [];
+    const t = rest.match(/^(上|下|up|down)?\s*(\d+)?\s*(?:格)?\s*(?:(?:在|at)\s*(.+))?$/i) || [];
     step.dir = /上|up/i.test(t[1] || "") ? "up" : "down"; step.amount = t[2] ? +t[2] : 5; if (t[3]) step.at = unq(t[3]);
   } else if (act === "wait" || act === "check") {
     const sec = rest.match(/^(\d+(?:\.\d+)?)\s*(秒|s)$/i);
     if (sec) { step.act = "wait"; step.seconds = +sec[1]; }
+    else if (APPEAR.test(rest)) { const m2 = rest.match(APPEAR); step[m2[1] === "+" ? "appear" : "gone"] = unq(m2[2]); if (m2[3]) step.timeout = +m2[3]; }
     else {
       const t = rest.match(/^(出现|有|显示|消失|没有|不见)\s*(.+?)(?:\s+(\d+(?:\.\d+)?)\s*(秒|s))?$/i);
       if (t) { step[/消失|没有|不见/.test(t[1]) ? "gone" : "appear"] = unq(t[2]); if (t[3]) step.timeout = +t[3]; }
@@ -56,13 +68,15 @@ function parseLine(line) {
   } else step.target = unq(rest);
   return step;
 }
+// 一段计划切成一行一行：换行，或者引号外面的 ；/ ;
+function lines(s) { return String(s || "").split(/\r?\n|[；;](?=(?:[^"“”]*["“”][^"“”]*["“”])*[^"“”]*$)/).map((x) => x.trim()).filter(Boolean); }
 // 计划 → 步骤数组（JSON 数组 / 一行一步的中文 / 混着）
 function parse(plan) {
   if (Array.isArray(plan)) return plan.map((x) => (typeof x === "string" ? parseLine(x) : normStep(x))).filter(Boolean);
   if (typeof plan === "string") {
     const s = plan.trim();
     if (/^\[/.test(s)) { try { return parse(JSON.parse(s)); } catch (e) {} }
-    return s.split(/\r?\n|[；;](?=(?:[^"“”]*["“”][^"“”]*["“”])*[^"“”]*$)/).map(parseLine).filter(Boolean);   // ；只在引号外面才算分隔
+    return lines(s).map(parseLine).filter(Boolean);
   }
   return [];
 }
@@ -107,6 +121,7 @@ async function run(plan, env, o = {}) {
     try {
       if (st.act === "open") { await env.open(st.target); await env.settle({ max: 6000, quiet: 500 }); rec.ok = true; }
       else if (st.act === "focus") { await env.focus(st.target); await env.settle({ max: 1500 }); rec.ok = true; }
+      else if (st.act === "type" && st.into && env.typeInto) { await env.typeInto(st.text, st.into, !!st.enter); rec.ok = true; }   // 往哪打字：交给最会打字的那一个（找框、关输入法、核对字进去了）
       else if (st.act === "click" || (st.act === "type" && st.into)) {
         const target = st.act === "click" ? st.target : st.into;
         const hint = (o.hints || [])[i] ? Object.fromEntries(Object.entries(o.hints[i]).map(([k, v]) => [k, fill(v, vars)])) : null;
@@ -151,4 +166,4 @@ async function run(plan, env, o = {}) {
   return out;
 }
 
-module.exports = { parse, parseLine, run, fill, holes };
+module.exports = { parse, parseLine, lines, run, fill, holes };

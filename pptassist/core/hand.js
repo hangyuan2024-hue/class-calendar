@@ -32,7 +32,7 @@ function create(o = {}) {
   const sight = typeof o.sight === "function" ? o.sight : () => o.sight || null;
   const cursor = o.cursor || (() => ({ x: 0.5, y: 0.5 }));
   //   idle：老师一点不动（连鼠标都不挪）多久算做完；actIdle：老师不再点、不再按键、不再滚多久算做完（光挪鼠标——比如挪回来跟捞小智说话——不算还在忙）
-  const L = { click: 240, keys: 180, type: 200, scroll: 140, glide: 200, unsure: 180, risky: 2500, send: 3000, idle: 2500, actIdle: 2200, goalIdle: 1200, maxObserve: 45000, ...(o.lead || {}) };
+  const L = { click: 240, keys: 180, type: 200, scroll: 140, unsure: 180, risky: 2500, send: 3000, idle: 2500, actIdle: 2200, goalIdle: 1200, maxObserve: 45000, ...(o.lead || {}) };
   const BASE = { ...L };   // 「正常速度」就是创建时的设置
   const memFile = typeof o.memFile === "function" ? o.memFile : () => o.memFile || null;
   let caps = null, capsP = null, fast = !!o.fast, watching = false;
@@ -78,25 +78,12 @@ function create(o = {}) {
     if (it.known && !it.risky && !it.unsure) return Math.min(120, base);   // 点过好几次都管用的：预览短一点
     return base + (it.unsure ? L.unsure : 0);
   }
-  // 光标滑过去：缓入缓出的一段，分成两批发（中间看一眼老师有没有接手）
-  function glide(from, to, ms) {
-    const dx = to.x - from.x, dy = to.y - from.y;
-    if (!(Math.hypot(dx, dy) >= 0.004) || ms < 30) return [];
-    const n = Math.max(4, Math.min(14, Math.round(ms / 16))), ev = [];
-    for (let i = 1; i <= n; i++) {
-      const t = i / n, e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      ev.push({ t: "moveq", x: from.x + dx * e, y: from.y + dy * e });   // 途中的移动不核对（核对、补位会让光标来回跳）
-      if (i < n) ev.push({ t: "sleep", ms: Math.round(ms / n) });
-    }
-    return ev;
-  }
-  // 去掉动作开头那段移动（保留到达后停一下再按的那一小段）
-  function arrived(ev) {
+  // 一个动作拆成两段：走过去（开头那一串 move / sleep）和到了以后做的（停一下、按下、松开……）
+  function split(ev) {
     const i = ev.findIndex((e) => e.t !== "move" && e.t !== "moveq" && e.t !== "sleep");
-    if (i <= 0) return ev;
-    const pre = ev.slice(0, i), rest = ev.slice(i), lastMove = [...pre].reverse().find((e) => e.t === "move" || e.t === "moveq");
-    const pause = pre[pre.length - 1] && pre[pre.length - 1].t === "sleep" ? [pre[pre.length - 1]] : [];
-    return [...(lastMove ? [{ t: "move", x: lastMove.x, y: lastMove.y }] : []), ...pause, ...rest];
+    if (i <= 0) return { go: [], rest: ev };
+    let j = i; while (j > 0 && ev[j - 1].t === "sleep") j--;   // 到了以后的那一下停顿归「到了以后」
+    return { go: ev.slice(0, j), rest: ev.slice(j) };
   }
   const stopErr = (code = "INTERRUPTED") => Object.assign(new Error(code === "CANCELLED" ? "老师动了鼠标键盘，这一步取消了" : "老师接手了，我先停下"), { code });
   async function waitWatching(ms) { const end = now() + ms; while (now() < end) { if (intr) return; await sleep(Math.min(30, Math.max(1, end - now()))); } }
@@ -118,21 +105,23 @@ function create(o = {}) {
         if (!go) throw stopErr("CANCELLED");
         show(view(it));
       }
-      let glided = false;
-      if ((it.kind === "click" || it.kind === "scroll") && it.x != null && lead > 0) {
-        const g = glide(it.from || cursor(), { x: it.x, y: it.y }, Math.min(L.glide, lead));
-        if (g.length) { glided = true; const h = Math.ceil(g.length / 2) | 1; await inject(g.slice(0, h)); if (intr) throw stopErr(); if (g.length > h) await inject(g.slice(h)); }
-      }
-      // 光标已经滑到了：真正的动作里那段「从原来的位置走过去」就不要了——以前光标到了目标又跳回起点再走一遍，软件看到的鼠标轨迹很怪
-      if (glided) ev = arrived(ev);
-      const rest = lead - (now() - t0);
-      if (rest > 0) await waitWatching(rest);
+      // 光标沿着拟人的路线走过去（预览一直亮着，老师看得见要去哪）；分两半发，中间看一眼老师有没有接手。
+      //   只有这一种走法：以前另有一段 0.2 秒内的「滑过去」，再把拟人的路线扔掉，长距离看着像瞬移、一到就按
+      const { go, rest } = split(ev);
+      if (go.length) { const h = Math.ceil(go.length / 2); await inject(go.slice(0, h)); if (intr) throw stopErr(); if (go.length > h) await inject(go.slice(h)); if (intr) throw stopErr(); }
+      ev = rest;
+      const left = lead - (now() - t0);
+      if (left > 0) await waitWatching(left);
       if (intr) throw stopErr();
-      // 按下去之前最后核对一次位置（it.retarget）：预览那零点几秒里列表还在滚、窗口挪了、东西换了位置——跟着挪过去点；不见了就不点
+      // 按下去之前最后核对一次位置（it.retarget）：预览那零点几秒里列表还在滚、窗口挪了、东西换了位置——光标跟着挪过去再点；不见了就不点
       if (it.retarget) {
         let rt = null; try { rt = await it.retarget(); } catch (e) { rt = null; }
         if (rt && rt.gone) { show({ op: "clear" }); const e = new Error(rt.why || "要点的东西不见了"); e.code = "GONE"; throw e; }
-        if (rt && (rt.dx || rt.dy)) { ev = ev.map((q) => (q.x != null && q.y != null ? { ...q, x: Math.max(0, Math.min(1, q.x + rt.dx)), y: Math.max(0, Math.min(1, q.y + rt.dy)) } : q)); it = { ...it, x: it.x + rt.dx, y: it.y + rt.dy, moved: true }; show(view(it)); }
+        if (rt && (rt.dx || rt.dy)) {
+          const mv = (q) => (q.x != null && q.y != null ? { ...q, x: Math.max(0, Math.min(1, q.x + rt.dx)), y: Math.max(0, Math.min(1, q.y + rt.dy)) } : q);
+          ev = [{ t: "move", x: Math.max(0, Math.min(1, it.x + rt.dx)), y: Math.max(0, Math.min(1, it.y + rt.dy)) }, ...ev.map(mv)];
+          it = { ...it, x: it.x + rt.dx, y: it.y + rt.dy, box: it.box ? { ...it.box, x: it.box.x + rt.dx, y: it.box.y + rt.dy } : null, moved: true }; show(view(it));
+        }
       }
       if (!caps.captureSafe) { show({ op: "clear" }); await sleep(34); }   // 老 Windows 截屏会把意图层截进去：动手前收起
       else show({ op: "fire", kind: it.kind });
@@ -366,7 +355,7 @@ function create(o = {}) {
     return { ...caps };
   }
   // 快慢：fast 意图只闪一下就做；normal 每步先亮约 0.2 秒（默认）；slow 演示用，每步先亮 0.6 秒以上，看得清清楚楚
-  const SPEED = { fast: { click: 80, keys: 60, type: 60, scroll: 60, glide: 80, unsure: 80 }, normal: { click: BASE.click, keys: BASE.keys, type: BASE.type, scroll: BASE.scroll, glide: BASE.glide, unsure: BASE.unsure }, slow: { click: 700, keys: 550, type: 650, scroll: 450, glide: 450, unsure: 300 } };
+  const SPEED = { fast: { click: 80, keys: 60, type: 60, scroll: 60, unsure: 80 }, normal: { click: BASE.click, keys: BASE.keys, type: BASE.type, scroll: BASE.scroll, unsure: BASE.unsure }, slow: { click: 700, keys: 550, type: 650, scroll: 450, unsure: 300 } };
   function setSpeed(mode) { const v = SPEED[mode]; if (!v) return false; Object.assign(L, v); fast = false; return true; }
   // 不看了（主动帮忙时被老师碰了一下：取消就是取消，不用分析）
   function dismiss() { intr = null; clearTimeout(perT); show({ op: "clear" }); }

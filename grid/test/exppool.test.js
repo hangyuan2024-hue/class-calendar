@@ -249,7 +249,7 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
       for (let i = 0; i < 3; i++) { X.observe({ app: "KuGou", win, els }); X.outcome({ app: "KuGou", win, el: els[0], changed: true }); X.outcome({ app: "KuGou", win, el: els[2], changed: true }); }
       for (let i = 0; i < 3; i++) X.llmSaid({ app: "KuGou", win, el: E2("", "icon", 880, 592, 26, 26) });
       // 点了会怎样：两首灰的歌都弹「歌曲暂无音源」、都被关掉；老师示范过一次
-      const gs = [E2("晴天", "text", 220, 240, 40, 16), E2("夜曲", "text", 220, 280, 40, 16)].map((e) => ({ ...e, tone: "gray" }));
+      const gs = [E2("晴天", "text", 220, 240, 40, 16), E2("夜曲", "text", 220, 280, 40, 16)].map((e) => ({ ...e, tone: "gray", toneNote: true }));   // 和看屏幕时一样：比同一列别的灰
       const xx = { label: "×", kind: "text", box: { x: 700, y: 300, w: 14, h: 16 }, closeGuess: true };
       for (const g of gs) { X.outcome({ app: "KuGou", win, el: g, act: "double", changed: true, res: "overlay", say: "歌曲暂无音源" }); X.outcome({ app: "KuGou", win, el: xx, changed: true, res: "closed" }); }
       X.demo({ app: "KuGou", win, steps: [{ el: xx, act: "click", res: "closed" }, { el: E2("稻香", "text", 220, 200, 160, 24), act: "double" }], intent: "双击「晴天」" });
@@ -274,7 +274,7 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
       assert.ok((await pg.$$(".el")).length === data.sm.els.length && (await pg.textContent("#audit")).includes("大模型说的"), "本机的经验地图：线框里每个学到的东西都在，自查里有「大模型说的」");
       assert.ok(await pg.isDisabled("#share") && await pg.isVisible("#ghost"), "没接调度中心时分享开关是灰的；能在真窗口上对照");
       const preds = await pg.textContent("#preds"), routes = await pg.textContent("#routes");
-      assert.ok(/点灰色的列表里的字（第 \d 列）/.test(preds) && /弹框挡住「歌曲暂无音源」/.test(preds) && /白跑 2 次/.test(preds), "「点了会怎样」：一类东西点了会弹什么、白跑几次：" + preds);
+      assert.ok(/点比旁边灰的列表里的字（第 \d 列）/.test(preds) && /弹框挡住「歌曲暂无音源」/.test(preds) && /白跑 2 次/.test(preds), "「点了会怎样」：一类东西点了会弹什么、白跑几次：" + preds);
       assert.ok(/点「×」 → 双击「稻香」/.test(routes) && /老师 1 次/.test(routes), "「老师示范过」：一下一下列出来：" + routes);
       assert.ok((await pg.textContent("#audit")).includes("举一反三"), "举一反三学来的也放进「需要你看一眼」");
       // 结构：线框上画出来（摸过的实线、看样子的虚线），左边一条一条写凭什么知道的；点一块，右边写证据；说「不对」交给经验库

@@ -106,6 +106,7 @@ function create(o = {}) {
     if (!b.lang) b.lang = {};        // 电脑的潜在语言（ui-lang.js）每条规矩在这个软件里验证了几次、对了几次
     // f7caab1 那一版留下的、已经不用的：「为了找什么点它没用」（推断错了）、没名字的图标按「?种类~形状@格子」记的（现在叫 ico:形状码）。读进来就丢掉，下次存盘就没了
     for (const [k, E] of Object.entries(b.els)) { if (/^\?[^@]*~/.test(k)) delete b.els[k]; else delete E.goal; }
+    for (const k of Object.keys(b.cls)) if (/^[^|]*\|(gray|color)\|/.test(k)) delete b.cls[k];   // 以前按「本身是灰的」分类（整列都灰的行号也算进去，预测串了）：丢掉，按「比旁边灰」重新记
     books.set(k, b);
     return b;
   }
@@ -164,9 +165,11 @@ function create(o = {}) {
   const clsOf = (el, rel) => {
     const band = rel ? (rel.y + rel.h / 2 < 0.15 ? "t" : rel.y + rel.h / 2 > 0.85 ? "b" : "m") : "?";
     const kind = (el && el.kind) || "?", cx = rel ? (kind === "text" ? rel.x + Math.min(rel.w, 0.02) / 2 : rel.x + rel.w / 2) : 0;
-    return `${kind}|${(el && el.tone) || "-"}|${rel ? Math.min(G - 1, Math.floor(cx * G)) : "?"}|${band}`;
+    // 颜色只算「和同一列 / 同一组别的不一样」的（dim 比旁边灰、hue 颜色和旁边不同）：整列都灰的（行号）和别的行一样，不算一类
+    const tone = el && el.toneNote ? (el.tone === "gray" ? "dim" : el.tone === "color" ? "hue" : "-") : "-";
+    return `${kind}|${tone}|${rel ? Math.min(G - 1, Math.floor(cx * G)) : "?"}|${band}`;
   };
-  const TONECN = { gray: "灰色的", color: "彩色的", "-": "" };
+  const TONECN = { dim: "比旁边灰的", hue: "颜色和旁边不一样的", "-": "" };
   const clsCn = (ck) => { const [k, t, c, band] = String(ck).split("|"); return `${TONECN[t] || ""}${kcn(k)}（${band === "t" ? "顶上" : band === "b" ? "底下" : ""}第 ${(+c || 0) + 1} 列）`; };
   // 地标：会跟着内容变的字（歌名、聊天、数字）不算
   const anchorish = (el) => { const n = nameOf(el); if (!n || n.length > 8 || /\d/.test(n)) return false; return UI_KINDS.has(el.kind) || (el.kind === "text" && n.length <= 6); };

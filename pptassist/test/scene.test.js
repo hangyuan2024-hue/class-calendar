@@ -80,21 +80,21 @@ process.on("exit", (c) => { if (!c) { console.error("✗ 测试没跑完进程�
   // ================= 经验库：预测下一屏（举一反三、白跑、分享、认得出的弹窗、老师判） =================
   {
     const X = EXP.create({ dir: tmpDir() }), win = { x: 100, y: 100, w: 1000, h: 800 };
-    const el = (label, i, tone) => ({ label, kind: "text", tone, box: { x: 300, y: 260 + i * 40, w: 30 + label.length * 15, h: 16 } });
+    const el = (label, i, tone) => ({ label, kind: "text", tone, toneNote: !!tone, box: { x: 300, y: 260 + i * 40, w: 30 + label.length * 15, h: 16 } });   // 和看屏幕时一样：灰的歌名比同一列别的灰（toneNote）
     const close = { label: "×", kind: "text", box: { x: 760, y: 420, w: 14, h: 16 }, closeGuess: true };
     for (const [i, name] of ["晴天", "告白气球"].entries()) {
       X.outcome({ app: "KuGou", win, el: el(name, i, "gray"), act: "double", changed: true, res: "overlay", say: "歌曲暂无音源" });
       X.outcome({ app: "KuGou", win, el: close, changed: true, res: "closed" });
     }
     const p = X.predict({ app: "KuGou", win, el: el("以父之名", 5, "gray") });
-    assert.ok(p && p.res === "overlay" && p.via === "class" && p.detour >= 0.6 && p.seen >= 2 && p.say === "歌曲暂无音源" && /灰色的列表里的字/.test(p.why), "没点过的灰歌：按一类预测会弹「歌曲暂无音源」、白跑：" + JSON.stringify(p));
+    assert.ok(p && p.res === "overlay" && p.via === "class" && p.detour >= 0.6 && p.seen >= 2 && p.say === "歌曲暂无音源" && /比旁边灰/.test(p.why), "没点过的灰歌：按一类预测会弹「歌曲暂无音源」、白跑：" + JSON.stringify(p));
     assert.equal(X.predict({ app: "KuGou", win, el: el("七里香", 3, "") }), null, "不灰的那一类没见过：不乱猜");
     X.outcome({ app: "KuGou", win, el: el("七里香", 3, ""), act: "double", changed: true, res: "away" });
     X.outcome({ app: "KuGou", win, el: el("稻香", 4, ""), act: "double", changed: true, res: "away" });
     const q2 = X.predict({ app: "KuGou", win, el: el("青花瓷", 6, "") });
     assert.ok(q2 && q2.res === "away" && q2.detour === 0, "不灰的歌：点了别处会变（播放条）：" + JSON.stringify(q2));
     // 分享：只交种类、颜色、第几列和次数，弹框的字只留界面上那种短字；别的电脑收到打对折、拦不住人
-    const sh = X.share("KuGou"), ck = Object.keys(sh.cls).find((k) => k.startsWith("text|gray"));
+    const sh = X.share("KuGou"), ck = Object.keys(sh.cls).find((k) => k.startsWith("text|dim"));
     assert.ok(ck && sh.cls[ck].say === "歌曲暂无音源" && sh.cls[ck].detour === 2 && !/晴天|告白气球|七里香/.test(JSON.stringify(sh.cls)), "分享的是一类的结构，不带歌名：" + JSON.stringify(sh.cls));
     const Y = EXP.create({ dir: tmpDir() }); Y.adopt(sh);
     const py = Y.predict({ app: "KuGou", win, el: el("搁浅", 7, "gray") });
@@ -152,7 +152,7 @@ process.on("exit", (c) => { if (!c) { console.error("✗ 测试没跑完进程�
   // 4) 第三首灰的：点之前就知道会白跑 → 先不点，给同一列里不灰的
   see = await by(T, "pc_see").run({});
   assert.ok(/夜曲（灰字，[^）]*点了多半弹「歌曲暂无音源」、白跑/.test(see.screen), "看屏幕：没点过的灰歌也标出「点了多半弹框、白跑」：\n" + see.screen);
-  assert.ok(see.experience && see.experience.some((x) => /灰色的列表里的字.*会弹「歌曲暂无音源」/.test(x)), "经验里说：这个软件里点灰色的歌名会弹框：" + JSON.stringify(see.experience));
+  assert.ok(see.experience && see.experience.some((x) => /比旁边灰的列表里的字.*会弹「歌曲暂无音源」/.test(x)), "经验里说：这个软件里点灰色的歌名会弹框：" + JSON.stringify(see.experience));
   const m0 = d.st.modals;
   r = await by(T, "pc_click").run({ n: nOf(see.screen, "夜曲"), double: true }); await d.waitIdle();
   assert.ok(r.refused && /先没点/.test(r.note) && /告白气球 \( 变速 \)|七里香|稻香/.test(r.note) && d.st.modals === m0, "第三首灰的：先没点，给了同一列里不灰的：" + JSON.stringify(r));

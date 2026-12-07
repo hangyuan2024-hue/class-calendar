@@ -62,13 +62,17 @@ const sleeps = (ev) => ev.filter((e) => e.t === "sleep");
   assert.ok(Math.abs(wheels.reduce((n, w) => n + w.d, 0) + 360) < 120, "总量差不多");
   ok("快捷键:依次按下倒序松开、键间有停;滚动分几段");
 
-  // ---------- 全关掉:退回瞬移点按 ----------
+  // ---------- 不拟人:没有抖动和绕弯,但照样「走过去、停一下、再按」 ----------
   const off2 = H.create({ humanize: false, start: { x: 0, y: 0 } });
-  assert.deepEqual(off2.click(0.5, 0.5), [{ t: "move", x: 0.5, y: 0.5 }, { t: "down", b: 0, x: 0.5, y: 0.5 }, { t: "up", b: 0, x: 0.5, y: 0.5 }], "关掉:一步移动+按下松开,没有停顿和抖动");
+  const c2 = off2.click(0.5, 0.5), mv2 = c2.filter((e) => e.t === "move"), i2 = c2.findIndex((e) => e.t === "down");
+  assert.ok(mv2.length >= 4 && mv2.every((m) => Math.abs(m.x - m.y) < 1e-9), "不拟人也走过去:直线上的几步,不一下跳到");
+  assert.deepEqual(mv2[mv2.length - 1], { t: "move", x: 0.5, y: 0.5 });
+  assert.ok(c2[i2 - 1].t === "sleep" && c2[i2 - 1].ms >= 90 && c2[i2 + 2].t === "up", "到了停一下再按,按住一下再松");
+  assert.deepEqual(off2.click(0.5, 0.5), H.create({ humanize: false, start: { x: 0.5, y: 0.5 } }).click(0.5, 0.5), "不拟人:每次一样(不随机)");
   assert.deepEqual(off2.type("abc"), [{ t: "text", s: "abc" }]);
   assert.deepEqual(off2.keys([13]), [{ t: "key", vk: 13, down: true }, { t: "key", vk: 13, down: false }]);
-  assert.ok(off2.scroll(0.5, 0.5, -240).filter((e) => e.t === "sleep").length === 0);
-  ok("humanize:false 退回原来的瞬移点按(机器没法用时的退路)");
+  assert.ok(off2.scroll(0.2, 0.2, -240).filter((e) => e.t === "wheel").length === 1, "不拟人:走过去以后一下滚到位");
+  ok("humanize:false 不抖不绕、每次一样,但照样走过去、停一下再按(光标一下跳到目标,人眼跟不上,软件也收不到中途的移动)");
 
   console.log("像人操作:全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

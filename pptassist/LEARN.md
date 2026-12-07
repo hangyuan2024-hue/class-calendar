@@ -684,6 +684,24 @@
 
 **打开 = 叫出它的窗口**（`raiseApp`）。已经开着就切过去；关到托盘里还在跑的（微信、QQ），把藏着的主窗口叫出来（Windows：列窗口时连藏着的、够大的主窗口一起列，`ShowWindow` 显示、再切到前面）；都没有才启动。再启动一次正在跑的微信会开出第二个、要重新扫码登录。同一个软件开着几个窗口（主窗口、单独弹出来的聊天）：要的是软件本身就用主窗口（标题就是软件名的、或者最大的），并说还开着另外几个；要某个聊天窗口用 `pc_focus` 按标题切。
 
+### 8.14 大脑：和语言模型说机器语言，手眼在本机（`core/brain.js`、`core/pc.js`、`core/sight-cerebellum.js`、`core/sight.js`、`core/exp.js`、`core/hand.js`、`core/humanize.js`、`core/xiaozhi.js`、`core/conductor.js`）
+
+**为什么**：老师用文字把问题说清楚，模型就做对了——缺的不是聪明，是信息的样子。以前模型每轮先读 27 个电脑工具的说明和一长串规矩（10,223 字），再读一屏带坐标的长句子，自己从里面解出「这一行比别的灰」，解完就没力气想怎么做最好。
+
+**分工**：眼（看出有什么、各是干什么的、颜色哪里和旁边不一样）、记忆（这个软件里学到的后果）、小脑（一步一步做、每步核对）、手（走过去、停一下、按下）都在本机；模型只读懂这一屏、想好几步。模型只和大脑说话：`pc_do`（不写 steps = 看一眼，写了 = 做）、`pc_look`（看图）、`pc_listen`（听），另外是老师直接交代的四件事（pc_watch、pc_speed、pc_learned、pc_health）。别的 pc_ 工具还在，是大脑底下的手眼，模型不直接用。一条线上的模型只有 pc_do 和 pc_look，pc_do 在线上不切窗口、不开软件、不干等。
+
+**一屏**：`@窗口 [最大化 / 占屏幕宽x高] | 还开着: …`，然后一片一行（top / left / main / right / bottom，括号里 S1 能滚、T1 能打字），片里按阅读顺序；一组整组说（`r1[…]` 列表一行、`hdr` 表头、`menu`、`tabs`、`tb`、`cards`），整组放在它大多数东西所在的那一片；`#编号` + 种类字母（T 标题、b 按钮、e 输入框、i 图标……）+ 字 + 标记；不给坐标。弹窗挡着只说弹窗里的。做完只回变化（`+ - ~`，没变是 `= 没变`），第一次、换窗口、弹窗出来 / 没了、变了一半以上才整屏。
+
+**一眼看出的事**：颜色只标「和同一组 / 同一列别的不一样」（`~` 更灰、`%红`、行上 `r3~`），整列都一样的不标；广告 `AD` / `ADx`；`→…` 附上记得的后果（点它本身会怎样、和它同一类的点了怎样）。同一类按「比旁边灰」分（以前按「本身是灰的」，整列都灰的行号和灰歌名算成一类，警告串到每一行的行号上）。经验本里按旧办法记的类，读进来就丢掉。什么颜色代表什么不写死：规矩只说「长得和同组不一样的多半状态不一样，先看记得什么，没记的先挑和大多数一样的或者凑近看」。
+
+**凑近看**：交出一屏之前，没字、形状认不准、还没凑近看过的图标，鼠标移上去看提示（每次最多 3 个、2.5 秒，只移不点）；看到的提示按形状记进经验，一个图标只看一次。`z #12` 让它凑近看某一个。
+
+**程序**：和小脑同一个执行器（短写 `o f c dc rc t k s w ?`，`+"字"` 出现、`-"字"` 消失、`3x`、`at S1`、`=> +"字"`）；`#12` 是世界模型一直跟着的那一个，挪了地方也点得到，不在了就说不在（不再去看图找）；`S1 / T1` 也能当目标；往哪打字交给 pc_type（找框、关输入法、核对）。卡住了回「✗ 第几步：为什么（前几步做完了）」加现在这一屏。
+
+**手**：只有一种走法——路线都由 humanize.js 出，「拟人」只管抖不抖、绕不绕；不拟人也走直线、缓入缓出（120 毫秒 + 每一屏宽 420 毫秒），到了停 120 毫秒再按、按住 40 毫秒再松。以前另有一段最多 0.2 秒的「滑过去」，再把拟人路线扔掉，看着像瞬移、一到就按。走路和预览重叠，点一下的用时没变（约 1.4 秒）。按下前核对目标挪了，预览的圈和框一起挪（以前框还画在老地方）。
+
+实验（`bench/brain-cost.js`，同样几屏，上一版对这一版）：模型看得见的电脑工具 27 → 7；每轮固定要读的字 10,223 → 4,631（−55%）；一屏：微信首页 800 → 216，酷狗搜索结果 2,735 → 756，酷狗弹窗 1,011 → 97。单位是字符，没换算成 token。
+
 ## 9. 和已有工作哪里不一样
 
 - **AppAgent / AppAgent v2**、**GUI-explorer**、**UI-KOBE**、**GraphPilot**：先花一段时间探索软件，再把知识（文档、状态图、知识图谱）给运行时用。这里没有单独的探索阶段，干正事时顺手学；而且每条知识带一个按来源加权的可信度，大模型说的只算一点点，可以被亲眼看到的失败推翻、被老师一句话纠正。
@@ -799,6 +817,7 @@
 
 - `node test/window.test.js`：挪窗口、双击标题栏最大化 / 还原、拖右下角改大小、Win+← 贴半边、快捷键关了拖到屏幕边上、记住拖得动的地方、pc_see 说窗口的样子；小窗画出底色 / 字 / 图标、红圈、关掉不送；老 Windows 截得进去时慧眼不看那块、按键不多等；小窗每次在主线程上花几毫秒；点 ≡ 是弹出一小块、点通讯录是换页；两处同名点列表那行；打字、按键结果带屏幕变化。
 - `node test/window.test.js` 第 8～10 节：中文输入法开着、关不掉、一下子太多丢字时打出来都对，剪贴板放回去，记住这个软件要粘贴，原来有字的不乱删；看完以后窗口挪了、预览时窗口挪了跟着点，要点的被筛掉了不点；小窗看完 0.25 秒内画出、点之前画出猜会冒出什么、画出光标。
+- `node test/brain.test.js`：一屏（表头、列表一行一组、比旁边灰的标 ~、不给坐标，比 pc_see 短）、弹窗先说、广告标 AD；只说变化；一段程序三步做完；卡住了说停在第几步；#编号挪了地方照样点到；看一眼时主动凑近看、z #编号；点过两首灰歌以后只有没点过的灰歌标出会弹框；手走过去、停一下再按，目标挪了预览的圈和框一起挪。`node bench/brain-cost.js`（加 `ROOT=上一版目录` 比）。
 - `node test/window.test.js` 第 12～13 节：微信关在托盘里，打开是叫出主窗口、不再开一个（不用重新登录）；开着主窗口和单独的聊天窗口时，要微信切主窗口、要张三的聊天按标题切；没在跑才启动。没有边线的搜索框一下点进去就打，不点放大镜。
 - `node test/understand.test.js`：东西藏在两层以下，模型一步一步点对时不被拦、菜单不被替它关，走通了下次按记忆直接走两层；点错了 pc_back（Esc 关不上就再点一下，第二次更快）；「我记得」；经过没名字的 ⋯、认错了字也走得到；侧栏标签 / 列表行 / 表头 / 列 / 工具栏 / 菜单项 / 卡片 / 主按钮这些角色；点熟了的按钮预览短一点。`node bench/find-path.js`（加 `ROOT=上一版目录` 比）：两层以下走不走得通、下次按记忆走不走、只含着图标字的名字会不会被点下去。`node test/window.test.js` 第 11 节：老师救场，最后一下点完 3.5 秒内结束、点捞小智窗口 1.2 秒内结束、当场说「我明白了」。`node bench/understand.js`（加 `OLD=上一版目录` 一起比）。
 - `node test/agent.test.js`：不再做 10 步就停下问、什么时候算卡住；`node test/pc.test.js`：一串按键。
@@ -828,6 +847,7 @@
 - 记忆、规划、自己学：`core/exp.js`（reveal、revealFail、plan、logic、canonKey）、`core/pc.js`（点完按位置记冒出什么、planFind、learnFind、pc_plan、pc_learn、pc_remember）、`core/hand-watch.js`（purposeOf）、`core/hand.js`（按目的决定记不记）、`core/sight-icons.js`（框太紧放宽再认）、`core/agent.js`（编了工具名换成真的）；`test/plan.test.js`；`test/fake-desktop.js` 加了 blank（没选中会话）、settingsIn（改版）、scale / screen / winSize（换比例）。
 
 - 理解按钮、改错、看懂更多：`core/sight-roles.js`（新）、`core/sight.js`（接进来）、`core/exp.js`（foundVia、undoNote / undoPlan、meaning、reactOf、没名字的图标按形状记）、`core/pc.js`（记点开了什么、找到了记下来、pc_back、我记得、按记忆走过没名字的图标、点之前核对认差字也算）、`core/ui-lang.js`（整个是这个意思才算图标）、`core/hand.js` / `core/hand-watch.js`（救场当场看懂）、`grid/app/pcwin.js`（点在自己窗口上）；`test/understand.test.js`（新）、`bench/understand.js`、`bench/find-path.js`（新）。
+- 大脑：`core/brain.js`（新：一屏、变化、规矩里的机器语言）、`core/pc.js`（pc_do 换成大脑、brainLook / brainSegments / brainExtra、凑近看、规矩）、`core/sight-cerebellum.js`（短写、=> 预期、typeInto）、`core/sight.js`（#编号、S1 / T1 当目标）、`core/sight-world.js`（zoneOf 共用）、`core/exp.js`（同一类按「比旁边灰」分）、`core/xiaozhi.js`（模型看得见的电脑工具）、`core/conductor.js`（线上的规矩）、`core/hand.js` / `core/humanize.js`（一种走法、到了停一下、框跟着挪）；`test/brain.test.js`、`bench/brain-cost.js`（新）。
 - 没有边线的输入框、托盘里的窗口：`core/sight.js`（fieldPass）、`core/sight-world.js`（put）、`core/pc.js`（raiseApp / openApp）、`grid/app/pcwin.js`（Windows(all)、Show）；`test/fake-desktop.js` 的微信搜索框换成真微信的样子（没有边线、框里有放大镜），加了托盘、单独的聊天窗口、再开一个要重新登录。
 - 小窗、窗口、操作逻辑：`core/mind.js`、`core/mind-worker.js`（新）、`core/pc.js`（pc_window、afterView、tipWait、按键串）、`core/exp.js`（effOf、escNote、lookNote、winNote）、`core/sight.js`（tieBreak、onPerceive）、`core/sight-redraw.js`（可以给算过的分块和字色）、`core/agent.js`（卡住才停）、`grid/app/pcwin.js`（小窗、窗口信息、工作区）、`grid/app/renderer/mind.html`（新）；`test/fake-desktop.js` 加了拖标题栏、拉右下角、双击最大化、Win+方向键、贴靠、侧栏换页、小窗。
 

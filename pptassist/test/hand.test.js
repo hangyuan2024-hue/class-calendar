@@ -75,11 +75,11 @@ async function until(fn, ms = 8000, step = 50) { const end = Date.now() + ms; wh
     const inj = []; const inject = async (ev) => { inj.push({ t: Date.now(), ev }); return {}; };
     await h.start();
     const t0 = Date.now();
-    await h.act({ kind: "click", x: 0.5, y: 0.5, label: "播放" }, [{ t: "move", x: 0.5, y: 0.5 }, { t: "down", b: 0, x: 0.5, y: 0.5 }, { t: "up", b: 0, x: 0.5, y: 0.5 }], inject);
+    await h.act({ kind: "click", x: 0.5, y: 0.5, label: "播放" }, [{ t: "move", x: 0.2, y: 0.2 }, { t: "sleep", ms: 20 }, { t: "move", x: 0.35, y: 0.35 }, { t: "sleep", ms: 20 }, { t: "move", x: 0.5, y: 0.5 }, { t: "sleep", ms: 100 }, { t: "down", b: 0, x: 0.5, y: 0.5 }, { t: "sleep", ms: 50 }, { t: "up", b: 0, x: 0.5, y: 0.5 }], inject);
     const show = log.find((l) => l.e.op === "show"), clickB = inj.find((b) => b.ev.some((e) => e.t === "down"));
     assert.ok(show && show.e.kind === "click" && show.e.text === "点击「播放」" && show.e.from && show.e.x === 0.5, JSON.stringify(show && show.e));
     assert.ok(show.t <= inj[0].t, "先亮意图，再动");
-    assert.ok(inj.length >= 2 && inj[0].ev.every((e) => e.t === "moveq" || e.t === "sleep"), "光标先滑过去（老师看得见它往哪去；途中的移动不逐步核对，光标不来回跳）");
+    assert.ok(inj.length >= 2 && inj[0].ev.every((e) => e.t === "move" || e.t === "sleep") && clickB.ev[0].t === "sleep", "光标先沿着路线走过去（老师看得见它往哪去），到了停一下再按");
     assert.ok(clickB.t - t0 >= 200 && clickB.t - t0 < 600, "预览约 0.2 秒就点：" + (clickB.t - t0) + "ms");
     const iClear = log.findIndex((l) => l.e.op === "clear");
     assert.ok(iClear > 0 && log[iClear].t <= clickB.t, "老电脑：点之前收起意图层（不然截屏会截到它）");
@@ -268,8 +268,9 @@ async function until(fn, ms = 8000, step = 50) { const end = Date.now() + ms; wh
     // 3) 光标滑到以后不再跳回起点再走一遍
     const clicks = d.st.inputLog.filter((l) => l.kinds.includes("down"));
     for (const c of clicks) { const dn = c.ev.find((e) => e.t === "down"); assert.ok(!c.first || Math.hypot(c.first.x - dn.x, c.first.y - dn.y) < 0.01, "点击那一批从目标上开始，不从起点再走：" + JSON.stringify(c.first) + " → " + JSON.stringify(dn)); }
-    const glides = d.st.inputLog.filter((l) => l.kinds.includes("moveq"));
-    assert.ok(glides.length >= 1 && glides.every((g) => g.kinds.every((k) => k === "moveq" || k === "sleep")), "光标真的滑过去（以前是一下瞬移到目标），途中的移动不逐步核对");
+    const paths = d.st.inputLog.filter((l) => l.kinds.length && l.kinds.every((k) => k === "move" || k === "sleep") && l.kinds.filter((k) => k === "move").length >= 3);
+    assert.ok(paths.length >= 1, "光标沿着一条路线走过去（不是一下瞬移到目标）：" + JSON.stringify(d.st.inputLog.map((l) => l.kinds.join(","))).slice(0, 600));
+    for (const c of clicks) { const i = c.kinds.indexOf("down"), dwell = c.ev.slice(0, i).filter((e) => e.t === "sleep").reduce((t, e) => t + e.ms, 0); assert.ok(dwell >= 90, "到了先停一下再按（软件和人都看得见「到了」）：" + dwell + "ms"); }
     for (const c of clicks) { const i = c.kinds.indexOf("down"); assert.ok(c.kinds[i + 1] === "sleep" && c.kinds[i + 2] === "up", "按下以后按住几十毫秒再松（以前按下立刻松开）：" + c.kinds.join(",")); }
     const typed = d.st.inputLog.find((l) => l.kinds.filter((k) => k === "text").length === 2);
     assert.ok(typed && typed.kinds.join(",") === "text,sleep,text", "「晴天」一个字一个字打（以前一整段一瞬间涌进去）：" + (typed && typed.kinds.join(",")));

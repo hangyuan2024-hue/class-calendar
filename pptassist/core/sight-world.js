@@ -46,6 +46,9 @@ function mergeRects(rs) {
   }
   return out;
 }
+// 在窗口的哪一片：顶部栏 / 底部栏 / 左侧栏 / 右侧栏 / 主区域（pc_see 和大脑 core/brain.js 都按这个分）
+const ZONES = ["顶部栏", "左侧栏", "主区域", "右侧栏", "底部栏"];
+function ZONE(e, base) { const fx = (cx(e.box) - base.x) / base.w, fy = (cy(e.box) - base.y) / base.h; return fy < 0.12 ? "顶部栏" : fy > 0.88 ? "底部栏" : fx < 0.2 ? "左侧栏" : fx > 0.8 ? "右侧栏" : "主区域"; }
 const HEADER = /^(#|序号|标题|歌曲|歌名|歌手|时长|专辑|名称|名字|大小|修改日期|日期|类型|操作|状态|作者|时间|来源|热度|播放量)$/;
 
 function create(o = {}) {
@@ -423,7 +426,7 @@ function create(o = {}) {
   function describe(opt = {}) {
     const base = opt.scope || win || { x: 0, y: 0, w: W, h: H };
     const all = list(base).filter((e) => !(e.kind === "text" && e.owner && els.has(e.owner)) && (e.label || CLICKY.has(e.kind)));
-    const zoneOf = (e) => { const fx = (cx(e.box) - base.x) / base.w, fy = (cy(e.box) - base.y) / base.h; return fy < 0.12 ? "顶部栏" : fy > 0.88 ? "底部栏" : fx < 0.2 ? "左侧栏" : fx > 0.8 ? "右侧栏" : "主区域"; };
+    const zoneOf = (e) => ZONE(e, base);
     const KN = { text: "字", button: "按钮", input: "输入框", icon: "图标", item: "列表项", tab: "标签", menu: "菜单", link: "链接", check: "勾选", radio: "单选", combo: "下拉", slider: "滑块", bar: "条", doc: "文档", menubar: "菜单栏", toggle: "开关" };
     // 一个东西后面附的小注：灰字 / 蓝字（同一列里有的灰有的不灰才说）、像是关闭、经验说点了会怎样（opt.note）
     const tag = (e) => {
@@ -477,4 +480,4 @@ function create(o = {}) {
   };
 }
 
-module.exports = { create, kindFit, iou, inside, covers, cx, cy, isect, mergeRects };
+module.exports = { create, kindFit, iou, inside, covers, cx, cy, isect, mergeRects, zoneOf: ZONE, ZONES };

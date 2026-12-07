@@ -166,12 +166,12 @@ const by = (T, n) => T.find((t) => t.name === n);
   let n = x.pick("讲讲二次函数的顶点式");
   assert.ok(!n.has("pc_click") && !n.has("cmd_run"), "讲题不带操作电脑的工具");
   n = x.pick("帮我放首歌");
-  assert.ok(n.has("pc_media") && n.has("pc_open") && n.has("cmd_run") && !n.has("edit_slide"), [...n].join(","));
+  assert.ok(n.has("pc_do") && !n.has("pc_click") && !n.has("pc_media") && n.has("cmd_run") && !n.has("edit_slide"), "模型只看见大脑（pc_do 看和做），手眼是本机的：" + [...n].join(","));
   n = x.pick("帮我装一下 python 环境，写个爬虫跑起来");
   assert.ok(n.has("cmd_run") && n.has("file_write") && !n.has("pc_click"), [...n].join(","));
   // 几个软件里分别做、做完还要衔接：带上宏观并行（core/conductor.js）；一件事不带
   n = x.pick("在酷狗里找周杰伦的歌单，同时在WPS里建个表，再把歌名填进去发给张三");
-  assert.ok(n.has("multi_task") && n.has("pc_click"), "几个软件里分别做：带 multi_task：" + [...n].join(","));
+  assert.ok(n.has("multi_task") && n.has("pc_do"), "几个软件里分别做：带 multi_task：" + [...n].join(","));
   assert.ok(!x.pick("帮我放首歌").has("multi_task"), "一件事不带 multi_task");
   assert.ok(typeof x.conductor === "function" && x.conductor() && typeof x.conductor().start === "function", "操控台拿得到指挥");
   // 真的跑一遍：同意一次，四步做完
@@ -187,8 +187,8 @@ const by = (T, n) => T.find((t) => t.name === n);
   assert.ok(ev.some((e) => e.vk === 179 && e.down), "按了播放键");
   assert.equal(asked4.length, 1, "整件事只问了一次");
   assert.equal(barState, "idle", "整件事做完：捞小智的窗口恢复（做的过程中一直缩着，不再 8 秒就自己弹回来）");
-  assert.match(sys, /操作电脑/); assert.match(sys, /pc_media/); assert.match(sys, /工作区/);
-  assert.ok(toolNames.includes("pc_media") && toolNames.includes("cmd_run"));
+  assert.match(sys, /操作电脑/); assert.match(sys, /k playpause/); assert.match(sys, /工作区/);
+  assert.ok(toolNames.includes("pc_do") && toolNames.includes("cmd_run") && !toolNames.includes("pc_media"), "模型只看见大脑：" + toolNames.join(","));
   // 看不见屏幕又读不出按钮:别空转到 40 步,几次之后强停,把原因告诉老师(agent 的 halt)
   {
     let finds = 0;

@@ -1,0 +1,109 @@
+// 大脑（core/brain.js）：和模型说紧凑的机器语言；手：走过去、停一下再按；预览框画的就是要点的
+//   1. 一屏：按片、按阅读顺序，列表一行一组、表头一组；不给坐标；比旁边灰的标 ~（行上也标）；比整屏的 pc_see 短得多
+//   2. 只说变化；#编号挪了地方照样点得到；一段程序一口气做完；卡住了说停在哪一步
+//   3. 看不清的主动凑近看（没字、认不准的图标，鼠标移上去看提示，看过记住）；z #编号 凑近看
+//   4. 点过两首灰的歌都没音源：没点过的灰歌标出「点了多半弹…」，不灰的、整列都灰的行号不标（不写死「灰 = 不能放」）
+//   5. 手：光标沿路线走过去，到了停一下再按；点之前目标挪了，预览框跟着挪
+"use strict";
+const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path");
+const PC = require("../core/pc"), FD = require("./fake-desktop"), BRAIN = require("../core/brain"), HAND = require("../core/hand");
+const ok = (m) => console.log("✓ " + m);
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "brain-"));
+const mk = (opt = {}, po = {}) => { const d = FD.create({ mind: false, ...opt }); const pc = PC.create({ driver: d.drv, workdir: po.dir || tmp(), rng: () => 0.5, sight: true, debugFind: false, ...po }); const T = pc.tools({ look: null }); return { d, pc, go: (a) => T.find((t) => t.name === "pc_do").run(a), T }; };
+const idOf = (text, label) => { const m = new RegExp("#(\\d+)[a-zA-Z]* " + label + "(?=[~%*^!…, \\]→]|$)", "m").exec(text); return m ? +m[1] : null; };
+
+(async () => {
+  // ---------- 1. 一屏 ----------
+  {
+    const { d, pc, go, T } = mk({ gray: ["晴天", "夜曲"] }, { leanIn: false });
+    d.st.search = "周杰伦"; d.st.page = "results"; d.st.results = FD.SONGS.slice(); await d.waitIdle();
+    const r = await go({}), s = r.forModel;
+    assert.ok(/^@酷狗音乐/.test(s) && /hdr\[#\d+ 歌曲~?, #\d+ 歌手, #\d+ 专辑, #\d+ 时长\]/.test(s), "表头一组：\n" + s);
+    assert.ok(/r1~\[[^\]]*晴天~/.test(s) && /r2\[[^\]]*七里香[^\]]*\]/.test(s) && !/r2~/.test(s), "列表一行一组；比旁边灰的歌名标 ~，行上也标：\n" + s);
+    assert.ok(!/@\d+,\d+/.test(s), "不给坐标（位置本机记着，模型只说编号）");
+    const old = String((await T.find((t) => t.name === "pc_see").run({})).screen);
+    assert.ok(s.length < old.length * 0.75, `比 pc_see 短：${s.length} 对 ${old.length} 字`);
+    ok(`一屏：表头、列表一行一组、比旁边灰的标 ~（行上也标）、不给坐标；${s.length} 字（同一屏 pc_see ${old.length} 字）`);
+    pc.stop();
+  }
+  // 一段 scene 单独看：弹窗先说、背后的不列；广告里的标 AD
+  {
+    const W = { x: 0, y: 0, w: 1000, h: 800 }, box = (x, y) => ({ x, y, w: 60, h: 20 });
+    const sc = BRAIN.scene({ base: W, title: "X", els: [{ id: 1, kind: "button", label: "确定", box: box(400, 400), inPanel: true }, { id: 2, kind: "text", label: "背后的字", box: box(100, 300), blocked: true }, { id: 3, kind: "button", label: "立即领取", box: box(800, 600), inAd: true }], overlay: { say: "要保存吗" } });
+    assert.ok(/^! 弹窗 "要保存吗"（背后点不了，挡着 1 个）/m.test(sc.text) && /#1b 确定/.test(sc.text) && !/背后的字/.test(sc.text), sc.text);
+    const sc2 = BRAIN.scene({ base: W, title: "X", els: [{ id: 3, kind: "button", label: "立即领取", box: box(800, 600), inAd: true }] });
+    assert.ok(/#3b 立即领取 AD/.test(sc2.text), sc2.text);
+    ok("弹窗挡着：先说弹窗、背后的不给编号；广告里的标 AD");
+  }
+
+  // ---------- 2. 变化、编号、一段程序 ----------
+  {
+    const { d, pc, go } = mk({ app: "wechat" }, { leanIn: false });
+    const s0 = (await go({})).forModel;
+    let r = await go({ steps: "w 0.1s" });
+    assert.ok(/^ok 1\/1/.test(r.forModel) && /= 没变$/.test(r.forModel), "没变就说没变：\n" + r.forModel);
+    // 一段程序：搜李四、打开、发一句话，等它出现
+    r = await go({ steps: 't "李四" in T2 enter; w +"李四"; t "下午三点开会" in T1 enter => +"下午三点开会"' });
+    assert.ok(r.ok && r.done === 3 && d.st.chat === "李四" && d.st.chats["李四"].slice(-1)[0].text === "下午三点开会", "一段程序做完三步：" + r.forModel);
+    // 卡住：说停在哪一步、前面做完几步
+    r = await go({ steps: "c #12; c #99999" });
+    assert.ok(!r.ok && /^✗ 第 2 步（click）：.*#99999 已经不在屏幕上了.*（前 1 步做完了）/.test(r.forModel), "卡住了说清停在哪：" + r.forModel.split("\n")[0]);
+    // #编号挪了地方照样点得到（列表滚了：世界模型一直跟着它）
+    const s1 = (await go({ full: true })).forModel, n = idOf(s1, "文件传输助手");
+    assert.ok(n, s1);
+    d.st.listScroll = 20; await d.waitIdle();
+    r = await go({ steps: "c #" + n });
+    assert.ok(r.ok && d.st.chat === "文件传输助手", "挪了地方的 #" + n + " 照样点到：" + r.forModel.split("\n")[0]);
+    ok("只说变化（没变就「= 没变」）；一段程序三步做完；卡住了说停在第几步；#编号挪了地方照样点得到");
+    pc.stop(); void s0;
+  }
+
+  // ---------- 3. 凑近看 ----------
+  {
+    const { d, pc, go } = mk({ glyphs: "line" }, {});   // 线条图标、鼠标移上去有提示的酷狗
+    d.st.inputLog.length = 0;
+    const s = (await go({})).forModel;
+    const hovers = d.st.inputLog.filter((l) => l.kinds.includes("move") && !l.kinds.includes("down"));
+    assert.ok(hovers.length >= 1 && !d.st.inputLog.some((l) => l.kinds.includes("down")), "看一眼时，看不清的图标先凑近看了（鼠标移上去，没点任何东西）：" + hovers.length + " 次\n" + s);
+    const n = idOf(s, "(后退|前进|刷新|主菜单)") || +(/#(\d+)i/.exec(s) || [])[1];
+    const r = await go({ steps: "z #" + n });
+    assert.ok(r.ok && new RegExp("#" + n + " 提示「").test(r.forModel), "z #编号：说凑近看到的提示：" + r.forModel.split("\n").slice(0, 2).join(" | "));
+    pc.stop();
+    ok(`看不清的图标：看一眼时主动凑近看了 ${hovers.length} 个（鼠标移上去看提示，不点）；z #编号 叫它凑近看，回提示的字`);
+  }
+
+  // ---------- 4. 灰的歌：学出来的，不是写死的 ----------
+  {
+    const { d, pc, go } = mk({ gray: ["告白气球", "晴天", "夜曲", "搁浅"] }, { leanIn: false });
+    let r = await go({ steps: 't "周杰伦" in 搜索框 enter; w +"晴天"' });
+    for (const g of ["告白气球", "晴天"]) { r = await go({ full: true }); await go({ steps: "dc #" + idOf(r.forModel, g) }); await go({ steps: "back" }); }
+    const s = (await go({ full: true })).forModel;
+    const row = (name) => (s.match(new RegExp("r\\d+~?\\[[^\\]]*" + name + "[^\\]]*\\]")) || [""])[0];
+    assert.ok(/夜曲~ →点了多半弹「歌曲暂无音源」/.test(row("夜曲")) && /搁浅~ →点了多半弹/.test(row("搁浅")), "没点过的灰歌标出会弹框：\n" + row("夜曲"));
+    assert.ok(!/→/.test(row("七里香")) && !/#\d+ \d+ →/.test(s), "不灰的歌、整列都灰的行号不标（按「比旁边灰」分类）：\n" + row("七里香"));
+    pc.stop(); void d;
+    ok("点过两首灰的歌都没音源：没点过的灰歌标出「点了多半弹…」；不灰的、整列都灰的行号不标");
+  }
+
+  // ---------- 5. 手 ----------
+  {
+    const { d, pc, T } = mk({ app: "wechat" }, { leanIn: false });
+    await T.find((t) => t.name === "pc_see").run({});
+    d.st.inputLog.length = 0;
+    await T.find((t) => t.name === "pc_find").run({ what: "文件传输助手" }); await d.waitIdle();
+    const c = d.st.inputLog.find((l) => l.kinds.includes("down")), path0 = d.st.inputLog.filter((l) => l.kinds.every((k) => k === "move" || k === "sleep") && l.kinds.filter((k) => k === "move").length >= 3);
+    const dwell = c.ev.slice(0, c.kinds.indexOf("down")).filter((e) => e.t === "sleep").reduce((t, e) => t + e.ms, 0);
+    assert.ok(path0.length >= 1 && dwell >= 90, "走过去（不一下跳到），到了停 " + dwell + "ms 再按");
+    pc.stop();
+    // 点之前目标挪了：圈和框一起挪
+    const shows = [], drv = { handCaps: async () => ({ overlay: true, captureSafe: true, hooks: false }), intent: (e) => shows.push(e) };
+    const h = HAND.create({ driver: drv, cursor: () => ({ x: 0.1, y: 0.1 }), lead: { click: 40 } });
+    await h.start();
+    await h.act({ kind: "click", x: 0.5, y: 0.5, box: { x: 0.45, y: 0.48, w: 0.1, h: 0.04 }, retarget: async () => ({ dx: 0.1, dy: 0.05 }) }, [{ t: "move", x: 0.5, y: 0.5 }, { t: "sleep", ms: 100 }, { t: "down", b: 0, x: 0.5, y: 0.5 }, { t: "up", b: 0, x: 0.5, y: 0.5 }], async () => ({}));
+    const last = shows.filter((e) => e.op === "show").slice(-1)[0];
+    assert.ok(Math.abs(last.x - 0.6) < 1e-9 && Math.abs(last.box.x - 0.55) < 1e-9 && Math.abs(last.box.y - 0.53) < 1e-9, "预览的圈和框一起挪到新位置：" + JSON.stringify(last));
+    ok("手：光标沿路线走过去，到了停一下再按；点之前目标挪了，预览的圈和框一起挪（不再一个在新地方、一个在老地方）");
+  }
+  console.log("大脑：全部通过");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

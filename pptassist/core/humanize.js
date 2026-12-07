@@ -22,10 +22,16 @@ function create(opt = {}) {
   function pathTo(x, y, o = {}) {
     x = clamp01(x); y = clamp01(y);
     const ev = [];
-    if (!on) { ev.push({ t: "move", x, y }); cur = { x, y }; return ev; }
     const ar = o.aspect || 16 / 9;
     const dx = x - cur.x, dy = (y - cur.y) * ar, d = Math.hypot(dx, dy);
-    if (d < 1e-4) { ev.push({ t: "move", x, y }); return ev; }
+    if (d < 1e-4) { ev.push({ t: "move", x, y }); cur = { x, y }; return ev; }
+    // 不拟人也要「走过去」：光标一下跳到目标，人眼跟不上、像没等光标到就点了，软件也收不到中途的移动。
+    //   不拟人 = 直线、缓入缓出、不抖不绕、用时只看距离（120 毫秒 + 每一屏宽 420 毫秒）
+    if (!on) {
+      const n = Math.max(4, Math.min(24, Math.round(d * 30) + 3)), total = 120 + d * 420, sx = cur.x, sy = cur.y;
+      for (let i = 1; i <= n; i++) { const t = ease(i / n); ev.push({ t: "move", x: i === n ? x : clamp01(sx + (x - sx) * t), y: i === n ? y : clamp01(sy + (y - sy) * t) }); if (i < n) ev.push({ t: "sleep", ms: Math.round(total / n) }); }
+      cur = { x, y }; return ev;
+    }
     const steps = Math.max(6, Math.min(42, Math.round(d * 46) + 5));
     // 二次贝塞尔:控制点在中点往垂直方向偏一点(走一条浅弧,不是直线)
     const mx = (cur.x + x) / 2, my = (cur.y + y) / 2, nx = -dy / d / ar, ny = dx / d, bend = (rnd() - 0.5) * d * R(0.08, 0.2);
@@ -53,8 +59,9 @@ function create(opt = {}) {
 
   function click(x, y, o = {}) {
     const b = o.b || 0, ev = pathTo(x, y, o);
-    if (!on) { for (let i = 0; i < (o.double ? 2 : 1); i++) ev.push({ t: "down", b, x, y }, { t: "up", b, x, y }); return ev; }
-    ev.push({ t: "sleep", ms: Math.round(R(40, 110)) });   // 到了先停一下再按
+    // 到了先停一下再按：软件要先收到「鼠标在我上面了」，人眼也要看得见「到了」
+    ev.push({ t: "sleep", ms: on ? Math.round(R(90, 170)) : 120 });
+    if (!on) { for (let i = 0; i < (o.double ? 2 : 1); i++) { if (i) ev.push({ t: "sleep", ms: 90 }); ev.push({ t: "down", b, x, y }, { t: "sleep", ms: 40 }, { t: "up", b, x, y }); } return ev; }
     const hit = () => { const jx = jig(x, 0.001), jy = jig(y, 0.001); ev.push({ t: "down", b, x: jx, y: jy }, { t: "sleep", ms: Math.round(R(45, 110)) }, { t: "up", b, x: jx, y: jy }); };
     hit();
     if (o.double) { ev.push({ t: "sleep", ms: Math.round(R(80, 150)) }); hit(); }

@@ -533,6 +533,18 @@ function create(o = {}) {
     stat.finds++;
     const T0 = now(), P = RELATE.parse(String(what || "").slice(0, 60));
     const st = await perceive();
+    // 按编号要：「#12」= 世界模型一直跟着的那一个（挪了地方也还是它，不用再按名字找）；「S1 / T1」= 能滚 / 能打字的那一块
+    const id = String(what || "").trim().match(/^#(\d+)$/), rg = String(what || "").trim().match(/^([ST])(\d+)$/i);
+    if (id) {
+      const e = world.get(+id[1]);
+      if (!e || !e.box) return { found: false, why: `#${id[1]} 已经不在屏幕上了（界面变了）`, ms: now() - T0 };
+      stat.local++; return pack(e, "按编号", true, { perceiveMs: st.total, tok: 0, ms: now() - T0 });
+    }
+    if (rg) {
+      const r = (structMemo ? structMemo.regions : []).find((q) => q.id === rg[1].toUpperCase() + rg[2]);
+      if (!r) return { found: false, why: `${rg[0]} 现在没有这一块`, ms: now() - T0 };
+      return pack({ id: 0, label: r.id, kind: r.role === "type" ? "input" : "region", box: r.rect }, "按编号（" + (r.role === "type" ? "能打字的地方" : "能滚的一块") + "）", true, { perceiveMs: st.total, tok: 0, ms: now() - T0 });
+    }
     // 「关闭广告 / 关掉广告 / 跳过广告」：先找广告自己的小 × 和「跳过」（别点成窗口的 ×）
     if (!opt.noLang && LANG_ON && /广告/.test(String(what)) && (LANG.meaningsIn(what).includes("close") || /关|跳过|不看/.test(String(what)))) {
       const ads = adsOf(), a = ads.find((q) => q.skip || q.close);
