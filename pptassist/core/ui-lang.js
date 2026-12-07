@@ -161,10 +161,15 @@ function meaningOfWords(s) {
   return best;
 }
 // 要找的东西里提到了哪些意思（「打开微信的设置」→ [settings]；「点右上角的叉」→ [close]）
+const WHOLE = new Map();
+const wholeOf = (ic) => { let r = WHOLE.get(ic.id); if (!r) { r = new RegExp("^(?:" + ic.words.source + ")$", ic.words.flags.replace("g", "")); WHOLE.set(ic.id, r); } return r; };
 function meaningsIn(q) {
   const s = String(q || ""); if (!s) return [];
   const out = [];
-  for (const ic of ICONS) if ((ic.words && ic.words.test(s)) || (ic.say && s.includes(ic.say))) out.push(ic.id);
+  // 要找的整个就是这个意思才算（「聊天」「设置按钮」「右上角的设置」）；只是含着这个字的另一样东西不算
+  //   （「消息通知」不是聊天图标，「发送文件」不是文件夹，「播放全部」不是播放键）。说了画的是什么（「对话气泡」）照样算
+  const core = s.split("的").pop().replace(/\s+/g, "").replace(/(按钮|图标|键|框|栏|那个|这个|一下)+$/g, "") || s;
+  for (const ic of ICONS) if ((ic.words && wholeOf(ic).test(core)) || (ic.say && s.includes(ic.say))) out.push(ic.id);
   if (/叉|×|✕/.test(s) && !out.includes("close")) out.push("close");
   if (/齿轮/.test(s) && !out.includes("settings")) out.push("settings");
   if (/放大镜/.test(s) && !out.includes("search")) out.push("search");

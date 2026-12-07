@@ -489,24 +489,16 @@ function create(o = {}) {
   // 这个东西点了通常是哪一种（次数最多的那种，至少点过 2 次、过半才算）
   function effMain(E) { const F = E && E.eff; if (!F) return null; const tot = Object.values(F).reduce((x, y) => x + y, 0); if (tot < 2) return null; const [k, n] = Object.entries(F).sort((p, q) => q[1] - p[1])[0]; return n / tot > 0.5 ? k : null; }
   function effOfEl({ app, win, el } = {}) { const b = book(app); if (!b || !el) return null; const k = canonKey(b, el, relOf(el, win), null, null, win); const E = b.els[k]; return E ? { eff: effMain(E), esc: E.esc || null } : null; }
-  // ---------- 每个按钮是干什么的：为了找什么点过它、有用没用；点开以后怎么关最快 ----------
-  //   goal：为了找「设置」点了「聊天信息」，冒出来的里面没有设置 → miss；有 → hit。下次找设置，miss 过、没 hit 过的不再先点
-  const gk = (g) => TXT.norm(String(g || "")).slice(0, 16);
-  function goalNote({ app, win, el, goal, hit } = {}) {
-    const b = book(app), g = gk(goal); if (!b || !el || !g) return null;
-    const E = upsert(b, el, win), G = E.goal || (E.goal = {}), X = G[g] || (G[g] = { hit: 0, miss: 0 });
-    if (hit) X.hit++; else X.miss++;
-    // 就是为了找它点的、它真出来了：把它记进「点了以后冒出来的」（屏幕上认字认错一两个——「设罝」——也照样按记忆走得到）
-    if (hit) { const rv = E.rv || (E.rv = {}); rv[g] = (rv[g] || 0) + 1; if (!E.rvN || E.rvN < rv[g]) E.rvN = rv[g]; const raw = E.rvRaw || (E.rvRaw = {}); if (!raw[g]) raw[g] = String(goal).slice(0, 16); }
-    const ks = Object.keys(G); if (ks.length > 30) delete G[ks.sort((p, q) => (G[p].hit + G[p].miss) - (G[q].hit + G[q].miss))[0]];
-    touch(b); return { ...X };
-  }
-  function goalOf({ app, win, el, goal } = {}) {
-    const b = book(app), g = gk(goal); if (!b || !el || !g) return null;
-    const E = b.els[canonKey(b, el, relOf(el, win), null, null, win)]; if (!E || !E.goal) return null;
-    if (E.goal[g]) return { ...E.goal[g] };
-    for (const [k, v] of Object.entries(E.goal)) if (TXT.sim(k, g) >= 0.85) return { ...v };
-    return null;
+  // ---------- 点了它以后找到了要的：把要的记进「点了以后冒出来的」 ----------
+  //   只记成功（正面的证据）。「点它对找 X 没用」不另外记：点它冒出来什么已经记着，用的时候一比就知道，
+  //   而且东西常常藏在两层以下（≡ → 设置 → 消息通知），第一层里没有不等于点它没用。
+  //   用要找的那几个字记（屏幕上把字认错一两个——「设罝」——下次照样按记忆走得到）
+  function foundVia({ app, win, el, goal } = {}) {
+    const b = book(app), g = TXT.norm(String(goal || "")).slice(0, 16); if (!b || !el || !g) return null;
+    const E = upsert(b, el, win), rv = E.rv || (E.rv = {});
+    rv[g] = (rv[g] || 0) + 1; if (!E.rvN || E.rvN < rv[g]) E.rvN = rv[g];
+    const raw = E.rvRaw || (E.rvRaw = {}); if (!raw[g]) raw[g] = String(goal).slice(0, 16);
+    touch(b); return rv[g];
   }
   // 点开的东西怎么关最快：esc 按 Esc / reclick 再点它一下 / back 点「返回」/ close 点新冒出来的那个 ×
   const UNDO = ["esc", "reclick", "close", "back"];
@@ -520,7 +512,7 @@ function create(o = {}) {
     return [...UNDO].sort((p, q) => sc(q) - sc(p));
   }
   // 屏幕上这个东西是干什么的（一句话，给模型看）：点开是什么、为了找什么点过没用
-  function meaning({ app, win, el, goal } = {}) {
+  function meaning({ app, win, el } = {}) {
     const b = book(app); if (!b || !el) return null;
     const E = b.els[canonKey(b, el, relOf(el, win), null, null, win)]; if (!E) return null;
     const parts = [];
@@ -531,8 +523,6 @@ function create(o = {}) {
     else if (ef === "window") parts.push("换到另一个窗口");
     else if (ef === "none" || (E.ev && E.ev.no + E.ev.fail >= 2 && !(E.ev.ok + E.ev.user))) parts.push("点了没反应");
     else if (shown.length) parts.push("点开有：" + shown.join("、"));
-    const g = gk(goal);
-    if (g && E.goal) { const X = E.goal[g] || Object.entries(E.goal).find(([k]) => TXT.sim(k, g) >= 0.85)?.[1]; if (X && X.miss && !X.hit) parts.push(`找「${goal}」时点过 ${X.miss} 次，没用`); else if (X && X.hit) parts.push(`找「${goal}」就是它`); }
     return parts.length ? parts.join("；") : null;
   }
   // 点它以后多久稳下来、点了几次都管用：{ ms, n, ok }
@@ -1046,7 +1036,7 @@ function create(o = {}) {
   }
 
   return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book,
-    predict, hint, demo, closed, routeHere, reveal, revealFail, effOf, escNote, effOfEl, expectShows, reactOf, goalNote, goalOf, undoNote, undoPlan, meaning, lookNote, lookOf, winNote, winOf, typeNote, typeOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
+    predict, hint, demo, closed, routeHere, reveal, revealFail, effOf, escNote, effOfEl, expectShows, reactOf, foundVia, undoNote, undoPlan, meaning, lookNote, lookOf, winNote, winOf, typeNote, typeOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
 }
 
 module.exports = { create, belief, roleOf, catOf, ROLES, W };

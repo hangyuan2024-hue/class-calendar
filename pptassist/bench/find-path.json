@@ -1,0 +1,44 @@
+{
+ "A 两层以下（消息通知）": {
+  "firstOk": true,
+  "refused": 0,
+  "stuck": false,
+  "firstMs": 3608,
+  "nextOk": true,
+  "nextByMemory": true,
+  "nextClicks": 3,
+  "nextMs": 4879
+ },
+ "B 没名字的 ⋯ 里、认错字（设置）": {
+  "firstOk": true,
+  "refused": 0,
+  "stuck": false,
+  "firstMs": 4029,
+  "nextOk": true,
+  "nextByMemory": true,
+  "nextClicks": 2,
+  "nextMs": 3287
+ },
+ "C 只含着图标字的名字（屏幕上没有）": [
+  {
+   "what": "消息通知",
+   "claimedFound": false,
+   "clicks": 0
+  },
+  {
+   "what": "发送文件",
+   "claimedFound": false,
+   "clicks": 0
+  },
+  {
+   "what": "播放全部",
+   "claimedFound": false,
+   "clicks": 0
+  },
+  {
+   "what": "消息免打扰",
+   "claimedFound": false,
+   "clicks": 0
+  }
+ ]
+}
