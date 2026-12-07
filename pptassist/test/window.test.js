@@ -197,7 +197,7 @@ function session(dir, opt = {}, extra = {}) {
     for (const [lab, mess, want] of [["看完以后窗口被挪了", (d) => d.moveWin(-120, 60), "李四"], ["看完以后列表被筛掉了", (d) => { d.st.wsearch = "张"; }, null]]) {
       const { d, pc, by } = session(fs.mkdtempSync(path.join(os.tmpdir(), "waim-")));
       const see = await by("pc_see").run({});
-      const m = /(\d+) \[字\] 李四 @(\d+),(\d+)/.exec(see.screen); assert.ok(m, "pc_see 里有李四");
+      const m = /(\d+) \[字\] 李四(?:（[^）]*）)? @(\d+),(\d+)/.exec(see.screen); assert.ok(m, "pc_see 里有李四");
       mess(d); await d.waitIdle();
       const r = await by("pc_click").run({ x: +m[2], y: +m[3] }); await d.waitIdle();
       if (want) assert.ok(d.st.chat === want && /跟着挪过去点/.test(r.note), lab + "：" + JSON.stringify(r));
@@ -227,6 +227,42 @@ function session(dir, opt = {}, extra = {}) {
     pc.stop();
   }
   ok("小窗实时、从理解生成：看完一眼 0.25 秒内画出来；点之前先画出按记忆猜会冒出什么；画出光标；每次生成主线程上最多十几毫秒");
+
+  // ---------- 11. 老师来救场：当成帮忙，马上说看懂了什么 ----------
+  {
+    const notes = [];
+    const { d, pc, by } = session(fs.mkdtempSync(path.join(os.tmpdir(), "wresc-")), { settingsIn: "info" }, { notify: (m) => notes.push({ t: Date.now(), m }) });
+    await by("pc_see").run({});
+    const r0 = await by("pc_find").run({ what: "设置", learn: false }); await d.waitIdle();
+    assert.ok(!r0.found, "先卡住：找不到设置");
+    if (d.st.menu) { await by("pc_keys").run({ keys: "esc" }); await d.waitIdle(); }
+    const orig = d.drv.intent; let fired = false, tBack = 0, tLast = 0;
+    d.drv.intent = (e) => { orig(e); if (!fired && e.op === "show") { fired = true; setTimeout(async () => {
+      const m = d.where((w) => w.name === "聊天信息"); d.user({ k: "d", x: m.x / d.W, y: m.y / d.H }); await wait(400);
+      const st = d.where((w) => /设/.test(w.text || "") && w.x > 1200); d.user({ k: "d", x: st.x / d.W, y: st.y / d.H }); tLast = Date.now(); await wait(200);
+      // 挪鼠标回到捞小智那边（一直在动），再点一下捞小智的窗口
+      for (let i = 0; i < 30; i++) { d.user({ k: "m", x: 0.2 + i * 0.01, y: 0.5 + (i % 3) * 0.02 }); await wait(100); }
+      tBack = Date.now(); d.user({ k: "d", x: 0.05, y: 0.5, self: true });
+    }, 50); } };
+    const r = await by("pc_find").run({ what: "设置", learn: false });
+    const tDone = Date.now();
+    assert.ok(r.interrupted && r.purpose === "help" && /卡住|没找到/.test(r.purposeWhy) && r.next !== "wait" && !/还在忙/.test(r.understood), "救场当成帮忙：" + JSON.stringify({ p: r.purpose, why: r.purposeWhy, u: r.understood, next: r.next }));
+    assert.ok(tLast && tDone - tLast < 3500 && (!tBack || tDone <= tBack + 1500), "老师不再点了（光挪鼠标不算忙）2 秒多就算做完：" + (tDone - tLast) + " ms");
+    assert.ok(notes.some((x) => /看你做完了/.test(x.m) && x.t <= tDone + 50), "马上在聊天里说看懂了什么：" + JSON.stringify(notes));
+    await wait(150); assert.ok(d.st.minds.some((m) => m && /我明白了/.test(m.say || "")), "小窗里也写出来");
+    pc.stop();
+  }
+  // 老师点完一直不松手地挪鼠标，没等 2.2 秒就点回捞小智：点回来那一下就算做完
+  {
+    const { d, pc, by } = session(fs.mkdtempSync(path.join(os.tmpdir(), "wresc2-")), { settingsIn: "info" });
+    await by("pc_see").run({});
+    const orig = d.drv.intent; let fired = false, tBack = 0;
+    d.drv.intent = (e) => { orig(e); if (!fired && e.op === "show") { fired = true; setTimeout(async () => { const m = d.where((w) => w.name === "聊天信息"); d.user({ k: "d", x: m.x / d.W, y: m.y / d.H }); await wait(600); tBack = Date.now(); d.user({ k: "d", x: 0.05, y: 0.5, self: true }); }, 50); } };
+    const r = await by("pc_find").run({ what: "设置", learn: false });
+    assert.ok(r.interrupted && tBack && Date.now() - tBack < 1200, "点回来就算做完：" + (Date.now() - tBack) + " ms");
+    pc.stop();
+  }
+  ok("老师来救场：我刚卡住、老师点了几下——当成帮忙（不当成他要用电脑）；老师不再点（光挪鼠标不算）2 秒多、或者点回捞小智的窗口就算做完，马上在聊天里和小窗里说看懂了什么");
 
   console.log("窗口和小窗：全部通过");
   process.exit(0);

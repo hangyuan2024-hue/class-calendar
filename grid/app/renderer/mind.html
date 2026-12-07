@@ -21,6 +21,7 @@
   .ft { flex: none; padding: 3px 8px 5px; border-top: 1px solid #2a3442; color: #9fb0c3; min-height: 30px; }
   .ft div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ft .doing { color: #ffb4b4; }
+  .ft .said { color: #8ee6b4; }
   .empty { color: #6c7a8b; text-align: center; }
   @keyframes pulse { 50% { opacity: .35; } }
   .ring { animation: pulse 1s ease-in-out infinite; }
@@ -76,6 +77,7 @@
     document.getElementById("pct").textContent = pct + "%";
     document.getElementById("ttl").innerHTML = `它眼里的<b>「${esc(m.title || m.app || "这个窗口")}」</b>${m.state ? " · " + esc(m.state) : ""}`;
     const ft = [];
+    if (m.say) ft.push(`<div class="said">${esc(m.say)}</div>`);
     if (m.doing && m.doing.label) ft.push(`<div class="doing">正要：${esc(m.doing.label)}</div>`);
     for (const l of (m.logic || []).slice(0, m.doing ? 1 : 2)) ft.push(`<div>我知道：${esc(l)}</div>`);
     if (ft.length < 2 && m.memory) ft.push(`<div>${esc(m.memory)}</div>`);

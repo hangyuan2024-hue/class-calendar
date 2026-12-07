@@ -1,0 +1,173 @@
+{
+ "at": "2026-12-06T17:50:53.781Z",
+ "engines": {
+  "上一版": {
+   "rows": [
+    {
+     "screen": "微信：聊天",
+     "rolesMs": null,
+     "els": 33,
+     "facts": 97,
+     "perEl": 2.94,
+     "cpu": 84.5,
+     "ms": 56,
+     "perCpuMs": 1.15,
+     "roleRecall": 0,
+     "colAcc": null,
+     "rolePrecision": null,
+     "gt": 22,
+     "selected": 0,
+     "colorErrMedian": 0
+    },
+    {
+     "screen": "微信：通讯录",
+     "rolesMs": null,
+     "els": 32,
+     "facts": 104,
+     "perEl": 3.25,
+     "cpu": 91,
+     "ms": 55,
+     "perCpuMs": 1.14,
+     "roleRecall": 0,
+     "colAcc": null,
+     "rolePrecision": null,
+     "gt": 24,
+     "selected": 0,
+     "colorErrMedian": 0
+    },
+    {
+     "screen": "酷狗：首页",
+     "rolesMs": null,
+     "els": 28,
+     "facts": 83,
+     "perEl": 2.96,
+     "cpu": 65.5,
+     "ms": 46,
+     "perCpuMs": 1.27,
+     "roleRecall": 0,
+     "colAcc": null,
+     "rolePrecision": null,
+     "gt": 28,
+     "selected": null,
+     "colorErrMedian": 0
+    },
+    {
+     "screen": "酷狗：搜索结果",
+     "rolesMs": null,
+     "els": 83,
+     "facts": 330,
+     "perEl": 3.98,
+     "cpu": 104.5,
+     "ms": 90,
+     "perCpuMs": 3.16,
+     "roleRecall": 0,
+     "colAcc": null,
+     "rolePrecision": null,
+     "gt": 81,
+     "selected": null,
+     "colorErrMedian": 0
+    }
+   ],
+   "total": {
+    "facts": 614,
+    "els": 176,
+    "cpu": 345.5,
+    "perEl": 3.49,
+    "perCpuMs": 1.78,
+    "roleRecall": 0,
+    "rolePrecision": null,
+    "selected": 0,
+    "colorErrMedian": 0
+   },
+   "logic": {
+    "menu": "menu",
+    "contacts": "page",
+    "ok": 2
+   }
+  },
+  "这一版": {
+   "rows": [
+    {
+     "screen": "微信：聊天",
+     "rolesMs": 0.26,
+     "els": 33,
+     "facts": 176,
+     "perEl": 5.33,
+     "cpu": 66.6,
+     "ms": 51,
+     "perCpuMs": 2.64,
+     "roleRecall": 0.955,
+     "colAcc": null,
+     "rolePrecision": 0.808,
+     "gt": 22,
+     "selected": 1,
+     "colorErrMedian": 0
+    },
+    {
+     "screen": "微信：通讯录",
+     "rolesMs": 0.24,
+     "els": 32,
+     "facts": 186,
+     "perEl": 5.81,
+     "cpu": 97.2,
+     "ms": 60,
+     "perCpuMs": 1.91,
+     "roleRecall": 0.958,
+     "colAcc": null,
+     "rolePrecision": 0.821,
+     "gt": 24,
+     "selected": 1,
+     "colorErrMedian": 0
+    },
+    {
+     "screen": "酷狗：首页",
+     "rolesMs": 0.16,
+     "els": 28,
+     "facts": 161,
+     "perEl": 5.75,
+     "cpu": 86.6,
+     "ms": 49,
+     "perCpuMs": 1.86,
+     "roleRecall": 0.929,
+     "colAcc": null,
+     "rolePrecision": 1,
+     "gt": 28,
+     "selected": null,
+     "colorErrMedian": 0
+    },
+    {
+     "screen": "酷狗：搜索结果",
+     "rolesMs": 0.33,
+     "els": 83,
+     "facts": 598,
+     "perEl": 7.2,
+     "cpu": 114.8,
+     "ms": 91,
+     "perCpuMs": 5.21,
+     "roleRecall": 0.975,
+     "colAcc": 1,
+     "rolePrecision": 1,
+     "gt": 81,
+     "selected": null,
+     "colorErrMedian": 0
+    }
+   ],
+   "total": {
+    "facts": 1121,
+    "els": 176,
+    "cpu": 365.2,
+    "perEl": 6.37,
+    "perCpuMs": 3.07,
+    "roleRecall": 0.954,
+    "rolePrecision": 0.907,
+    "selected": 1,
+    "colorErrMedian": 0
+   },
+   "logic": {
+    "menu": "menu",
+    "contacts": "page",
+    "ok": 2
+   }
+  }
+ }
+}

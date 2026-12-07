@@ -130,7 +130,9 @@ function create(o = {}) {
   const qkey = (E) => E.kind + "@" + (E.rel ? Math.min(G - 1, Math.floor((E.rel.x + E.rel.w / 2) * G)) : "?");
   const cell = (rel) => (rel ? `${Math.min(G - 1, Math.floor((rel.x + rel.w / 2) * G))},${Math.min(G - 1, Math.floor((rel.y + rel.h / 2) * G))}` : "?");
   const rawOf = (el) => String((el && (el.label || el.name || el.lex)) || "").replace(/\s+/g, " ").trim().slice(0, 16);
-  const nameOf = (el) => TXT.norm((el && (el.label || el.name || el.lex)) || "").slice(0, 24);
+  //   没名字的图标按形状叫「ico:形状码」（和「点了以后冒出来什么」里记的一样）：能按记忆走到它、两个没名字的图标不混在一起
+  const nameOf = (el) => { const n = TXT.norm((el && (el.label || el.name || el.lex)) || "").slice(0, 24); if (n) return n; return el && el.kind && el.kind !== "text" && el.shape && el.shape.key ? "ico:" + el.shape.key : ""; };
+  //   没名字的图标带上形状码（同一块地方的两个图标——最小化和「⋯」——不混成一个）
   const keyOf = (el, rel) => { const n = nameOf(el); return (n || "?" + ((el && el.kind) || "")) + "@" + cell(rel); };
   // 窗口换了大小、比例：靠左的东西相对位置会变，格子挪一两格。名字一样、都是控件（或都是字）、只挪了两格以内的，认作已经认识的那个
   //   taken：这一眼里已经用掉的编号（同一眼里两个同名的不合成一个）
@@ -304,6 +306,8 @@ function create(o = {}) {
     const b = book(app); if (!b || !el) return null;
     const E = upsert(b, el, win);
     if (res) learnRes(b, E, el, win, res, say, how === "user" ? 2 : 1);
+    // 点它以后画面多久稳下来（变了的那几次）：下次等的时候照这个来，不白等
+    if (changed === true && how !== "user" && Number.isFinite(ms) && ms > 0) { E.rt = E.rt ? Math.round(E.rt * 0.7 + ms * 0.3) : Math.round(ms); E.rtN = Math.min(50, (E.rtN || 0) + 1); }
     if (how === "user") { if (changed === false) E.ev.no++; else E.ev.user++; }
     else if (changed === true) E.ev.ok++;
     else if (changed === false) E.ev.fail++;
@@ -485,6 +489,58 @@ function create(o = {}) {
   // 这个东西点了通常是哪一种（次数最多的那种，至少点过 2 次、过半才算）
   function effMain(E) { const F = E && E.eff; if (!F) return null; const tot = Object.values(F).reduce((x, y) => x + y, 0); if (tot < 2) return null; const [k, n] = Object.entries(F).sort((p, q) => q[1] - p[1])[0]; return n / tot > 0.5 ? k : null; }
   function effOfEl({ app, win, el } = {}) { const b = book(app); if (!b || !el) return null; const k = canonKey(b, el, relOf(el, win), null, null, win); const E = b.els[k]; return E ? { eff: effMain(E), esc: E.esc || null } : null; }
+  // ---------- 每个按钮是干什么的：为了找什么点过它、有用没用；点开以后怎么关最快 ----------
+  //   goal：为了找「设置」点了「聊天信息」，冒出来的里面没有设置 → miss；有 → hit。下次找设置，miss 过、没 hit 过的不再先点
+  const gk = (g) => TXT.norm(String(g || "")).slice(0, 16);
+  function goalNote({ app, win, el, goal, hit } = {}) {
+    const b = book(app), g = gk(goal); if (!b || !el || !g) return null;
+    const E = upsert(b, el, win), G = E.goal || (E.goal = {}), X = G[g] || (G[g] = { hit: 0, miss: 0 });
+    if (hit) X.hit++; else X.miss++;
+    // 就是为了找它点的、它真出来了：把它记进「点了以后冒出来的」（屏幕上认字认错一两个——「设罝」——也照样按记忆走得到）
+    if (hit) { const rv = E.rv || (E.rv = {}); rv[g] = (rv[g] || 0) + 1; if (!E.rvN || E.rvN < rv[g]) E.rvN = rv[g]; const raw = E.rvRaw || (E.rvRaw = {}); if (!raw[g]) raw[g] = String(goal).slice(0, 16); }
+    const ks = Object.keys(G); if (ks.length > 30) delete G[ks.sort((p, q) => (G[p].hit + G[p].miss) - (G[q].hit + G[q].miss))[0]];
+    touch(b); return { ...X };
+  }
+  function goalOf({ app, win, el, goal } = {}) {
+    const b = book(app), g = gk(goal); if (!b || !el || !g) return null;
+    const E = b.els[canonKey(b, el, relOf(el, win), null, null, win)]; if (!E || !E.goal) return null;
+    if (E.goal[g]) return { ...E.goal[g] };
+    for (const [k, v] of Object.entries(E.goal)) if (TXT.sim(k, g) >= 0.85) return { ...v };
+    return null;
+  }
+  // 点开的东西怎么关最快：esc 按 Esc / reclick 再点它一下 / back 点「返回」/ close 点新冒出来的那个 ×
+  const UNDO = ["esc", "reclick", "close", "back"];
+  function undoNote({ app, win, el, how, ok } = {}) {
+    const b = book(app); if (!b || !el || !UNDO.includes(how)) return null;
+    const E = upsert(b, el, win), U = E.undo || (E.undo = {}), X = U[how] || (U[how] = { ok: 0, fail: 0 }); if (ok) X.ok++; else X.fail++; touch(b); return { ...X };
+  }
+  function undoPlan({ app, win, el } = {}) {
+    const b = book(app); const E = b && el ? b.els[canonKey(b, el, relOf(el, win), null, null, win)] : null;
+    const U = (E && E.undo) || {}, eff = E ? effMain(E) : null, sc = (h) => (U[h] ? U[h].ok * 2 - U[h].fail * 3 : 0) + (h === "esc" ? (E && E.esc ? E.esc.ok - E.esc.fail : 0.5) : 0) + (h === "reclick" && eff === "toggle" ? 0.8 : 0) + (h === "back" && eff === "page" ? 1 : 0);
+    return [...UNDO].sort((p, q) => sc(q) - sc(p));
+  }
+  // 屏幕上这个东西是干什么的（一句话，给模型看）：点开是什么、为了找什么点过没用
+  function meaning({ app, win, el, goal } = {}) {
+    const b = book(app); if (!b || !el) return null;
+    const E = b.els[canonKey(b, el, relOf(el, win), null, null, win)]; if (!E) return null;
+    const parts = [];
+    const ef = effMain(E);
+    const shown = E.rv ? [...new Set(Object.entries(E.rv).filter(([n]) => rvP(E, n) >= 0.5).sort((p, q) => q[1] - p[1]).map(([n]) => showName(b, n, E)).filter((n) => n !== "一个图标"))].slice(0, 4) : [];
+    if (ef === "page") parts.push("换到另一页" + (shown.length ? "（" + shown.slice(0, 3).join("、") + "…）" : ""));
+    else if (ef === "menu" || ef === "dialog") parts.push((ef === "menu" ? "弹出一小块" : "弹出一个框") + (shown.length ? "：" + shown.join("、") : "") + (E.esc ? (E.esc.ok >= E.esc.fail ? "，Esc 能关" : "，Esc 关不上") : ""));
+    else if (ef === "window") parts.push("换到另一个窗口");
+    else if (ef === "none" || (E.ev && E.ev.no + E.ev.fail >= 2 && !(E.ev.ok + E.ev.user))) parts.push("点了没反应");
+    else if (shown.length) parts.push("点开有：" + shown.join("、"));
+    const g = gk(goal);
+    if (g && E.goal) { const X = E.goal[g] || Object.entries(E.goal).find(([k]) => TXT.sim(k, g) >= 0.85)?.[1]; if (X && X.miss && !X.hit) parts.push(`找「${goal}」时点过 ${X.miss} 次，没用`); else if (X && X.hit) parts.push(`找「${goal}」就是它`); }
+    return parts.length ? parts.join("；") : null;
+  }
+  // 点它以后多久稳下来、点了几次都管用：{ ms, n, ok }
+  function reactOf({ app, win, el } = {}) {
+    const b = book(app); if (!b || !el) return null;
+    const E = b.els[canonKey(b, el, relOf(el, win), null, null, win)]; if (!E || !E.rtN) return null;
+    return { ms: E.rt, n: E.rtN, ok: E.ev.ok + E.ev.user, fail: E.ev.fail + E.ev.no };
+  }
   // 点它以后，按记忆会冒出什么（「它眼里的样子」里，要点的东西旁边先画出它猜会出现的）
   function expectShows({ app, win, el } = {}) {
     const b = book(app); if (!b || !el) return [];
@@ -531,7 +587,9 @@ function create(o = {}) {
   // 没写字的图标按形状码记（ico:编号）；后来学会它是什么意思了（悬停提示、点过、老师说的），就按那个意思的叫法认
   const icoNames = (b, n) => { const I = b.ico && b.ico[n.slice(4)]; if (!I) return []; const B = icoBest(I, now()); if (!B || B.p < 0.55) return []; const ic = LANG_ICON()[B.means]; return [...(ic ? String(ic.cn).split(/\s*\/\s*/) : B.means.startsWith("名:") ? [B.means.slice(2)] : []), ...(I.tip ? [I.tip] : [])].map((t) => TXT.norm(t)).filter(Boolean); };
   const showName = (b, n, E) => (n.startsWith("ico:") ? (icoNames(b, n)[0] || "一个图标") : (E && E.rvRaw && E.rvRaw[n]) || n);
-  const showEl = (E) => E.show || E.name;
+  //   没名字的图标（ico:形状码）说成「窗口右上角的图标」这样（按它在窗口里的位置）
+  const iconSay = (E) => { const r = E.rel; if (!r) return "一个图标"; const x = r.x + (r.w || 0) / 2, y = r.y + (r.h || 0) / 2; return "窗口" + (y < 0.2 ? "上" : y > 0.8 ? "下" : "中") + (x < 0.33 ? "左" : x > 0.67 ? "右" : "中") + "那个图标"; };
+  const showEl = (E) => E.show || (String(E.name || "").startsWith("ico:") ? iconSay(E) : E.name);
   // 一条记录叫什么：没写字的图标（ico:编号）学会意思以后按意思的叫法；同一样东西可能记成了好几条（先是形状码、后来认出了名字），合在一起数
   const namesOfEntry = (b, n) => (n.startsWith("ico:") ? icoNames(b, n) : [n]);
   const matchW = (b, n, w) => namesOfEntry(b, n).some((x) => like(x, w) >= 0.85);
@@ -545,9 +603,9 @@ function create(o = {}) {
   function plan({ app, what, visible = [], avoid = [], maxDepth = 4 } = {}) {
     const b = book(app); if (!b) return null;
     const w = TXT.norm(String(what || "")).replace(/(按钮|图标|那个|一下)$/g, ""); if (!w) return null;
-    const vis = visible.map((t) => TXT.norm(t)).filter(Boolean);
+    const vis = visible.map((t) => (String(t).startsWith("ico:") ? String(t) : TXT.norm(t))).filter(Boolean);   // 没名字的图标按形状码比（不能 norm，冒号会被去掉）
     const seenNow = (n) => vis.some((v) => like(v, n) >= 0.85);
-    const bad = new Set(avoid.map((t) => TXT.norm(t)));
+    const bad = new Set(avoid.map((t) => (String(t).startsWith("ico:") ? String(t) : TXT.norm(t))));
     const rev = Object.values(b.els).filter((E) => E.rv && E.rvN && E.name && !bad.has(E.name) && !(E.show && bad.has(TXT.norm(E.show))));
     // 倒着走：每一层是「要让它冒出来的东西」（按名字），记下最好的那条路
     let front = new Map([[w, { p: 1, path: [] }]]), best = null;
@@ -556,7 +614,7 @@ function create(o = {}) {
       for (const [need, info] of front) for (const E of rev) {
         const q = rvPw(b, E, need); if (q < 0.25 || info.path.some((st) => st.key === E.key)) continue;
         const c = cntFor(b, E, need), f = (E.rvF && E.rvF[need]) || 0, shown = info.path.length ? info.path[0].name : what;
-        const p = info.p * q, st = { name: showEl(E), key: E.key, kind: E.kind, rel: E.rel, p: Math.round(q * 100) / 100, reveals: need, why: `点「${showEl(E)}」以后出现「${shown}」（${c}/${E.rvN} 次${f ? "，没出来过 " + f + " 次" : ""}）` };
+        const p = info.p * q, st = { name: showEl(E), id: E.name, key: E.key, kind: E.kind, rel: E.rel, p: Math.round(q * 100) / 100, reveals: need, why: `点「${showEl(E)}」以后出现「${shown}」（${c}/${E.rvN} 次${f ? "，没出来过 " + f + " 次" : ""}）` };
         const path = [st, ...info.path];
         if (seenNow(E.name) || (E.show && seenNow(TXT.norm(E.show)))) { if (!best || p > best.p || (p === best.p && path.length < best.steps.length)) best = { p, steps: path }; }
         else if (!next.has(E.name) || next.get(E.name).p < p) next.set(E.name, { p, path });
@@ -988,7 +1046,7 @@ function create(o = {}) {
   }
 
   return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book,
-    predict, hint, demo, closed, routeHere, reveal, revealFail, effOf, escNote, effOfEl, expectShows, lookNote, lookOf, winNote, winOf, typeNote, typeOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
+    predict, hint, demo, closed, routeHere, reveal, revealFail, effOf, escNote, effOfEl, expectShows, reactOf, goalNote, goalOf, undoNote, undoPlan, meaning, lookNote, lookOf, winNote, winOf, typeNote, typeOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
 }
 
 module.exports = { create, belief, roleOf, catOf, ROLES, W };

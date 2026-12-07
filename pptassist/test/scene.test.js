@@ -151,7 +151,7 @@ process.on("exit", (c) => { if (!c) { console.error("✗ 测试没跑完进程�
   assert.ok(!d.st.modal && /弹窗关掉了/.test(r.note || ""), "按 Esc 关掉：看出来关了：" + JSON.stringify(r));
   // 4) 第三首灰的：点之前就知道会白跑 → 先不点，给同一列里不灰的
   see = await by(T, "pc_see").run({});
-  assert.ok(/夜曲（灰字，点了多半弹「歌曲暂无音源」、白跑/.test(see.screen), "看屏幕：没点过的灰歌也标出「点了多半弹框、白跑」：\n" + see.screen);
+  assert.ok(/夜曲（灰字，[^）]*点了多半弹「歌曲暂无音源」、白跑/.test(see.screen), "看屏幕：没点过的灰歌也标出「点了多半弹框、白跑」：\n" + see.screen);
   assert.ok(see.experience && see.experience.some((x) => /灰色的列表里的字.*会弹「歌曲暂无音源」/.test(x)), "经验里说：这个软件里点灰色的歌名会弹框：" + JSON.stringify(see.experience));
   const m0 = d.st.modals;
   r = await by(T, "pc_click").run({ n: nOf(see.screen, "夜曲"), double: true }); await d.waitIdle();

@@ -31,6 +31,7 @@ const STRUCT = require("./sight-struct");
 const ICONS = require("./sight-icons");   // 图标是什么意思（形状像、软件自己说的名字、学到的）
 const ADS = require("./sight-ads");       // 广告
 const REDRAW = require("./sight-redraw"); // 画出它理解的界面，再和真的比
+const ROLES = require("./sight-roles");    // 每个东西在界面里是干什么的（角色、一组、选中 / 灰掉、颜色算哪一类）
 const LANG = require("./ui-lang");        // 电脑的潜在语言
 
 const KN = { text: "字", button: "按钮", input: "输入框", icon: "图标", item: "列表项", tab: "标签页", menu: "菜单", link: "链接", check: "勾选框", radio: "单选", combo: "下拉框", slider: "滑块", bar: "条", doc: "文档", menubar: "菜单栏", toggle: "开关" };
@@ -607,8 +608,21 @@ function create(o = {}) {
     const W = W_(), H = H_();
     return world.list().filter((e) => !(e.kind === "text" && e.owner && world.get(e.owner))).map((e) => ({ n: e.id, type: KN[e.kind] || e.kind, name: e.label || "", ...(e.value ? { value: e.value } : {}), x: e.box.x / W, y: e.box.y / H, w: e.box.w / W, h: e.box.h / H, scope: "window" }));
   }
+  // 角色：同一屏只算一次（用已经看出来的，不再看图）；能滚的块用结构里的（pc_see 本来就要算结构）
+  let rolesMemo = null;
+  function roles(opt = {}) {
+    const xw = world.win(); if (!frame) return null;
+    const key = scene + "|" + (structMemo ? structMemo.key : "");
+    if (!opt.fresh && rolesMemo && rolesMemo.key === key) return rolesMemo.r;
+    let regs = []; try { regs = opt.struct === false ? (structMemo ? structMemo.regions : []) : struct(); } catch (e) { regs = []; }
+    const t0 = now(), r = ROLES.annotate({ els: world.list(xw || undefined), win: xw, regions: regs, W: W_(), H: H_() });
+    r.ms = now() - t0; health.rolesMs = (health.rolesMs || 0) + r.ms;
+    rolesMemo = { key: scene + "|" + (structMemo ? structMemo.key : ""), r };
+    return r;
+  }
   async function see(opt = {}) {
     const st = await perceive({ full: !!opt.full });
+    try { roles(); } catch (e) {}
     const scope = opt.scope === "screen" ? { x: 0, y: 0, w: W_(), h: H_() } : undefined;
     const ov = ovInfo(), xw = world.win();
     const ads = adsOf();
@@ -617,6 +631,7 @@ function create(o = {}) {
         const t = [];
         if (app) { try { const h = exp.hint({ app, el: e, win: xw }); if (h) t.push(h); } catch (x) {} }
         if (e.icon && !e.text) { const n = ICONS.noteOf(e.icon); if (n) t.push(n); }
+        if (e.roleTag) t.unshift(e.roleTag);
         if (e.inAd) t.push("广告里的，别点"); else if (e.adClose) t.push("关广告用的");
         return t.join("，");
       } });
@@ -650,7 +665,7 @@ function create(o = {}) {
   return {
     ready, caps: getCaps, canSettle, perceive, find, confirm, reject, settle, hashes: getHashes, see, has, items,
     uiaAllowed, hung, setUia: (v) => { uiaOn = !!v; }, uiaOn: () => uiaOn, exp, screen: () => (app ? exp.screen(app) : null),
-    overlay: ovInfo, struct, structPanels: () => (structMemo ? structMemo.panels : []), structCached: () => (structMemo ? structMemo.regions : []), winRaw: () => winRaw, adsCached: () => (adsMemo ? adsMemo.ads : []), ads: adsOf, redraw, rejudge: judgeEl, langPick, noteTip,
+    overlay: ovInfo, struct, structPanels: () => (structMemo ? structMemo.panels : []), structCached: () => (structMemo ? structMemo.regions : []), roles, winRaw: () => winRaw, adsCached: () => (adsMemo ? adsMemo.ads : []), ads: adsOf, redraw, rejudge: judgeEl, langPick, noteTip,
     health: () => ({ ...health, gov: gov.metrics(), uiaOff: [...uiaWin.values()].filter((x) => x.off).map((x) => ({ app: x.app, why: x.off })), anim: animTiles.length }),
     world, lex, skills, gaze, gov,
     frame: () => frame, app: () => app, scene: () => scene,

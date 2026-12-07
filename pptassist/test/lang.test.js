@@ -82,7 +82,7 @@ const mkPc = (d, dir) => PC.create({ driver: d.drv, workdir: dir || tmpDir(), rn
   {
     const d = FD.create({ app: "wechat", glyphs: "line" }), dir = tmpDir(), pc = mkPc(d, dir), T = pc.tools({ look: null });
     const see = await by(T, "pc_see").run({});
-    assert.ok(/菜单\/更多/.test(see.screen) && /截图\/剪切/.test(see.screen) && /关闭（叉/.test(see.screen), "pc_see 里图标带着意思：\n" + see.screen.split("\n").slice(0, 6).join("\n"));
+    assert.ok(/菜单\/更多/.test(see.screen) && /截图\/剪切/.test(see.screen) && /关闭（[^）]*叉/.test(see.screen), "pc_see 里图标带着意思：\n" + see.screen.split("\n").slice(0, 6).join("\n"));
     assert.ok(/会录音 \/ 录像 \/ 截图/.test(see.screen), "有风险的图标说清楚");
     const f = await by(T, "pc_find").run({ what: "设置" }); await d.waitIdle();
     assert.ok(f.found && f.clicked && f.opened && /菜单/.test(f.opened.cn) && d.st.wsettings, "「设置」藏在 ≡ 里：点开找到、点了：" + JSON.stringify({ f: { found: f.found, note: f.note, opened: f.opened }, open: d.st.wsettings }));

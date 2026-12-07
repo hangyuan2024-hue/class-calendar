@@ -1343,7 +1343,7 @@ function create(o = {}) {
         while ((i = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
           if (line === "LGPC_READY") { clearTimeout(t); resolve(); later(buildCache, 8000); continue; }
-          if (line.startsWith("LGEV ")) { let ev; try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; } for (const cb of userCbs) { try { cb(ev); } catch (e) {} } continue; }   // 老师的手（钩子推过来的）
+          if (line.startsWith("LGEV ")) { let ev; try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; } if (ev && ev.k === "d" && onSelf(ev.x, ev.y)) ev.self = true; for (const cb of userCbs) { try { cb(ev); } catch (e) {} } continue; }   // 老师的手（钩子推过来的）；self：点在捞小智自己的窗口上（老师回来跟它说话了）
           if (!line.startsWith("LGPC ")) continue;
           let r; try { r = JSON.parse(line.slice(5)); } catch (e) { continue; }
           const w = wait.get(r.id); if (!w) continue;
@@ -1481,6 +1481,14 @@ function create(o = {}) {
     if (!w.isVisible() && mindReady) w.showInactive();
     if (w._put) w._put(m);
     return true;
+  }
+  // 这一点是不是在捞小智自己的窗口上（主窗口、操控台……；点不到的小窗、意图层不算）
+  function onSelf(x, y) {
+    try {
+      const E = Elec(); if (!E || !E.BrowserWindow) return false;
+      const B = E.screen.getPrimaryDisplay().bounds, px = B.x + x * B.width, py = B.y + y * B.height;
+      return E.BrowserWindow.getAllWindows().some((w) => { if (!w || w.isDestroyed() || !w.isVisible() || w.isMinimized() || w === mindWin || w === intentWin) return false; const b = w.getBounds(); return px >= b.x && px <= b.x + b.width && py >= b.y && py <= b.y + b.height; });
+    } catch (e) { return false; }
   }
   let hidden = false, barWin = null, barText = "";
   const W = () => (o.win ? o.win() : null);

@@ -145,7 +145,7 @@ function create(o = {}) {
     const regs = marks.filter((m) => m.t === "scroll" || m.t === "type").length, logic = logicLines(S, app);
     const counts = { texts: texts.length, icons, named };
     return { app: app || "", title: S.world.title ? String(S.world.title()).slice(0, 16) : "", w: W0, h: H0, aspect: W0 / H0, bg, blocks, boxes, texts, glyphs, marks, cursor, doing: doingNow,
-      score: scoreOf(counts, regs, logic.length), logic, counts, memory: `看懂：${texts.length} 段字 · 图标认得 ${named}/${icons}` + (regs ? ` · ${regs} 块能滚 / 打字` : "") };
+      score: scoreOf(counts, regs, logic.length), logic, counts, say: sayNow && now() < sayUntil ? sayNow : null, memory: `看懂：${texts.length} 段字 · 图标认得 ${named}/${icons}` + (regs ? ` · ${regs} 块能滚 / 打字` : "") };
   }
   function sigOf(m) { let h = 0; const t = JSON.stringify(m); for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return t.length + ":" + h; }
   function fast() {
@@ -196,9 +196,12 @@ function create(o = {}) {
     mainT(t0);
   }
 
+  // 一句话（「我明白了：……」）在小窗下面挂 10 秒
+  let sayNow = null, sayUntil = 0;
+  function say(t) { if (!on()) return; sayNow = String(t || "").slice(0, 80); sayUntil = now() + 10000; if (fastT) { clearTimeout(fastT); fastT = null; } fast(); const tt = setTimeout(() => fastSoon(0), 10050); if (tt.unref) tt.unref(); }
   function hide() { doingNow = null; lastSig = ""; if (on()) send(null); }
   function stop() { for (const t of [slowT, fastT, doneT]) if (t) clearTimeout(t); slowT = fastT = doneT = null; if (worker) { try { worker.terminate(); } catch (e) {} worker = null; } slowBusy = false; }
-  return { dirty, settle, doing, doneSoon, hide, stop, on, stats: () => ({ ...stat, jobs: stat.slow, busy: slowBusy }), last: () => last };
+  return { dirty, settle, doing, doneSoon, say, hide, stop, on, stats: () => ({ ...stat, jobs: stat.slow, busy: slowBusy }), last: () => last };
 }
 
 module.exports = { create };

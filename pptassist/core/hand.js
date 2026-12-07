@@ -31,7 +31,8 @@ function create(o = {}) {
   const log = o.log || (() => {});
   const sight = typeof o.sight === "function" ? o.sight : () => o.sight || null;
   const cursor = o.cursor || (() => ({ x: 0.5, y: 0.5 }));
-  const L = { click: 240, keys: 180, type: 200, scroll: 140, glide: 200, unsure: 180, risky: 2500, send: 3000, idle: 2500, maxObserve: 45000, ...(o.lead || {}) };
+  //   idle：老师一点不动（连鼠标都不挪）多久算做完；actIdle：老师不再点、不再按键、不再滚多久算做完（光挪鼠标——比如挪回来跟捞小智说话——不算还在忙）
+  const L = { click: 240, keys: 180, type: 200, scroll: 140, glide: 200, unsure: 180, risky: 2500, send: 3000, idle: 2500, actIdle: 2200, goalIdle: 1200, maxObserve: 45000, ...(o.lead || {}) };
   const BASE = { ...L };   // 「正常速度」就是创建时的设置
   const memFile = typeof o.memFile === "function" ? o.memFile : () => o.memFile || null;
   let caps = null, capsP = null, fast = !!o.fast, watching = false;
@@ -74,6 +75,7 @@ function create(o = {}) {
     const base = L[it.kind] == null ? 150 : L[it.kind];
     if (fast) return Math.min(80, base);
     if (it.repeat) return Math.min(60, base);
+    if (it.known && !it.risky && !it.unsure) return Math.min(120, base);   // 点过好几次都管用的：预览短一点
     return base + (it.unsure ? L.unsure : 0);
   }
   // 光标滑过去：缓入缓出的一段，分成两批发（中间看一眼老师有没有接手）
@@ -179,11 +181,16 @@ function create(o = {}) {
     lastPhys = now();
     const sig = significant(e);
     if (cd && sig) { clearTimeout(cd.t); const r = cd.resolve, obs = cd.observe; cd = null; r(false); if (!obs) return; }
-    if (intr) { record(e); return; }
+    if (intr) {
+      // 老师点回捞小智自己的窗口（要跟它说话了）：这就是「做完了，还给你」
+      if (e.k === "d" && e.self) { intr.handBack = true; return; }
+      record(e); return;
+    }
     if (!active || !sig) return;   // （老师「我来操作」时 intr 早就有了，上面一行就记了）
     const s = sight();
     let ov0 = null; try { ov0 = s && s.overlay ? s.overlay() : null; } catch (x) {}
-    intr = { at: now(), intent: cur || last, plan: plan ? plan.slice(Math.max(0, planAt)) : null, goal: goalWords, events: [], before: texts(), fgBefore: s ? s.world.title() : null, ov0: !!ov0 };
+    let stuck = null; try { stuck = o.stuck ? o.stuck() : null; } catch (x) {}
+    intr = { at: now(), intent: cur || last, plan: plan ? plan.slice(Math.max(0, planAt)) : null, goal: goalWords, events: [], before: texts(), fgBefore: s ? s.world.title() : null, ov0: !!ov0, stuck, lastAct: now() };
     record(e);
     show({ op: "clear" }); show({ op: "toast", text: "你接手了，我先停下，在旁边看着", tone: "info" });
     log("手：老师接手了");
@@ -192,6 +199,7 @@ function create(o = {}) {
   function record(e) {
     if (e.k !== "d" && e.k !== "kd" && e.k !== "w") return;
     const t = now(), ev = { ...e, t };
+    intr.lastAct = t;
     if (e.k === "d") {
       const prev = [...intr.events].reverse().find((x) => x.k === "d");
       if (prev && t - prev.t < 450 && Math.hypot(prev.x - e.x, prev.y - e.y) < 0.006) { prev.double = true; return; }   // 双击
@@ -227,8 +235,19 @@ function create(o = {}) {
   async function observe() {
     if (!intr) return null;
     const t0 = now();
-    while (now() - t0 < L.maxObserve && now() - lastPhys < L.idle) await sleep(80);
-    const still = now() - lastPhys < L.idle;
+    // 什么时候算老师做完了：点回捞小智的窗口；或者要找的东西出来了、停了 1.2 秒；或者不再点 / 按键 / 滚 2.2 秒（光挪鼠标不算）；
+    //   或者一下都没点、连鼠标都不动 2.5 秒。以前只看「鼠标停没停」：老师挪回来打字时一直在动，就一直当他还在忙，看懂的要到下一句才说
+    const s0 = sight(), goalNow = () => { try { if (!s0 || !intr.goal || !intr.goal.length) return false; const g = intr.goal.map((w) => String(w)); return texts().some((t) => g.some((w) => w && (t === w || t.includes(w)))); } catch (x) { return false; } };
+    let lastGoalCheck = 0, goalSeen = false;
+    while (now() - t0 < L.maxObserve) {
+      if (intr.handBack) break;
+      const acted = intr.events.length > 0, sinceAct = now() - intr.lastAct;
+      if (acted && sinceAct >= L.actIdle) break;
+      if (acted && sinceAct >= L.goalIdle && now() - lastGoalCheck > 400) { lastGoalCheck = now(); if (s0) { try { await s0.perceive({ quick: true }); } catch (x) {} } goalSeen = goalNow(); if (goalSeen) break; }
+      if (!acted && now() - lastPhys >= L.idle) break;
+      await sleep(80);
+    }
+    const still = !intr.handBack && !goalSeen && (intr.events.length ? now() - intr.lastAct < L.actIdle : now() - lastPhys < L.idle);
     clearTimeout(perT);
     const s = sight();
     let after = [], fgAfter = null;
@@ -241,7 +260,7 @@ function create(o = {}) {
     if (s && intr.ov0) { try { rep.closedOverlay = !(s.overlay && s.overlay()); } catch (x) {} }
     // 在帮我，还是暂时干别的（只从帮我的里面学；干别的不记、等老师忙完）
     try {
-      rep.purpose = WATCH.purposeOf({ intent: intr.intent, events: intr.events, plan: intr.plan || [], goal: intr.goal || [], before: intr.before, after, fgBefore: intr.fgBefore, fgAfter, ms: now() - intr.at, teach: !!intr.teach, closedOverlay: !!rep.closedOverlay }, rep);
+      rep.purpose = WATCH.purposeOf({ intent: intr.intent, events: intr.events, plan: intr.plan || [], goal: intr.goal || [], stuck: intr.stuck, handBack: !!intr.handBack, before: intr.before, after, fgBefore: intr.fgBefore, fgAfter, ms: now() - intr.at, teach: !!intr.teach, closedOverlay: !!rep.closedOverlay }, rep);
       if (rep.purpose.kind === "side" && !still) { rep.next = "wait"; rep.understood = `看起来你在忙自己的事（${rep.purpose.why}），不是在教我——这些我不记。忙完了跟我说一声「接着做」`; }
       else if (rep.purpose.kind === "unclear" && !still && rep.demo && rep.next !== "abort") rep.understood = rep.understood.replace(/。?$/, "。") + `（刚才你是在教我，还是忙自己的事？是教我的话说一声，我就记下来）`;
     } catch (x) {}
@@ -255,6 +274,7 @@ function create(o = {}) {
     rep.ms = now() - intr.at;
     intr = null;
     show({ op: "toast", text: "我明白了：" + clip(rep.understood, 60), tone: "ok" });
+    try { o.onUnderstood && o.onUnderstood(rep); } catch (x) {}   // 马上告诉「它眼里的样子」小窗、聊天里（不等下一句话）
     return rep;
   }
 

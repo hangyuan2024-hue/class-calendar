@@ -107,6 +107,11 @@ function purposeOf(inp = {}, r = {}) {
   const H = [], S = []; let h = 0, sd = 0;
   const hp = (n, why) => { h += n; H.push(why); }, sp = (n, why) => { sd += n; S.push(why); };
   if (inp.teach) hp(2, "在操控台上点了「我来操作」");
+  // 我刚卡住了（找不到、点了没反应、点错了）老师就来了：多半是来帮我的
+  const st = inp.stuck;
+  if (st && st.n >= 1) hp(st.n >= 2 ? 3 : 2, `我刚才${st.why || "卡住了"}，你来帮我`);
+  // 做完点回了捞小智的窗口（回来跟我说话）：是在帮我做这件事，不是去干别的
+  if (inp.handBack && !(inp.fgAfter && inp.fgBefore && inp.fgAfter !== inp.fgBefore)) hp(1, "做完回来找我了");
   const wantType0 = it && (it.kind === "type" || (it.el && it.el.kind === "input"));
   // 点了同一类里的另一个、接着又打了一大段字：不是在纠正我，是自己去跟别人聊了
   const chatAway = r.kind === "correct" && printable >= 15 && !wantType0;
