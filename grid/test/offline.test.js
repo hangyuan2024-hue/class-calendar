@@ -240,7 +240,7 @@ function flakyFetch() {
   // ---------- 9：任务一直在用本地大模型：不会被「10 分钟没人用就关」中途关掉 ----------
   {
     const rf = path.join(tmp, "llm_long.py");
-    fs.writeFileSync(rf, ["# needs: llm", "import time, lg", "t = lg.task()", "time.sleep(1.5)", "lg.done(ok=1)"].join("\n"));
+    fs.writeFileSync(rf, ["# needs: llm", "import time, lg", "t = lg.task()", "time.sleep(3)", "lg.done(ok=1)"].join("\n"));
     const pf = path.join(tmp, "plan5.json");
     fs.writeFileSync(pf, JSON.stringify({ jobs: [{ name: "一直问大模型", stage: "阶段 2 · 训练", kind: "map", recipe: rf, params: { count: 1, llm: { lazy: true } }, priority: 9 }] }));
     const [j5] = await Tools.plan(admin, pf);
@@ -250,6 +250,7 @@ function flakyFetch() {
       llm: { ensure: async () => "http://127.0.0.1:1", stop: () => {}, touch: () => { touched++; } } });
     h.start();
     await until(() => app.core.overview(true).jobs.find((j) => j.id === j5).state === "done", 30000, "一直问大模型");
+    // 算 3 秒、每 0.2 秒报一次，正常十几次；CI 的 Windows 很忙时计时器会晚很多，至少 3 次（一开始一次 + 算的时候还在报）就算对
     assert.ok(touched >= 3, "任务在算的时候要一直替大模型报平安：" + touched);
     ok("任务一直在问本地大模型：替它续着「没人用就关」的计时，不会中途被关掉（以前 10 分钟一到就连不上了）");
     await h.stop();
