@@ -4,6 +4,7 @@
 //   3. 看不清的主动凑近看（没字、认不准的图标，鼠标移上去看提示，看过记住）；z #编号 凑近看
 //   4. 点过两首灰的歌都没音源：没点过的灰歌标出「点了多半弹…」，不灰的、整列都灰的行号不标（不写死「灰 = 不能放」）
 //   5. 手：光标沿路线走过去，到了停一下再按；点之前目标挪了，预览框跟着挪
+//   6. 点之前核对：要点的真挪了跟过去；没了不拿别处本来就在的同名东西顶替（搜索框里的字 ≠ 列表里那首，「晴天」≠「晴天 (Live)」）
 "use strict";
 const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path");
 const PC = require("../core/pc"), FD = require("./fake-desktop"), BRAIN = require("../core/brain"), HAND = require("../core/hand");
@@ -103,6 +104,33 @@ const idOf = (text, label) => { const m = new RegExp("#(\\d+)[a-zA-Z]* " + label
     const last = shows.filter((e) => e.op === "show").slice(-1)[0];
     assert.ok(Math.abs(last.x - 0.6) < 1e-9 && Math.abs(last.box.x - 0.55) < 1e-9 && Math.abs(last.box.y - 0.53) < 1e-9, "预览的圈和框一起挪到新位置：" + JSON.stringify(last));
     ok("手：光标沿路线走过去，到了停一下再按；点之前目标挪了，预览的圈和框一起挪（不再一个在新地方、一个在老地方）");
+  }
+  // ---------- 6. 点之前核对：只跟着同一个东西走 ----------
+  //   预览那零点几秒里画面变了：要点的真挪了（列表挪了一行）就跟过去；要点的没了，不拿别处本来就在的同名东西顶替
+  {
+    const LIVE = ["晴天 (Live)", "周杰伦", "地表最强", "04:40"], FILL = ["反方向的钟", "周杰伦", "Jay", "04:18"], SONG = (n) => FD.SONGS.find((s) => s[0] === n);
+    const cases = [
+      // [说明, 搜的, 列表, 点哪儿, 什么时候变（看完以后 / 预览那一下）, 画面怎么变, 应该放的歌（null = 一首都不放）]
+      ["看完以后搜索框里的字变了", "告白气球", [SONG("告白气球"), ...FD.SONGS.filter((s) => s[0] !== "告白气球")], "box", "after", (d) => { d.st.search = ""; }, null],
+      ["看完以后第一首灰的被换掉了，底下是同名的 Live", "晴天", [SONG("晴天"), LIVE, ...FD.SONGS.filter((s) => s[0] !== "晴天")], "row", "after", (d) => { d.st.results = [FILL, ...d.st.results.slice(1)]; }, null],
+      ["预览时列表往上挪了一行", "七里香", FD.SONGS.slice(), "row", "preview", (d) => { d.st.results = d.st.results.slice(1); }, "七里香"],
+      ["看完以后列表往上挪了一行", "七里香", FD.SONGS.slice(), "row", "after", (d) => { d.st.results = d.st.results.slice(1); }, "七里香"],
+    ];
+    for (const [lab, q, list, pick, when, mess, want] of cases) {
+      const { d, pc, T } = mk({ gray: ["晴天", "告白气球"] }, { leanIn: false });
+      d.st.search = q; d.st.page = "results"; d.st.results = list; await d.waitIdle();
+      await T.find((t) => t.name === "pc_see").run({});
+      const all = d.layout().filter((z) => z.kind === "text" && z.text === q).sort((a, b) => a.y - b.y || a.x - b.x), w = pick === "box" ? all[0] : all.filter((z) => z.y > all[0].y + 20 || all.length === 1).sort((a, b) => a.y - b.y || a.x - b.x)[0], c = { x: w.x + d.textW(w.text, w.size) / 2, y: w.y + w.size / 2 };
+      const c0 = d.st.clicks.length;
+      if (when === "after") { mess(d); await d.waitIdle(); }
+      else { let done = false; const i0 = d.drv.intent; d.drv.intent = (ev) => { if (!done && ev.op === "show" && ev.kind === "click") { done = true; mess(d); } return i0(ev); }; }
+      const r = await T.find((t) => t.name === "pc_click").run({ x: Math.round((c.x / FD.W) * 1000), y: Math.round((c.y / FD.H) * 1000), double: true }); await d.waitIdle();
+      const hit = d.st.clicks.slice(c0).map((k) => d.layout().filter((z) => z.kind === "text" && k.px >= z.x - 2 && k.px <= z.x + d.textW(z.text, z.size) + 2 && k.py >= z.y - 4 && k.py <= z.y + z.size + 4).map((z) => z.text).join("/"));
+      if (want) assert.ok(d.st.playing && d.st.playing[0] === want, `${lab}：跟着挪过去，点的还是「${want}」：${JSON.stringify(r)} 点在 ${JSON.stringify(hit)}`);
+      else { const cells = new Set(list.concat([FILL]).flat()); assert.ok(!d.st.playing && !hit.some((h) => h.split("/").some((t) => cells.has(t))), `${lab}：要点的没了，不拿别处本来就在的同名东西顶替：${JSON.stringify(r)} 点在 ${JSON.stringify(hit)}`); }
+      pc.stop();
+    }
+    ok("点之前核对：列表挪了一行，跟着挪过去点对；要点的没了（搜索框里的字变了、灰歌被换掉），不去点别处本来就在的同名东西（列表里那首、底下的 Live 版），照实说");
   }
   console.log("大脑：全部通过");
   process.exit(0);

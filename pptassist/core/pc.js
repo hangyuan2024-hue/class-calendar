@@ -493,25 +493,17 @@ function create(o = {}) {
     for (const e of sight.world.list()) { const b = e.box; if (px < b.x - 2 || px > b.x + b.w + 2 || py < b.y - 2 || py > b.y + b.h + 2) continue; const ar = b.w * b.h * (e.label ? 1 : 4); if (ar < ba) { ba = ar; best = e; } }
     return best;
   }
-  // ---------- 点之前先想一想（场面 + 经验）----------
-  //   · 被弹窗挡着的不点（点了也没用，酷狗里还会一直弹）：告诉大模型弹窗说什么、关闭是几号
-  //   · 经验说点了多半弹框、最后只能关掉（白跑一趟）的，先不点，给几个同一列里颜色不一样的换着试；大模型确定要点：force=true
+  // ---------- 点之前先看场面：被弹窗挡着的不点（点了也没用，酷狗里还会一直弹）：告诉大模型弹窗说什么、关闭是几号 ----------
+  //   经验预测（点了多半弹框、白跑）不在这里拦：大脑已经把它写在那个东西后面（→点了多半弹…），点不点由模型定——
+  //   本机再拦一道、塞「换一个」，就成了两个脑子抢一只手
   // 刚看过一眼（点完、拦下的时候）：编号表换成现在的，大模型照着说的「关闭是 N 号」马上就能点
   const freshUi = () => { try { lastUi = { window: sight.world.title(), items: sight.items(), sight: true }; } catch (e) {} };
-  function gate(xel, xa, xw) {
+  function gate(xel) {
     if (!xel || !sightState || !sight) return null;
     const ov = sight.overlay && sight.overlay();
     if (ov && xel.blocked) {
       freshUi();
       return { blocked: true, note: `没点：「${String(xel.label || "这里").slice(0, 20)}」现在被弹窗挡着（背后${ov.mode === "light" ? "变白" : "变暗"}了），点了也没用。弹窗${ov.say ? "写着「" + ov.say + "」" : "开着"}：先处理它——不要就关掉${ov.close ? `（关闭是 ${ov.close} 号）` : "（按 Esc，或者找右上角的 ×）"}，关掉以后再点` };
-    }
-    if (!xa) return null;
-    const p = sight.exp.predict({ app: xa, el: xel, win: xw });
-    // 只靠别的电脑分享来的经验不拦（软件版本、设置可能不一样）：本机至少自己见过一次
-    if (p && p.res === "overlay" && p.detour >= 0.6 && p.seen >= 2 && p.local >= 1 && p.sure >= 0.5) {
-      freshUi();
-      const alts = altsFor(xel, xa, xw);
-      return { predicted: p, note: `先没点：${p.why}。` + (alts.length ? "同一列里颜色不一样的可以试：" + alts.map((e) => `${e.id} 号「${String(e.label || "").slice(0, 16)}」`).join("、") + "；" : "") + "确定还是要点它，带上 force=true" };
     }
     return null;
   }
@@ -861,15 +853,6 @@ function create(o = {}) {
     }
     return null;
   }
-  function altsFor(el, xa, xw) {
-    if (!el || !el.box) return [];
-    const pool = sight.world.list().filter((e) => e !== el && e.kind === el.kind && !e.blocked && e.label && Math.abs(e.box.x - el.box.x) < 40 && (e.tone || "") !== (el.tone || ""));
-    return pool.map((e) => {
-      const p = sight.exp.predict({ app: xa, el: e, win: xw });
-      const bad = p && p.res === "overlay" && p.detour >= 0.5;
-      return { e, s: (bad ? -2 : 0) + TXT.sim(String(e.label), String(el.label || "")) };
-    }).filter((x) => x.s > -1).sort((p, q) => q.s - p.s).slice(0, 3).map((x) => x.e);
-  }
   // ---------- 点完是什么局面：none 没反应 / local 只是点的地方变了 / away 别处变了 / page 换了一页 / overlay 弹框挡住 / closed 框关掉回到原来那页 ----------
   async function resultOf(st, c) {
     if (!st || !st.changed) return { res: "none" };
@@ -1012,11 +995,21 @@ function create(o = {}) {
     if (ch && ch._ic) { const k = ch._ic; delete ch._ic; try { const v = verifyIcon(k.xel, k.xa, k.rr, k.near0, ch.heard, k.all0); if (v) ch.icon = v; } catch (e) { log("核对图标的意思出错：" + e.message); } }
     return ch;
   }
-  // 要点的东西还在原地吗：先只比它那一块的方块指纹（几毫秒）；那块变了才重新看一眼，按编号、名字、形状找回它现在在哪
+  // 要点的东西还在原地吗：先只比它那一块的方块指纹（几毫秒）；那块变了才重新看一眼，找回「同一个东西」现在在哪
   //   返回 null（没动）/ { dx, dy }（挪了，0～1）/ { gone, why }（找不到了）
-  //   strict（按下去前最后那一下）：光标刚滑到它上面，它自己变亮、旁边冒出提示条是正常的——要它四周（左右上下至少三边）都变了，才当成真挪了（窗口被拖、列表在滚）
-  async function freshAim(el, at, strict) {
-    if (!sightState || !sight || !el || !el.box) return null;
+  //   strict（按下去前最后那一下）：光标刚滑到它上面，它自己变亮、旁边冒出提示条是正常的——要它四周至少三边都变了（窗口被拖），
+  //     或者上下两边都变了（列表在滚：同一行左右的行号、歌手可能一样），才重看一眼。多看一眼只费几十毫秒，认错由下面的「同一个东西」把关
+  //   同一个东西是哪个：
+  //     · 框里的字是框里的内容，不是框的名字：点它就是点这个框，框还在就是它（搜索框里的字换了，它还是那个搜索框）
+  //     · 先认编号（世界模型一直跟着它）；编号丢了，只认「挪过来的」同名东西——刚才就在别处、原地没动的同名东西是另一个
+  //       （搜索框里的「告白气球」不是列表里那首；灰的「晴天」没了，底下的「晴天 (Live)」也不是它）
+  //     · 名字要一样：认字错一个字算（「设置」/「设罝」），多几个字不算（「晴天」≠「晴天 (Live)」）
+  //     · 差不多近的有好几个、认不准：不点，照实说（点错比少点一次代价大）
+  const nameOf = (e) => TXT.norm(e.label || e.text || "");
+  const sameName = (a, b) => { if (a === b) return true; const A = [...a], B = [...b]; if (A.length !== B.length || A.length < 2) return false; let n = 0; for (let i = 0; i < A.length; i++) if (A[i] !== B[i]) n++; return n <= 1; };
+  async function freshAim(el0, at, strict) {
+    if (!sightState || !sight || !el0 || !el0.box) return null;
+    const own = el0.owner ? sight.world.get(el0.owner) : null, el = own && own.box && own.kind === "input" ? own : el0;
     const F = sight.frame(); if (!F) return null;
     let F0 = null, F1 = null; try { F0 = sight.world.hashes(); F1 = await sight.hashes(); } catch (e) { return null; }
     const d = F0 && F1 ? FRAME.diff(F0, F1) : null;
@@ -1033,18 +1026,25 @@ function create(o = {}) {
         if (Math.abs(x0 - cx0) <= Math.max(T, b.w) && y0 < b.y - T / 2 && y0 > b.y - 3 * T) sides.u = 1;
         if (Math.abs(x0 - cx0) <= Math.max(T, b.w) && y0 > b.y + b.h + T / 2 && y0 < b.y + b.h + 3 * T) sides.dn = 1;
       }
-      if (sides.l + sides.r + sides.u + sides.dn < 3) return null;
+      if (!(sides.u && sides.dn) && sides.l + sides.r + sides.u + sides.dn < 3) return null;
     }
+    const mid = (q) => ({ x: q.box.x + q.box.w / 2, y: q.box.y + q.box.h / 2 });
+    const was = new Map(); for (const e of sight.world.list()) if (e.box) was.set(e.id, { n: nameOf(e), ...mid(e) });
     try { await sight.perceive(); } catch (e) { return null; }
-    const cx = b.x + b.w / 2, cy = b.y + b.h / 2, lab = TXT.norm(el.label || el.text || "");
-    //   同一个东西：种类一样，名字一样（认字差一两个也算，「设置」/「设罝」）；没名字的比形状。只按位置不算（列表滚了，同一个位置上是另一行）
-    const same = (q) => { if (!q || !q.box || q.kind !== el.kind) return false; if (!lab) return !!(q.shape && el.shape && q.shape.key === el.shape.key); const n = TXT.norm(q.label || q.text || ""); return n === lab || (lab.length >= 2 && TXT.sim(n, lab) >= 0.75); };
-    let q = sight.world.get(el.id); if (!same(q)) q = null;
-    if (!q) q = sight.world.list().filter(same).sort((p1, p2) => Math.hypot(p1.box.x + p1.box.w / 2 - cx, p1.box.y + p1.box.h / 2 - cy) - Math.hypot(p2.box.x + p2.box.w / 2 - cx, p2.box.y + p2.box.h / 2 - cy))[0] || null;
-    if (!q) return { gone: true, why: `要点的「${String(el.label || el.text || "这个图标").slice(0, 12)}」刚才还在，现在那里变了、找不到它了` };
+    const lab = el.kind === "input" ? "" : nameOf(el), c0 = mid(el);
+    const isIt = (q) => !!q && !!q.box && q.kind === el.kind && (lab ? sameName(nameOf(q), lab) : el.kind === "input" ? Math.abs(q.box.w - b.w) <= b.w * 0.2 && Math.abs(q.box.h - b.h) <= b.h * 0.2 : !!(q.shape && el.shape && q.shape.key === el.shape.key));
+    const stayed = (q) => { const p = was.get(q.id), m = mid(q); return !!p && p.n === nameOf(q) && Math.abs(p.x - m.x) < 3 && Math.abs(p.y - m.y) < 3; };
+    let q = sight.world.get(el.id); if (!isIt(q)) q = null;
+    const what = String(el0.label || el0.text || el.label || "这个图标").slice(0, 12);
+    if (!q) {
+      const near = sight.world.list().filter((c) => c.id !== el.id && isIt(c) && !stayed(c)).map((c) => ({ c, d: Math.hypot(mid(c).x - c0.x, mid(c).y - c0.y) })).sort((p1, p2) => p1.d - p2.d);
+      if (!near.length) return { gone: true, why: `要点的「${what}」刚才还在，现在那里变了、找不到它了` };
+      if (near.length > 1 && near[1].d < near[0].d * 2) return { gone: true, why: `要点的「${what}」挪了，附近同名的有 ${near.length} 个，认不准是哪个` };
+      q = near[0].c;
+    }
     const nx = (q.box.x + q.box.w / 2) / F.w, ny = (q.box.y + q.box.h / 2) / F.h, dx = nx - at.x, dy = ny - at.y;
     if (Math.abs(dx) * F.w < 3 && Math.abs(dy) * F.h < 3) return null;
-    log(`点之前核对：「${String(el.label || el.text || "图标").slice(0, 12)}」挪了 ${Math.round(dx * F.w)},${Math.round(dy * F.h)} 像素，跟着挪过去点`);
+    log(`点之前核对：「${what}」挪了 ${Math.round(dx * F.w)},${Math.round(dy * F.h)} 像素，跟着挪过去点`);
     return { dx, dy };
   }
   // 关掉上一次点开的东西：按这个软件里记得最管用的办法（Esc、再点它一下、点新冒出来的 ×、点「返回」），每试一种看一眼回去没有
@@ -1075,7 +1075,7 @@ function create(o = {}) {
     if (settleOk() && o.checkClick !== false) {
       // 经验：这个东西（或这个软件里同种东西）单击没反应、双击才行——直接双击，省得大模型再来一轮
       const xa = sight.app(), xw = sight.world.win(), xel = worldElAt(x, y, a.el && a.el.id);
-      if (!a.force) { const g = gate(xel, xa, xw) || adGate(xel, a); if (g) return { refused: true, changed: false, ...g }; }
+      if (!a.force) { const g = gate(xel) || adGate(xel, a); if (g) return { refused: true, changed: false, ...g }; }
       // 认出来是「发送 / 删除 / 打电话 / 付钱」这类图标：就算说法里没写，也当有风险的（倒数，老师能拦）
       if (xel && xel.icon && xel.icon.sure && LANG.RISKY.has(xel.icon.risk) && !a.risky) a = { ...a, risky: true };
       const near0 = xel && xel.icon ? textsNear(xel) : null, all0 = near0 ? allTexts() : null;
@@ -1092,12 +1092,12 @@ function create(o = {}) {
       // 先核对一次（模型看完屏幕到现在可能过了好几秒，列表滚了、窗口挪了）：挪了就跟着改；不见了就不点
       if (xel && o.freshAim !== false) {
         const r0 = await freshAim(xel, aimAt, false);
-        if (r0 && r0.gone) { log("点之前核对：" + r0.why); return { refused: true, changed: false, gone: true, note: r0.why + "：没点。先 pc_see 再看一眼" }; }
+        if (r0 && r0.gone) { log("点之前核对：" + r0.why); return { refused: true, changed: false, gone: true, note: r0.why + "：没点，先看一眼现在的样子" }; }
         if (r0 && (r0.dx || r0.dy)) { aimAt.x += r0.dx; aimAt.y += r0.dy; x = aimAt.x; y = aimAt.y; lastAimMoved = true; if (a.box) a = { ...a, box: { ...a.box, x: a.box.x + r0.dx, y: a.box.y + r0.dy } }; }   // 框跟着点一起挪：预览画的就是要点的
       }
       const retarget = xel && o.freshAim !== false ? async () => { const r = await freshAim(xel, aimAt, true); if (r && !r.gone && (r.dx || r.dy)) { aimAt.x += r.dx; aimAt.y += r.dy; } return r; } : null;
       try { await clickAt(x, y, { ...a, retarget }); }
-      catch (e) { if (e && e.code === "GONE") { log("点之前核对：" + e.message); return { refused: true, changed: false, gone: true, note: e.message + "：没点。先 pc_see 再看一眼" }; } throw e; }
+      catch (e) { if (e && e.code === "GONE") { log("点之前核对：" + e.message); return { refused: true, changed: false, gone: true, note: e.message + "：没点，先看一眼现在的样子" }; } throw e; }
       if (aimAt.x !== x || aimAt.y !== y) { x = aimAt.x; y = aimAt.y; lastAimMoved = true; }
       if (!from) { await sleep(a.double ? 900 : 650); return null; }
       try {

@@ -1034,7 +1034,7 @@ function create(o = {}) {
     }
     for (const [k, q] of Object.entries(b.quirks.dbl || {})) if (q.ok === 1 && q.single >= 1) out.push({ key: null, quirk: k, name: k, kind: "quirk", why: `只看到过一次「单击不行、双击才行」：再看几次才算数`, score: 0.3 });
     // 举一反三学来的（一类东西点了会怎样）：会拦住没点过的东西，学歪了影响大——老师没确认过的放上来
-    for (const [k, C] of Object.entries(b.cls || {})) if (!C.ok && (C.ov || 0) >= 2 && (C.detour || 0) >= C.ov * 0.6) out.push({ key: k, cls: true, name: clsCn(k), kind: "predict", why: `以为点${clsCn(k)}都会弹${C.say ? "「" + C.say + "」" : "一个框"}、只能关掉（${C.ov} 次），没点过的也先拦着：要是不对，点「不对」`, score: 0.55 + 0.05 * Math.min(5, C.ov) });
+    for (const [k, C] of Object.entries(b.cls || {})) if (!C.ok && (C.ov || 0) >= 2 && (C.detour || 0) >= C.ov * 0.6) out.push({ key: k, cls: true, name: clsCn(k), kind: "predict", why: `以为点${clsCn(k)}都会弹${C.say ? "「" + C.say + "」" : "一个框"}、只能关掉（${C.ov} 次），没点过的也会提醒：要是不对，点「不对」`, score: 0.55 + 0.05 * Math.min(5, C.ov) });
     const sc = Object.values(b.scr);
     for (let i = 0; i < sc.length; i++) for (let j = i + 1; j < sc.length; j++) { const J = scrSim(b, sc[i], sc[j]); if (J >= 0.3 && J < 0.5) out.push({ key: null, screens: [sc[i].id, sc[j].id], name: [sc[i], sc[j]].map((x) => "「" + labelOf(b, x).slice(0, 2).map((k) => k.split("@")[0]).join("·") + "」").join(" 和 "), kind: "screens", why: `这两个界面很像（地标重合 ${Math.round(J * 100)}%）：可能是同一个界面被认成了两个`, score: 0.35 }); }
     return out.sort((p, q) => q.score - p.score).slice(0, 12);

@@ -149,21 +149,17 @@ process.on("exit", (c) => { if (!c) { console.error("✗ 测试没跑完进程�
   assert.ok(d.st.modal && r.result === "overlay", "第二首灰的也弹框");
   r = await by(T, "pc_keys").run({ keys: "esc" }); await d.waitIdle();
   assert.ok(!d.st.modal && /弹窗关掉了/.test(r.note || ""), "按 Esc 关掉：看出来关了：" + JSON.stringify(r));
-  // 4) 第三首灰的：点之前就知道会白跑 → 先不点，给同一列里不灰的
+  // 4) 第三首灰的：看屏幕时就标出「点了多半弹框、白跑」（点不点由模型定，本机不拦、不塞「换一个」）
   see = await by(T, "pc_see").run({});
   assert.ok(/夜曲（灰字，[^）]*点了多半弹「歌曲暂无音源」、白跑/.test(see.screen), "看屏幕：没点过的灰歌也标出「点了多半弹框、白跑」：\n" + see.screen);
   assert.ok(see.experience && see.experience.some((x) => /比旁边灰的列表里的字.*会弹「歌曲暂无音源」/.test(x)), "经验里说：这个软件里点灰色的歌名会弹框：" + JSON.stringify(see.experience));
-  const m0 = d.st.modals;
   r = await by(T, "pc_click").run({ n: nOf(see.screen, "夜曲"), double: true }); await d.waitIdle();
-  assert.ok(r.refused && /先没点/.test(r.note) && /告白气球 \( 变速 \)|七里香|稻香/.test(r.note) && d.st.modals === m0, "第三首灰的：先没点，给了同一列里不灰的：" + JSON.stringify(r));
+  assert.ok(!r.refused && d.st.modal && r.result === "overlay" && /和经验预料的一样/.test(r.note), "模型还是要点：照点，点完核对和预料的一样：" + JSON.stringify(r));
+  await by(T, "pc_keys").run({ keys: "esc" }); await d.waitIdle();
+  see = await by(T, "pc_see").run({});
   r = await by(T, "pc_click").run({ n: nOf(see.screen, "告白气球 ( 变速 )") || nOf(see.screen, "七里香"), double: true }); await d.waitIdle();
   assert.ok(d.st.playing && !d.st.modal && r.result === "away", "换一首不灰的：放起来了（底下播放条变了）：" + JSON.stringify(r));
-  // 5) 一定要点灰的：force
-  see = await by(T, "pc_see").run({});
-  r = await by(T, "pc_click").run({ n: nOf(see.screen, "夜曲"), double: true, force: true }); await d.waitIdle();
-  assert.ok(d.st.modal && r.result === "overlay" && /和经验预料的一样/.test(r.note), "force 了就点；点完核对：和预料的一样：" + JSON.stringify(r));
-  await by(T, "pc_keys").run({ keys: "esc" }); await d.waitIdle();
-  ok("假酷狗：点灰色的歌弹「歌曲暂无音源」→ 说清局面和关闭是几号；看屏幕先说弹窗、背后不给编号；点背后被拦下；关掉（点 × / 按 Esc）两次以后，没点过的第三首灰的点之前就知道白跑、先不点，给不灰的；force 照点，点完核对和预料的一样");
+  ok("假酷狗：点灰色的歌弹「歌曲暂无音源」→ 说清局面和关闭是几号；看屏幕先说弹窗、背后不给编号；点背后被拦下；关掉（点 × / 按 Esc）两次以后，没点过的第三首灰的看屏幕时就标出会白跑；模型还要点就照点（本机不拦），点完核对和预料的一样");
 
   // ================= 看老师做 =================
   {
