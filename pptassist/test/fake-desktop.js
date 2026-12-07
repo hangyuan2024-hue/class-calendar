@@ -67,7 +67,7 @@ function create(opt = {}) {
   // 会话很多（opt.chats）：列表要往下滚才看得到后面的（「文件传输助手」常在下面）；{ name, msgs } 可以带语音消息 { me:false, voice:{ secs, text } }
   if (opt.chats) { st.chats = {}; for (const c of opt.chats) { const nm = typeof c === "string" ? c : c.name; st.chats[nm] = typeof c === "string" ? [{ me: false, text: "好的" }] : (c.msgs || []).slice(); } st.chat = Object.keys(st.chats)[0]; }
   if (opt.blank) st.chat = null;
-  Object.assign(st, { listScroll: 0, msgOff: 0, focusIn: "", wsearch: "", audioOn: false, sounds: [], lastVoice: null, mute: !!opt.mute, vol: opt.vol == null ? 0.6 : opt.vol, wheels: 0 });
+  Object.assign(st, { tray: !!opt.tray, listScroll: 0, msgOff: 0, focusIn: "", wsearch: "", audioOn: false, sounds: [], lastVoice: null, mute: !!opt.mute, vol: opt.vol == null ? 0.6 : opt.vol, wheels: 0 });
   const listNames = () => { const all = Object.keys(st.chats); return st.wsearch ? all.filter((n) => n.includes(st.wsearch)) : all; };
   const listeners = new Set();
   const now = () => Date.now();
@@ -241,12 +241,16 @@ function create(opt = {}) {
       add({ kind: "text", text: name, x: WIN.x + 118, y: y + 14, size: 15, color: [30, 30, 30], click: open(name) });
       if (lastM) add({ kind: "text", text: (lastM.file ? "[文件]" : lastM.voice ? "[语音]" : lastM.text).slice(0, 12), x: WIN.x + 118, y: y + 40, size: 12, color: [150, 150, 150] });
     });
-    add({ kind: "panel", x: WIN.x + 56, y: WIN.y, w: 294, h: 56, color: [232, 232, 232], click: () => {} });            // 搜索栏挡住滚上去的那一截
+    // 搜索栏：和真微信一样，浅灰底上一个更灰一点的圆角框、没有边线
+    add({ kind: "panel", x: WIN.x + 56, y: WIN.y, w: 294, h: 56, color: [247, 247, 247], click: () => {} });            // 搜索栏挡住滚上去的那一截
     add({ kind: "panel", x: WIN.x + 56, y: LB, w: 294, h: 70, color: [40, 90, 140], click: () => {} });                 // 窗口下边以外是桌面
     const sOn = st.focused && st.focusIn === "search";
-    add({ kind: "input", x: WIN.x + 66, y: WIN.y + 14, w: 240, h: 28, color: [255, 255, 255], border: sOn ? [7, 193, 96] : [215, 215, 215], click: () => { st.focused = true; st.focusIn = "search"; } });
-    if (st.wsearch) add({ kind: "text", text: st.wsearch, x: WIN.x + 76, y: WIN.y + 20, size: 13, color: [30, 30, 30] });
-    else add({ kind: "text", text: "搜索", x: WIN.x + 76, y: WIN.y + 20, size: 13, color: [170, 170, 170] });
+    add({ kind: "input", x: WIN.x + 66, y: WIN.y + 14, w: 240, h: 28, color: sOn ? [255, 255, 255] : [226, 226, 226], border: sOn ? [7, 193, 96] : null, click: () => { st.focused = true; st.focusIn = "search"; } });
+    // 真微信：框里左边一个放大镜，「搜索」两个字在它右边。点放大镜本身不会让框亮起来（最坏的情形：只有点框里才能打字）
+    add({ kind: "icon", glyph: "search", name: "搜索图标", x: WIN.x + 74, y: WIN.y + 18, w: 18, h: 18, color: [150, 150, 150], click: () => { st.glassClicks = (st.glassClicks || 0) + 1; } });
+    const sx = WIN.x + 98;
+    if (st.wsearch) add({ kind: "text", text: st.wsearch, x: sx, y: WIN.y + 20, size: 13, color: [30, 30, 30] });
+    else add({ kind: "text", text: "搜索", x: sx, y: WIN.y + 20, size: 13, color: [170, 170, 170] });
     const tot = names.length * 64, vis = LB - LT, cp = lcur();
     if (tot > vis && cp.x >= WIN.x + 56 && cp.x < WIN.x + 350 && cp.y >= LT && cp.y < LB) add({ kind: "panel", x: WIN.x + 342, y: LT + Math.round(st.listScroll / tot * vis), w: 5, h: Math.max(24, Math.round(vis / tot * vis)), color: [190, 190, 190] });
     const px = WIN.x + 360;
@@ -396,7 +400,7 @@ function create(opt = {}) {
     for (const w of L) {
       if (w.kind === "panel" || w.kind === "button") R.fill(img, w.x, w.y, w.w, w.h, w.color);
       else if (w.kind === "scrim") R.fill(img, w.x, w.y, w.w, w.h, w.color, w.a);
-      else if (w.kind === "input") { R.fill(img, w.x, w.y, w.w, w.h, w.color); R.rect(img, w.x, w.y, w.w, w.h, w.border, 2); }
+      else if (w.kind === "input") { R.fill(img, w.x, w.y, w.w, w.h, w.color); if (w.border) R.rect(img, w.x, w.y, w.w, w.h, w.border, 2); }
       else if (w.kind === "icon") drawIcon(img, w);
       else if (w.kind === "text") drawText(img, w);
     }
@@ -481,7 +485,14 @@ function create(opt = {}) {
     mask: async () => (opt.mindShown && st.mindNow ? [{ x: MB.x / SW, y: MB.y / SH, w: MB.w / SW, h: MB.h / SH }] : []),
     grab: async () => render(),
     aspect: () => SW / SH,
-    windows: async () => [{ id: 7, title: TITLE, app: opt.appName || (WECHAT ? "Weixin" : "KuGou"), active: true, min: !!st.wmin, max: st.wmax, z: 0, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH }],
+    // 窗口列表：主窗口（关到托盘里时 hidden，只有 all 才列出来）+ 单独弹出来的聊天窗口（opt.popouts，微信可以把一个聊天拖出来单独成窗）
+    windows: async (o2) => {
+      const APP = opt.appName || (WECHAT ? "Weixin" : "KuGou"), pops = (opt.popouts || []).map((t, i) => ({ id: 20 + i, title: t, app: APP, active: st.activeWin === 20 + i, min: false, max: false, z: i + 1, fx: 0.62 + i * 0.03, fy: 0.2, fw: 0.3, fh: 0.55 }));
+      if (opt.running === false && !st.launched) return [];
+      const main = { id: 7, title: TITLE, app: APP, active: !st.tray && (st.activeWin == null || st.activeWin === 7), min: !!st.wmin, max: st.wmax, z: 0, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH, ...(st.tray ? { hidden: true } : {}) };
+      return [...(st.tray && !(o2 && o2.all) ? [] : [main]), ...pops];
+    },
+    show: async (id) => { st.shown = (st.shown || []).concat(Number(id)); if (Number(id) === 7) st.tray = false; st.activeWin = Number(id); return true; },
     workArea: async () => ({ fx: 0, fy: 0, fw: 1, fh: WA.h / SH }),
     // 软件还活着吗：st.hung 时说没响应（1 好好的 / 0 没响应）
     alive: async () => { st.aliveCalls++; return st.hung ? 0 : 1; },
@@ -504,9 +515,10 @@ function create(opt = {}) {
     probe: async () => { flush(); return { shape: shapeAt(st.cur), caret: null }; },
     listen: async (on) => { st.audioOn = !!on; aLast = now(); return { ok: true, rate: SR }; },
     audio: async () => { if (!st.audioOn) return null; flush(); const t1 = now(), t0 = Math.max(aLast, t1 - 10000); aLast = t1; const { pcm, sess } = audioChunk(t0, t1); return { rate: SR, t0, t1, pcm: st.mute ? new Float32Array(pcm.length) : pcm, sess, vol: { level: st.vol, mute: st.mute } }; },
-    focus: async (id) => { st.focused = (st.focused || []).concat(Number(id) || 0); return true; },
+    focus: async (id) => { st.winFocus = (st.winFocus || []).concat(Number(id) || 0); st.activeWin = Number(id) || 0; return true; },
     place: async (id, r) => { st.placed = (st.placed || []).concat({ id: Number(id) || 0, r }); return true; },
-    open: async (t) => ({ ok: true, kind: "app", opened: t }),
+    // 真微信：已经在跑又启动一次，会开出第二个、要扫码登录（st.relogin）；没在跑就正常启动
+    open: async (t) => { st.opens = (st.opens || []).concat(String(t)); if (WECHAT && /微信|wechat|weixin/i.test(String(t))) { if (opt.running === false && !st.launched) st.launched = true; else st.relogin = true; } return { ok: true, kind: "app", opened: t }; },
     ui: async () => ({ window: "酷狗音乐", items: [] }),
     uiAll: async () => ({ window: "酷狗音乐", items: [] }),
     input: async (ev) => {

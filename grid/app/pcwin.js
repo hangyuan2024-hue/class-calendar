@@ -148,21 +148,32 @@ public static class LgPc {
   // ---------- 窗口 ----------
   static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
   static string App(uint pid) { try { return Process.GetProcessById((int)pid).ProcessName; } catch { return ""; } }
-  public static string Windows() {
+  public static string Windows() { return Windows(false); }
+  // all：连藏起来的主窗口也列（软件关到托盘里还在跑：微信、QQ……），标 hidden
+  public static string Windows(bool all) {
     var b = new StringBuilder("["); IntPtr fg = GetForegroundWindow(); bool first = true; int z = 0;
     EnumWindows((h, l) => {
-      if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true;            // 看不见的、别的窗口带着的小窗口不要
+      bool vis = IsWindowVisible(h);
+      if ((!vis && !all) || GetWindow(h, 4) != IntPtr.Zero) return true;               // 别的窗口带着的小窗口不要
       if ((GetWindowLong(h, -20) & 0x80) != 0) return true;                             // 工具窗口不要
-      int cloaked = 0; try { DwmGetWindowAttribute(h, 14, out cloaked, 4); } catch { } if (cloaked != 0) return true;   // 别的虚拟桌面上的、隐藏的商店应用
+      if (vis) { int cloaked = 0; try { DwmGetWindowAttribute(h, 14, out cloaked, 4); } catch { } if (cloaked != 0) return true; }   // 别的虚拟桌面上的、隐藏的商店应用
       string t = Title(h); if (t.Length == 0) return true;
       uint pid; GetWindowThreadProcessId(h, out pid); if (pid == self) return true;     // 捞小智自己的窗口不算
+      if (!vis) { RC r0; if (!GetWindowRect(h, out r0) || r0.R - r0.L < 300 || r0.B - r0.T < 200) return true; }   // 藏着的：够大的才是主窗口（软件自己的小隐藏窗口不要）
       if (!first) b.Append(','); first = false;
       // 窗口的样子（窗口逻辑用）：最大化没有、第几层（0 = 最上面）、在屏幕哪块（0～1）
       RC rr; string pos = ""; if (GetWindowRect(h, out rr)) pos = ",\\"fx\\":" + N(rr.L / (double)SW) + ",\\"fy\\":" + N(rr.T / (double)SH) + ",\\"fw\\":" + N((rr.R - rr.L) / (double)SW) + ",\\"fh\\":" + N((rr.B - rr.T) / (double)SH);
-      b.Append("{\\"id\\":" + h.ToInt64() + ",\\"title\\":" + J(t) + ",\\"app\\":" + J(App(pid)) + ",\\"active\\":" + (h == fg ? "true" : "false") + ",\\"min\\":" + (IsIconic(h) ? "true" : "false") + ",\\"max\\":" + (IsZoomedW(h) ? "true" : "false") + ",\\"z\\":" + (z++) + pos + "}");
+      b.Append("{\\"id\\":" + h.ToInt64() + ",\\"title\\":" + J(t) + ",\\"app\\":" + J(App(pid)) + ",\\"active\\":" + (h == fg ? "true" : "false") + ",\\"min\\":" + (IsIconic(h) ? "true" : "false") + ",\\"max\\":" + (IsZoomedW(h) ? "true" : "false") + ",\\"z\\":" + (z++) + pos + (vis ? "" : ",\\"hidden\\":true") + "}");
       return true;
     }, IntPtr.Zero);
     return b.Append(']').ToString();
+  }
+  // 把藏到托盘里的窗口叫出来（不重新开一个，免得要重新登录），再切到前面
+  public static bool Show(long id) {
+    IntPtr h = new IntPtr(id); if (!IsWindow(h)) return false;
+    if (!IsWindowVisible(h)) ShowWindow(h, 5);
+    if (IsIconic(h)) ShowWindow(h, 9);
+    return Focus(id);
   }
   public static bool Focus(long id) {
     IntPtr h = new IntPtr(id); if (!IsWindow(h)) return false;
@@ -1178,7 +1189,8 @@ while ($true) {
   try { $q = ConvertFrom-Json -InputObject $line } catch { continue }
   try {
     switch ($q.op) {
-      'windows' { Reply $q.id $true ([LgPc]::Windows()) }
+      'windows' { Reply $q.id $true ([LgPc]::Windows([bool]$q.all)) }
+      'show'    { Reply $q.id $true ([string]([LgPc]::Show([long]$q.hwnd))).ToLower() }
       'focus'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Focus([long]$q.hwnd))).ToLower() } else { Reply $q.id $true ([string]([LgPc]::Focus([long]$q.hwnd))).ToLower() } }
       'place'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Place([long]$q.hwnd, [int]$q.x, [int]$q.y, [int]$q.w, [int]$q.h))).ToLower() } else { Reply $q.id $true 'false' } }
       'alive'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Alive([long]$q.hwnd, [int]$q.ms))) } else { Reply $q.id $true '1' } }
@@ -1551,7 +1563,8 @@ function create(o = {}) {
 
   return {
     available: () => isWin,
-    windows: async () => { const r = await req("windows"); return (Array.isArray(r) ? r : r ? [r] : []); },
+    windows: async (o) => { const r = await req("windows", o && o.all ? { all: 1 } : undefined); return (Array.isArray(r) ? r : r ? [r] : []); },
+    show: async (id) => !!(await req("show", { hwnd: Number(id) || 0 })),
     // 工作区（屏幕去掉任务栏），0～1：窗口最大化、贴半边以后应该占的地方
     workArea: async () => { try { const d = require("electron").screen.getPrimaryDisplay(), B = d.bounds, a = d.workArea; return { fx: (a.x - B.x) / B.width, fy: (a.y - B.y) / B.height, fw: a.width / B.width, fh: a.height / B.height }; } catch (e) { return null; } },
     mind, mindOn: () => !mindOff && isWin, setMind: (on) => { mindOff = on ? "" : "关掉了"; if (!on && mindWin && !mindWin.isDestroyed()) mindWin.destroy(); return !!on; },

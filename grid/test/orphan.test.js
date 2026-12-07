@@ -28,8 +28,10 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 
   // 真的列进程（Linux 读 /proc）
   if (process.platform === "linux" || process.platform === "win32") {
-    const ps = await Agent.listProcs();
-    assert(ps.some((p) => p.pid === orphan && p.cmd.includes(path.join(work, "recipes"))), "列得出孤儿配方的命令行");
+    // CI 上的 Windows 第一次问进程列表（PowerShell + CIM）可能很慢、偶尔一次拿不全：多问几次（软件里本来也是定期再看）
+    let seen = false;
+    try { await until(async () => (seen = (await Agent.listProcs()).some((p) => p.pid === orphan && p.cmd.includes(path.join(work, "recipes")))), 60000, "列进程"); } catch (e) {}
+    assert(seen, "列得出孤儿配方的命令行");
     ok("能列出本机进程和命令行");
   }
 

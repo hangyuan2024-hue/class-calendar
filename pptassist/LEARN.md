@@ -671,6 +671,19 @@
 
 **少等**：一个按钮点过 3 次都管用、没出过错，按下去前的预览缩到 0.12 秒。点完照样等画面稳下来（最多 2.5 秒）：上一版按它平时多快稳下来缩短这段等待，慢一点的软件会被当成「点了没反应」，这一版不缩了。模型发来的点击每次都核对它还在不在原地。
 
+### 8.13 没有边线的输入框、软件开着几个窗口 / 关在托盘里（`core/sight.js`、`core/pc.js`、`grid/app/pcwin.js`）
+
+**没有边线的输入框**。真微信的搜索框是浅灰底上一个更灰一点的圆角框，没有边线，边缘只差十几到二十几个灰度，框东西那一步（边缘差 22 以上才算）框不出来。以前只认得出框里的放大镜和「搜索」两个字：找「搜索框」点到放大镜上，点了不能打字，再挪进去；找第一个会话时还把「搜索」当成了列表第一行。
+
+现在看完一眼以后多做一步（`fieldPass`）：一行灰色的提示字，从它往左右、上下各扫一行像素，找到底色到哪为止。满足下面几条就当成一个输入框，提示字是它的字：
+- 扁长，高矮像个框（比字高、不超过 56 像素，宽至少是高的 3 倍）；
+- 是一座「岛」：四边外面是同一种底色，又和框里不一样（列表里选中的那一行左边是侧栏、上下是别的行，不算）；
+- 框里只有这一行提示字。
+
+只扫几百个像素，不多认一遍图。之后找「搜索框」、学「先点一个会话」、pc_see 说「搜索（输入框）」都不用另外改。要框的时候，以前记成「点放大镜」的经验不再顶替。
+
+**打开 = 叫出它的窗口**（`raiseApp`）。已经开着就切过去；关到托盘里还在跑的（微信、QQ），把藏着的主窗口叫出来（Windows：列窗口时连藏着的、够大的主窗口一起列，`ShowWindow` 显示、再切到前面）；都没有才启动。再启动一次正在跑的微信会开出第二个、要重新扫码登录。同一个软件开着几个窗口（主窗口、单独弹出来的聊天）：要的是软件本身就用主窗口（标题就是软件名的、或者最大的），并说还开着另外几个；要某个聊天窗口用 `pc_focus` 按标题切。
+
 ## 9. 和已有工作哪里不一样
 
 - **AppAgent / AppAgent v2**、**GUI-explorer**、**UI-KOBE**、**GraphPilot**：先花一段时间探索软件，再把知识（文档、状态图、知识图谱）给运行时用。这里没有单独的探索阶段，干正事时顺手学；而且每条知识带一个按来源加权的可信度，大模型说的只算一点点，可以被亲眼看到的失败推翻、被老师一句话纠正。
@@ -786,6 +799,7 @@
 
 - `node test/window.test.js`：挪窗口、双击标题栏最大化 / 还原、拖右下角改大小、Win+← 贴半边、快捷键关了拖到屏幕边上、记住拖得动的地方、pc_see 说窗口的样子；小窗画出底色 / 字 / 图标、红圈、关掉不送；老 Windows 截得进去时慧眼不看那块、按键不多等；小窗每次在主线程上花几毫秒；点 ≡ 是弹出一小块、点通讯录是换页；两处同名点列表那行；打字、按键结果带屏幕变化。
 - `node test/window.test.js` 第 8～10 节：中文输入法开着、关不掉、一下子太多丢字时打出来都对，剪贴板放回去，记住这个软件要粘贴，原来有字的不乱删；看完以后窗口挪了、预览时窗口挪了跟着点，要点的被筛掉了不点；小窗看完 0.25 秒内画出、点之前画出猜会冒出什么、画出光标。
+- `node test/window.test.js` 第 12～13 节：微信关在托盘里，打开是叫出主窗口、不再开一个（不用重新登录）；开着主窗口和单独的聊天窗口时，要微信切主窗口、要张三的聊天按标题切；没在跑才启动。没有边线的搜索框一下点进去就打，不点放大镜。
 - `node test/understand.test.js`：东西藏在两层以下，模型一步一步点对时不被拦、菜单不被替它关，走通了下次按记忆直接走两层；点错了 pc_back（Esc 关不上就再点一下，第二次更快）；「我记得」；经过没名字的 ⋯、认错了字也走得到；侧栏标签 / 列表行 / 表头 / 列 / 工具栏 / 菜单项 / 卡片 / 主按钮这些角色；点熟了的按钮预览短一点。`node bench/find-path.js`（加 `ROOT=上一版目录` 比）：两层以下走不走得通、下次按记忆走不走、只含着图标字的名字会不会被点下去。`node test/window.test.js` 第 11 节：老师救场，最后一下点完 3.5 秒内结束、点捞小智窗口 1.2 秒内结束、当场说「我明白了」。`node bench/understand.js`（加 `OLD=上一版目录` 一起比）。
 - `node test/agent.test.js`：不再做 10 步就停下问、什么时候算卡住；`node test/pc.test.js`：一串按键。
 
@@ -814,6 +828,7 @@
 - 记忆、规划、自己学：`core/exp.js`（reveal、revealFail、plan、logic、canonKey）、`core/pc.js`（点完按位置记冒出什么、planFind、learnFind、pc_plan、pc_learn、pc_remember）、`core/hand-watch.js`（purposeOf）、`core/hand.js`（按目的决定记不记）、`core/sight-icons.js`（框太紧放宽再认）、`core/agent.js`（编了工具名换成真的）；`test/plan.test.js`；`test/fake-desktop.js` 加了 blank（没选中会话）、settingsIn（改版）、scale / screen / winSize（换比例）。
 
 - 理解按钮、改错、看懂更多：`core/sight-roles.js`（新）、`core/sight.js`（接进来）、`core/exp.js`（foundVia、undoNote / undoPlan、meaning、reactOf、没名字的图标按形状记）、`core/pc.js`（记点开了什么、找到了记下来、pc_back、我记得、按记忆走过没名字的图标、点之前核对认差字也算）、`core/ui-lang.js`（整个是这个意思才算图标）、`core/hand.js` / `core/hand-watch.js`（救场当场看懂）、`grid/app/pcwin.js`（点在自己窗口上）；`test/understand.test.js`（新）、`bench/understand.js`、`bench/find-path.js`（新）。
+- 没有边线的输入框、托盘里的窗口：`core/sight.js`（fieldPass）、`core/sight-world.js`（put）、`core/pc.js`（raiseApp / openApp）、`grid/app/pcwin.js`（Windows(all)、Show）；`test/fake-desktop.js` 的微信搜索框换成真微信的样子（没有边线、框里有放大镜），加了托盘、单独的聊天窗口、再开一个要重新登录。
 - 小窗、窗口、操作逻辑：`core/mind.js`、`core/mind-worker.js`（新）、`core/pc.js`（pc_window、afterView、tipWait、按键串）、`core/exp.js`（effOf、escNote、lookNote、winNote）、`core/sight.js`（tieBreak、onPerceive）、`core/sight-redraw.js`（可以给算过的分块和字色）、`core/agent.js`（卡住才停）、`grid/app/pcwin.js`（小窗、窗口信息、工作区）、`grid/app/renderer/mind.html`（新）；`test/fake-desktop.js` 加了拖标题栏、拉右下角、双击最大化、Win+方向键、贴靠、侧栏换页、小窗。
 
 ## 参考

@@ -277,6 +277,36 @@ function create(o = {}) {
     }
     return clipR({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, frame.w, frame.h);
   }
+  // 没有边线的输入框（真微信的搜索框：浅灰底上更灰一点的圆角框）：边缘差太小，框不出来。
+  //   人是这么认的：一行灰色的提示字，落在一条颜色均匀、又和外面不一样的扁长底色里。从提示字往左右、上下各扫一行像素，
+  //   找到底色到哪为止；扁长、高矮像个框，就当成一个输入框（提示字是它的字）。只扫几百个像素，不多认一遍图
+  function fieldPass() {
+    const img = frame; if (!img || !img.data) return;
+    const W = img.w, H = img.h, d = img.data, px = (x, y) => (Math.round(y) * W + Math.round(x)) * 4;
+    const diff = (i, j) => Math.abs(d[i] - d[j]) + Math.abs(d[i + 1] - d[j + 1]) + Math.abs(d[i + 2] - d[j + 2]);
+    const all = world.list(), inputs = all.filter((q) => q.kind === "input");
+    for (const e of all) {
+      if (e.kind !== "text" || e.tone !== "gray" || !e.text || e.text.length > 12 || e.owner) continue;
+      const b = e.box, cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+      if (inputs.some((q) => cx >= q.box.x && cx <= q.box.x + q.box.w && cy >= q.box.y && cy <= q.box.y + q.box.h)) continue;
+      const fx = b.x + b.w + 4, ry = b.y - 3; if (fx >= W - 2 || ry < 2 || b.y + b.h + 3 >= H - 2) continue;
+      const f0 = px(fx, cy), same = (x, y) => diff(px(x, y), f0) <= 6;
+      if (!same(fx, ry)) continue;                                                              // 字上面一行不是同一种底色：不在框里
+      let xr = fx; while (xr < W - 1 && xr - fx < 900 && same(xr + 1, ry)) xr++;
+      let xl = b.x; while (xl > 0 && b.x - xl < 400 && same(xl - 1, ry)) xl--;
+      let yt = ry; while (yt > 0 && ry - yt < 40 && same(fx, yt - 1)) yt--;
+      let yb = cy; while (yb < H - 1 && yb - cy < 40 && same(fx, yb + 1)) yb++;
+      const w = xr - xl + 1, h = yb - yt + 1;
+      if (h < b.h + 6 || h > 56 || w < h * 3 || w > W * 0.6) continue;                            // 不像框：太高、太窄、太宽（整块面板）
+      // 一座「岛」：四边外面是同一种底色、又和框里的不一样（列表里选中的那一行：左边是侧栏、上下是别的行，不算）；框里只有这一行提示字
+      const sides = [px(Math.min(W - 1, xr + 3), cy), px(Math.max(0, xl - 3), cy), px(fx, Math.max(0, yt - 3)), px(fx, Math.min(H - 1, yb + 3))];
+      if (sides.some((q) => diff(q, f0) < 8) || sides.some((q) => diff(q, sides[0]) > 12)) continue;
+      if (all.some((q) => q !== e && q.kind === "text" && q.box.x + q.box.w / 2 >= xl && q.box.x + q.box.w / 2 <= xr && q.box.y + q.box.h / 2 >= yt && q.box.y + q.box.h / 2 <= yb)) continue;
+      const box = { x: xl, y: yt, w, h };
+      const inp = world.put({ kind: "input", text: e.text, box, src: { cv: 0.55 }, field: true });
+      e.owner = inp.id; inputs.push(inp);
+    }
+  }
   // 没写字的小图标：查图标词典（本机，几十微秒一个）
   function lexPass() {
     for (const e of world.list()) {
@@ -417,6 +447,7 @@ function create(o = {}) {
       try { applyTips(); } catch (e) {}
       const prevScr = app ? exp.screen(app) : null;
       try { sceneStep(frame, world.win(), prevScr); } catch (e) { log("慧眼：看场面出错：" + e.message); }
+      try { fieldPass(); } catch (e) {}
       if (app) { try { st.screen = exp.observe({ app, win: world.win(), els: world.list(), overlay: ovInfo() }); } catch (e) {} }
       if (overlay) st.overlay = true;
       st.total = now() - t0; lastSt = st;
@@ -523,9 +554,10 @@ function create(o = {}) {
     const h = byHint(r, opt.hint);
     if (h) { stat.local++; return pack(h.el, "按上次做成时记住的位置认出来的", true, { ...base, ms: now() - T0 }); }
     if (!r.confident && !opt.noTie) { const tb = tieBreak(r); if (tb && !(app && exp.veto({ app, el: tb.el, win: world.win() }))) { stat.local++; return pack(tb.el, "两处都叫这个名字：点的是列表里那一行（顶上那个是标题）", true, { ...base, ms: now() - T0 }); } }
+    // 要的是框：记得的图标不顶替（以前可能记成了框里的放大镜）
     // 经验：在这个软件里做成过的（或者第一次用这个软件，按同类软件的经验猜）
     const xp = app && !opt.noExp ? exp.pick({ app, what, cands: r.cands, els: world.list(world.win() || undefined), win: world.win(), dist: LEX.distance }) : null;
-    if (xp && !(advice && xp.el === r.best.el)) { stat.local++; stat.exp = (stat.exp || 0) + 1; stat.ms += now() - T0; return pack(xp.el, xp.why, !xp.transfer, { ...base, ms: now() - T0, exp: true, transfer: !!xp.transfer, ...(advice ? { advice } : {}) }); }
+    if (xp && !(advice && xp.el === r.best.el) && !(P.kind === "input" && xp.el && xp.el.kind !== "input" && xp.el.kind !== "text")) { stat.local++; stat.exp = (stat.exp || 0) + 1; stat.ms += now() - T0; return pack(xp.el, xp.why, !xp.transfer, { ...base, ms: now() - T0, exp: true, transfer: !!xp.transfer, ...(advice ? { advice } : {}) }); }
     // 潜在语言：要找的是「设置」「搜索」「关闭」这种意思，屏幕上有这个意思的图标（形状像、软件自己说过、学过）——不用问看图模型
     const lg = opt.noLang ? null : langPick(what);
     if (lg && lg.hit && !(advice && lg.hit.el === r.best.el)) { stat.local++; stat.lang = (stat.lang || 0) + 1; stat.ms += now() - T0; return pack(lg.hit.el, lg.hit.why, lg.hit.sure, { ...base, ms: now() - T0, lang: true }); }

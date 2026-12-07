@@ -104,6 +104,8 @@ function create(o = {}) {
     if (!b.snd) b.snd = {};          // 这个软件的提示音（指纹）：听到以后屏幕上出了什么
     if (!b.ico) b.ico = {};          // 这个软件的图标：形状码 → 意思（形状像、悬停提示、读控件的名字、点了以后对不对、老师说的）
     if (!b.lang) b.lang = {};        // 电脑的潜在语言（ui-lang.js）每条规矩在这个软件里验证了几次、对了几次
+    // f7caab1 那一版留下的、已经不用的：「为了找什么点它没用」（推断错了）、没名字的图标按「?种类~形状@格子」记的（现在叫 ico:形状码）。读进来就丢掉，下次存盘就没了
+    for (const [k, E] of Object.entries(b.els)) { if (/^\?[^@]*~/.test(k)) delete b.els[k]; else delete E.goal; }
     books.set(k, b);
     return b;
   }

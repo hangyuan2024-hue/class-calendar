@@ -243,11 +243,34 @@ function create(o = {}) {
   // 软件名 → 窗口：大模型写的是「酷狗音乐」「微信」，窗口列表里是进程名（KuGou、Weixin）和标题
   const APP_ALIAS = [[/酷狗/, /kugou|酷狗/i], [/网易云/, /cloudmusic|网易云/i], [/qq音乐/i, /qqmusic|qq音乐/i], [/微信/, /weixin|wechat|微信/i], [/^qq$/i, /^qq$/i], [/钉钉/, /dingtalk|钉钉/i],
     [/wps|表格|文字|演示/i, /wps|^et$|wpp|wps/i], [/excel/i, /excel/i], [/word/i, /winword/i], [/ppt|powerpoint/i, /powerpnt|wpp/i], [/记事本/, /notepad/i], [/浏览器|edge/i, /msedge|chrome|浏览器/i], [/chrome/i, /chrome/i], [/计算器/, /calculator|计算器/i]];
+  // 这个窗口是不是这个软件的（标题、进程名、别名）
+  const appHit = (app, w) => { const a = String(app).toLowerCase(), t = (String(w.title || "") + " " + String(w.app || "")).toLowerCase(); if (t.includes(a) || (w.app && a.includes(String(w.app).toLowerCase()))) return true; const al = APP_ALIAS.find(([k]) => k.test(app)); return !!al && al[1].test(String(w.app || "") + " " + String(w.title || "")); };
   async function laneWin(app) {
     if (!app || !drv.windows) return null;
-    const list = (await drv.windows()) || [], a = String(app).toLowerCase();
-    const hit = (w) => { const t = (String(w.title || "") + " " + String(w.app || "")).toLowerCase(); if (t.includes(a) || (w.app && a.includes(String(w.app).toLowerCase()))) return true; const al = APP_ALIAS.find(([k]) => k.test(app)); return !!al && al[1].test(String(w.app || "") + " " + String(w.title || "")); };
-    return list.find((w) => w.active && hit(w)) || list.find(hit) || null;
+    const list = ((await drv.windows()) || []).filter((w) => appHit(app, w));
+    return list.find((w) => w.active) || list[0] || null;
+  }
+  // 「打开 X」= 让 X 的窗口在前面能用。已经开着就切过去；关到托盘里还在跑的，把它的窗口叫出来；都没有才启动。
+  //   再启动一次正在跑的软件，有的会开出第二个、要重新登录（微信）。同一个软件开着几个窗口（主窗口、单独弹出来的聊天）：
+  //   要的是这个软件本身，就用主窗口（标题就是软件名的、或者最大的那个）；要某个聊天窗口用 pc_focus 按标题切
+  async function raiseApp(app) {
+    if (!app || !drv.windows) return null;
+    let list = []; try { list = ((await drv.windows({ all: !!drv.show })) || []).filter((w) => appHit(app, w)); } catch (e) { return null; }
+    if (!list.length) return null;
+    const area = (w) => (w.fw || 0) * (w.fh || 0), main = (w) => APP_ALIAS.some(([k, v]) => k.test(app) && v.test(String(w.title || ""))) || String(w.title || "").trim().toLowerCase() === String(app).trim().toLowerCase();
+    const vis = list.filter((w) => !w.hidden);
+    const w = vis.filter(main).sort((p, q) => area(q) - area(p))[0] || vis.sort((p, q) => area(q) - area(p))[0] || list.sort((p, q) => area(q) - area(p))[0];
+    const ok = w.hidden ? await drv.show(w.id) : w.active && !w.min ? true : await drv.focus(w.id);
+    if (ok) targetId = Number(w.id) || targetId;
+    return { ok: !!ok, how: w.hidden ? "tray" : w.active && !w.min ? "front" : "focus", title: String(w.title || "").slice(0, 40), others: list.length - 1 };
+  }
+  async function openApp(t) {
+    const url = /^[a-z][\w+.-]*:/i.test(t) || /^[a-z]:[\\/]|^\\\\|^~[\\/]/i.test(t);
+    if (!url) {
+      const r0 = await raiseApp(t);
+      if (r0 && r0.ok) return { ok: true, kind: "app", opened: t, already: true, note: { tray: `「${t}」本来就在跑（关在托盘里），把它的窗口叫出来了，没有再开一个（不用重新登录）`, focus: `「${t}」本来就开着，切过去了`, front: `「${t}」已经在最前面了` }[r0.how] + (r0.others ? `；它还开着另外 ${r0.others} 个窗口，要哪个用 pc_focus 按标题切` : "") };
+    }
+    return drv.open(t);
   }
   function laneKit(x = {}) {
     const all = tools(x), pick = (set) => all.filter((t) => set.has(t.name));
@@ -1550,7 +1573,7 @@ function create(o = {}) {
       keys: async (k) => { parseKeys(k); busy("按 " + k); await keys(k, { confirmed: !!planOk }); },
       scroll: async (dir, n, x0, y0) => { busy("滚动"); await act({ kind: "scroll", x: x0, y: y0, from: await fromNow(), dir }, hm.scroll(x0, y0, (dir === "up" ? 1 : -1) * 120 * Math.max(1, Math.min(30, n || 5)), { aspect: aspect() })); },
       onStep: (i) => hand.step(i),
-      open: async (t) => { busy("打开「" + String(t).slice(0, 20) + "」"); return drv.open(String(t)); },
+      open: async (t) => { busy("打开「" + String(t).slice(0, 20) + "」"); return openApp(String(t)); },
       focus: async (t) => {
         busy("切换窗口");
         const w = (await drv.windows()).find((z) => (z.title + " " + z.app).toLowerCase().includes(String(t).toLowerCase()));
@@ -2231,7 +2254,8 @@ function create(o = {}) {
             await need(`打开「${t.slice(0, 60)}」`);
             busy("打开「" + t.slice(0, 20) + "」");
             await sightOn(); const h0 = await before();
-            const r = await drv.open(t);
+            const r = await openApp(t);
+            if (r && r.already) { if (settleOk() && h0) await calm(400, { from: h0, max: 1500 }); else await sleep(400); return r; }
             // 有慧眼：等它真的出来、画面稳了（最多 8 秒）；没有就按原来的固定时间
             if (settleOk() && h0) await calm(r && r.kind === "app" ? 3000 : 1500, { from: h0, max: 8000, quiet: 700, grace: 1500 }); else await sleep(r && r.kind === "app" ? 3000 : 1500);
             return r;

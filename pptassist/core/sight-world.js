@@ -471,6 +471,7 @@ function create(o = {}) {
     size: () => ({ w: W, h: H }), hashes: () => F, setWin: (r, t) => { win = r; if (t != null) title = t; }, win: () => win, title: () => title,
     setMask: (m) => { mask = m || []; }, stats: () => ({ ...stat, elements: els.size }), tune: (t) => Object.assign(o, t || {}),
     // 看图模型认出一个图标叫什么：记在这个元素上（图标词典 sight-lexicon.js 另外存长期的）
+    put: (e) => add(e),   // 看出来、但不是框出来的东西（没有边线的输入框）
     name: (id, name, how = "vlm", dist = 0.05) => { const e = els.get(+id); if (e) { e.lex = name; e.src.lex = dist; e.label = label(e); e.how = how; } return e; },
     _els: els,
   };

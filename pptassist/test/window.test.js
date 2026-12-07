@@ -264,6 +264,41 @@ function session(dir, opt = {}, extra = {}) {
   }
   ok("老师来救场：我刚卡住、老师点了几下——当成帮忙（不当成他要用电脑）；老师不再点（光挪鼠标不算）2 秒多、或者点回捞小智的窗口就算做完，马上在聊天里和小窗里说看懂了什么");
 
+  // ---------- 12. 同一个软件开着几个窗口、关在托盘里：打开 = 叫出它的窗口，不再开一个（微信再开一个要重新登录） ----------
+  {
+    const mk = (opt) => session(fs.mkdtempSync(path.join(os.tmpdir(), "wtray-")), { mind: false, ...opt });
+    // a) 关到托盘里还在跑：叫出主窗口，不启动
+    let { d, pc, by } = mk({ tray: true });
+    let r = await by("pc_open").run({ target: "微信" });
+    assert.ok(r.ok && r.already && !d.st.relogin && !(d.st.opens || []).length && d.st.shown && d.st.shown[0] === 7 && !d.st.tray && /托盘/.test(r.note), "托盘里的微信：叫出来，不再开一个：" + JSON.stringify({ r, opens: d.st.opens, relogin: d.st.relogin }));
+    pc.stop();
+    // b) 主窗口 + 单独弹出来的聊天窗口（张三，正在前面）：要「微信」= 主窗口；要张三的聊天窗口按标题切
+    ({ d, pc, by } = mk({ popouts: ["张三"] }));
+    d.st.activeWin = 20;
+    r = await by("pc_open").run({ target: "微信" });
+    assert.ok(r.ok && r.already && d.st.activeWin === 7 && !d.st.relogin && /另外 1 个窗口/.test(r.note), "几个微信窗口：要微信就切到主窗口，并说还开着别的：" + JSON.stringify(r));
+    r = await by("pc_focus").run({ title: "张三" });
+    assert.ok(r.ok && d.st.activeWin === 20, "要张三的聊天窗口：按标题切过去");
+    pc.stop();
+    // c) 没在跑：才启动
+    ({ d, pc, by } = mk({ running: false }));
+    r = await by("pc_open").run({ target: "微信" });
+    assert.ok(r.ok && !r.already && (d.st.opens || []).length === 1 && d.st.launched && !d.st.relogin, "没在跑才启动：" + JSON.stringify(r));
+    pc.stop();
+  }
+  ok("同一个软件开着几个窗口、关在托盘里：打开 = 叫出它的主窗口（不再开一个，免得重新登录）；要某个聊天窗口按标题切；没在跑才启动");
+
+  // ---------- 13. 找搜索框：点框里能打字的地方，不点框里的放大镜（真微信的搜索框没有边线，认不出框） ----------
+  {
+    const { d, pc, by } = session(fs.mkdtempSync(path.join(os.tmpdir(), "wsb-")), { mind: false });
+    await by("pc_see").run({});
+    const c0 = d.st.clicks.length;
+    const r = await by("pc_type").run({ text: "张三", into: "搜索框" }); await d.waitIdle();
+    assert.ok(d.st.clicks.length - c0 === 1 && !d.st.glassClicks && d.st.wsearch === "张三", "一下点进框里就打：" + JSON.stringify({ clicks: d.st.clicks.length - c0, glass: d.st.glassClicks, typed: d.st.wsearch, note: r.note }));
+    pc.stop();
+  }
+  ok("找搜索框：一下点进框里能打字的地方（提示字「搜索」那儿），不先点放大镜再挪过去");
+
   console.log("窗口和小窗：全部通过");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -258,7 +258,7 @@ const T = (app, lane) => [["pc_type", { app, lane }]];
     assert.deepEqual(kit.tools("cmd").map((t) => t.name).sort(), ["cmd_run", "file_read", "file_write"]);
     assert.equal(await kit.ensure({ app: "酷狗音乐" }), false, "酷狗开着：不用再开");
     assert.ok(await kit.front({ app: "酷狗音乐" }), "切到酷狗（按别名找到 KuGou 的窗口）");
-    assert.ok(!d.st.placed && d.st.focused.length >= 1, "操控台没开：只切过去，不挪窗口");
+    assert.ok(!d.st.placed && d.st.winFocus.length >= 1, "操控台没开：只切过去，不挪窗口");
     stage = { x: 320, y: 90, w: 1280, h: 860 };
     await kit.front({ app: "酷狗" });
     assert.deepEqual(d.st.placed[0].r, stage, "操控台开着：先把软件放进舞台再切过去");
