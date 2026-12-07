@@ -84,6 +84,21 @@ const results = (d) => { d.st.search = "周杰伦"; d.st.page = "results"; d.st.
     assert.ok(r.ok && d.st.playing && d.st.playing[0] === "夜曲", "走到一半列表挪了一行：跟过去，放的还是夜曲：" + r.forModel.split("\n")[0] + " 放的是 " + (d.st.playing && d.st.playing[0]));
     pc.stop();
   }
+  // 鼠标停上去整块亮起来（像真酷狗：一行整行变色、图标铺一层实心亮底、还换颜色）：东西没动，只是框变大了——
+  //   不能当成「挪了」、把点的地方拽到新框的中间去；按下去的那一点就在要点的图标上，歌真的放了
+  {
+    const { d, pc, go } = mk({ glyphs: "line", hoverFill: true, rowHover: true });
+    results(d); await d.waitIdle();
+    const s = (await go({ full: true })).forModel, row = /r3\[[^\]]*\]/.exec(s), m = row && /#(\d+)i 播放/.exec(row[0]);
+    assert.ok(m, "第三行的播放图标：" + (row && row[0]));
+    const ic = pc.sight().world.get(+m[1]), cx = ic.box.x + ic.box.w / 2, cy = ic.box.y + ic.box.h / 2;
+    const r = await go({ steps: "c #" + m[1] }); await d.waitIdle();
+    const dn = d.st.inputLog.flatMap((x) => x.ev || []).filter((e) => e.t === "down").pop();
+    const px = dn && { x: dn.x * (d.W - 1), y: dn.y * (d.H - 1) };
+    assert.ok(r.ok && px && Math.abs(px.x - cx) <= 3 && Math.abs(px.y - cy) <= 3, `亮起来不算挪：按在图标上（${px && Math.round(px.x)},${px && Math.round(px.y)}，图标中心 ${Math.round(cx)},${Math.round(cy)}）：` + r.forModel.split("\n")[0]);
+    assert.ok(d.st.playing && d.st.playing[0] === FD.SONGS[2][0], "放的是第三首：" + (d.st.playing && d.st.playing[0]));
+    pc.stop();
+  }
   // 什么都没挪：边走边看不多花时间（眼睛和手一起动，不是走之前、按之前各停一下）
   {
     const t = [];
@@ -95,7 +110,7 @@ const results = (d) => { d.st.search = "周杰伦"; d.st.page = "results"; d.st.
       pc.stop();
     }
     assert.ok(t[1] - t[0] < 150, `边走边看多花的时间：${t[1] - t[0]} 毫秒（不看 ${t[0]}，看 ${t[1]}）`);
-    ok(`边走边看：走到一半列表挪了一行，剩下的路线改走过去、点的还是那一首；什么都没挪时不多花时间（点一下 ${t[1]} 毫秒，不看 ${t[0]} 毫秒）`);
+    ok(`边走边看：走到一半列表挪了一行，剩下的路线改走过去、点的还是那一首；鼠标停上去整块亮起来（框变大）不算挪，按下去的还是那一点；什么都没挪时不多花时间（点一下 ${t[1]} 毫秒，不看 ${t[0]} 毫秒）`);
   }
 
   // ---------- 3. 整套鼠标动作：拖、点条上某一处、按住修饰键点 ----------

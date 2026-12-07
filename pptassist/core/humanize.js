@@ -62,7 +62,10 @@ function create(opt = {}) {
     // 到了先停一下再按：软件要先收到「鼠标在我上面了」，人眼也要看得见「到了」
     ev.push({ t: "sleep", ms: on ? Math.round(R(90, 170)) : 120 });
     if (!on) { for (let i = 0; i < (o.double ? 2 : 1); i++) { if (i) ev.push({ t: "sleep", ms: 90 }); ev.push({ t: "down", b, x, y }, { t: "sleep", ms: 40 }, { t: "up", b, x, y }); } return ev; }
-    const hit = () => { const jx = jig(x, 0.001), jy = jig(y, 0.001); ev.push({ t: "down", b, x: jx, y: jy }, { t: "sleep", ms: Math.round(R(45, 110)) }, { t: "up", b, x: jx, y: jy }); };
+    // 落点像人一样差一两个像素；但双击的两下按在同一点——Windows 要第二下落在第一下周围 ±2 像素（SM_CXDOUBLECLK）里才认双击，
+    //   以前每一下各抖一次，两下能差到将近 4 像素，酷狗这类认系统双击的软件就只收到两次单击
+    const jx = jig(x, 0.001), jy = jig(y, 0.001);
+    const hit = () => { ev.push({ t: "down", b, x: jx, y: jy }, { t: "sleep", ms: Math.round(R(45, 110)) }, { t: "up", b, x: jx, y: jy }); };
     hit();
     if (o.double) { ev.push({ t: "sleep", ms: Math.round(R(80, 150)) }); hit(); }
     return ev;

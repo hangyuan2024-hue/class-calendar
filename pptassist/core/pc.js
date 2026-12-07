@@ -428,6 +428,10 @@ function create(o = {}) {
     }
     return out;
   }
+  // 按下真的发出去了几次（诊断日志里每一次点击的来龙去脉要用：手没按下去，还是按下去了软件没反应）
+  const press = { n: 0, stat: null };
+  // 一次点击的来龙去脉记进诊断日志：要点哪、按没按下去、按的时候前台是不是管理员身份、光标停在哪、画面变没变、没变时落点下面是谁
+  function journey(d) { note("click", { ...d, label: String(d.label || "").slice(0, 16) }); }
   async function inject(ev) {
     keep();
     await ensureTarget();
@@ -437,6 +441,7 @@ function create(o = {}) {
     const r = await drv.input(ev);
     const ms = now() - t0;
     note("input", { n: ev.length, kinds: [...new Set(ev.map((e) => e.t))].join(","), ms, fail: r && r.failed ? r.failed : 0 });
+    if (ev.some((e) => e.t === "down")) { press.n++; press.stat = r && typeof r === "object" ? { fgElev: r.fgElev, selfElev: r.selfElev, cur: r.cursor || null } : null; }
     if (r && typeof r === "object") {
       if (r.cursor && Number.isFinite(r.cursor.x) && Number.isFinite(r.cursor.y)) { hm.setCurrent({ x: r.cursor.x, y: r.cursor.y }); realCur = { x: r.cursor.x, y: r.cursor.y }; }
       if ((r.failed > 0) || (r.moveMiss > 0)) {
@@ -688,8 +693,9 @@ function create(o = {}) {
     return { changed: true, how, frac: Math.round(frac * 100) / 100 };
   }
   // 鼠标移上去看看（不点）：它会不会变、鼠标变成什么形状、停一会儿冒不冒出提示——提示就是软件自己说它叫什么
-  //   等提示：跟着视频流，鼠标附近那一圈（不算它自己）一出新帧就知道，再等一下画完就看；一直没变的等满
-  async function tipWait(zone, b, maxMs) {
+  //   等提示：跟着视频流，鼠标附近那一圈（不算它自己）一出新帧就看一眼（check）——冒出来的真是新的字才算等到了；
+  //   不是（上一个图标的提示刚消失、底色刚亮起来，慢电脑上这些帧会晚到），接着等。一直没有的等满
+  async function tipWait(zone, b, maxMs, check) {
     const t0 = now(), S = sight.stream;
     let ok = false; try { ok = !!S && (await S.ensure()); } catch (e) { ok = false; }
     if (!ok) { await sleep(maxMs); return { waited: now() - t0, seen: false }; }
@@ -698,7 +704,9 @@ function create(o = {}) {
     while (now() - t0 < maxMs) {
       const ev = await S.next(maxMs - (now() - t0));
       if (ev === null) { if (!S.live()) break; continue; }
-      if (ev.tiles == null || ev.tiles.some(inZone)) { await sleep(80); return { waited: now() - t0, seen: true }; }
+      if (!(ev.tiles == null || ev.tiles.some(inZone))) continue;
+      await sleep(80);
+      if (!check || (await check())) return { waited: now() - t0, seen: true };
     }
     return { waited: now() - t0, seen: false };
   }
@@ -716,13 +724,13 @@ function create(o = {}) {
     let cursor = null; try { const r = drv.probe ? await drv.probe({ x, y }) : null; cursor = (r && r.shape) || null; } catch (e) {}
     let tip = "", tipEls = [];
     if (opt.tip !== false) {
-      // 等提示出来：以前死等 0.85 秒；现在每 0.1 秒比一下鼠标附近那一圈的指纹，冒出东西（提示条）再等一下画完就看——
-      //   有提示的通常 0.3～0.6 秒就好；一直没变的照旧等满
+      // 等提示出来：以前死等 0.85 秒；现在鼠标附近一出新帧就看一眼，真冒出新的字就是提示到了——
+      //   有提示的通常 0.3～0.6 秒就好；一直没有的照旧等满
       const zone = { x: b.x - 170, y: b.y - 80, w: b.w + 340, h: b.h + 170 };
-      await tipWait(zone, b, opt.tipMs || 850);
-      try { await sight.perceive(); } catch (e) {}
       const inEl = (e) => e.box.x >= b.x - 2 && e.box.y >= b.y - 2 && e.box.x + e.box.w <= b.x + b.w + 2 && e.box.y + e.box.h <= b.y + b.h + 2;
-      const fresh = sight.world.list(zone).filter((e) => e.kind === "text" && !before.has(e.id) && !inEl(e));
+      const freshNow = async () => { try { await sight.perceive(); } catch (e) {} return sight.world.list(zone).filter((e) => e.kind === "text" && !before.has(e.id) && !inEl(e)); };
+      await tipWait(zone, b, opt.tipMs || 850, async () => (await freshNow()).length > 0);
+      const fresh = await freshNow();
       if (fresh.length && fresh.length <= 3) tipEls = fresh;
       if (fresh.length && fresh.length <= 3) tip = fresh.map((e) => String(e.label || e.text || "")).join(" ").trim().slice(0, 24);
     }
@@ -1081,9 +1089,14 @@ function create(o = {}) {
       if (near.length > 1 && near[1].d < near[0].d * 2) return { gone: true, why: `要点的「${what}」挪了，附近同名的有 ${near.length} 个，认不准是哪个` };
       q = near[0].c;
     }
-    const nx = (q.box.x + q.box.w / 2) / F.w, ny = (q.box.y + q.box.h / 2) / F.h, dx = nx - at.x, dy = ny - at.y;
-    if (Math.abs(dx) * F.w < 3 && Math.abs(dy) * F.h < 3) return { q };
-    log(`边走边看：「${what}」挪了 ${Math.round(dx * F.w)},${Math.round(dy * F.h)} 像素，跟着挪过去点`);
+    // 挪了多少：按同一个东西的边算，不按「重新认出来的框的中心」算——鼠标停上去亮起一圈、搜索框下面弹出历史记录，
+    //   框变大了、中心偏了，东西其实没动；以前拿中心去对，点的地方就被拽到框中间去了（「强制挪下去」「瞬移」）。
+    //   两条边往同一个方向挪才是真挪（取挪得少的那条）；一条往外一条往里（变大变小）不算挪。点的那一点保持模型要的位置，只跟着挪
+    const shift = (a0, a1, b0, b1) => { const p = a1 - a0, q2 = b1 - b0; return p * q2 <= 0 ? 0 : Math.abs(p) < Math.abs(q2) ? p : q2; };
+    const dxp = shift(b.x, q.box.x, b.x + b.w, q.box.x + q.box.w), dyp = shift(b.y, q.box.y, b.y + b.h, q.box.y + q.box.h);
+    if (Math.abs(dxp) < 3 && Math.abs(dyp) < 3) return { q };
+    const dx = dxp / F.w, dy = dyp / F.h;
+    log(`边走边看：「${what}」挪了 ${Math.round(dxp)},${Math.round(dyp)} 像素，跟着挪过去点`);
     return { dx, dy, q };
   }
   // 关掉上一次点开的东西：按这个软件里记得最管用的办法（Esc、再点它一下、点新冒出来的 ×、点「返回」），每试一种看一眼回去没有
@@ -1176,8 +1189,14 @@ function create(o = {}) {
       // 边走边看（见 freshAim、core/hand.js 的 act）：眼睛一直盯着要点的那一个，跟着它挪；剩下的路线从光标现在的位置重新走
       const aimAt = { x, y }; let tgt = xel;
       const track = xel && o.freshAim !== false ? async (strict) => { const r = await freshAim(tgt, aimAt, strict); if (r && r.q) tgt = r.q; if (r && !r.gone && (r.dx || r.dy)) { aimAt.x += r.dx; aimAt.y += r.dy; } return r; } : null;
+      const p0 = press.n, jl = (xel && (xel.label || xel.text)) || a.label || "", jx = { label: jl, kind: xel ? xel.kind : "", x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, double: !!a.double };
       try { await clickAt(x, y, { ...a, track, reroute: (nx, ny) => hm.moveTo(nx, ny, { aspect: aspect() }) }); }
-      catch (e) { if (e && e.code === "GONE") { log("边走边看：" + e.message); return { refused: true, changed: false, gone: true, note: e.message + "：没点，先看一眼现在的样子" }; } throw e; }
+      catch (e) {
+        journey({ ...jx, pressed: press.n > p0, stop: (e && e.code) || "error", why: String((e && e.message) || "").slice(0, 80) });
+        if (e && e.code === "GONE") { log("边走边看：" + e.message); return { refused: true, changed: false, gone: true, note: e.message + "：没点，先看一眼现在的样子" }; }
+        throw e;
+      }
+      jx.pressed = press.n > p0; jx.at = press.stat;
       if (aimAt.x !== x || aimAt.y !== y) { x = aimAt.x; y = aimAt.y; lastAimMoved = true; }
       if (!from) { await sleep(a.double ? 900 : 650); return null; }
       try {
@@ -1200,7 +1219,9 @@ function create(o = {}) {
             }
           }
           if (!st.changed) why = whyNot(t1, String((xel && (xel.label || xel.text)) || a.label || "这个").slice(0, 16));
+          if (!st.changed) jx.under = t1 ? { title: String(t1.title || "").slice(0, 24), elev: !!t1.elev, cover: !!t1.cover, off: !!t1.off, busy: !!t1.busy, act: t1.act || "" } : null;
         }
+        journey({ ...jx, moved: lastAimMoved || (aimAt.x !== x || aimAt.y !== y), changed: !!st.changed, settled: !!st.stable, ms: st.ms, res: rr.res });
         if (xel && xa) sight.exp.outcome({ app: xa, win: xw, el: xel, act: a.double ? "double" : "click", changed: st.changed, ms: st.ms, how: a.how, res: rr.res, say: rr.say });
         // 这个按钮后面是什么：点完新冒出来的名字（下次要找它们，就知道先点这个）
         //   顺带记下是哪一种（弹出一小块 / 换页 / 弹窗 / 换窗口 / 只是这里变了）：用的就是这两眼，不多看

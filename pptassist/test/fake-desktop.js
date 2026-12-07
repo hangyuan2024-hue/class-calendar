@@ -11,6 +11,7 @@
 //   · opt.glyphs="line"|"solid"|"thin"|"bold"：图标照真的样子画（test/fake-icons.js，和捞小智的原型分开画），鼠标移上去底色变亮 / 变暗，
 //     停 0.6 秒冒出提示（软件自己说它叫什么）。微信多一竖排图标（聊天、通讯录、收藏、聊天文件、朋友圈，最下面 ≡ 更多 → 菜单里有「设置」→ 设置窗口），
 //     聊天右上角 ⋯（聊天信息）、输入框上面一排（表情 → 表情面板、文件、截图、聊天记录）、窗口右上角 — □ ×；酷狗顶部多 ‹ › 刷新、≡ 主菜单、— □ ×
+//   · opt.hoverFill：鼠标停上去铺一条实心亮底（往右长出一截，像带字的亮条）、图标换色（像真酷狗），不是淡淡一层
 //   · opt.ads：酷狗首页一条横幅广告（左上角写着「广告」、右上角一个小 ×、中间「立即领取」）；点横幅进「会员活动页」，点小 × 关掉
 //   · opt.blank：微信刚打开、还没选中任何会话——右边只有一块灰底（没有标题、聊天记录、工具栏、输入区、发送）；点一个会话才出来
 //   · opt.scale（1.25 / 1.5，屏幕缩放）、opt.screen { w, h }（屏幕多大）、opt.winSize { w, h }（窗口多大）：界面照 100% 画，
@@ -232,7 +233,9 @@ function create(opt = {}) {
     for (let i = hi - 1; i >= 0; i--) { const w = L[i]; if ((w.kind === "panel" || w.kind === "button") && cp.x >= w.x && cp.x <= w.x + w.w && cp.y >= w.y && cp.y <= w.y + w.h) { bg = w.color; break; } }
     const dark = (bg[0] * 77 + bg[1] * 150 + bg[2] * 29) / 256 < 128;
     const box = hw.kind === "text" ? { x: hw.x - 10, y: hw.y - 7, w: Math.max(110, textW(hw.text, hw.size) + 20), h: hw.size + 14 } : hw.kind === "button" ? { x: hw.x, y: hw.y, w: hw.w, h: hw.h } : { x: hw.x - 5, y: hw.y - 5, w: hw.w + 10, h: hw.h + 10 };
-    L.splice(hi, 0, { kind: "scrim", ...box, color: dark ? [255, 255, 255] : [0, 0, 0], a: dark ? 0.16 : 0.08 });
+    // opt.hoverFill：像酷狗那样，鼠标停上去整块铺一层实心的亮底（比图标大一圈），图标本身也换个颜色——一下子变得很多
+    if (opt.hoverFill && hw.kind !== "text") { const f = { x: hw.x - 6, y: hw.y - 6, w: hw.w + 52, h: hw.h + 12 }; L.splice(hi, 0, { kind: "button", ...f, color: dark ? [70, 150, 240] : [210, 228, 252] }); L[hi + 1] = { ...hw, color: dark ? [255, 255, 255] : [30, 110, 230] }; }
+    else L.splice(hi, 0, { kind: "scrim", ...box, color: dark ? [255, 255, 255] : [0, 0, 0], a: dark ? 0.16 : 0.08 });
     if (hw.tip && now() - st.hoverSince >= (opt.tipMs || 600)) {
       const tw = textW(hw.tip, 12) + 16, tx = Math.min(W - tw - 4, cp.x + 12), ty = Math.min(H - 30, cp.y + 22);
       L.push({ kind: "input", x: tx, y: ty, w: tw, h: 24, color: [255, 255, 255], border: [200, 200, 200] });
