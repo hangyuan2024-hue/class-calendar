@@ -4,7 +4,7 @@
 //   3. 看不清的主动凑近看（没字、认不准的图标，鼠标移上去看提示，看过记住）；z #编号 凑近看
 //   4. 点过两首灰的歌都没音源：没点过的灰歌标出「点了多半弹…」，不灰的、整列都灰的行号不标（不写死「灰 = 不能放」）
 //   5. 手：光标沿路线走过去，到了停一下再按；点之前目标挪了，预览框跟着挪
-//   6. 点之前核对：要点的真挪了跟过去；没了不拿别处本来就在的同名东西顶替（搜索框里的字 ≠ 列表里那首，「晴天」≠「晴天 (Live)」）
+//   6. 点之前核对：要点的真挪了跟过去；鼠标停在行上歌名被挡掉半截还认得；没了不拿别处本来就在的同名东西顶替（搜索框里的字 ≠ 列表里那首，「晴天」≠「晴天 (Live)」）
 "use strict";
 const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path");
 const PC = require("../core/pc"), FD = require("./fake-desktop"), BRAIN = require("../core/brain"), HAND = require("../core/hand");
@@ -130,7 +130,19 @@ const idOf = (text, label) => { const m = new RegExp("#(\\d+)[a-zA-Z]* " + label
       else { const cells = new Set(list.concat([FILL]).flat()); assert.ok(!d.st.playing && !hit.some((h) => h.split("/").some((t) => cells.has(t))), `${lab}：要点的没了，不拿别处本来就在的同名东西顶替：${JSON.stringify(r)} 点在 ${JSON.stringify(hit)}`); }
       pc.stop();
     }
-    ok("点之前核对：列表挪了一行，跟着挪过去点对；要点的没了（搜索框里的字变了、灰歌被换掉），不去点别处本来就在的同名东西（列表里那首、底下的 Live 版），照实说");
+    // 真酷狗：鼠标停在哪一行，那一行变深、行尾冒出按钮，长歌名被挡掉半截（「告白气球 (变速)」认成「告白气球…」）——还是它，照点
+    //   （上一版要名字几乎一字不差，这种行一下都不点：真机上「酷狗里彻底点不了」）
+    for (const song of ["告白气球 (变速)", "反方向的钟 (Live)"]) {
+      const ex = [["告白气球 (变速)", "金生", "告白气球", "02:09"], ["反方向的钟 (Live)", "周杰伦", "现场", "05:01"]];
+      const { d, pc, go } = mk({ rowHover: true, extraSongs: ex }, { leanIn: false });
+      d.st.search = "周杰伦"; d.st.page = "results"; d.st.results = [...FD.SONGS, ...ex]; await d.waitIdle();
+      const look = (await go({ full: true })).forModel, pat = [...song.replace(/\s+/g, "")].map((ch) => ch.replace(/[()]/g, "\\$&")).join("\\s*");
+      const m = new RegExp("#(\\d+)\\w? " + pat + "(?=[~%*^! ,\\]→])").exec(look); assert.ok(m, "一屏里有「" + song + "」：\n" + look);
+      const r = await go({ steps: "dc #" + m[1] }); await d.waitIdle();
+      assert.ok(r.ok && d.st.playing && d.st.playing[0] === song, `鼠标停在行上、歌名被挡掉半截：照样点得到「${song}」：` + r.forModel.split("\n")[0]);
+      pc.stop();
+    }
+    ok("点之前核对：列表挪了一行，跟着挪过去点对；鼠标停在行上、长歌名被挡掉半截，还认得是它；要点的没了（搜索框里的字变了、灰歌被换掉），不去点别处本来就在的同名东西（列表里那首、底下的 Live 版），照实说");
   }
   console.log("大脑：全部通过");
   process.exit(0);

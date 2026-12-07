@@ -1001,12 +1001,15 @@ function create(o = {}) {
   //     或者上下两边都变了（列表在滚：同一行左右的行号、歌手可能一样），才重看一眼。多看一眼只费几十毫秒，认错由下面的「同一个东西」把关
   //   同一个东西是哪个：
   //     · 框里的字是框里的内容，不是框的名字：点它就是点这个框，框还在就是它（搜索框里的字换了，它还是那个搜索框）
-  //     · 先认编号（世界模型一直跟着它）；编号丢了，只认「挪过来的」同名东西——刚才就在别处、原地没动的同名东西是另一个
+  //     · 先认编号（世界模型一直跟着它）：编号还在，名字大体对得上就是它——鼠标停在行上，长歌名被行尾按钮挡掉半截
+  //       （「告白气球 (变速)」认成「告白气…」）照样是它；名字完全对不上才不是（列表滚了一行，编号接给了换上来的那一首）
+  //     · 编号丢了：原地还有名字大体对得上的，就是它；别处的只认「挪过去的」、名字一样的——刚才就在别处、原地没动的同名东西是另一个
   //       （搜索框里的「告白气球」不是列表里那首；灰的「晴天」没了，底下的「晴天 (Live)」也不是它）
-  //     · 名字要一样：认字错一个字算（「设置」/「设罝」），多几个字不算（「晴天」≠「晴天 (Live)」）
+  //       名字一样：认字错一个字算（「设置」/「设罝」），多几个字不算
   //     · 差不多近的有好几个、认不准：不点，照实说（点错比少点一次代价大）
   const nameOf = (e) => TXT.norm(e.label || e.text || "");
   const sameName = (a, b) => { if (a === b) return true; const A = [...a], B = [...b]; if (A.length !== B.length || A.length < 2) return false; let n = 0; for (let i = 0; i < A.length; i++) if (A[i] !== B[i]) n++; return n <= 1; };
+  const closeName = (a, b) => sameName(a, b) || Math.max(TXT.sim(a, b), TXT.sim(b, a)) >= 0.6;
   async function freshAim(el0, at, strict) {
     if (!sightState || !sight || !el0 || !el0.box) return null;
     const own = el0.owner ? sight.world.get(el0.owner) : null, el = own && own.box && own.kind === "input" ? own : el0;
@@ -1032,12 +1035,15 @@ function create(o = {}) {
     const was = new Map(); for (const e of sight.world.list()) if (e.box) was.set(e.id, { n: nameOf(e), ...mid(e) });
     try { await sight.perceive(); } catch (e) { return null; }
     const lab = el.kind === "input" ? "" : nameOf(el), c0 = mid(el);
-    const isIt = (q) => !!q && !!q.box && q.kind === el.kind && (lab ? sameName(nameOf(q), lab) : el.kind === "input" ? Math.abs(q.box.w - b.w) <= b.w * 0.2 && Math.abs(q.box.h - b.h) <= b.h * 0.2 : !!(q.shape && el.shape && q.shape.key === el.shape.key));
+    const inPlace = (q) => { const m = mid(q); return Math.abs(m.x - c0.x) <= Math.max(6, b.w / 2) && Math.abs(m.y - c0.y) <= Math.max(4, b.h / 2); };
+    //   没名字的图标：鼠标停上去会变色、形状码跟着变——原地的就是它；挪到别处的要形状一样
+    const like = (q, nameOk, here) => !!q && !!q.box && q.kind === el.kind && (lab ? nameOk(nameOf(q), lab) : el.kind === "input" ? Math.abs(q.box.w - b.w) <= b.w * 0.2 && Math.abs(q.box.h - b.h) <= b.h * 0.2 : (here && inPlace(q)) || !!(q.shape && el.shape && q.shape.key === el.shape.key));
     const stayed = (q) => { const p = was.get(q.id), m = mid(q); return !!p && p.n === nameOf(q) && Math.abs(p.x - m.x) < 3 && Math.abs(p.y - m.y) < 3; };
-    let q = sight.world.get(el.id); if (!isIt(q)) q = null;
+    let q = sight.world.get(el.id); if (!like(q, closeName, true)) q = null;
+    if (!q) q = sight.world.list().find((c) => c.id !== el.id && inPlace(c) && like(c, closeName, true)) || null;
     const what = String(el0.label || el0.text || el.label || "这个图标").slice(0, 12);
     if (!q) {
-      const near = sight.world.list().filter((c) => c.id !== el.id && isIt(c) && !stayed(c)).map((c) => ({ c, d: Math.hypot(mid(c).x - c0.x, mid(c).y - c0.y) })).sort((p1, p2) => p1.d - p2.d);
+      const near = sight.world.list().filter((c) => c.id !== el.id && like(c, sameName) && !stayed(c)).map((c) => ({ c, d: Math.hypot(mid(c).x - c0.x, mid(c).y - c0.y) })).sort((p1, p2) => p1.d - p2.d);
       if (!near.length) return { gone: true, why: `要点的「${what}」刚才还在，现在那里变了、找不到它了` };
       if (near.length > 1 && near[1].d < near[0].d * 2) return { gone: true, why: `要点的「${what}」挪了，附近同名的有 ${near.length} 个，认不准是哪个` };
       q = near[0].c;

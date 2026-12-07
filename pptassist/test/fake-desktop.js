@@ -136,9 +136,12 @@ function create(opt = {}) {
         const y = my + 80 + i * 44;
         const gray = GRAY.has(s[0]), on = st.playing && st.playing[0] === s[0];
         const play = () => later(() => { if (gray) { st.modal = { title: "歌曲暂无音源", sub: "暂时听不了这首歌", btn: "查看歌曲评论", song: s[0] }; st.modals++; } else { st.playing = s; st.paused = false; } });
-        add({ kind: "panel", x: mx - 10, y, w: 1000, h: 40, color: i % 2 ? [242, 242, 242] : [250, 250, 250], dbl: play });
+        // opt.rowHover：真酷狗那样——鼠标停在哪一行，那一行整行变深，行尾冒出几个按钮把长歌名挡掉半截（认出来的字跟着变）
+        const hov = opt.rowHover && (() => { const c = lcur(); return c.x >= mx - 10 && c.x < mx + 990 && c.y >= y && c.y < y + 40; })();
+        add({ kind: "panel", x: mx - 10, y, w: 1000, h: 40, color: hov ? [226, 232, 240] : i % 2 ? [242, 242, 242] : [250, 250, 250], dbl: play });
         add({ kind: "text", text: String(i + 1), x: mx + 6, y: y + 12, size: 14, color: [150, 150, 150] });
-        add({ kind: "text", text: s[0], x: mx + 50, y: y + 12, size: 15, color: gray ? [168, 168, 168] : on ? [40, 120, 230] : [30, 30, 30], dbl: play });
+        add({ kind: "text", text: hov && [...s[0]].length > 4 ? [...s[0]].slice(0, 4).join("") + "…" : s[0], x: mx + 50, y: y + 12, size: 15, color: gray ? [168, 168, 168] : on ? [40, 120, 230] : [30, 30, 30], dbl: play });
+        if (hov) add({ kind: "icon", name: "更多", shape: "ring", x: mx + 50 + 4 * 15 + 24, y: y + 11, w: 18, h: 18, color: [90, 90, 90], click: () => {} });
         add({ kind: "text", text: s[1], x: mx + 290, y: y + 12, size: 14, color: [90, 90, 90] });
         add({ kind: "text", text: s[2], x: mx + 450, y: y + 12, size: 14, color: [90, 90, 90] });
         add({ kind: "text", text: s[3], x: mx + 670, y: y + 12, size: 14, color: [130, 130, 130] });
