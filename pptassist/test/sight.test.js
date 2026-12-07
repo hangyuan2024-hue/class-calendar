@@ -379,11 +379,14 @@ const by = (T, n) => T.find((t) => t.name === n);
     ({ d } = mkS({}, tmpDir())); s = SIGHT.create({ driver: d.drv, dir: tmpDir() });
     for (let i = 0; i < 3; i++) { d.st.page = i % 2 ? "home" : "settings"; await s.perceive(); }
     assert.equal(d.st.uia, 0, "酷狗：不读控件");
-    // 只是隔一会儿看一眼（盯微信）：画面没变就只比指纹，不截整屏
-    const f0 = d.st.frames; await s.perceive({ quick: true }); await s.perceive({ quick: true });
-    assert.ok(d.st.frames === f0 && s.health().quickSame >= 2, "画面没变：只比指纹（整屏截了 " + (d.st.frames - f0) + " 次）");
-    d.st.page = d.st.page === "home" ? "settings" : "home"; await s.perceive({ quick: true }); assert.equal(d.st.frames, f0 + 1, "变了才截整屏");
-    ok("读控件按软件管着：读不出两次就不读（记在本机，下次也不读）、超时一次就不读、窗口没响应时不读、读得出的照常读；酷狗这类预先不读；隔一会儿看一眼时画面没变只比指纹");
+    // 只是隔一会儿看一眼（盯微信）：画面没变就只比手里的指纹——不画、不同步一行像素
+    const p0 = d.st.paints, r0 = d.st.pixelRows, sy0 = s.health().stream.syncs;
+    await s.perceive({ quick: true }); await s.perceive({ quick: true });
+    assert.ok(d.st.paints === p0 && d.st.pixelRows === r0 && s.health().quickSame >= 2, `画面没变：只比指纹（画了 ${d.st.paints - p0} 次、同步了 ${d.st.pixelRows - r0} 行）`);
+    d.st.page = d.st.page === "home" ? "settings" : "home"; await new Promise((r) => setTimeout(r, 50));
+    await s.perceive({ quick: true });
+    assert.ok(s.health().stream.syncs === sy0 + 1 && d.st.pixelRows > r0, "变了才同步像素（一次）");
+    ok("读控件按软件管着：读不出两次就不读（记在本机，下次也不读）、超时一次就不读、窗口没响应时不读、读得出的照常读；酷狗这类预先不读；隔一会儿看一眼时画面没变只比手里的指纹（视频流现成的）");
   }
   console.log("慧眼：全部通过");
   process.exit(0);

@@ -6,7 +6,7 @@
 //   · 打开：网址 → 系统浏览器；文件 / 文件夹 → 系统默认程序；程序名 → 开始菜单里找最像的那个
 //   · 动手的时候：捞小智自己的窗口缩下去（不挡住要点的东西），屏幕上方一条「捞小智正在操作电脑 · 停下」；停了 / 一会儿没动作就恢复
 //   · 慧眼（core/sight*.js）用的眼睛（LgEye，单独编译，编不过只是没有这些本事，原来的都照常）：
-//       caps 有哪些本事；frame 截屏 + 方块指纹 + 原始像素；hashes 只要指纹（等画面稳时一直调）；
+//       caps 有哪些本事；stream 视网膜（LgRetina：屏幕当视频流看，画面变了才推一帧「LGFR …」，像素只同步变过的行）；
 //       ocr 用 Windows 自带的 OCR 认一块的字；uifast 一次取回窗口里所有控件（UI Automation 缓存请求）
 //   · C# 编译一次存成 DLL（按源码的指纹起名），下次启动直接加载——低配电脑上每次现编译要好几秒
 //   · 手（core/hand.js）：意图层（一层透明、点不到的全屏窗口，画「要点哪、要按什么、要打什么」，renderer/intent.html）；
@@ -293,7 +293,7 @@ const EYE = String.raw`
 using System; using System.Collections.Generic; using System.Text; using System.Diagnostics; using System.Runtime.InteropServices;
 using System.Drawing; using System.Drawing.Imaging; using System.IO; using System.Threading;
 using System.Windows.Automation;
-// 慧眼（core/sight*.js）在 Windows 上的眼睛：快速截屏 + 方块指纹、从截屏里裁一块给 OCR、一次取回窗口里所有控件（UI Automation 缓存请求）
+// 慧眼（core/sight*.js）在 Windows 上的眼睛：视网膜（LgRetina，屏幕当视频流看）、从快照里裁一块给 OCR、一次取回窗口里所有控件（UI Automation 缓存请求）
 public static class LgEye {
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -326,66 +326,19 @@ public static class LgEye {
   }
   static string N(double d) { return d.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture); }
 
-  // ---------- 截屏 + 方块指纹（和 core/sight-frame.js 的 tileHashes 一模一样的算法） ----------
-  static Bitmap bmp; static byte[] buf; static int bw, bh;
-  static void Grab() {
-    int w = SW, h = SH;
-    if (bmp == null || bw != w || bh != h) { if (bmp != null) bmp.Dispose(); bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb); bw = w; bh = h; buf = new byte[w * h * 4]; }
-    using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(0, 0, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
-    var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-    try {
-      if (d.Stride == w * 4) Marshal.Copy(d.Scan0, buf, 0, w * h * 4);
-      else for (int y = 0; y < h; y++) Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), buf, y * w * 4, w * 4);
-    } finally { bmp.UnlockBits(d); }
-  }
-  static int Tile(int t) { return t >= 8 && t <= 256 ? t : 32; }
-  static int Stride(int s) { return s >= 1 && s <= 16 ? s : 2; }
-  static string HashJson(int tile, int stride) {
-    int W = bw, H = bh, cols = (W + tile - 1) / tile, rows = (H + tile - 1) / tile;
-    var hb = new byte[cols * rows * 4];
-    for (int ty = 0; ty < rows; ty++) {
-      int y0 = ty * tile, y1 = Math.Min(H, y0 + tile);
-      for (int tx = 0; tx < cols; tx++) {
-        int x0 = tx * tile, x1 = Math.Min(W, x0 + tile);
-        uint v = 2166136261;
-        for (int y = y0; y < y1; y += stride) {
-          int row = y * W * 4;
-          for (int x = x0; x < x1; x += stride) {
-            int i = row + x * 4;
-            int g = (buf[i] * 29 + buf[i + 1] * 150 + buf[i + 2] * 77) >> 9;
-            v = unchecked((v ^ (uint)g) * 16777619u);
-          }
-        }
-        int k = (ty * cols + tx) * 4;
-        hb[k] = (byte)(v & 0xFF); hb[k + 1] = (byte)((v >> 8) & 0xFF); hb[k + 2] = (byte)((v >> 16) & 0xFF); hb[k + 3] = (byte)((v >> 24) & 0xFF);
-      }
-    }
-    return "{\"w\":" + W + ",\"h\":" + H + ",\"tile\":" + tile + ",\"cols\":" + cols + ",\"rows\":" + rows + ",\"hb\":\"" + Convert.ToBase64String(hb) + "\"}";
-  }
-  // 只要指纹（等画面稳的时候一直调，几十毫秒一次）
-  public static string GrabHashes(int tile, int stride) { Grab(); return HashJson(Tile(tile), Stride(stride)); }
-  // 截屏 + 指纹 + 原始像素（BGRA，写进文件，JS 那边读）
-  public static string Frame(string file, int tile, int stride) {
-    Grab();
-    for (int i = 3; i < buf.Length; i += 4) buf[i] = 255;
-    using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 20)) fs.Write(buf, 0, buf.Length);
-    string hj = HashJson(Tile(tile), Stride(stride));
-    return "{\"file\":" + Js(file) + "," + hj.Substring(1);
-  }
-  // 认字用：从上一次截的屏里裁一块（scale 倍放大，小字认得准），存成 BMP
+  // 认字用：从视网膜的快照（LgRetina，和 JS 那边看到的是同一张）里裁一块（scale 倍放大，小字认得准），存成 BMP
   public static void SaveRegion(string file, int x, int y, int w, int h, double scale) {
-    if (bmp == null) Grab();
-    x = Math.Max(0, Math.Min(bw - 1, x)); y = Math.Max(0, Math.Min(bh - 1, y));
-    w = Math.Max(1, Math.Min(bw - x, w)); h = Math.Max(1, Math.Min(bh - y, h));
     if (!(scale > 0.05 && scale < 8)) scale = 1;
-    int ow = Math.Max(1, (int)Math.Round(w * scale)), oh = Math.Max(1, (int)Math.Round(h * scale));
-    using (var o = new Bitmap(ow, oh, PixelFormat.Format24bppRgb)) {
-      using (var g = Graphics.FromImage(o)) {
-        g.InterpolationMode = scale > 1.01 ? System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic : System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
-        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-        g.DrawImage(bmp, new Rectangle(0, 0, ow, oh), new Rectangle(x, y, w, h), GraphicsUnit.Pixel);
+    using (var src = LgRetina.Crop(x, y, w, h)) {
+      int ow = Math.Max(1, (int)Math.Round(src.Width * scale)), oh = Math.Max(1, (int)Math.Round(src.Height * scale));
+      using (var o = new Bitmap(ow, oh, PixelFormat.Format24bppRgb)) {
+        using (var g = Graphics.FromImage(o)) {
+          g.InterpolationMode = scale > 1.01 ? System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic : System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+          g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+          g.DrawImage(src, new Rectangle(0, 0, ow, oh), new Rectangle(0, 0, src.Width, src.Height), GraphicsUnit.Pixel);
+        }
+        o.Save(file, ImageFormat.Bmp);
       }
-      o.Save(file, ImageFormat.Bmp);
     }
   }
 
@@ -474,6 +427,314 @@ public static class LgEye {
     if ((scopes & 4) != 0) { IntPtr dk = DesktopWin(); if (dk != IntPtr.Zero) n = Fast(dk, "desktop", 150, true, sb, n, ms, ref to); }
     return "{\"window\":" + Js(title) + ",\"app\":" + Js(app) + ",\"ms\":" + sw.ElapsedMilliseconds + (to ? ",\"timeout\":true" : "") + ",\"items\":[" + sb.ToString() + "]}";
   }
+}
+// 视网膜（JS 那头是 core/sight-stream.js）：屏幕不再一张一张截，而是一条一直流进来的视频流。
+//   · 先用 Windows 的桌面复制（Desktop Duplication，Windows 8 起）：画面变了系统才交一帧，还附带哪几块变了、哪块是整块挪过去的、光标在哪；
+//     画面不动就没有帧，一点不花力气。只把变了的那几块从显卡拷回来、只算这几块的方块指纹（和 core/sight-frame.js 一样的算法）
+//   · 拿不到（远程桌面、个别显卡、管理员确认框那种安全桌面、屏幕转了方向）：同一个线程里用普通截屏顶上，推出去的东西一样；隔 3 秒再试桌面复制
+//   · 一帧一行「LGFR {...}」写到标准输出（写的时候拿着锁：JS 收到快照的回答之前，这一帧以前的帧都已经收到了）
+//   · 像素：JS 要认字、框东西时 Snap——上次以来变过的行从实时画面拷进快照、写进共享文件；OCR 也从快照裁，和 JS 看到的是同一张
+//   COM 接口按虚函数表的位置调（IUnknown 0～2，IDXGIObject 3～6，往后各自的方法）：不用把整套接口抄一遍
+public static class LgRetina {
+  [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(IntPtr adapter, int type, IntPtr soft, uint flags, IntPtr levels, uint n, uint sdk, out IntPtr dev, out int level, out IntPtr ctx);
+  [DllImport("dxgi.dll")] static extern int CreateDXGIFactory1(ref Guid iid, out IntPtr f);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct TEX { public uint W, H, Mips, Arr, Fmt, SCount, SQual, Usage, Bind, Cpu, Misc; }
+  [StructLayout(LayoutKind.Sequential)] public struct BOX { public uint L, T, F, R, B, K; }
+  [StructLayout(LayoutKind.Sequential)] public struct MAPPED { public IntPtr Data; public uint Pitch; public uint Depth; }
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint FRel(IntPtr s);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FQI(IntPtr s, ref Guid iid, out IntPtr o);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FEnum(IntPtr s, uint i, out IntPtr o);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FDesc(IntPtr s, IntPtr d);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void FVDesc(IntPtr s, IntPtr d);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FDup(IntPtr s, IntPtr dev, out IntPtr dup);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FAcquire(IntPtr s, uint ms, IntPtr info, out IntPtr res);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FRects(IntPtr s, uint size, IntPtr buf, out uint used);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FRelease(IntPtr s);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FMkTex(IntPtr s, ref TEX d, IntPtr init, out IntPtr tex);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void FTexDesc(IntPtr s, out TEX d);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void FCopySub(IntPtr s, IntPtr dst, uint dsub, uint x, uint y, uint z, IntPtr src, uint ssub, ref BOX b);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void FCopyRes(IntPtr s, IntPtr dst, IntPtr src);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FMap(IntPtr s, IntPtr res, uint sub, int type, uint flags, out MAPPED m);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void FUnmap(IntPtr s, IntPtr res, uint sub);
+  static readonly Guid IID_Factory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+  static readonly Guid IID_Output1 = new Guid("00cddea8-939b-4b83-a340-a685226666cc");
+  static readonly Guid IID_Tex2D = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+  const int WAIT_TIMEOUT = unchecked((int)0x887A0027), ACCESS_LOST = unchecked((int)0x887A0026);
+  static T Fn<T>(IntPtr com, int slot) where T : class { IntPtr vt = Marshal.ReadIntPtr(com); return (T)(object)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vt, slot * IntPtr.Size), typeof(T)); }
+  static void Rel(ref IntPtr p) { if (p != IntPtr.Zero) { try { Fn<FRel>(p, 2)(p); } catch { } p = IntPtr.Zero; } }
+
+  // ---------- 状态（都在锁 L 里改） ----------
+  static readonly object L = new object();
+  static readonly ManualResetEvent ready = new ManualResetEvent(false);
+  static readonly AutoResetEvent wake = new AutoResetEvent(false);
+  static Thread th; static volatile bool run; static int hotUntil;
+  static int W, H, tile = 32, stride = 2, cols, rows;
+  static byte[] live, shot; static uint[] hash; static bool[] rowDirty; static uint seq;
+  static string src = "", file = "", why = ""; static FileStream fs;
+  static int curX = int.MinValue, curY = int.MinValue; static bool needReset;
+  static int Tick() { return Environment.TickCount; }
+
+  // ---------- 桌面复制 ----------
+  static IntPtr dev, ctx, dup, stage, info, meta; static uint metaCap; static bool first;
+  static FAcquire acquire; static FRects dirtyF, moveF; static FRelease relFrame; static FCopySub copySub; static FCopyRes copyRes; static FMap map; static FUnmap unmap;
+  static IntPtr qiVt; static FQI qi;
+  static int QI(IntPtr p, Guid g, out IntPtr o) { IntPtr vt = Marshal.ReadIntPtr(p); if (vt != qiVt || qi == null) { qi = Fn<FQI>(p, 0); qiVt = vt; } return qi(p, ref g, out o); }
+  static bool TryDup() {
+    IntPtr fac = IntPtr.Zero, ad = IntPtr.Zero, outp = IntPtr.Zero, out1 = IntPtr.Zero, buf = Marshal.AllocHGlobal(256);
+    try {
+      Guid gf = IID_Factory1;
+      int hr = CreateDXGIFactory1(ref gf, out fac); if (hr < 0) { why = "dxgi 0x" + hr.ToString("X8"); return false; }
+      var enumAd = Fn<FEnum>(fac, 12);   // IDXGIFactory1::EnumAdapters1
+      for (uint a = 0; outp == IntPtr.Zero; a++) {
+        IntPtr ta; if (enumAd(fac, a, out ta) < 0) break;
+        var enumOut = Fn<FEnum>(ta, 7);   // IDXGIAdapter::EnumOutputs
+        for (uint o = 0; ; o++) {
+          IntPtr to; if (enumOut(ta, o, out to) < 0) break;
+          Fn<FDesc>(to, 7)(to, buf);       // IDXGIOutput::GetDesc：名字 64 字节，桌面坐标 64～79，接在桌面上 80
+          if (Marshal.ReadInt32(buf, 80) != 0 && Marshal.ReadInt32(buf, 64) == 0 && Marshal.ReadInt32(buf, 68) == 0) { ad = ta; outp = to; break; }
+          Rel(ref to);
+        }
+        if (ad != ta) Rel(ref ta);
+      }
+      if (outp == IntPtr.Zero) { why = "找不到主屏幕"; return false; }
+      if (QI(outp, IID_Output1, out out1) < 0) { why = "没有 IDXGIOutput1（Windows 8 以前）"; return false; }
+      int lvl; hr = D3D11CreateDevice(ad, 0, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out dev, out lvl, out ctx);
+      if (hr < 0) { why = "d3d11 0x" + hr.ToString("X8"); CloseDup(); return false; }
+      hr = Fn<FDup>(out1, 22)(out1, dev, out dup);   // IDXGIOutput1::DuplicateOutput
+      if (hr < 0) { why = "DuplicateOutput 0x" + hr.ToString("X8"); CloseDup(); return false; }
+      Fn<FVDesc>(dup, 7)(dup, buf);                  // IDXGIOutputDuplication::GetDesc（没有返回值）：转了方向（28）就不用它
+      int rot = Marshal.ReadInt32(buf, 28); if (rot > 1) { why = "屏幕转了方向"; CloseDup(); return false; }
+      acquire = Fn<FAcquire>(dup, 8); dirtyF = Fn<FRects>(dup, 9); moveF = Fn<FRects>(dup, 10); relFrame = Fn<FRelease>(dup, 14);
+      map = Fn<FMap>(ctx, 14); unmap = Fn<FUnmap>(ctx, 15); copySub = Fn<FCopySub>(ctx, 46); copyRes = Fn<FCopyRes>(ctx, 47);
+      if (info == IntPtr.Zero) info = Marshal.AllocHGlobal(64);
+      first = true; why = "";
+      return true;
+    } catch (Exception e) { why = "dup: " + e.Message; CloseDup(); return false; }
+    finally { Rel(ref out1); Rel(ref outp); Rel(ref ad); Rel(ref fac); Marshal.FreeHGlobal(buf); }
+  }
+  static void CloseDup() { Rel(ref stage); Rel(ref dup); Rel(ref ctx); Rel(ref dev); }
+  // 一帧：1 拿到了，0 这一会儿没变，-1 出错，-2 要重新开（分辨率变了、切到安全桌面）
+  static int DupFrame() {
+    IntPtr res; int hr = acquire(dup, 100, info, out res);
+    if (hr == WAIT_TIMEOUT) return 0;
+    if (hr < 0) return hr == ACCESS_LOST ? -2 : -1;
+    IntPtr tex = IntPtr.Zero; bool mapped = false;
+    try {
+      // 帧信息：鼠标更新时间 8、攒了几帧 16、光标位置 28/32、看不看得见 36、附带的块有多大 40
+      bool cur = false;
+      if (Marshal.ReadInt64(info, 8) != 0 && Marshal.ReadInt32(info, 36) != 0) { int cx = Marshal.ReadInt32(info, 28), cy = Marshal.ReadInt32(info, 32); if (cx != curX || cy != curY) { curX = cx; curY = cy; cur = true; } }
+      if (Marshal.ReadInt32(info, 16) == 0 && !first) { if (cur) lock (L) Emit(null, null, true); return 1; }
+      if (QI(res, IID_Tex2D, out tex) < 0) return -1;
+      var rects = new List<int[]>(); var moves = new List<int[]>();
+      if (first || stage == IntPtr.Zero) {
+        TEX d; Fn<FTexDesc>(tex, 10)(tex, out d);
+        Rel(ref stage);
+        TEX sd = d; sd.Mips = 1; sd.Arr = 1; sd.SCount = 1; sd.SQual = 0; sd.Usage = 3; sd.Bind = 0; sd.Cpu = 0x20000; sd.Misc = 0;
+        if (Fn<FMkTex>(dev, 5)(dev, ref sd, IntPtr.Zero, out stage) < 0) return -1;
+        lock (L) Resize((int)d.W, (int)d.H);
+        copyRes(ctx, stage, tex);
+        rects.Add(new int[] { 0, 0, W, H });
+      } else {
+        uint total = (uint)Marshal.ReadInt32(info, 40);
+        if (total > metaCap) { if (meta != IntPtr.Zero) Marshal.FreeHGlobal(meta); metaCap = Math.Max(total, 4096); meta = Marshal.AllocHGlobal((int)metaCap); }
+        if (total > 0) {
+          uint used = 0, used2 = 0;
+          if (moveF(dup, total, meta, out used) >= 0)   // 挪动块：来源点（8 字节）+ 挪到哪（16 字节）
+            for (int i = 0; i < used / 24; i++) {
+              int o = i * 24, sx = Marshal.ReadInt32(meta, o), sy = Marshal.ReadInt32(meta, o + 4), l = Marshal.ReadInt32(meta, o + 8), t = Marshal.ReadInt32(meta, o + 12), r = Marshal.ReadInt32(meta, o + 16), b = Marshal.ReadInt32(meta, o + 20);
+              rects.Add(new int[] { l, t, r, b }); moves.Add(new int[] { l, t, r - l, b - t, l - sx, t - sy });
+            }
+          if (dirtyF(dup, total - used, new IntPtr(meta.ToInt64() + used), out used2) >= 0)
+            for (int i = 0; i < used2 / 16; i++) { int o = (int)used + i * 16; rects.Add(new int[] { Marshal.ReadInt32(meta, o), Marshal.ReadInt32(meta, o + 4), Marshal.ReadInt32(meta, o + 8), Marshal.ReadInt32(meta, o + 12) }); }
+        }
+        for (int i = rects.Count - 1; i >= 0; i--) {
+          int[] q = rects[i]; q[0] = Math.Max(0, q[0]); q[1] = Math.Max(0, q[1]); q[2] = Math.Min(W, q[2]); q[3] = Math.Min(H, q[3]);
+          if (q[2] <= q[0] || q[3] <= q[1]) { rects.RemoveAt(i); continue; }
+          BOX bx; bx.L = (uint)q[0]; bx.T = (uint)q[1]; bx.F = 0; bx.R = (uint)q[2]; bx.B = (uint)q[3]; bx.K = 1;
+          copySub(ctx, stage, 0, (uint)q[0], (uint)q[1], 0, tex, 0, ref bx);
+        }
+        if (rects.Count == 0) { if (cur) lock (L) Emit(null, null, true); return 1; }
+      }
+      MAPPED m; if (map(ctx, stage, 0, 1, 0, out m) < 0) return -1;
+      mapped = true;
+      lock (L) {
+        foreach (int[] q in rects) {
+          int n = (q[2] - q[0]) * 4;
+          for (int y = q[1]; y < q[3]; y++) { Marshal.Copy(new IntPtr(m.Data.ToInt64() + (long)y * m.Pitch + q[0] * 4), live, (y * W + q[0]) * 4, n); rowDirty[y] = true; }
+        }
+        Commit(Rehash(rects), moves, cur);
+      }
+      first = false;
+      return 1;
+    } finally {
+      if (mapped) unmap(ctx, stage, 0);
+      Rel(ref tex); Rel(ref res);
+      relFrame(dup);
+    }
+  }
+
+  // ---------- 普通截屏顶上 ----------
+  static Bitmap gbmp;
+  static void GdiFrame() {
+    int w = Math.Max(1, GetSystemMetrics(0)), h = Math.Max(1, GetSystemMetrics(1));
+    if (gbmp == null || gbmp.Width != w || gbmp.Height != h) { if (gbmp != null) gbmp.Dispose(); gbmp = new Bitmap(w, h, PixelFormat.Format32bppRgb); }
+    using (var g = Graphics.FromImage(gbmp)) g.CopyFromScreen(0, 0, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
+    POINT p; bool cur = false; if (GetCursorPos(out p) && (p.X != curX || p.Y != curY)) { curX = p.X; curY = p.Y; cur = true; }
+    var d = gbmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+    try {
+      lock (L) {
+        bool reset = Resize(w, h);
+        for (int y = 0; y < h; y++) Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), live, y * w * 4, w * 4);
+        var all = new List<int[]>(); all.Add(new int[] { 0, 0, w, h });
+        List<int> ch = Rehash(all);
+        if (!reset) foreach (int i in ch) { int y0 = (i / cols) * tile, y1 = Math.Min(H, y0 + tile); for (int y = y0; y < y1; y++) rowDirty[y] = true; }
+        Commit(ch, null, cur);
+      }
+    } finally { gbmp.UnlockBits(d); }
+  }
+
+  // ---------- 指纹（和 core/sight-frame.js 的 tileHashes 一模一样） ----------
+  static uint TileHash(int tx, int ty) {
+    int x0 = tx * tile, y0 = ty * tile, x1 = Math.Min(W, x0 + tile), y1 = Math.Min(H, y0 + tile);
+    uint v = 2166136261;
+    for (int y = y0; y < y1; y += stride) {
+      int row = y * W * 4;
+      for (int x = x0; x < x1; x += stride) {
+        int i = row + x * 4;
+        int g = (live[i] * 29 + live[i + 1] * 150 + live[i + 2] * 77) >> 9;
+        v = unchecked((v ^ (uint)g) * 16777619u);
+      }
+    }
+    return v;
+  }
+  // 这几块矩形碰到的方块重新算指纹，返回真变了的
+  static List<int> Rehash(List<int[]> rects) {
+    var mark = new bool[cols * rows]; var ch = new List<int>();
+    foreach (int[] q in rects)
+      for (int ty = q[1] / tile; ty <= (q[3] - 1) / tile && ty < rows; ty++)
+        for (int tx = q[0] / tile; tx <= (q[2] - 1) / tile && tx < cols; tx++) mark[ty * cols + tx] = true;
+    for (int i = 0; i < mark.Length; i++) {
+      if (!mark[i]) continue;
+      uint v = TileHash(i % cols, i / cols);
+      if (v != hash[i] || needReset) { hash[i] = v; ch.Add(i); }
+    }
+    return ch;
+  }
+  // 尺寸变了（或第一次）：重新分配，所有行都算变过，下一帧整个从头报
+  static bool Resize(int w, int h) {
+    if (live != null && w == W && h == H) return false;
+    W = w; H = h; cols = (w + tile - 1) / tile; rows = (h + tile - 1) / tile;
+    live = new byte[w * h * 4]; shot = new byte[w * h * 4]; hash = new uint[cols * rows]; rowDirty = new bool[h];
+    for (int y = 0; y < h; y++) rowDirty[y] = true;
+    if (fs != null) { try { fs.SetLength((long)w * h * 4); } catch { } }
+    needReset = true;
+    return true;
+  }
+  // 一帧算完（拿着锁）：要从头报就报整张，不然只报变了的
+  static void Commit(List<int> ch, List<int[]> moves, bool cur) {
+    if (needReset) { needReset = false; seq++; Out("LGFR " + StateJson("r")); ready.Set(); return; }
+    if (ch.Count > 0 || (moves != null && moves.Count > 0)) seq++;
+    Emit(ch, moves, cur);
+  }
+  static void Emit(List<int> ch, List<int[]> moves, bool cur) {
+    bool any = (ch != null && ch.Count > 0) || (moves != null && moves.Count > 0) || cur;
+    if (!any) return;
+    var sb = new StringBuilder("LGFR {\"k\":\"f\",\"s\":"); sb.Append(seq);
+    if (ch != null && ch.Count > 0) {
+      var b = new byte[ch.Count * 8];
+      for (int k = 0; k < ch.Count; k++) { int i = ch[k]; uint v = hash[i]; Put(b, k * 8, (uint)i); Put(b, k * 8 + 4, v); }
+      sb.Append(",\"c\":\"").Append(Convert.ToBase64String(b)).Append('"');
+    }
+    if (moves != null && moves.Count > 0) {
+      sb.Append(",\"m\":[");
+      for (int k = 0; k < moves.Count; k++) { int[] q = moves[k]; sb.Append(k > 0 ? ",[" : "[").Append(q[0]).Append(',').Append(q[1]).Append(',').Append(q[2]).Append(',').Append(q[3]).Append(',').Append(q[4]).Append(',').Append(q[5]).Append(']'); }
+      sb.Append(']');
+    }
+    if (cur) sb.Append(",\"p\":[").Append(curX).Append(',').Append(curY).Append(']');
+    Out(sb.Append('}').ToString());
+  }
+  static void Put(byte[] b, int o, uint v) { b[o] = (byte)(v & 0xFF); b[o + 1] = (byte)((v >> 8) & 0xFF); b[o + 2] = (byte)((v >> 16) & 0xFF); b[o + 3] = (byte)((v >> 24) & 0xFF); }
+  static void Out(string s) { try { Console.Out.WriteLine(s); Console.Out.Flush(); } catch { } }
+  static string StateJson(string k) {
+    var b = new byte[hash.Length * 4]; for (int i = 0; i < hash.Length; i++) Put(b, i * 4, hash[i]);
+    return "{\"k\":\"" + k + "\",\"s\":" + seq + ",\"w\":" + W + ",\"h\":" + H + ",\"tile\":" + tile + ",\"cols\":" + cols + ",\"rows\":" + rows + ",\"hb\":\"" + Convert.ToBase64String(b) + "\",\"src\":" + LgEye.Js(src) + "}";
+  }
+  static void Src(string s) { if (src == s) return; src = s; Out("LGFR {\"k\":\"src\",\"src\":" + LgEye.Js(s) + ",\"why\":" + LgEye.Js(why) + "}"); }
+
+  // ---------- 线程：桌面复制拿得到就用它，拿不到就普通截屏，隔 3 秒再试 ----------
+  static void Loop() {
+    int nextDup = Tick();
+    while (run) {
+      try {
+        if (dup == IntPtr.Zero && Tick() - nextDup >= 0) { if (TryDup()) Src("dup"); else nextDup = Tick() + 3000; }
+        if (dup != IntPtr.Zero) {
+          int r = DupFrame();
+          if (r < 0) { CloseDup(); nextDup = Tick() + (r == -2 ? 200 : 3000); }
+          continue;
+        }
+        Src("gdi");
+        int t0 = Tick(); GdiFrame(); int cost = Tick() - t0;
+        wake.WaitOne(Math.Max(Tick() - hotUntil < 0 ? 33 : 250, cost * 2));
+      } catch (Exception e) { why = e.Message; if (dup != IntPtr.Zero) { CloseDup(); nextDup = Tick() + 3000; } wake.WaitOne(500); }   // 安全桌面（管理员确认框）时截不到：等一下再来；桌面复制出错就先用普通截屏
+    }
+    CloseDup();
+  }
+
+  // ---------- JS 调的 ----------
+  public static string Start(string f, int t, int s) {
+    lock (L) {
+      if (!run) {
+        file = f; tile = t >= 8 && t <= 256 ? t : 32; stride = s >= 1 && s <= 16 ? s : 2;
+        live = null; ready.Reset(); run = true;
+        th = new Thread(Loop); th.IsBackground = true; th.Priority = ThreadPriority.BelowNormal; th.Start();   // 和截屏线程一样低一档：电脑忙的时候先让要操作的软件跑
+      }
+    }
+    if (!ready.WaitOne(4000)) { Stop(); throw new Exception("retina: 4 秒没拿到第一帧 " + why); }
+    lock (L) { for (int y = 0; y < H; y++) rowDirty[y] = true; return StateJson("r"); }
+  }
+  public static string Stop() {
+    Thread t; lock (L) { run = false; t = th; th = null; }
+    wake.Set();
+    if (t != null) t.Join(1500);
+    lock (L) { if (fs != null) { try { fs.Dispose(); } catch { } fs = null; } src = ""; }
+    return "true";
+  }
+  public static string Hot(int ms) { hotUntil = Tick() + Math.Max(0, Math.Min(10000, ms)); wake.Set(); return "true"; }
+  // 上次以来变过的行（full：整张）：拷进快照、写进共享文件；回答哪几段、是哪一帧
+  public static string Snap(bool full) {
+    lock (L) {
+      if (live == null) throw new Exception("retina: 还没有画面");
+      if (fs == null) { fs = new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete); fs.SetLength((long)W * H * 4); full = true; }
+      var sb = new StringBuilder(); int y = 0, n = 0, stride4 = W * 4;
+      while (y < H) {
+        if (!(full || rowDirty[y])) { y++; continue; }
+        int y0 = y; while (y < H && (full || rowDirty[y])) { rowDirty[y] = false; y++; }
+        int off = y0 * stride4, len = (y - y0) * stride4;
+        Buffer.BlockCopy(live, off, shot, off, len);
+        fs.Seek(off, SeekOrigin.Begin); fs.Write(shot, off, len);
+        sb.Append(n++ > 0 ? ",[" : "[").Append(y0).Append(',').Append(y).Append(']');
+      }
+      fs.Flush();
+      return "{\"seq\":" + seq + ",\"w\":" + W + ",\"h\":" + H + ",\"file\":" + LgEye.Js(file) + ",\"bands\":[" + sb.ToString() + "]}";
+    }
+  }
+  // OCR 用：从快照里裁一块（和 JS 看到的是同一张）
+  public static Bitmap Crop(int x, int y, int w, int h) {
+    lock (L) {
+      if (shot == null) throw new Exception("retina: 还没有快照");
+      x = Math.Max(0, Math.Min(W - 1, x)); y = Math.Max(0, Math.Min(H - 1, y));
+      w = Math.Max(1, Math.Min(W - x, w)); h = Math.Max(1, Math.Min(H - y, h));
+      var b = new Bitmap(w, h, PixelFormat.Format32bppRgb);
+      var d = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+      try { for (int r = 0; r < h; r++) Marshal.Copy(shot, ((y + r) * W + x) * 4, new IntPtr(d.Scan0.ToInt64() + (long)r * d.Stride), w * 4); }
+      finally { b.UnlockBits(d); }
+      return b;
+    }
+  }
+  public static string Source() { return src; }
 }
 // 手：分辨「老师的手」和「捞小智发的模拟输入」——底层钩子（WH_MOUSE_LL / WH_KEYBOARD_LL）里，模拟的输入带 INJECTED 标记。
 //   只把真人的输入报给 JS（标准输出一行一个「LGEV {...}」，另一个线程写，不耽误请求）。
@@ -1337,8 +1598,9 @@ while ($true) {
       'uiall'   { Reply $q.id $true ([LgPc]::UiAll([int]$q.max)) }
       'winrect' { Reply $q.id $true ([LgPc]::Rect([long]$q.hwnd)) }
       'caps'    { Reply $q.id $true (Lg-Caps) }
-      'frame'   { Reply $q.id $true ([LgEye]::Frame([string]$q.file, [int]$q.tile, [int]$q.stride)) }
-      'hashes'  { Reply $q.id $true ([LgEye]::GrabHashes([int]$q.tile, [int]$q.stride)) }
+      'stream'  { if (-not $script:eyeOk) { throw 'eye unavailable' }; if ([bool]$q.on) { Reply $q.id $true ([LgRetina]::Start([string]$q.file, [int]$q.tile, [int]$q.stride)) } else { Reply $q.id $true ([LgRetina]::Stop()) } }
+      'streamhot' { if ($script:eyeOk) { Reply $q.id $true ([LgRetina]::Hot([int]$q.ms)) } else { Reply $q.id $true 'false' } }
+      'snap'    { Reply $q.id $true ([LgRetina]::Snap([bool]$q.full)) }
       'ocr'     { Reply $q.id $true (Lg-Ocr $q) }
       'uifast'  { Reply $q.id $true ([LgEye]::UiFast([long]$q.hwnd, [int]$q.max, [int]$q.scopes, [int]$q.ms)) }
       'watch'   { if ([bool]$q.on) { Reply $q.id $true ([LgHook]::Start()) } else { Reply $q.id $true ([LgHook]::Stop()) } }
@@ -1450,14 +1712,29 @@ function decodeAudioWith(r, state, nowMs) {
   return { rate, t0: t1 - pcm.length / rate * 1000, t1, pcm, sess, vol: { level: r.vol >= 0 ? +r.vol : null, mute: r.mute === 1 ? true : r.mute === 0 ? false : null }, err: r.err || "" };
 }
 
+// 视网膜推过来的一行（LGFR）→ core/sight-stream.js 的统一格式：
+//   r 从头来（整张指纹 hb）；f 一帧（c：变了的方块，每块 8 字节 = 编号 + 新指纹，小端；m：挪动块 [x,y,w,h,dx,dy]；p：光标）；src 换了来源
+function decodeFrame(j) {
+  if (!j || typeof j !== "object") return null;
+  const u32 = (b64) => { const b = Buffer.from(String(b64 || ""), "base64"), a = new Uint32Array(b.length >> 2); for (let i = 0; i < a.length; i++) a[i] = b.readUInt32LE(i * 4); return a; };
+  if (j.k === "r") return { k: "r", seq: +j.s >>> 0, w: +j.w, h: +j.h, tile: +j.tile, cols: +j.cols, rows: +j.rows, hash: u32(j.hb), src: String(j.src || "") };
+  if (j.k === "src") return { k: "src", src: String(j.src || ""), why: String(j.why || "") };
+  const c = u32(j.c), n = c.length >> 1, tiles = new Uint32Array(n), hashes = new Uint32Array(n);
+  for (let i = 0; i < n; i++) { tiles[i] = c[i * 2]; hashes[i] = c[i * 2 + 1]; }
+  const moves = Array.isArray(j.m) ? j.m.filter((q) => Array.isArray(q) && q.length === 6).map(([x, y, w, h, dx, dy]) => ({ x, y, w, h, dx, dy })) : [];
+  return { k: "f", seq: +j.s >>> 0, tiles, hashes, moves, cur: Array.isArray(j.p) ? { x: +j.p[0], y: +j.p[1] } : null };
+}
+
 function create(o = {}) {
   const log = o.log || (() => {});
   let earLast = 0; const earState = { get last() { return earLast; }, set last(v) { earLast = v; } };
   const decodeAudio = (r) => decodeAudioWith(r, earState, Date.now());
   const isWin = (o.platform || process.platform) === "win32";
-  let p = null, buf = "", seq = 0, ready = null, lastSize = null, cache = null, capsP = null, frameSeq = 0, ocrSeq = 0;
+  let p = null, buf = "", seq = 0, ready = null, lastSize = null, cache = null, capsP = null, ocrSeq = 0;
   const wait = new Map();
-  const userCbs = new Set();
+  const userCbs = new Set(), frameCbs = new Set();
+  const vs = { file: "", fd: null, hotUntil: 0, starts: 0, frames: 0, snaps: 0, rows: 0, src: "" };   // 视网膜
+  const closeFd = () => { if (vs.fd != null) { try { fsx.closeSync(vs.fd); } catch (e) {} vs.fd = null; } };
   const later = (fn, ms) => { const t = setTimeout(() => { try { fn(); } catch (e) {} }, ms); if (t.unref) t.unref(); };
   const fsx = require("fs"), pathx = require("path"), osx = require("os");
   const paths = () => cache || (cache = cachePaths(o.cacheDir || pathx.join(process.env.LOCALAPPDATA || osx.tmpdir(), "LaoXiaoZhi", "pc-cache")));
@@ -1497,6 +1774,7 @@ function create(o = {}) {
         while ((i = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
           if (line === "LGPC_READY") { clearTimeout(t); resolve(); later(buildCache, 8000); continue; }
+          if (line.startsWith("LGFR ")) { let ev; try { ev = decodeFrame(JSON.parse(line.slice(5))); } catch (e) { continue; } vs.frames++; if (ev.k === "src") vs.src = ev.src; for (const cb of frameCbs) { try { cb(ev); } catch (e) {} } continue; }   // 视网膜推过来的一帧
           if (line.startsWith("LGEV ")) { let ev; try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; } if (ev && ev.k === "d" && onSelf(ev.x, ev.y)) ev.self = true; for (const cb of userCbs) { try { cb(ev); } catch (e) {} } continue; }   // 老师的手（钩子推过来的）；self：点在捞小智自己的窗口上（老师回来跟它说话了）
           if (!line.startsWith("LGPC ")) continue;
           let r; try { r = JSON.parse(line.slice(5)); } catch (e) { continue; }
@@ -1667,15 +1945,8 @@ function create(o = {}) {
   //   opt.quiet：主动帮忙（老师在忙自己的）时不把捞小智缩下去，做完也不弹回来
   function busy(say, opt) { if (!hidden && !(opt && opt.quiet)) { hidden = true; try { hideSelf(); } catch (e) {} } try { bar(say || "操作中"); } catch (e) {} }
   function idle() { try { bar(null); } catch (e) {} try { intentHide(); } catch (e) {} if (hidden) { hidden = false; try { showSelf(); } catch (e) {} } }
-  // ---------- 截屏限速：两次整屏截图之间至少隔一会儿（截一次越慢，隔得越久） ----------
-  //   整屏截图要显卡把画面拷回内存；等画面稳的时候连着截，低配电脑的显卡会被拖住，要操作的软件跟着卡、严重了显卡驱动重启黑屏一下
-  const gs = { last: 0, ema: 25, n: 0, waits: 0, waitMs: 0, asides: 0, asideSkips: 0 };
-  async function grabbing(fn) {
-    const gap = Math.max(o.minGrabGap == null ? 80 : o.minGrabGap, gs.ema * 2.5), w = gs.last + gap - Date.now();
-    if (w > 0) { gs.waits++; gs.waitMs += w; await new Promise((r) => setTimeout(r, w)); }
-    const t0 = Date.now();
-    try { return await fn(); } finally { gs.n++; gs.ema = gs.ema * 0.7 + (Date.now() - t0) * 0.3; gs.last = Date.now(); }
-  }
+  // 提示条让开的次数（点的地方真在提示条上才让开）
+  const gs = { asides: 0, asideSkips: 0 };
   // 点鼠标的时候提示条先让开（不然正好点在它上面）——只有点的地方真在提示条上才让开：以前每点一下都把它藏起来再放出来，窗口来回闪
   function underBar(c) {
     if (!barWin || barWin.isDestroyed() || !barWin.isVisible()) return false;
@@ -1735,7 +2006,7 @@ function create(o = {}) {
     setOverlay: (on) => { if (on) { if (/关掉了/.test(overlayOff)) overlayOff = ""; } else { overlayOff = "关掉了"; intentHide(); } return !overlayOff; },
     setHooks: (on) => { hooksOff = !on; if (hooksOff) req("watch", { on: false }, 6000).catch(() => {}); return !hooksOff; },
     alive: async (id = 0, ms = 250) => { const c = await capsFn(); if (!c.safe) return 1; const v = +(await req("alive", { hwnd: Number(id) || 0, ms: Math.max(20, Math.min(2000, ms | 0)) }, ms + 4000)); return Number.isFinite(v) ? v : 1; },
-    health: () => ({ grabs: gs.n, grabMs: Math.round(gs.ema), grabWaits: gs.waits, grabWaitMs: gs.waitMs, overlay: overlayOff || "开着", captureSafe: captureSafe(), hooks: hooksOff ? "关掉了" : "开着", asideSkips: gs.asideSkips, asides: gs.asides }),
+    health: () => ({ stream: { ...vs }, overlay: overlayOff || "开着", captureSafe: captureSafe(), hooks: hooksOff ? "关掉了" : "开着", asideSkips: gs.asideSkips, asides: gs.asides }),
     intent: (ev) => intent(ev),
     watch: async (on) => req("watch", { on: !!on }, 6000),
     onUser: (cb) => { if (typeof cb === "function") userCbs.add(cb); },
@@ -1772,14 +2043,21 @@ function create(o = {}) {
     // 听：开 / 关系统输出的回环录音；audio 取回上次以后的声音（16k 单声道）和每个软件的音量表
     listen: async (on) => { const c = await capsFn(); if (!c.ear) return { ok: false, why: "这台电脑上回环录音没编出来" }; earLast = 0; return req("ear", { on: !!on }, 8000); },
     audio: async () => decodeAudio(await req("audio", {}, 8000)),
-    frame: async (a = {}) => {
-      const file = pathx.join(tmp(), `lgframe-${process.pid}-${frameSeq++ % 2}.raw`);
-      const r = await grabbing(() => req("frame", { file, tile: a.tile || 32, stride: a.stride || 2 }, 15000));
-      const data = fsx.readFileSync(r.file || file);
-      if (data.length < r.w * r.h * 4) throw new Error("截屏文件不完整");
-      return { ...r, data };
-    },
-    hashes: async (a = {}) => grabbing(() => req("hashes", { tile: a.tile || 32, stride: a.stride || 2 }, 8000)),
+    // 视网膜（LgRetina）：屏幕当视频流看——画面变了才推一帧（core/sight-stream.js 收）。start 回答起点；
+    //   pixels 回答上次以来变过的行（像素走共享文件，C# 那边先拷进快照，OCR 也从同一张快照裁）
+    stream: isWin ? {
+      start: async (a = {}) => { vs.file = pathx.join(tmp(), `lgretina-${process.pid}.raw`); closeFd(); const r = decodeFrame(await req("stream", { on: true, file: vs.file, tile: a.tile || 32, stride: a.stride || 2 }, 15000)); vs.starts++; vs.src = r.src; return r; },
+      stop: async () => { closeFd(); try { await req("stream", { on: false }, 5000); } catch (e) {} return true; },
+      on: (cb) => { frameCbs.add(cb); return () => frameCbs.delete(cb); },
+      hot: (ms) => { const until = Date.now() + ms; if (until - vs.hotUntil < 250) return; vs.hotUntil = until; req("streamhot", { ms: Math.round(ms) }, 3000).catch(() => {}); },
+      pixels: async (a = {}) => {
+        const r = await req("snap", { full: !!a.full }, 15000);
+        if (vs.fd == null) vs.fd = fsx.openSync(r.file, "r");
+        const bands = (r.bands || []).map(([y0, y1]) => { const data = Buffer.allocUnsafe((y1 - y0) * r.w * 4); fsx.readSync(vs.fd, data, 0, data.length, y0 * r.w * 4); return { y0, y1, data }; });
+        vs.snaps++; vs.rows += bands.reduce((n, b) => n + b.y1 - b.y0, 0);
+        return { seq: r.seq, w: r.w, h: r.h, bands };
+      },
+    } : null,
     ocr: async (rect, scale = 1) => req("ocr", { file: pathx.join(tmp(), `lgocr-${process.pid}-${ocrSeq++ % 2}.bmp`), x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h), scale: Number(scale) || 1 }, 30000),
     ocrFile: async (file) => req("ocr", { file: String(file) }, 30000),
     uiFast: async (a = {}) => { const ms = Math.max(500, Math.min(8000, a.ms || 2500)); return req("uifast", { hwnd: Number(a.hwnd) || 0, max: Math.min(600, a.max || 300), scopes: a.scopes || 1, ms }, ms + 8000); },
@@ -1844,9 +2122,9 @@ function create(o = {}) {
     busy, idle,
     close() {
       idle(); if (p) { try { p.stdin.end(); } catch (e) {} const q = p; setTimeout(() => { try { q.kill(); } catch (e) {} }, 1500); }
-      for (const n of [0, 1]) for (const f of [`lgframe-${process.pid}-${n}.raw`, `lgocr-${process.pid}-${n}.bmp`]) { try { fsx.rmSync(pathx.join(tmp(), f), { force: true }); } catch (e) {} }
+      closeFd(); for (const f of [`lgretina-${process.pid}.raw`, `lgocr-${process.pid}-0.bmp`, `lgocr-${process.pid}-1.bmp`]) { try { fsx.rmSync(pathx.join(tmp(), f), { force: true }); } catch (e) {} }
     },
   };
 }
 
-module.exports = { create, bestApp, clean, statOf, BUILTIN, CS, PS, EYE, SAFE, PROBE, EARCS, PS_EYE, PS_UNIT, cachePaths, buildScript, decodeAudioWith };
+module.exports = { create, bestApp, clean, statOf, BUILTIN, CS, PS, EYE, SAFE, PROBE, EARCS, PS_EYE, PS_UNIT, cachePaths, buildScript, decodeAudioWith, decodeFrame };

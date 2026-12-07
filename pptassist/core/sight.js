@@ -1,7 +1,7 @@
 // 慧眼 · 总入口（core/pc.js 用它）：截屏 → 只看变了的地方 → 认字 + 框东西 + 端口 → 世界模型 → 找东西 / 等画面稳 / 说给大模型听
 //   ┌──────────── 每一步 ────────────┐
-//   │ 截屏 + 方块指纹（Windows 小程序 LgEye，几十毫秒）            │
-//   │   ↓ 和上一张比：哪几块变了                                    │
+//   │ 视频流（sight-stream.js）：画面一变驱动就推一帧——哪几块变了   │
+//   │   ↓ 手里一直是「现在」的方块指纹；要看时只同步变过的那几行像素 │
 //   │ 只对变了的几块：认字（Windows 自带 OCR）、框东西（本地 CV）     │
 //   │   + 端口（UI Automation 一次取回所有控件，有就用）             │
 //   │   ↓ 合成世界模型（元素表，编号稳定）                           │
@@ -16,6 +16,7 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const FRAME = require("./sight-frame");
+const STREAM = require("./sight-stream"); // 视网膜：屏幕是一条流进来的视频流
 const WORLD = require("./sight-world");
 const RELATE = require("./sight-relate");
 const TXT = require("./sight-text");
@@ -89,6 +90,8 @@ function create(o = {}) {
   const skills = SKILLS.create({ file: () => fileIn("技能.json"), now });
   const gaze = GAZE.create({ log, now, encode: o.encode, debug: o.debug, budget: o.budget });
   const exp = EXP.create({ dir: () => fileIn("经验"), now, log });   // 经验库：边做边学（core/exp.js）
+  const retina = STREAM.create({ driver: drv, log, now, idleMs: o.streamIdleMs });
+  let movedSeq = 0;
   let caps = null, capsP = null, frame = null, app = "", title = "", perceiving = null, lastSt = null, ocrSeq = 0, scene = 0;
   const nothere = new Map();   // 刚找过没有的：画面没变之前再找，直接说没有（不再让看图模型看一遍）
   const health = { settles: 0, settleMs: 0, settlePolls: 0, settleMax: 0, uiaCalls: 0, uiaMs: 0, uiaSkips: 0, hungSkips: 0, quickSame: 0, perceives: 0, ovSeen: 0, ovClosed: 0, ovKnown: 0 };
@@ -163,46 +166,33 @@ function create(o = {}) {
       let c = {};
       if (drv.caps) { try { c = (await drv.caps()) || {}; } catch (e) { c = { err: String(e.message || e) }; } }
       caps = {
-        eye: !!(c.eye && drv.frame && drv.hashes),                         // LgEye：快速截屏 + 指纹 + 快速读控件
+        eye: !!(c.eye && drv.stream),                                      // 视频流（LgRetina：桌面复制，拿不到退回普通截屏）+ 快速读控件
         ocr: !!(c.ocr && (drv.ocr || drv.ocrFile)),                        // Windows 自带 OCR
         uia: !!(c.eye && drv.uiFast),
         max: +c.max > 0 ? +c.max : 4096, lang: c.lang || "", err: c.err || "",
         grab: !!drv.grab,
       };
-      if (o.force) { caps.ocr = caps.ocr || !!(drv.ocr || drv.ocrFile); caps.eye = caps.eye || !!(drv.frame && drv.hashes); caps.uia = caps.uia || !!drv.uiFast; }
-      log(`慧眼：快速截屏 ${caps.eye ? "有" : "没有"}，认字 ${caps.ocr ? "有（" + caps.lang + "）" : "没有"}，快速读控件 ${caps.uia ? "有" : "没有"}${caps.err ? "（" + String(caps.err).slice(0, 120) + "）" : ""}`);
+      if (o.force) { caps.ocr = caps.ocr || !!(drv.ocr || drv.ocrFile); caps.eye = caps.eye || !!drv.stream; caps.uia = caps.uia || !!drv.uiFast; }
+      log(`慧眼：视频流 ${caps.eye ? "有" : "没有（隔一会儿截一张顶上）"}，认字 ${caps.ocr ? "有（" + caps.lang + "）" : "没有"}，快速读控件 ${caps.uia ? "有" : "没有"}${caps.err ? "（" + String(caps.err).slice(0, 120) + "）" : ""}`);
       return caps;
     })();
     return capsP;
   }
-  // 能用慧眼找东西：至少要能认字或快速读控件，还要有截图
+  // 能用慧眼找东西：至少要能认字或快速读控件，还要看得到屏幕
   async function ready() { const c = await getCaps(); return !!((c.ocr || c.uia) && (c.eye || c.grab)); }
-  const canSettle = () => !!(caps && caps.eye);
+  const native = () => !!(caps && caps.eye) && retina.kind() !== "poll";   // 真的视频流（不是隔一会儿截一张）
+  const canSettle = native;
 
-  // ---------- 截屏 ----------
-  // 快速截屏偶尔失败（锁屏、弹出管理员确认框时截不到）：这一次退回普通截屏；连着失败 3 次才不再用它
-  let eyeFails = 0;
-  const eyeFailed = (e) => { log("慧眼：快速截屏出错：" + e.message); if (++eyeFails >= 3) { caps.eye = false; caps.uia = false; log("慧眼：快速截屏连着出错，这次不再用它"); } };
+  // ---------- 看屏幕：视频流里拿现在的样子（只同步变过的行），指纹现成的 ----------
   async function capture() {
     const t0 = now();
-    if (caps.eye) {
-      try {
-        const r = await drv.frame({ tile: 32, stride: 2 });
-        const F = FRAME.fromWire(r) || FRAME.tileHashes(r);
-        gov.record("cap", now() - t0); eyeFails = 0;
-        return { img: { w: r.w, h: r.h, data: r.data }, F };
-      } catch (e) { eyeFailed(e); if (!drv.grab) throw e; }
-    }
-    const img = await drv.grab();
-    const t1 = now(); const F = FRAME.tileHashes(img, 32, 2);
-    gov.record("cap", t1 - t0); gov.record("hash", now() - t1);
-    return { img, F };
+    const r = await retina.frame();
+    gov.record("cap", now() - t0);
+    return { img: r.img, F: r.F };
   }
   let winRaw = null;
-  async function getHashes() {
-    if (caps && caps.eye) { try { const F = FRAME.fromWire(await drv.hashes({ tile: 32, stride: 2 })); eyeFails = 0; return F; } catch (e) { eyeFailed(e); if (!drv.grab) throw e; } }
-    return FRAME.tileHashes(await drv.grab(), 32, 2);
-  }
+  // 现在的方块指纹：手里一直有，不用截
+  const getHashes = () => retina.hashes();
   // 要操作的窗口（像素）、不看的区域（「捞小智正在操作电脑」提示条）
   async function winPx(W, H) {
     if (!drv.winRect) return null;
@@ -229,7 +219,7 @@ function create(o = {}) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         let res;
-        if (caps.eye && drv.ocr) res = await drv.ocr({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) }, Math.round(k * 100) / 100);
+        if (native() && drv.ocr) res = await drv.ocr({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) }, Math.round(k * 100) / 100);
         else {
           let im = RASTER.crop(frame, r.x, r.y, r.w, r.h); if (k !== 1) im = RASTER.scale(im, im.w * k, im.h * k);
           const f = path.join(tmp(), `lgocr-${process.pid}-${ocrSeq++ % 2}.bmp`);
@@ -503,6 +493,9 @@ function create(o = {}) {
       const t0 = now();
       const fr = await capture();
       frame = fr.img;
+      // 视频流说哪块是整块挪过去的（拖窗口、有的软件滚动）：世界里那块的东西跟着挪——编号不变，等下重认时直接对上
+      for (const m of retina.movesSince(movedSeq)) world.shift(m);
+      movedSeq = fr.F.seq;
       const W = frame.w, H = frame.h;
       const win = await winPx(W, H), mask = await maskPx(W, H);
       if (curHwnd) { try { const us = await uiaState(curHwnd); if (us.app) app = us.app; } catch (e) {} }   // 软件名（读控件关着也要知道是哪个软件：经验本、图标词典按软件分）
@@ -715,7 +708,7 @@ function create(o = {}) {
     // 一直在动的地方（歌词、进度条、轮播图）记着：同一个窗口里下次直接不等它们
     const w = world.win(), key = `${W}x${H}:${w ? [w.x, w.y, w.w, w.h].map(Math.round).join(",") : "-"}`;
     if (key !== animKey) { animKey = key; animTiles = []; }
-    const r = await FRAME.settle(getHashes, { ...gov.plan().settle, ...opt, mask, sleep, now, anim: opt.anim || animTiles });
+    const r = await retina.settle({ ...gov.plan().settle, ...opt, mask, anim: opt.anim || animTiles });
     if (r && Array.isArray(r.anim)) animTiles = r.anim.slice(0, 600);
     health.settles++; health.settleMs += r.ms || 0; health.settlePolls += r.polls || 0; if (!r.stable) health.settleMax++;
     return r;
@@ -785,11 +778,12 @@ function create(o = {}) {
     ready, caps: getCaps, canSettle, perceive, find, confirm, reject, settle, hashes: getHashes, see, has, items,
     uiaAllowed, hung, setUia: (v) => { uiaOn = !!v; }, uiaOn: () => uiaOn, exp, screen: () => (app ? exp.screen(app) : null),
     overlay: ovInfo, struct, structPanels: () => (structMemo ? structMemo.panels : []), structCached: () => (structMemo ? structMemo.regions : []), roles, winRaw: () => winRaw, adsCached: () => (adsMemo ? adsMemo.ads : []), ads: adsOf, redraw, rejudge: judgeEl, langPick, noteTip,
-    health: () => ({ ...health, gov: gov.metrics(), uiaOff: [...uiaWin.values()].filter((x) => x.off).map((x) => ({ app: x.app, why: x.off })), anim: animTiles.length }),
-    world, lex, skills, gaze, gov,
+    health: () => ({ ...health, gov: gov.metrics(), uiaOff: [...uiaWin.values()].filter((x) => x.off).map((x) => ({ app: x.app, why: x.off })), anim: animTiles.length, stream: retina.stats() }),
+    world, lex, skills, gaze, gov, stream: retina,
     frame: () => frame, app: () => app, scene: () => scene,
-    stats: () => ({ ...stat, world: world.stats(), gaze: gaze.info(), gov: gov.metrics(), plan: gov.plan(), last: lastSt, caps }),
+    stats: () => ({ ...stat, world: world.stats(), gaze: gaze.info(), gov: gov.metrics(), plan: gov.plan(), last: lastSt, caps, stream: retina.stats() }),
     flush: () => { lex.flush(); skills.flush(); exp.flush(); },
+    close: () => retina.stop(),
   };
 }
 

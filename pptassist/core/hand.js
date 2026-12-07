@@ -112,7 +112,7 @@ function create(o = {}) {
     return { go: ev.slice(0, j), rest: ev.slice(j) };
   }
   const stopErr = (code = "INTERRUPTED") => Object.assign(new Error(code === "CANCELLED" ? "老师动了鼠标键盘，这一步取消了" : "老师接手了，我先停下"), { code });
-  async function waitWatching(ms) { const end = now() + ms; while (now() < end) { if (intr) return; await sleep(Math.min(30, Math.max(1, end - now()))); } }
+  async function waitWatching(ms, each) { const end = now() + ms; while (now() < end) { if (intr) return; if (each) each(); await sleep(Math.min(each ? 16 : 30, Math.max(1, end - now()))); } }
 
   // ---------- 动手：先亮意图，再做 ----------
   //   it：{ kind:"click"|"keys"|"type"|"scroll", x, y, box, label, query, el, double, button, combo, text, dir, risky, confirmed, unsure, repeat, cdText }
@@ -135,10 +135,11 @@ function create(o = {}) {
       //   目标挪了（列表在滚、窗口被拖）：剩下的路线当场改成从这儿到它现在的位置（it.reroute），按下的位置跟着挪；没了就不按。
       //   以前是「走之前核对一次、按下前再核对一次」：两次都要停下来等；中间挪了也看不见
       let { go, rest } = split(ev);
-      //   眼睛大约一秒看十几眼（看一眼要截一张、比一比方块指纹；手走一小段只要几毫秒，不必每段都看）
+      //   眼睛跟着视频流（core/sight-stream.js）：看一眼只是比一比手里现成的方块指纹，几乎不花时间；目标那几块变了才真去认。
+      //   所以每走一小段都看——最多一帧（16 毫秒）一眼，再快屏幕也不会出新画面
       let pend = null, seen = null, first = true, lookAt = 0;
       const look = (force) => {
-        if (!it.track || pend || (!force && now() - lookAt < 60)) return;
+        if (!it.track || pend || (!force && now() - lookAt < 16)) return;
         const strict = !first; first = false; lookAt = now();
         pend = Promise.resolve().then(() => it.track(strict)).then((r) => { if (r && (r.gone || r.dx || r.dy)) seen = r; }, () => {}).then(() => { pend = null; });
       };
@@ -163,15 +164,17 @@ function create(o = {}) {
         await inject(part); if (intr) throw stopErr();
         await follow(); look();
       }
-      // 到了：预览还没亮够的那一会儿、按下前停的那一下（软件要先知道鼠标到它上面了），眼睛同时再看一眼——不另花时间；
-      //   看见挪了就再走过去。只把开头那一下停顿先发出去：修饰键的按下要和鼠标按下在同一批里
+      // 到了：预览还没亮够的那一会儿、按下前停的那一下（软件要先知道鼠标到它上面了），眼睛一直盯着——不另花时间；
+      //   按下前最后再看一眼（只是比一比现成的指纹），看见挪了就再走过去。只把开头那一下停顿先发出去：修饰键的按下要和鼠标按下在同一批里
       //   （驱动每一批结束都会松开这一批按下的键，免得 Ctrl 卡住——分开发，Ctrl 就在点之前松开了）
       look(true);
       const left = lead - (now() - t0);
-      if (left > 0) await waitWatching(left);
+      if (left > 0) await waitWatching(left, look);
       if (intr) throw stopErr();
       const dn = rest.findIndex((q) => q.t !== "sleep");
       if (dn > 0) { await inject(rest.slice(0, dn)); rest = rest.slice(dn); if (intr) throw stopErr(); }
+      if (pend) await pend;
+      await follow(); look(true);
       if (pend) await pend;
       await follow();
       if (go.length) { await inject(go); go = []; if (intr) throw stopErr(); }

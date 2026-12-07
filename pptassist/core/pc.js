@@ -376,7 +376,7 @@ function create(o = {}) {
     return Promise.resolve().then(() => o.expShare.push(list)).then(() => { for (const x of list) pushedAt.set(x.app, t); log(`经验共享：交了 ${list.length} 个软件的经验`); note("exp-push", { apps: list.map((x) => x.app).join(",") }); return list.length; }).catch((e) => { log("经验共享：没交上（" + e.message + "）"); return 0; });
   }
   function idle() { clearTimeout(idleT); busyOn = false; try { mind.doing(null); } catch (e) {} clearTimeout(mindHideT); mindHideT = setTimeout(() => { try { mind.hide(); } catch (e) {} }, o.mindLinger || 60000); if (mindHideT.unref) mindHideT.unref(); earDown(); diagFlush(); try { expPull(); expPush(); } catch (e) {} hand.stop().catch(() => {}); if (sight) try { sight.flush(); } catch (e) {} if (drv && drv.idle) try { drv.idle(); } catch (e) {} }
-  function stop() { try { mind.hide(); mind.stop(); } catch (e) {} stopped = true; grantUntil = 0; stopWatch(); idle(); for (const p of running) try { kill(p); } catch (e) {} }
+  function stop() { try { mind.hide(); mind.stop(); } catch (e) {} stopped = true; grantUntil = 0; stopWatch(); idle(); for (const p of running) try { kill(p); } catch (e) {} if (sight) try { sight.close(); } catch (e) {} }   // 停下：视频流也马上关（再动手时自己打开）
   // 新的一句话：「停下」只管上一件事
   function reset() { stopped = false; }
 
@@ -688,16 +688,17 @@ function create(o = {}) {
     return { changed: true, how, frac: Math.round(frac * 100) / 100 };
   }
   // 鼠标移上去看看（不点）：它会不会变、鼠标变成什么形状、停一会儿冒不冒出提示——提示就是软件自己说它叫什么
+  //   等提示：跟着视频流，鼠标附近那一圈（不算它自己）一出新帧就知道，再等一下画完就看；一直没变的等满
   async function tipWait(zone, b, maxMs) {
-    const t0 = now(); let H0 = null;
-    try { H0 = sight.hashes ? await sight.hashes() : null; } catch (e) { H0 = null; }
-    if (!H0) { await sleep(maxMs); return { waited: now() - t0, seen: false }; }
-    const inZone = (i) => { const x = (i % H0.cols) * H0.tile, y = ((i / H0.cols) | 0) * H0.tile, T = H0.tile; const inz = x + T > zone.x && x < zone.x + zone.w && y + T > zone.y && y < zone.y + zone.h; const onEl = x + T > b.x - 2 && x < b.x + b.w + 2 && y + T > b.y - 2 && y < b.y + b.h + 2; return inz && !onEl; };
+    const t0 = now(), S = sight.stream;
+    let ok = false; try { ok = !!S && (await S.ensure()); } catch (e) { ok = false; }
+    if (!ok) { await sleep(maxMs); return { waited: now() - t0, seen: false }; }
+    const G = S.snap();
+    const inZone = (i) => { const x = (i % G.cols) * G.tile, y = ((i / G.cols) | 0) * G.tile, T = G.tile; const inz = x + T > zone.x && x < zone.x + zone.w && y + T > zone.y && y < zone.y + zone.h; const onEl = x + T > b.x - 2 && x < b.x + b.w + 2 && y + T > b.y - 2 && y < b.y + b.h + 2; return inz && !onEl; };
     while (now() - t0 < maxMs) {
-      await sleep(100);
-      let H1 = null; try { H1 = await sight.hashes(); } catch (e) { break; }
-      const d = FRAME.diff(H0, H1);
-      if (d && d.some(inZone)) { await sleep(80); return { waited: now() - t0, seen: true }; }
+      const ev = await S.next(maxMs - (now() - t0));
+      if (ev === null) { if (!S.live()) break; continue; }
+      if (ev.tiles == null || ev.tiles.some(inZone)) { await sleep(80); return { waited: now() - t0, seen: true }; }
     }
     return { waited: now() - t0, seen: false };
   }

@@ -121,13 +121,23 @@ const ok = (m) => console.log("✓ " + m);
     // OCR：Windows 自带、用户语言优先、退回中文 / 英文；异步转同步；词带框
     for (const k of ["TryCreateFromUserProfileLanguages", "'zh-Hans-CN'", "Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime", "[char]96", "GetFileFromPathAsync", "BitmapDecoder]::CreateAsync", "RecognizeAsync", "BoundingRect", "[LgEye]::SaveRegion(", "-IgnoreWarnings"])
       assert.ok(ps.includes(k), "OCR 少了：" + k);
-    for (const op of ["caps", "frame", "hashes", "ocr", "uifast"]) assert.ok(new RegExp(`'${op}'\\s+\\{ Reply \\$q\\.id \\$true`).test(ps), "少了请求 " + op);
+    for (const op of ["caps", "snap", "ocr", "uifast"]) assert.ok(new RegExp(`'${op}'\\s+\\{ Reply \\$q\\.id \\$true`).test(ps), "少了请求 " + op);
+    assert.ok(/'stream'\s+\{ if \(-not \$script:eyeOk\) \{ throw 'eye unavailable' \}; if \(\[bool\]\$q\.on\) \{ Reply \$q\.id \$true \(\[LgRetina\]::Start\(/.test(ps) && /'streamhot'/.test(ps), "视网膜：开 / 关 / 要看得勤");
+    assert.ok(!/'frame'|'hashes'|GrabHashes|CopyFromScreen[\s\S]*CopyFromScreen/.test(ps + eye), "不再要一张截一张（只剩视网膜里顶上用的那一处普通截屏）");
     assert.ok(/TickCount[\s\S]*-gt 2000\) \{ \$lastChk = \$tk; if \(-not \(Get-Process -Id \$parent/.test(ps), "看父进程还在不在：两秒一次（等画面稳时请求很密）");
     // 指纹算法：C# 和 core/sight-frame.js 一样（不一样的话 Windows 上永远「全变了」）
     const fr = fs.readFileSync(path.join(R, "..", "pptassist", "core", "sight-frame.js"), "utf8");
-    assert.ok(eye.includes("uint v = 2166136261;") && eye.includes("(buf[i] * 29 + buf[i + 1] * 150 + buf[i + 2] * 77) >> 9") && eye.includes("v = unchecked((v ^ (uint)g) * 16777619u);"), "C# 指纹");
+    assert.ok(eye.includes("uint v = 2166136261;") && eye.includes("(live[i] * 29 + live[i + 1] * 150 + live[i + 2] * 77) >> 9") && eye.includes("v = unchecked((v ^ (uint)g) * 16777619u);"), "C# 指纹");
     assert.ok(fr.includes("let v = 2166136261 >>> 0;") && fr.includes("(d[i] * 29 + d[i + 1] * 150 + d[i + 2] * 77) >> 9") && fr.includes("v = Math.imul(v ^ g, 16777619) >>> 0;"), "JS 指纹");
-    assert.ok(/hb\[k\] = \(byte\)\(v & 0xFF\); hb\[k \+ 1\] = \(byte\)\(\(v >> 8\) & 0xFF\)/.test(eye) && fr.includes("b.readUInt32LE(i * 4)"), "小端存、小端读");
+    assert.ok(/static void Put\(byte\[\] b, int o, uint v\) \{ b\[o\] = \(byte\)\(v & 0xFF\); b\[o \+ 1\] = \(byte\)\(\(v >> 8\) & 0xFF\)/.test(eye) && /b\.readUInt32LE\(i \* 4\)/.test(P.decodeFrame.toString()), "小端存、小端读");
+    // 视网膜：COM 接口按虚函数表的位置调——位置对着微软的头文件（d3d11.h / dxgi.h / dxgi1_2.h）核过，改了这里要再核一遍
+    for (const [call, why] of [["Fn<FEnum>(fac, 12)", "IDXGIFactory1::EnumAdapters1"], ["Fn<FEnum>(ta, 7)", "IDXGIAdapter::EnumOutputs"], ["Fn<FDesc>(to, 7)", "IDXGIOutput::GetDesc"], ["Fn<FDup>(out1, 22)", "IDXGIOutput1::DuplicateOutput"], ["Fn<FVDesc>(dup, 7)", "IDXGIOutputDuplication::GetDesc"],
+      ["Fn<FAcquire>(dup, 8)", "AcquireNextFrame"], ["Fn<FRects>(dup, 9)", "GetFrameDirtyRects"], ["Fn<FRects>(dup, 10)", "GetFrameMoveRects"], ["Fn<FRelease>(dup, 14)", "ReleaseFrame"],
+      ["Fn<FMap>(ctx, 14)", "ID3D11DeviceContext::Map"], ["Fn<FUnmap>(ctx, 15)", "Unmap"], ["Fn<FCopySub>(ctx, 46)", "CopySubresourceRegion"], ["Fn<FCopyRes>(ctx, 47)", "CopyResource"], ["Fn<FMkTex>(dev, 5)", "ID3D11Device::CreateTexture2D"], ["Fn<FTexDesc>(tex, 10)", "ID3D11Texture2D::GetDesc"], ["Fn<FRel>(p, 2)", "IUnknown::Release"], ["Fn<FQI>(p, 0)", "IUnknown::QueryInterface"]])
+      assert.ok(eye.includes(call), "视网膜的 COM 调用位置：" + why + " " + call);
+    assert.ok(/Marshal\.ReadInt32\(info, 16\) == 0/.test(eye) && /Marshal\.ReadInt32\(info, 40\)/.test(eye) && /Marshal\.ReadInt32\(buf, 80\)/.test(eye) && /i \* 24/.test(eye) && /i \* 16/.test(eye), "帧信息（攒了几帧 16、附带块 40）、屏幕描述（接在桌面上 80）、挪动块 24 字节、脏块 16 字节");
+    for (const m of new Set([...ps.matchAll(/\[LgRetina\]::(\w+)\(/g)].map((x) => x[1]))) assert.ok(new RegExp(`public static [\\w<>\\[\\]]+ ${m}\\(`).test(eye), "PowerShell 调了 LgRetina 里没有的方法：" + m);
+    for (const f of ["D3D11CreateDevice", "CreateDXGIFactory1", "GetCursorPos"]) assert.ok(new RegExp(`static extern \\w+ ${f}\\(`).test(eye), "视网膜用了没声明的系统函数：" + f);
     // UI Automation 一次取回：缓存请求、不连活的元素、单独线程有超时
     assert.ok(/new CacheRequest\(\)/.test(eye) && /AutomationElementMode\.None/.test(eye) && /FindAll\(TreeScope\.Descendants, COND\)/.test(eye) && /th\.Join\(/.test(eye), "快速读控件");
     // 编译缓存：源码写成带 BOM 的 .cs、按指纹起名；后台编到临时名字
@@ -137,19 +147,19 @@ const ok = (m) => console.log("✓ " + m);
     assert.equal(P.cachePaths(dir).eyeCs, f.eyeCs, "源码不变，名字不变");
     const bs = P.buildScript([{ cs: f.eyeCs, tmp: f.eyeDll + ".9.tmp.dll", drawing: true }]);
     assert.ok(bs.includes("-OutputAssembly '" + f.eyeDll + ".9.tmp.dll' -OutputType Library -IgnoreWarnings") && bs.includes("System.Drawing.Bitmap") && /try \{ Add-Type -Path/.test(bs), bs);
-    // 一问一答：caps / frame（像素走文件）/ hashes / ocr / uifast
+    // 一问一答：caps / stream（视网膜：起点 + 推过来的帧，像素走共享文件、只给变过的行）/ ocr / uifast
     const got2 = [], FRAME = require(path.join(R, "..", "pptassist", "core", "sight-frame.js"));
+    const img = { w: 64, h: 32, data: Buffer.alloc(64 * 32 * 4, 200) };
+    const F = FRAME.tileHashes(img, 32, 2), hb = Buffer.alloc(F.hash.length * 4); F.hash.forEach((v, k) => hb.writeUInt32LE(v, k * 4));
+    let out2 = null;
     const fake2 = () => {
-      const p = new EventEmitter(); p.stdin = new PassThrough(); p.stdout = new PassThrough(); p.stderr = new PassThrough(); p.kill = () => {};
+      const p = new EventEmitter(); p.stdin = new PassThrough(); p.stdout = new PassThrough(); p.stderr = new PassThrough(); p.kill = () => {}; out2 = p.stdout;
       let b2 = "";
       p.stdin.on("data", (d2) => { b2 += d2; let i; while ((i = b2.indexOf("\n")) >= 0) { const q = JSON.parse(b2.slice(0, i)); b2 = b2.slice(i + 1); got2.push(q);
         let data = "true";
-        const img = { w: 64, h: 32, data: Buffer.alloc(64 * 32 * 4, 200) };
-        const F = FRAME.tileHashes(img, 32, 2), hb = Buffer.alloc(F.hash.length * 4); F.hash.forEach((v, k) => hb.writeUInt32LE(v, k * 4));
-        const H = `{"w":64,"h":32,"tile":32,"cols":${F.cols},"rows":${F.rows},"hb":"${hb.toString("base64")}"}`;
         if (q.op === "caps") data = '{"eye":true,"ocr":true,"lang":"zh-Hans-CN","max":10000,"err":""}';
-        else if (q.op === "frame") { fs.writeFileSync(q.file, img.data); data = `{"file":${JSON.stringify(q.file)},` + H.slice(1); }
-        else if (q.op === "hashes") data = H;
+        else if (q.op === "stream" && q.on) data = `{"k":"r","s":5,"w":64,"h":32,"tile":32,"cols":${F.cols},"rows":${F.rows},"hb":"${hb.toString("base64")}","src":"dup"}`;
+        else if (q.op === "snap") { fs.writeFileSync(got2.find((x) => x.op === "stream" && x.on).file, img.data); data = `{"seq":5,"w":64,"h":32,"file":${JSON.stringify(got2.find((x) => x.op === "stream" && x.on).file)},"bands":[[0,${q.full ? 32 : 8}]]}`; }
         else if (q.op === "ocr") data = '{"w":200,"h":40,"ms":12,"lines":[{"t":"播 放","x":4,"y":6,"w":40,"h":20,"ws":[["播",4,6,20,20],["放",24,6,20,20]]}]}';
         else if (q.op === "uifast") data = '{"window":"记事本","app":"notepad","ms":9,"items":[{"n":1,"scope":"window","type":"按钮","name":"保存","x":0.1,"y":0.1,"w":0.05,"h":0.03}]}';
         p.stdout.write(`LGPC {"id":${q.id},"ok":true,"data":${data}}\n`); } });
@@ -159,15 +169,27 @@ const ok = (m) => console.log("✓ " + m);
     const d2 = P.create({ platform: "win32", spawn: fake2, cacheDir: dir, bar: () => {}, hideSelf: () => {}, showSelf: () => {} });
     assert.deepEqual(await d2.caps(), { eye: true, ocr: true, lang: "zh-Hans-CN", max: 10000, err: "" });
     await d2.caps(); assert.equal(got2.filter((q) => q.op === "caps").length, 1, "本事只问一次");
-    const fr2 = await d2.frame(); assert.ok(fr2.w === 64 && fr2.data.length === 64 * 32 * 4 && FRAME.diff(FRAME.fromWire(fr2), FRAME.tileHashes({ w: 64, h: 32, data: fr2.data })).length === 0, "截屏：像素从文件读回来，指纹对得上");
-    assert.ok(/lgframe-\d+-[01]\.raw$/.test(got2.find((q) => q.op === "frame").file), "截屏文件两个轮着用");
-    assert.ok(FRAME.fromWire(await d2.hashes()).cols === 2);
+    const evs = []; d2.stream.on((e) => evs.push(e));
+    const st0 = await d2.stream.start({});
+    assert.ok(st0.k === "r" && st0.seq === 5 && st0.cols === 2 && st0.hash.length === 2 && st0.hash[1] === F.hash[1] && st0.src === "dup", "起点：整张指纹解出来了");
+    assert.ok(/lgretina-\d+\.raw$/.test(got2.find((q) => q.op === "stream").file), "共享文件一个就够");
+    const c = Buffer.alloc(8); c.writeUInt32LE(1, 0); c.writeUInt32LE(0xdeadbeef, 4);
+    out2.write(`LGFR {"k":"f","s":6,"c":"${c.toString("base64")}","m":[[10,0,40,20,0,-8]],"p":[30,12]}\nLGFR {"k":"src","src":"gdi","why":"远程桌面"}\n`);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(evs[0].k === "f" && evs[0].seq === 6 && evs[0].tiles[0] === 1 && evs[0].hashes[0] === 0xdeadbeef && evs[0].moves[0].dy === -8 && evs[0].cur.x === 30, "推过来的一帧：变了的方块 + 新指纹、挪动块、光标：" + JSON.stringify(evs[0]));
+    assert.ok(evs[1].k === "src" && evs[1].src === "gdi" && d2.health().stream.src === "gdi", "换了来源也报");
+    const px = await d2.stream.pixels({ full: true });
+    assert.ok(px.seq === 5 && px.bands.length === 1 && px.bands[0].y1 === 32 && px.bands[0].data.equals(img.data), "像素：从共享文件只读回说了的那几行");
+    const px2 = await d2.stream.pixels({}); assert.ok(px2.bands[0].y1 === 8 && px2.bands[0].data.length === 64 * 8 * 4 && got2.filter((q) => q.op === "snap").pop().full === false, "平常只要变过的行");
+    d2.stream.hot(1000); d2.stream.hot(1000); await new Promise((r) => setTimeout(r, 10));
+    assert.equal(got2.filter((q) => q.op === "streamhot").length, 1, "「要看得勤」不重复说");
     const oc = await d2.ocr({ x: 10.4, y: 20.6, w: 100, h: 20 }, 2); assert.equal(oc.lines[0].ws.length, 2);
     const oq = got2.find((q) => q.op === "ocr"); assert.ok(oq.x === 10 && oq.y === 21 && oq.scale === 2 && /lgocr-\d+-[01]\.bmp$/.test(oq.file), JSON.stringify(oq));
     const uf = await d2.uiFast({}); assert.ok(uf.items[0].name === "保存" && got2.find((q) => q.op === "uifast").scopes === 1);
     assert.deepEqual(d2.mask(), [], "没有提示条：没有不看的地方");
+    await d2.stream.stop(); assert.ok(got2.some((q) => q.op === "stream" && q.on === false), "关");
     d2.close();
-    ok("慧眼的眼睛（LgEye）：C# 静态检查过；单独编译、编不过不影响原来的；LgPc / LgEye 编好的 DLL 下次直接用；Windows 自带 OCR；指纹算法和 JS 一模一样；caps / frame / hashes / ocr / uifast 一问一答");
+    ok("慧眼的眼睛（LgEye + 视网膜 LgRetina）：C# 静态检查过、COM 调用位置对过头文件；单独编译、编不过不影响原来的；编好的 DLL 下次直接用；Windows 自带 OCR；指纹算法和 JS 一模一样；视网膜推过来的帧解得对、像素只读变过的行；caps / ocr / uifast 一问一答");
   }
   // 手：钩子只报真人的输入（模拟的不报）、打的字不说是什么；watch / cursor / clipfiles；老师的手一行一个推过来；意图层
   {
@@ -225,7 +247,7 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(read("app/show.js").includes('notify: (m) => emit({ type: "note", text: "捞小智：" + m })'), "主动帮忙做了什么，告诉界面");
     ok("手的 Windows 那层：钩子只报真人的输入、打的字不说是什么、另一个线程推出来；watch / cursor / clipfiles；意图层透明点不到、新 Windows 截屏看不见；主动帮忙不打扰老师的窗口");
   }
-  // 手的稳定性：LgSafe（单独编译）、软件没响应的检查、按下的键一定松开、截屏限速、意图层默认不设「截屏看不见」、显卡出问题自动关、排查开关
+  // 手的稳定性：LgSafe（单独编译）、软件没响应的检查、按下的键一定松开、意图层默认不设「截屏看不见」、显卡出问题自动关、排查开关
   {
     const sf = P.SAFE, ps = P.PS(9, { safeCs: "C:\\c\\lgsafe.cs", safeDll: "C:\\c\\lgsafe.dll" }), eye = P.EYE, bad = [];
     // C# 静态检查：括号配对、PowerShell 调到的方法都有、用到的系统函数都声明了、没用 C# 6 以后的写法（Windows PowerShell 5.1 编不了）
@@ -270,24 +292,20 @@ const ok = (m) => console.log("✓ " + m);
     // 回报、清洗
     assert.deepEqual(P.clean([{ t: "moveq", x: 2, y: 0.5 }]), [{ t: "moveq", x: 1, y: 0.5 }], "途中的移动也收，数值夹住");
     assert.equal(P.statOf({ failed: 1, safeFailed: 2, cx: 0.1, cy: 0.1 }, 3).failed, 3, "两边失败的都算");
-    // 一问一答：截屏限速、alive、开关、意图层的默认和显卡保护
+    // 一问一答：alive、开关、意图层的默认和显卡保护
     const got = [], times = [];
     let caps = '{"eye":true,"ocr":true,"safe":true,"lang":"zh-Hans-CN","max":10000,"err":""}';
     const fake = () => {
       const p = new EventEmitter(); p.stdin = new PassThrough(); p.stdout = new PassThrough(); p.stderr = new PassThrough(); p.kill = () => {};
       let b = "";
       p.stdin.on("data", (d) => { b += d; let i; while ((i = b.indexOf("\n")) >= 0) { const q = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); got.push(q); times.push({ op: q.op, t: Date.now() });
-        const data = q.op === "caps" ? caps : q.op === "hashes" ? '{"w":64,"h":32,"tile":32,"cols":2,"rows":1,"hb":"AAAAAAAAAAA="}' : q.op === "alive" ? "0" : "true";
+        const data = q.op === "caps" ? caps : q.op === "alive" ? "0" : "true";
         p.stdout.write(`LGPC {"id":${q.id},"ok":true,"data":${data}}\n`); } });
       setTimeout(() => p.stdout.write("LGPC_READY\n"), 5);
       return p;
     };
     const sent = [];
-    const d = P.create({ platform: "win32", spawn: fake, cacheDir: fs.mkdtempSync(path.join(require("os").tmpdir(), "pcs-")), bar: () => {}, hideSelf: () => {}, showSelf: () => {}, intentLayer: { send: (e) => sent.push(e) }, minGrabGap: 60 });
-    for (let i = 0; i < 4; i++) await d.hashes();
-    const ht = times.filter((x) => x.op === "hashes").map((x) => x.t), gaps = ht.slice(1).map((t, i) => t - ht[i]);
-    assert.ok(gaps.every((g) => g >= 55), "两次截屏至少隔 60 毫秒：" + gaps.join(","));
-    assert.ok(d.health().grabs === 4 && d.health().grabWaits >= 2, JSON.stringify(d.health()));
+    const d = P.create({ platform: "win32", spawn: fake, cacheDir: fs.mkdtempSync(path.join(require("os").tmpdir(), "pcs-")), bar: () => {}, hideSelf: () => {}, showSelf: () => {}, intentLayer: { send: (e) => sent.push(e) } });
     assert.equal(await d.alive(0, 200), 0, "没响应");
     assert.ok(got.find((q) => q.op === "alive").ms === 200);
     let hc = await d.handCaps();
@@ -318,7 +336,7 @@ const ok = (m) => console.log("✓ " + m);
     d2.close();
     // 显式要「截屏看不见」：只在打开的时候设
     assert.ok(/const captureSafe = \(\) => o\.captureSafe === true/.test(read("app/pcwin.js")), "要显式打开才设截屏看不见");
-    ok("手的稳定性（Windows 那层）：LgSafe 单独编译（静态检查过：括号、方法、声明、没有新写法）；没响应的检查；按键带扫描码；切窗口不按 Alt；一批里按下的键在 finally 里松开；截屏限速；钩子线程最高、截屏线程低一档；意图层默认不设截屏看不见、没有显卡合成不开、GPU 崩了马上关；排查开关");
+    ok("手的稳定性（Windows 那层）：LgSafe 单独编译（静态检查过：括号、方法、声明、没有新写法）；没响应的检查；按键带扫描码；切窗口不按 Alt；一批里按下的键在 finally 里松开；钩子线程最高、截屏线程和视网膜线程低一档；意图层默认不设截屏看不见、没有显卡合成不开、GPU 崩了马上关；排查开关");
   }
   // ================= 摸一摸（LgProbe）和听（LgEar）：单独编译、静态检查；声音解码；Windows 上真编一遍 =================
   {
@@ -367,12 +385,19 @@ const ok = (m) => console.log("✓ " + m);
       }
       lines.push("try { 'PROBE ' + [LgProbe]::At(0.5, 0.5, $true) } catch { 'PROBEERR ' + $_.Exception.Message }");
       lines.push("try { 'EARSTART ' + [LgEar]::Start(); Start-Sleep -Milliseconds 400; 'EARREAD ' + [LgEar]::Read(); 'EARSTOP ' + [LgEar]::Stop() } catch { 'EARERR ' + $_.Exception.Message }");
+      // 视网膜真的开一次：桌面复制拿得到就用（COM 调用位置错了会在这里崩），拿不到要退回普通截屏或者好好说为什么
+      lines.push("try { $rf = Join-Path $env:TEMP ('lgretina-ci-' + $PID + '.raw'); $r = [LgRetina]::Start($rf, 32, 2); 'RETINA ' + $r.Substring(0, [Math]::Min(60, $r.Length)); Start-Sleep -Milliseconds 400; 'SNAP ' + [LgRetina]::Snap($true); 'SRC ' + [LgRetina]::Source(); [void][LgRetina]::Stop() } catch { 'RETINAERR ' + $_.Exception.Message }");
+      lines.push("'RETINA-END'");
       const ps1 = path.join(dir, "build.ps1"); fs.writeFileSync(ps1, "\ufeff" + lines.join("\r\n"), "utf8");
       const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1], { encoding: "utf8", timeout: 240000 });
       for (const n of ["LgPc", "LgEye", "LgSafe", "LgProbe", "LgEar"]) assert.ok(out.includes("BUILT " + n), n + " 在 Windows 上编不过：\n" + out);
       const pr = /PROBE (\{.*\})/.exec(out); assert.ok(pr && JSON.parse(pr[1]).shape, "摸一摸真的调了：" + out);
+      assert.ok(out.includes("RETINA-END"), "视网膜开关一次没把小程序弄崩：\n" + out);
+      const sn = /SNAP (\{.*\})/.exec(out), src = /SRC (\w+)/.exec(out), rer = /RETINAERR (.*)/.exec(out);
+      if (sn) { const j = JSON.parse(sn[1]); assert.ok(j.w > 0 && j.bands.length && j.bands[j.bands.length - 1][1] === j.h && /^(dup|gdi)$/.test(src && src[1]), "视网膜真的拿到画面了：" + sn[1].slice(0, 200)); }
+      else assert.ok(rer && rer[1].trim(), "开不了要说为什么：" + out);
       const es = /EARSTART (\{.*\})/.exec(out), er = /EARREAD (\{.*\})/.exec(out); assert.ok(es && er && typeof JSON.parse(es[1]).ok === "boolean" && JSON.parse(er[1]).rate === 16000, "听真的调了（打不开也要好好回答）：" + out);
-      ok("Windows 上真的编了一遍：LgPc、LgEye、LgSafe、LgProbe、LgEar 都编得过；摸一摸、听都真的调了：" + JSON.parse(es[1]).ok + (JSON.parse(es[1]).err ? "（" + JSON.parse(es[1]).err.slice(0, 40) + "）" : ""));
+      ok("Windows 上真的编了一遍：LgPc、LgEye（含视网膜）、LgSafe、LgProbe、LgEar 都编得过；视网膜真的开了一次（" + (sn ? (src ? src[1] : "?") : "开不了：" + String(rer && rer[1]).slice(0, 40)) + "）；摸一摸、听都真的调了：" + JSON.parse(es[1]).ok + (JSON.parse(es[1]).err ? "（" + JSON.parse(es[1]).err.slice(0, 40) + "）" : ""));
     }
     ok("摸一摸（鼠标形状、系统光标、这个点能不能滚 / 打字）和听（只录系统输出的回环、每个软件的音量表、总音量和静音）：各自单独编译，静态检查过、COM 接口顺序对过；声音解码、没数据的那段补安静");
   }

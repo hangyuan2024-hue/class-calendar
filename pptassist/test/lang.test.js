@@ -165,7 +165,7 @@ const mkPc = (d, dir) => PC.create({ driver: d.drv, workdir: dir || tmpDir(), rn
       pc.stop();
     }
     // 实心的 ≡ 塞满了一个贴得很紧的框：照样抠得出笔画（不会把它自己当成有底色的按钮）
-    const k = FD.create({ glyphs: "solid" }), img = await k.drv.frame(), m = k.where((w) => w.name === "主菜单" || w.tip === "主菜单");
+    const k = FD.create({ glyphs: "solid" }), img = k.render(), m = k.where((w) => w.name === "主菜单" || w.tip === "主菜单");
     const g2 = m && SH.glyphOf(img, { x: Math.round(m.box.x), y: Math.round(m.box.y), w: Math.round(m.box.w), h: Math.round(m.box.h) });
     assert.ok(g2 && g2.n >= 20, "实心 ≡、框贴得紧：抠得出笔画");
     ok("粗笔画、实心的图标：先摸认不出的（≡、剪刀），提示一看就会；实心图标塞满框也抠得出笔画");

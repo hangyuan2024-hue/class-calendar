@@ -2,7 +2,7 @@
 //   · 像素是真画出来的：方块指纹、本地 CV 都真的在上面跑；点击、打字真的改变画面（还带一点延迟，像真软件那样慢半拍）
 //   · 假 OCR：照着「屏幕上每段字在哪」读，读法学 Windows OCR——同一行挨得近的连成一行、中文一个字一个词、偶尔认错形近字
 //   · 假端口：酷狗只报标题栏上的三个按钮（和真的自绘软件一样，几乎读不出东西）
-//   · 和 grid/app/pcwin.js 一样的接口：caps / frame / hashes / ocr / uiFast / winRect / mask / input / grab / windows / focus / open
+//   · 和 grid/app/pcwin.js 一样的接口：caps / stream（视频流：画面变了才推一帧）/ ocr / uiFast / winRect / mask / input / grab / windows / focus / open
 //   · 手（core/hand.js）要的：intent（意图层，记下来带时间）/ handCaps / watch / onUser（老师的手）/ clipFiles / cursor
 //   · opt.app="wechat"：换成一个「微信」（会话列表、聊天记录、输入框、发送），d.incoming(谁, 说什么) 模拟别人发来消息
 //   · d.user(e)：模拟老师亲手动鼠标键盘（钩子报上来的是真人的输入；捞小智自己发的模拟输入不报）
@@ -57,7 +57,7 @@ function create(opt = {}) {
   // 光标在「逻辑坐标」里的位置（悬停、滚轮、哪块能打字这些按 100% 的区域判断）
   const lcur = () => (XF ? { x: ux(st.cur.x * (SW - 1)), y: uy(st.cur.y * (SH - 1)) } : { x: st.cur.x * (W - 1), y: st.cur.y * (H - 1) });
   void r1;
-  const st = { minds: [], mindNow: null, page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, frames: 0, hashes: 0, uia: 0, inputs: 0, pending: [],
+  const st = { minds: [], mindNow: null, page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, paints: 0, pixelRows: 0, uia: 0, inputs: 0, pending: [],
     intents: [], inputLog: [], hung: false, hungInputs: 0, aliveCalls: 0, watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false, modal: null, modals: 0, blockedClicks: 0,
     chat: "张三", chats: { 张三: [{ me: false, text: "在吗" }], 张珊: [{ me: false, text: "明天几点开会" }], 李四: [], 文件传输助手: [] }, unread: {}, inputText: "", inputFiles: [], userClicks: [] };
   const WECHAT = opt.app === "wechat", TITLE = WECHAT ? "微信" : "酷狗音乐";
@@ -462,7 +462,44 @@ function create(opt = {}) {
     const f = (v, o) => Math.round((v - o) * k);
     return { w: Math.round(rect.w * k), h: Math.round(rect.h * k), lines: lines.map((l) => ({ t: l.words.map((q) => q.t).join(" "), x: f(l.x, rect.x), y: f(l.y, rect.y), w: Math.round(l.w * k), h: Math.round(l.h * k), ws: l.words.map((q) => [q.t, f(q.x, rect.x), f(q.y, rect.y), Math.round(q.w * k), Math.round(q.h * k)]) })) };
   }
-  const wire = (img, data) => { const F = FRAME.tileHashes(img, 32, 2), b = Buffer.alloc(F.hash.length * 4); F.hash.forEach((v, i) => b.writeUInt32LE(v, i * 4)); return { w: img.w, h: img.h, tile: 32, cols: F.cols, rows: F.rows, hb: b.toString("base64"), ...(data ? { data: img.data } : {}) }; };
+  // 视频流（和 grid/app/pcwin.js 的 LgRetina 一样）：画面变了才出一帧。这里每 16 毫秒看一眼「要画什么」变没变（很便宜），
+  //   变了才真画、比指纹、推出去：哪几块变了 + 新指纹、窗口整块挪了多少（像桌面复制报的挪动块）。st.paints 真画了几次、st.pixelRows 交出去几行像素
+  const stream = (() => {
+    const cbs = new Set(); let run = false, timer = null, img = null, F = null, seq = 0, key = "", rows = null, wp = null;
+    const emit = (ev) => { for (const cb of cbs) { try { cb(ev); } catch (e) {} } };
+    const keyOf = () => JSON.stringify(layout()) + "|" + (opt.anim ? Math.floor(Date.now() / 40) : "") + "|" + (opt.mindShown && st.mindNow ? st.minds.length : "");
+    const state = () => ({ k: "r", seq, w: F.w, h: F.h, tile: 32, cols: F.cols, rows: F.rows, hash: F.hash.slice(), src: "dup" });
+    function paint() {
+      const im = render(), NF = FRAME.tileHashes(im, 32, 2); st.paints++;
+      const reset = !F || NF.w !== F.w || NF.h !== F.h, d = reset ? null : FRAME.diff(F, NF);
+      const mv = wp && (wp.x !== WP.x || wp.y !== WP.y) && wp.w === WP.w && wp.h === WP.h ? [{ x: WP.x, y: WP.y, w: WP.w, h: WP.h, dx: WP.x - wp.x, dy: WP.y - wp.y }] : [];
+      img = im; F = NF; wp = { x: WP.x, y: WP.y, w: WP.w, h: WP.h };
+      if (reset) { seq++; rows = null; emit(state()); return; }
+      if (!d.length && !mv.length) return;
+      seq++;
+      if (rows) for (const i of d) rows[(i / F.cols) | 0] = 1;
+      emit({ k: "f", seq, tiles: Uint32Array.from(d), hashes: Uint32Array.from(d, (i) => NF.hash[i]), moves: mv, cur: { x: st.cur.x, y: st.cur.y } });
+    }
+    function tick() { if (!run) return; const k = keyOf(); if (k !== key) { key = k; paint(); } timer = setTimeout(tick, 16); if (timer.unref) timer.unref(); }
+    return {
+      start: async () => { if (!run) { run = true; F = null; key = keyOf(); paint(); timer = setTimeout(tick, 16); if (timer.unref) timer.unref(); } rows = null; st.streamStarts = (st.streamStarts || 0) + 1; return state(); },
+      stop: async () => { run = false; clearTimeout(timer); return true; },
+      on: (cb) => { cbs.add(cb); return () => cbs.delete(cb); },
+      hot: () => {},
+      pixels: async (a = {}) => {
+        if (run) { const k = keyOf(); if (k !== key) { key = k; paint(); } }   // 正在合成的那一帧先交出去（真的桌面复制也是：快照拿的是最新一帧）
+        const W = img.w, H = img.h, R = Math.ceil(H / 32), bands = [];
+        for (let r = 0; r < R; ) {
+          if (!(a.full || !rows || rows[r])) { r++; continue; }
+          const r0 = r; while (r < R && (a.full || !rows || rows[r])) r++;
+          const y0 = r0 * 32, y1 = Math.min(H, r * 32);
+          bands.push({ y0, y1, data: img.data.subarray(y0 * W * 4, y1 * W * 4) }); st.pixelRows += y1 - y0;
+        }
+        rows = new Uint8Array(R);
+        return { seq, w: W, h: H, bands };
+      },
+    };
+  })();
   // ---------- 窗口本身：拖标题栏挪、拖右下角拉大、双击标题栏 / 点 □ 最大化和还原（Windows 的窗口逻辑）----------
   //   标题栏：窗口顶上 34 像素里、不在别的能点的东西上的地方；拖之前要按住、动几下（超过 4 像素才算开始拖）
   const MB = { x: SW - 352, y: SH - Math.round(48 * SC) - 276, w: 340, h: 264 };   // 「它眼里的样子」小窗在屏幕上的位置（右下角，任务栏上面）
@@ -507,8 +544,7 @@ function create(opt = {}) {
   const drv = {
     available: () => true,
     caps: async () => (opt.noCaps ? {} : { eye: true, ocr: !opt.noOcr, lang: "zh-Hans-CN", max: 10000 }),
-    frame: async () => { st.frames++; return wire(render(), true); },
-    hashes: async () => { st.hashes++; return wire(render(), false); },
+    stream,
     ocr: async (rect, k) => ocr(rect, k),
     uiFast: async () => { st.uia++; return { window: TITLE, app: opt.appName || (WECHAT ? "Weixin" : "KuGou"), items: opt.uiaItems || [] }; },
     winRect: async () => ({ x: WP.x, y: WP.y, w: WP.w, h: WP.h, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH, id: 7, title: TITLE, self: false, max: st.wmax }),

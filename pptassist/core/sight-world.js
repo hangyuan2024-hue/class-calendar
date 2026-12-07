@@ -476,6 +476,18 @@ function create(o = {}) {
     // 看图模型认出一个图标叫什么：记在这个元素上（图标词典 sight-lexicon.js 另外存长期的）
     put: (e) => add(e),   // 看出来、但不是框出来的东西（没有边线的输入框、滑块）
     drop: (id) => els.delete(+id),   // 看出来的东西挪走了（滑块的拖动点换了地方）：老的那个去掉
+    // 视频流说这一块是整块挪过来的（m：挪到的地方 + 挪了多少）：原来在那儿的东西跟着挪，编号、名字都不变
+    shift: (m) => {
+      if (!m || !(m.dx || m.dy)) return 0;
+      const sx = m.x - m.dx, sy = m.y - m.dy; let n = 0;
+      for (const e of els.values()) {
+        const b = e.box, c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+        if (c.x < sx || c.x > sx + m.w || c.y < sy || c.y > sy + m.h) continue;
+        e.box = { ...b, x: b.x + m.dx, y: b.y + m.dy }; n++;
+      }
+      if (win && win.x >= sx - 2 && win.y >= sy - 2 && win.x + win.w <= sx + m.w + 2 && win.y + win.h <= sy + m.h + 2) win = { ...win, x: win.x + m.dx, y: win.y + m.dy };
+      return n;
+    },
     name: (id, name, how = "vlm", dist = 0.05) => { const e = els.get(+id); if (e) { e.lex = name; e.src.lex = dist; e.label = label(e); e.how = how; } return e; },
     _els: els,
   };
