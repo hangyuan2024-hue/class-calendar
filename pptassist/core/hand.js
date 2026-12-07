@@ -4,7 +4,9 @@
 //       要打字 → 「将输入：……」；要发送 / 删除 / 付款这类 → 倒数几秒，老师动一下鼠标或按任意键就取消
 //   · 低延迟：预览的时间和光标滑过去的时间是同一段（光标本来就要移过去），每一步只多一两百毫秒；
 //       找得很准的步骤预览短，看图模型才认出来的步骤预览长一点（让老师有机会发现认错）
-//   · 一碰就停：Windows 底层钩子分得清「老师的手」和「捞小智发的模拟输入」。老师一动，手马上停下、在旁边看着；
+//   · 独占：一段程序真正在做的那几秒（run），老师的鼠标键盘先不往下传（钩子挡住真人的、放过模拟的），底下一直亮着
+//       「连按两下 Esc 马上拿回」；按了就是老师主动接手。没在做（模型在想、做完了在等下一句）时，老师动鼠标就是在用自己的电脑，不算接手
+//   · 一碰就停（没有独占的电脑）：Windows 底层钩子分得清「老师的手」和「捞小智发的模拟输入」。程序在做时老师一动，手马上停下、在旁边看着；
 //       老师停手以后（几秒没动），用 hand-watch.js 比较「我刚才要做什么」和「老师做了什么」，说出为什么被打断、接下来怎么办；
 //       纠正过的（我要点「张珊」、老师点了「张三」）记下来，下次说「张珊」先找「张三」
 //   · 隐私：键盘只知道按了哪种键（回车、Esc、Ctrl+Z…）和打了几个字，不知道打的什么字；只在替老师做事、看老师接手时才听
@@ -37,6 +39,7 @@ function create(o = {}) {
   const memFile = typeof o.memFile === "function" ? o.memFile : () => o.memFile || null;
   let caps = null, capsP = null, fast = !!o.fast, watching = false;
   let active = false, cur = null, last = null, intr = null, plan = null, planAt = -1, cd = null, lastPhys = 0, moveAnchor = null, perT = null, mem = null;
+  let running = 0, grabs = 0, grabbing = false, grabT = null;   // 在动手（几段叠着算一层层）；其中要独占的有几层；独占开着没有；定时续独占
 
   // ---------- 这台电脑有没有意图层、钩子 ----------
   async function getCaps() {
@@ -45,6 +48,7 @@ function create(o = {}) {
       let c = {};
       if (drv.handCaps) { try { c = (await drv.handCaps()) || {}; } catch (e) { c = {}; } }
       caps = { overlay: !!(c.overlay && drv.intent), captureSafe: !!c.captureSafe, hooks: !!(c.hooks && drv.watch && drv.onUser) };
+      caps.hold = !!(c.hold && drv.hold && caps.hooks && o.exclusive !== false);
       caps.on = caps.overlay || caps.hooks;
       if (drv.onUser) { try { drv.onUser((e) => user(e)); } catch (e) {} }
       log(`手：意图层 ${caps.overlay ? "有" + (caps.captureSafe ? "（截屏看不见它）" : "（截屏时先收起）") : "没有"}，分辨老师的手 ${caps.hooks ? "有" : "没有"}`);
@@ -59,15 +63,37 @@ function create(o = {}) {
     try { await drv.watch(on); } catch (e) { log("手：钩子没开起来：" + e.message); }
   }
 
+  // ---------- 独占：程序在做的那几秒，鼠标键盘先交给捞小智 ----------
+  //   驱动那边到点没续会自己松开（JS 卡住也不会把老师锁在外面）；这里每隔几秒续一次
+  const GRAB_MS = 20000;
+  async function setGrab(on) {
+    if (!caps || !caps.hold) return false;
+    try { await drv.hold(on, GRAB_MS); } catch (e) { log("手：独占没开起来：" + e.message); return false; }
+    grabbing = on; show({ op: "grab", on });
+    clearInterval(grabT); grabT = null;
+    if (on) { grabT = setInterval(() => { if (grabbing && grabs) setGrab(true).catch(() => {}); }, GRAB_MS / 3); if (grabT.unref) grabT.unref(); }
+    return true;
+  }
+  //   run(true) / run(false)：开始 / 结束动手（几条线叠着做时一层层算）。这段时间里老师动手才算接手；
+  //   grab：这一段要独占（模型的一段程序 pc_do 要；本机内部的老工具不要，老师一碰就停）——最后一层独占的结束才松开
+  async function run(on, ro = {}) {
+    await getCaps();
+    const g = ro.grab !== false;
+    if (on) { running++; if (g) grabs++; if (running === 1 && caps.hooks) await watch(true); if (g && grabs === 1 && !intr) await setGrab(true); return; }
+    running = Math.max(0, running - 1); if (g) grabs = Math.max(0, grabs - 1);
+    if (!grabs && grabbing) await setGrab(false);
+  }
+
   // ---------- 意图 → 意图层上画什么 ----------
   function describe(it) { return WATCH.describeIntent(it); }
   function view(it) {
     const base = { op: "show", kind: it.kind, label: it.label ? clip(it.label, 24) : "", risky: !!it.risky, unsure: !!it.unsure, step: it.step || null };
-    if (it.kind === "click") return { ...base, x: it.x, y: it.y, box: it.box || null, from: cursor(), double: !!it.double, button: it.button || "left", text: (it.double ? "双击" : it.button === "right" ? "右键点" : "点击") + (it.label ? "「" + clip(it.label, 20) + "」" : "") };
+    const held = it.mods && it.mods.length ? "按住 " + keycaps(it.mods.join("+")).join(" + ") + " " : "";
+    if (it.kind === "click") return { ...base, x: it.x, y: it.y, box: it.box || null, from: cursor(), double: !!it.double, button: it.button || "left", text: held + (it.double ? "双击" : it.button === "right" ? "右键点" : "点击") + (it.label ? "「" + clip(it.label, 20) + "」" : "") };
     if (it.kind === "keys") { const k = keycaps(it.combo); return { ...base, keys: k, mean: it.mean || MEAN[normCombo(it.combo)] || "", box: it.box || null, text: (it.label || "按 " + k.join(" + ")) }; }
     if (it.kind === "type") return { ...base, typed: clip(it.text, 80), box: it.box || null, text: "将输入：" + clip(it.text, 30) };
     if (it.kind === "scroll") return { ...base, x: it.x, y: it.y, dir: it.dir || "down", text: it.dir === "up" ? "往上滚" : "往下滚" };
-    if (it.kind === "drag") return { ...base, x: it.x, y: it.y, from: cursor(), text: it.label || "按住拖动" };   // 拖窗口：在按住的地方画圈
+    if (it.kind === "drag") return { ...base, x: it.x, y: it.y, to: it.to || null, from: cursor(), text: held + (it.label || "按住拖动") };   // 拖：在按住的地方画圈，to 是放下的地方
     return { ...base, text: it.label || "" };
   }
   // 预览多久：找得准的短、看图才认出来的长；同一个键连按只预览第一下；快速模式最短
@@ -105,24 +131,51 @@ function create(o = {}) {
         if (!go) throw stopErr("CANCELLED");
         show(view(it));
       }
-      // 光标沿着拟人的路线走过去（预览一直亮着，老师看得见要去哪）；分两半发，中间看一眼老师有没有接手。
-      //   只有这一种走法：以前另有一段 0.2 秒内的「滑过去」，再把拟人的路线扔掉，长距离看着像瞬移、一到就按
-      const { go, rest } = split(ev);
-      if (go.length) { const h = Math.ceil(go.length / 2); await inject(go.slice(0, h)); if (intr) throw stopErr(); if (go.length > h) await inject(go.slice(h)); if (intr) throw stopErr(); }
-      ev = rest;
+      // 边走边看（it.track）：光标沿着拟人的路线一小段一小段走过去，眼睛同时盯着目标那一小块——不停下来、不另花时间。
+      //   目标挪了（列表在滚、窗口被拖）：剩下的路线当场改成从这儿到它现在的位置（it.reroute），按下的位置跟着挪；没了就不按。
+      //   以前是「走之前核对一次、按下前再核对一次」：两次都要停下来等；中间挪了也看不见
+      let { go, rest } = split(ev);
+      //   眼睛大约一秒看十几眼（看一眼要截一张、比一比方块指纹；手走一小段只要几毫秒，不必每段都看）
+      let pend = null, seen = null, first = true, lookAt = 0;
+      const look = (force) => {
+        if (!it.track || pend || (!force && now() - lookAt < 60)) return;
+        const strict = !first; first = false; lookAt = now();
+        pend = Promise.resolve().then(() => it.track(strict)).then((r) => { if (r && (r.gone || r.dx || r.dy)) seen = r; }, () => {}).then(() => { pend = null; });
+      };
+      const follow = async () => {
+        const r = seen; seen = null;
+        if (!r) return;
+        if (r.gone) { show({ op: "clear" }); const e = new Error(r.why || "要点的东西不见了"); e.code = "GONE"; throw e; }
+        const mv = (q) => (q.x != null && q.y != null ? { ...q, x: Math.max(0, Math.min(1, q.x + r.dx)), y: Math.max(0, Math.min(1, q.y + r.dy)) } : q);
+        it = { ...it, x: it.x + r.dx, y: it.y + r.dy, box: it.box ? { ...it.box, x: it.box.x + r.dx, y: it.box.y + r.dy } : null, moved: true };
+        //   拖：只挪「按下」那一截（按下和越过门槛的那一小步），放下的地方是另一个目标，不跟着挪
+        const dn = rest.findIndex((q) => q.t === "down"), nudge = rest.findIndex((q, i) => i > dn && (q.t === "move" || q.t === "moveq"));
+        const lim = it.kind === "drag" && dn >= 0 ? (nudge < 0 ? dn : nudge) : rest.length;
+        rest = rest.map((q, i) => (i <= lim ? mv(q) : q));
+        go = it.reroute ? it.reroute(it.x, it.y) : [{ t: "move", x: it.x, y: it.y }];
+        show(view(it));
+      };
+      look();
+      while (go.length) {
+        let k = 0, n = 0; while (k < go.length && n < 4) { if (go[k].t === "move" || go[k].t === "moveq") n++; k++; }
+        while (k < go.length && go[k].t === "sleep") k++;
+        const part = go.slice(0, k); go = go.slice(k);
+        await inject(part); if (intr) throw stopErr();
+        await follow(); look();
+      }
+      // 到了：预览还没亮够的那一会儿、按下前停的那一下（软件要先知道鼠标到它上面了），眼睛同时再看一眼——不另花时间；
+      //   看见挪了就再走过去。只把开头那一下停顿先发出去：修饰键的按下要和鼠标按下在同一批里
+      //   （驱动每一批结束都会松开这一批按下的键，免得 Ctrl 卡住——分开发，Ctrl 就在点之前松开了）
+      look(true);
       const left = lead - (now() - t0);
       if (left > 0) await waitWatching(left);
       if (intr) throw stopErr();
-      // 按下去之前最后核对一次位置（it.retarget）：预览那零点几秒里列表还在滚、窗口挪了、东西换了位置——光标跟着挪过去再点；不见了就不点
-      if (it.retarget) {
-        let rt = null; try { rt = await it.retarget(); } catch (e) { rt = null; }
-        if (rt && rt.gone) { show({ op: "clear" }); const e = new Error(rt.why || "要点的东西不见了"); e.code = "GONE"; throw e; }
-        if (rt && (rt.dx || rt.dy)) {
-          const mv = (q) => (q.x != null && q.y != null ? { ...q, x: Math.max(0, Math.min(1, q.x + rt.dx)), y: Math.max(0, Math.min(1, q.y + rt.dy)) } : q);
-          ev = [{ t: "move", x: Math.max(0, Math.min(1, it.x + rt.dx)), y: Math.max(0, Math.min(1, it.y + rt.dy)) }, ...ev.map(mv)];
-          it = { ...it, x: it.x + rt.dx, y: it.y + rt.dy, box: it.box ? { ...it.box, x: it.box.x + rt.dx, y: it.box.y + rt.dy } : null, moved: true }; show(view(it));
-        }
-      }
+      const dn = rest.findIndex((q) => q.t !== "sleep");
+      if (dn > 0) { await inject(rest.slice(0, dn)); rest = rest.slice(dn); if (intr) throw stopErr(); }
+      if (pend) await pend;
+      await follow();
+      if (go.length) { await inject(go); go = []; if (intr) throw stopErr(); }
+      ev = rest;
       if (!caps.captureSafe) { show({ op: "clear" }); await sleep(34); }   // 老 Windows 截屏会把意图层截进去：动手前收起
       else show({ op: "fire", kind: it.kind });
       const r = await inject(ev);
@@ -137,6 +190,7 @@ function create(o = {}) {
     await getCaps();
     if (!caps.on) return true;
     const was = watching; await watch(true);
+    const held = grabbing; if (held) await setGrab(false);   // 倒数时把鼠标键盘还给老师：动一下就能拦
     show({ op: "countdown", ms, text: clip(text, 40) + " · 动一下鼠标或按任意键就取消" });
     let cx0 = null;
     if (!caps.hooks && drv.cursor) { try { cx0 = (await drv.cursor()).cursor; } catch (e) {} }
@@ -151,13 +205,14 @@ function create(o = {}) {
     });
     if (!was && !active) await watch(false);
     show({ op: "countdown-end", ok });
+    if (held && ok && grabs && !intr) await setGrab(true);
     return ok;
   }
 
   // ---------- 老师的手（驱动从钩子推过来的，只有真人的输入，没有模拟的） ----------
   //   e：{ k:"m" 移动 | "d" 按下 | "u" 松开 | "w" 滚轮 | "kd" 按键, x, y（0～1）, b, vk, p（打了一个字，不说是什么）, mods }
   function significant(e) {
-    if (e.k === "d" || e.k === "kd" || e.k === "w") return true;
+    if (e.k === "brake" || e.k === "d" || e.k === "kd" || e.k === "w") return true;
     if (e.k === "m") {
       const t = now();
       if (!moveAnchor || t - moveAnchor.t > 500) { moveAnchor = { x: e.x, y: e.y, t }; return false; }
@@ -167,6 +222,8 @@ function create(o = {}) {
   }
   function user(e) {
     if (!e || typeof e !== "object") return;
+    if (e.k === "grab-end") { grabbing = false; show({ op: "grab", on: false }); log("手：独占到点自己松开了"); return; }
+    if (e.k === "brake") { grabbing = false; clearInterval(grabT); grabT = null; show({ op: "grab", on: false }); }
     lastPhys = now();
     const sig = significant(e);
     if (cd && sig) { clearTimeout(cd.t); const r = cd.resolve, obs = cd.observe; cd = null; r(false); if (!obs) return; }
@@ -175,13 +232,16 @@ function create(o = {}) {
       if (e.k === "d" && e.self) { intr.handBack = true; return; }
       record(e); return;
     }
-    if (!active || !sig) return;   // （老师「我来操作」时 intr 早就有了，上面一行就记了）
+    //   只在程序真正在做的时候算接手（老师「我来操作」时 intr 早就有了，上面一行就记了）：
+    //   模型在想、一件事做完了在等下一句时老师动鼠标，是在用自己的电脑——以前这时也记成「接手」，憋到下次做事才冒出来，
+    //   一上来就把新的事打断，还说「看起来你在忙自己的事」
+    if (!active || !sig || !(running || cur)) return;
     const s = sight();
     let ov0 = null; try { ov0 = s && s.overlay ? s.overlay() : null; } catch (x) {}
     let stuck = null; try { stuck = o.stuck ? o.stuck() : null; } catch (x) {}
-    intr = { at: now(), intent: cur || last, plan: plan ? plan.slice(Math.max(0, planAt)) : null, goal: goalWords, events: [], before: texts(), fgBefore: s ? s.world.title() : null, ov0: !!ov0, stuck, lastAct: now() };
+    intr = { at: now(), intent: cur || last, plan: plan ? plan.slice(Math.max(0, planAt)) : null, goal: goalWords, events: [], before: texts(), fgBefore: s ? s.world.title() : null, ov0: !!ov0, stuck, lastAct: now(), brake: e.k === "brake" };
     record(e);
-    show({ op: "clear" }); show({ op: "toast", text: "你接手了，我先停下，在旁边看着", tone: "info" });
+    show({ op: "clear" }); show({ op: "toast", text: e.k === "brake" ? "鼠标键盘还给你了，我先停下，看你怎么做" : "你接手了，我先停下，在旁边看着", tone: "info" });
     log("手：老师接手了");
     try { o.onInterrupt && o.onInterrupt(intr); } catch (x) {}
   }
@@ -249,7 +309,7 @@ function create(o = {}) {
     if (s && intr.ov0) { try { rep.closedOverlay = !(s.overlay && s.overlay()); } catch (x) {} }
     // 在帮我，还是暂时干别的（只从帮我的里面学；干别的不记、等老师忙完）
     try {
-      rep.purpose = WATCH.purposeOf({ intent: intr.intent, events: intr.events, plan: intr.plan || [], goal: intr.goal || [], stuck: intr.stuck, handBack: !!intr.handBack, before: intr.before, after, fgBefore: intr.fgBefore, fgAfter, ms: now() - intr.at, teach: !!intr.teach, closedOverlay: !!rep.closedOverlay }, rep);
+      rep.purpose = WATCH.purposeOf({ intent: intr.intent, events: intr.events, plan: intr.plan || [], goal: intr.goal || [], stuck: intr.stuck, handBack: !!intr.handBack, before: intr.before, after, fgBefore: intr.fgBefore, fgAfter, ms: now() - intr.at, teach: !!(intr.teach || intr.brake), closedOverlay: !!rep.closedOverlay }, rep);
       if (rep.purpose.kind === "side" && !still) { rep.next = "wait"; rep.understood = `看起来你在忙自己的事（${rep.purpose.why}），不是在教我——这些我不记。忙完了跟我说一声「接着做」`; }
       else if (rep.purpose.kind === "unclear" && !still && rep.demo && rep.next !== "abort") rep.understood = rep.understood.replace(/。?$/, "。") + `（刚才你是在教我，还是忙自己的事？是教我的话说一声，我就记下来）`;
     } catch (x) {}
@@ -335,7 +395,8 @@ function create(o = {}) {
     return rep;
   }
   async function stop() {
-    active = false; plan = null; planAt = -1;
+    active = false; plan = null; planAt = -1; running = 0; grabs = 0;
+    if (grabbing) await setGrab(false);
     if (cd) { clearTimeout(cd.t); const r = cd.resolve; cd = null; r(false); }
     if (caps && caps.on) { show({ op: "clear", all: true }); if (!intr) await watch(false); }
   }
@@ -361,7 +422,8 @@ function create(o = {}) {
   function dismiss() { intr = null; clearTimeout(perT); show({ op: "clear" }); }
 
   return {
-    act, countdown, start, stop, user, observe, dismiss, correction, learn, forget, plan: showPlan, step, say, describe, teach, goal,
+    act, countdown, start, stop, run, user, observe, dismiss, correction, learn, forget, plan: showPlan, step, say, describe, teach, goal,
+    grabbing: () => grabbing, running: () => running,
     caps: getCaps, recheck, interrupted: () => intr, busy: () => active, setFast: (v) => { fast = !!v; }, setSpeed, lead: L,
     // 老师多久没动鼠标键盘了（几条线同时做时，老师一动所有线先停：core/conductor.js）
     idleMs: () => (lastPhys ? now() - lastPhys : Infinity),

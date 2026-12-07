@@ -3,7 +3,7 @@
 //   2. 只说变化；#编号挪了地方照样点得到；一段程序一口气做完；卡住了说停在哪一步
 //   3. 看不清的主动凑近看（没字、认不准的图标，鼠标移上去看提示，看过记住）；z #编号 凑近看
 //   4. 点过两首灰的歌都没音源：没点过的灰歌标出「点了多半弹…」，不灰的、整列都灰的行号不标（不写死「灰 = 不能放」）
-//   5. 手：光标沿路线走过去，到了停一下再按；点之前目标挪了，预览框跟着挪
+//   5. 手：光标沿路线走过去，到了停一下再按；走到一半目标挪了，剩下的路线改走到新位置，预览框跟着挪
 //   6. 点之前核对：要点的真挪了跟过去；鼠标停在行上歌名被挡掉半截还认得；没了不拿别处本来就在的同名东西顶替（搜索框里的字 ≠ 列表里那首，「晴天」≠「晴天 (Live)」）
 "use strict";
 const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path");
@@ -92,18 +92,22 @@ const idOf = (text, label) => { const m = new RegExp("#(\\d+)[a-zA-Z]* " + label
     await T.find((t) => t.name === "pc_see").run({});
     d.st.inputLog.length = 0;
     await T.find((t) => t.name === "pc_find").run({ what: "文件传输助手" }); await d.waitIdle();
-    const c = d.st.inputLog.find((l) => l.kinds.includes("down")), path0 = d.st.inputLog.filter((l) => l.kinds.every((k) => k === "move" || k === "sleep") && l.kinds.filter((k) => k === "move").length >= 3);
-    const dwell = c.ev.slice(0, c.kinds.indexOf("down")).filter((e) => e.t === "sleep").reduce((t, e) => t + e.ms, 0);
+    const flat = d.st.inputLog.flatMap((l) => l.ev), path0 = d.st.inputLog.filter((l) => l.kinds.every((k) => k === "move" || k === "sleep") && l.kinds.filter((k) => k === "move").length >= 3);
+    let dwell = 0; for (let i = flat.findIndex((e) => e.t === "down") - 1; i >= 0 && flat[i].t === "sleep"; i--) dwell += flat[i].ms;   // 按下前连着停了多久（停的那一下单独先发：眼睛趁这时再看一眼）
     assert.ok(path0.length >= 1 && dwell >= 90, "走过去（不一下跳到），到了停 " + dwell + "ms 再按");
     pc.stop();
     // 点之前目标挪了：圈和框一起挪
     const shows = [], drv = { handCaps: async () => ({ overlay: true, captureSafe: true, hooks: false }), intent: (e) => shows.push(e) };
     const h = HAND.create({ driver: drv, cursor: () => ({ x: 0.1, y: 0.1 }), lead: { click: 40 } });
     await h.start();
-    await h.act({ kind: "click", x: 0.5, y: 0.5, box: { x: 0.45, y: 0.48, w: 0.1, h: 0.04 }, retarget: async () => ({ dx: 0.1, dy: 0.05 }) }, [{ t: "move", x: 0.5, y: 0.5 }, { t: "sleep", ms: 100 }, { t: "down", b: 0, x: 0.5, y: 0.5 }, { t: "up", b: 0, x: 0.5, y: 0.5 }], async () => ({}));
-    const last = shows.filter((e) => e.op === "show").slice(-1)[0];
+    // 走到一半眼睛看见目标挪了（只说一次）：剩下的路线改走到新位置，按下的位置、预览的圈和框一起挪
+    const sent = []; let once = true;
+    await h.act({ kind: "click", x: 0.5, y: 0.5, box: { x: 0.45, y: 0.48, w: 0.1, h: 0.04 }, track: async () => (once ? ((once = false), { dx: 0.1, dy: 0.05 }) : null), reroute: (x, y) => [{ t: "move", x: (0.3 + x) / 2, y: (0.3 + y) / 2 }, { t: "move", x, y }] },
+      [{ t: "move", x: 0.2, y: 0.2 }, { t: "move", x: 0.3, y: 0.3 }, { t: "move", x: 0.35, y: 0.35 }, { t: "move", x: 0.4, y: 0.4 }, { t: "move", x: 0.45, y: 0.45 }, { t: "move", x: 0.5, y: 0.5 }, { t: "sleep", ms: 100 }, { t: "down", b: 0, x: 0.5, y: 0.5 }, { t: "up", b: 0, x: 0.5, y: 0.5 }], async (ev) => { sent.push(...ev); await new Promise((r) => setTimeout(r, 5)); return {}; });   // 真驱动走一段要几毫秒
+    const last = shows.filter((e) => e.op === "show").slice(-1)[0], down = sent.find((e) => e.t === "down"), moves = sent.filter((e) => e.t === "move");
     assert.ok(Math.abs(last.x - 0.6) < 1e-9 && Math.abs(last.box.x - 0.55) < 1e-9 && Math.abs(last.box.y - 0.53) < 1e-9, "预览的圈和框一起挪到新位置：" + JSON.stringify(last));
-    ok("手：光标沿路线走过去，到了停一下再按；点之前目标挪了，预览的圈和框一起挪（不再一个在新地方、一个在老地方）");
+    assert.ok(Math.abs(down.x - 0.6) < 1e-9 && Math.abs(down.y - 0.55) < 1e-9 && Math.abs(moves[moves.length - 1].x - 0.6) < 1e-9 && moves.length < 6 + 2, "剩下的路线改走到新位置再按，不先走到老地方：" + JSON.stringify(moves.map((m) => [m.x, m.y])));
+    ok("手：光标沿路线走过去，到了停一下再按；走到一半目标挪了，剩下的路线当场改走到新位置，预览的圈和框一起挪");
   }
   // ---------- 6. 点之前核对：只跟着同一个东西走 ----------
   //   预览那零点几秒里画面变了：要点的真挪了（列表挪了一行）就跟过去；要点的没了，不拿别处本来就在的同名东西顶替

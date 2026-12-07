@@ -853,6 +853,34 @@ function create(o = {}) {
     return null;
   }
   // 这个东西要双击吗：它自己双击成功过，或者这个软件里同种东西单击老没反应、双击才行（同类软件的脾气只当参考）
+  // ---------- 这个软件拖东西的脾气：平常的拖法管不管用、慢一点（按久一点、走慢一倍）管不管用 ----------
+  //   拖完画面变了算管用。慢的成过、平常的失败过、慢的成的不比平常的少：以后在这个软件里直接慢着拖
+  function dragNote(app, slow, ok) {
+    const b = book(app); if (!b) return null;
+    const D = b.quirks.drag || (b.quirks.drag = { fast: { ok: 0, fail: 0 }, slow: { ok: 0, fail: 0 } });
+    const c = slow ? D.slow : D.fast; if (ok) c.ok++; else c.fail++;
+    touch(b);
+    return D;
+  }
+  // ---------- 这个东西走哪条路管用：用鼠标点（click），还是直接让控件做（uia：拨开关、选中、展开） ----------
+  //   点了画面一点没变、直接让控件做成了：记下来；以后点了不管用、控件做管用的，直接让控件做（不先白点一次、白等一会儿）
+  function viaNote({ app, win, el, how, ok } = {}) {
+    const b = book(app); if (!b || !el || !how) return null;
+    const E = upsert(b, el, win), v = E.via || (E.via = {}), c = v[how] || (v[how] = { ok: 0, fail: 0 });
+    if (ok) c.ok++; else c.fail++;
+    touch(b);
+    return E;
+  }
+  function viaOf({ app, win, el } = {}) {
+    const b = book(app); if (!b || !el) return null;
+    const E = b.els[canonKey(b, el, relOf(el, win), null, null, win)], v = E && E.via;
+    if (!v || !v.uia || !v.click) return null;
+    return v.uia.ok >= 1 && v.uia.ok > v.uia.fail && v.click.fail >= 1 && v.click.ok === 0 ? "uia" : null;
+  }
+  function dragOf(app) {
+    const b = book(app), D = b && b.quirks.drag;
+    return { slow: !!D && D.slow.ok >= 1 && D.fast.fail >= 1 && D.slow.ok >= D.fast.ok };
+  }
   function wantDouble({ app, el, win, loose } = {}) {
     const b = book(app); if (!b || !el) return null;
     const E = b.els[keyOf(el, relOf(el, win))];
@@ -1041,7 +1069,7 @@ function create(o = {}) {
   }
 
   return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book,
-    predict, hint, demo, closed, routeHere, reveal, revealFail, effOf, escNote, effOfEl, expectShows, reactOf, foundVia, undoNote, undoPlan, meaning, lookNote, lookOf, winNote, winOf, typeNote, typeOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
+    predict, hint, demo, closed, dragNote, dragOf, viaNote, viaOf, routeHere, reveal, revealFail, effOf, escNote, effOfEl, expectShows, reactOf, foundVia, undoNote, undoPlan, meaning, lookNote, lookOf, winNote, winOf, typeNote, typeOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
 }
 
 module.exports = { create, belief, roleOf, catOf, ROLES, W };

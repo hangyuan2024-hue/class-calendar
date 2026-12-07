@@ -307,6 +307,80 @@ function create(o = {}) {
       e.owner = inp.id; inputs.push(inp);
     }
   }
+  // 滑块（进度条、音量条）：一眼就看得出的形状——横着一长条、三到十个像素粗、浮在一种底色上（上下同一种底色、都和它明显不一样）；
+  //   常常是两截颜色（放过的 / 没放的），中间一个比条粗的圆点（拖动点）。只有一种颜色、又没有拖动点的不算（分隔线、标签下面那道线）。
+  //   认出来：条记成 slider（value 是拖动点在条上的位置），拖动点记成一个图标「拖动点」——拖它、或者点条上某一处（#条@0.8）都行
+  //   只看变了的那几行方块（第一次整屏看一遍，七八毫秒；以后画面没变就不看）
+  let barF = null;
+  function barPass(F) {
+    const img = frame; if (!img || !img.data) return;
+    const W = img.w, H = img.h, d = img.data, at = (x, y) => (y * W + x) * 4;
+    const diff = (i, j) => Math.abs(d[i] - d[j]) + Math.abs(d[i + 1] - d[j + 1]) + Math.abs(d[i + 2] - d[j + 2]);
+    let rows = null;
+    if (barF && F && barF.w === F.w && barF.h === F.h && barF.tile === F.tile) {
+      const ch = FRAME.diff(barF, F);
+      if (!ch.length) { barF = F; return; }
+      rows = new Set(); for (const i of ch) rows.add((i / F.cols) | 0);
+    }
+    barF = F || null;
+    const all = world.list(), had = all.filter((q) => q.kind === "slider");
+    const segs = [];
+    for (let y = 3; y < H - 3; y += 2) {
+      if (rows && !rows.has((y / F.tile) | 0)) continue;
+      let x = 0;
+      while (x < W - 1) {
+        const c0 = at(x, y); let x1 = x;
+        while (x1 < W - 1 && diff(at(x1 + 1, y), c0) <= 12) x1++;
+        if (x1 - x + 1 >= 40) {
+          const mx = (x + x1) >> 1, c = at(mx, y);
+          let t = y, b = y; while (t > 0 && y - t < 12 && diff(at(mx, t - 1), c) <= 12) t--; while (b < H - 1 && b - y < 12 && diff(at(mx, b + 1), c) <= 12) b++;
+          const th = b - t + 1;
+          //   一座「岛」：上下是同一种底色、又和条明显不一样（框的边线一边是框里、一边是框外，不算）
+          if (th >= 3 && th <= 10 && t >= 3 && b < H - 3 && diff(at(mx, t - 3), c) >= 40 && diff(at(mx, b + 3), c) >= 40 && diff(at(mx, t - 3), at(mx, b + 3)) <= 24 && !segs.some((q) => q.t === t && q.x0 === x)) segs.push({ x0: x, x1, t, b, c, bg: at(mx, t - 3) });
+        }
+        x = x1 + 1;
+      }
+    }
+    // 同一条上相邻的几截（颜色可以不一样、中间可以隔一个拖动点）拼成一条
+    segs.sort((p, q) => p.t - q.t || p.x0 - q.x0);
+    const bars = [];
+    for (const g of segs) {
+      const B = bars.find((q) => Math.abs(q.t - g.t) <= 2 && Math.abs(q.b - g.b) <= 2 && g.x0 - q.x1 <= 30 && g.x0 >= q.x0);
+      if (B) { B.x1 = Math.max(B.x1, g.x1); B.parts.push(g); } else bars.push({ x0: g.x0, x1: g.x1, t: g.t, b: g.b, parts: [g] });
+    }
+    for (const B of bars) {
+      // 往两头接着走到底色为止：放过的那一截、拖动点太短，单独不算一截，但都是这条的
+      const ym = (B.t + B.b) >> 1, bg0 = B.parts[0].bg;
+      while (B.x0 > 0 && B.parts[0].x0 - B.x0 < 400 && diff(at(B.x0 - 1, ym), bg0) >= 40) B.x0--;
+      while (B.x1 < W - 1 && B.x1 - B.parts[B.parts.length - 1].x1 < 400 && diff(at(B.x1 + 1, ym), bg0) >= 40) B.x1++;
+      const len = B.x1 - B.x0 + 1; if (len < 80 || len > W * 0.9) continue;
+      // 拖动点：条上（或两截中间）比条粗、上下都冒出去的那一小块
+      const yu = Math.max(0, B.t - 1), yd = Math.min(H - 1, B.b + 1), bg = B.parts[0].bg;   // 比条粗：条的上下边外面一个像素也是它
+      let k0 = -1, k1 = -1;
+      for (let x = Math.max(0, B.x0 - 8); x <= Math.min(W - 1, B.x1 + 8); x++) {
+        const out = diff(at(x, yu), bg) >= 40 && diff(at(x, yd), bg) >= 40;
+        if (out && k0 < 0) k0 = x; if (out) k1 = x; else if (k0 >= 0 && x - k1 > 2) break;
+      }
+      const knob = k0 >= 0 && k1 - k0 + 1 >= 5 && k1 - k0 + 1 <= 32 ? { x0: k0, x1: k1 } : null;
+      const colors = new Set(); for (let x = B.x0; x <= B.x1; x += 4) { const i = at(x, ym); colors.add([d[i] >> 4, d[i + 1] >> 4, d[i + 2] >> 4].join(",")); }
+      if (!knob && colors.size < 2) continue;
+      const pos = knob ? ((knob.x0 + knob.x1) / 2 - B.x0) / len : (B.parts[0].x1 - B.x0 + 1) / len;
+      const box = { x: B.x0, y: B.t, w: len, h: B.b - B.t + 1 }, value = Math.round(Math.max(0, Math.min(1, pos)) * 100) + "%";
+      const band = (q) => Math.abs(q.box.y + q.box.h / 2 - (B.t + B.b) / 2) <= 12 && q.box.x < B.x1 + 8 && q.box.x + q.box.w > B.x0 - 8;
+      const old = had.find(band);
+      if (old) { old.box = box; old.value = value; } else world.put({ kind: "slider", box, src: { cv: 0.5 }, value });
+      for (const q of all) if (q.knob && band(q) && !(knob && q.box.x <= knob.x1 && q.box.x + q.box.w >= knob.x0)) world.drop(q.id);   // 拖动点换了地方：老的去掉
+      if (knob) {
+        const kx = (knob.x0 + knob.x1) >> 1; let kt = B.t, kb = B.b;
+        while (kt > 0 && B.t - kt < 20 && diff(at(kx, kt - 1), bg) >= 40) kt--;
+        while (kb < H - 1 && kb - B.b < 20 && diff(at(kx, kb + 1), bg) >= 40) kb++;
+        const kbox = { x: knob.x0, y: kt, w: knob.x1 - knob.x0 + 1, h: kb - kt + 1 };
+        const same = all.find((q) => q.kind !== "text" && Math.abs(q.box.x + q.box.w / 2 - (kbox.x + kbox.w / 2)) <= kbox.w && Math.abs(q.box.y + q.box.h / 2 - (kbox.y + kbox.h / 2)) <= kbox.h);   // 框出来过的就是它，起个名字
+        if (same) { if (!same.label) world.name(same.id, "拖动点", "cv"); same.knob = true; }
+        else world.put({ kind: "icon", name: "拖动点", box: kbox, src: { cv: 0.5 }, knob: true });
+      }
+    }
+  }
   // 没写字的小图标：查图标词典（本机，几十微秒一个）
   function lexPass() {
     for (const e of world.list()) {
@@ -448,6 +522,7 @@ function create(o = {}) {
       const prevScr = app ? exp.screen(app) : null;
       try { sceneStep(frame, world.win(), prevScr); } catch (e) { log("慧眼：看场面出错：" + e.message); }
       try { fieldPass(); } catch (e) {}
+      try { barPass(fr.F); } catch (e) {}
       if (app) { try { st.screen = exp.observe({ app, win: world.win(), els: world.list(), overlay: ovInfo() }); } catch (e) {} }
       if (overlay) st.overlay = true;
       st.total = now() - t0; lastSt = st;

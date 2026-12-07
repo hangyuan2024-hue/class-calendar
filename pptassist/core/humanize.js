@@ -28,18 +28,18 @@ function create(opt = {}) {
     // 不拟人也要「走过去」：光标一下跳到目标，人眼跟不上、像没等光标到就点了，软件也收不到中途的移动。
     //   不拟人 = 直线、缓入缓出、不抖不绕、用时只看距离（120 毫秒 + 每一屏宽 420 毫秒）
     if (!on) {
-      const n = Math.max(4, Math.min(24, Math.round(d * 30) + 3)), total = 120 + d * 420, sx = cur.x, sy = cur.y;
+      const n = Math.max(4, Math.min(24, Math.round(d * 30) + 3)) * (o.slow ? 2 : 1), total = (120 + d * 420) * (o.slow ? 2 : 1), sx = cur.x, sy = cur.y;
       for (let i = 1; i <= n; i++) { const t = ease(i / n); ev.push({ t: "move", x: i === n ? x : clamp01(sx + (x - sx) * t), y: i === n ? y : clamp01(sy + (y - sy) * t) }); if (i < n) ev.push({ t: "sleep", ms: Math.round(total / n) }); }
       cur = { x, y }; return ev;
     }
-    const steps = Math.max(6, Math.min(42, Math.round(d * 46) + 5));
+    const steps = Math.max(6, Math.min(42, Math.round(d * 46) + 5)) * (o.slow ? 2 : 1);
     // 二次贝塞尔:控制点在中点往垂直方向偏一点(走一条浅弧,不是直线)
     const mx = (cur.x + x) / 2, my = (cur.y + y) / 2, nx = -dy / d / ar, ny = dx / d, bend = (rnd() - 0.5) * d * R(0.08, 0.2);
     const cx = mx + nx * bend, cy = my + ny * bend;
     // 长距离偶尔冲过一点点再拉回来(人常这样)
     const over = d > 0.25 && rnd() < 0.5 ? R(0.01, 0.03) : 0;
     const fx = x + dx / d * over, fy = y + dy / d / ar * over;
-    const total = R(90, 150) + d * R(260, 420);   // 走完总共多少毫秒
+    const total = (R(90, 150) + d * R(260, 420)) * (o.slow ? 2 : 1);   // 走完总共多少毫秒（slow：拖东西时慢一倍）
     for (let i = 1; i <= steps; i++) {
       const t = ease(i / steps);
       let px = (1 - t) * (1 - t) * cur.x + 2 * (1 - t) * t * cx + t * t * fx;
@@ -65,6 +65,21 @@ function create(opt = {}) {
     const hit = () => { const jx = jig(x, 0.001), jy = jig(y, 0.001); ev.push({ t: "down", b, x: jx, y: jy }, { t: "sleep", ms: Math.round(R(45, 110)) }, { t: "up", b, x: jx, y: jy }); };
     hit();
     if (o.double) { ev.push({ t: "sleep", ms: Math.round(R(80, 150)) }); hit(); }
+    return ev;
+  }
+
+  // 拖：走到起点、停一下、按下、按住一会儿（软件先认出「按住了」）、先挪一小步越过拖动门槛（Windows 要按住挪过几像素才算拖）、
+  //   带着走到终点、停一下（让放下的地方亮起来）、松开。slow：按住久一点、走慢一倍（挑剔的软件，见 core/pc.js 的 dragChecked）
+  function drag(x0, y0, x1, y1, o = {}) {
+    const b = o.b || 0, k = o.slow ? 2 : 1, ar = o.aspect || 16 / 9;
+    const ev = pathTo(x0, y0, o);
+    ev.push({ t: "sleep", ms: on ? Math.round(R(90, 160)) : 120 }, { t: "down", b, x: x0, y: y0 }, { t: "sleep", ms: 90 * k });
+    const dx = x1 - x0, dy = (y1 - y0) * ar, d = Math.hypot(dx, dy) || 1, step = Math.min(0.006, d / 3);
+    const nx = clamp01(x0 + (dx / d) * step), ny = clamp01(y0 + (dy / d / ar) * step);
+    ev.push({ t: "move", x: nx, y: ny }, { t: "sleep", ms: 40 * k });
+    cur = { x: nx, y: ny };
+    ev.push(...pathTo(x1, y1, { ...o, slow: o.slow }));
+    ev.push({ t: "sleep", ms: 140 * k }, { t: "up", b, x: x1, y: y1 });
     return ev;
   }
 
@@ -101,7 +116,7 @@ function create(opt = {}) {
     return ev;
   }
 
-  return { moveTo, click, scroll, keys, type, current: () => ({ ...cur }), setCurrent: (p) => { cur = { ...p }; }, on };
+  return { moveTo, click, drag, scroll, keys, type, current: () => ({ ...cur }), setCurrent: (p) => { cur = { ...p }; }, on };
 }
 
 module.exports = { create, ease };

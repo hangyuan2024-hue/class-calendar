@@ -455,9 +455,41 @@ function create(o = {}) {
     lastPt = { x, y };
     const b = a.button === "right" ? 2 : a.button === "middle" ? 1 : 0;
     const from = await fromNow();
-    const ev = hm.click(x, y, { b, double: a.double, aspect: aspect() });
+    const ev = withMods(hm.click(x, y, { b, double: a.double, aspect: aspect() }), a.mods);
     // 手：先在屏幕上圈出要点的地方、标上要点什么，光标滑过去再点（老师看得见、来得及拦）
-    await act({ kind: "click", x, y, from, label: a.label || "", query: a.query || "", box: a.box || null, el: a.el || null, double: !!a.double, button: a.button, risky: !!a.risky, confirmed: !!a.confirmed, unsure: !!a.unsure, known: !!a.known, win: a.win || "", retarget: a.retarget || null }, ev);
+    await act({ kind: "click", x, y, from, label: a.label || "", query: a.query || "", box: a.box || null, el: a.el || null, double: !!a.double, button: a.button, mods: a.mods || null, risky: !!a.risky, confirmed: !!a.confirmed, unsure: !!a.unsure, known: !!a.known, win: a.win || "", track: a.track || null, reroute: a.reroute || null }, ev);
+  }
+  // 按住 Ctrl / Shift / Alt 再点、再拖：走过去时不按（不影响鼠标停上去的样子），到了才按下修饰键，松开鼠标以后再松开
+  function withMods(ev, mods) {
+    if (!mods || !mods.length) return ev;
+    const vks = parseKeys(mods.join("+")), i = ev.findIndex((e) => e.t === "down");
+    if (i < 0) return ev;
+    let j = i; while (j > 0 && ev[j - 1].t === "sleep") j--;
+    return [...ev.slice(0, j), ...vks.map((vk) => ({ t: "key", vk, down: true })), ...ev.slice(j), ...vks.slice().reverse().map((vk) => ({ t: "key", vk, down: false }))];
+  }
+  // ---------- 拖：按住一个东西挪到另一处松开（进度条、滑块、拖选一段字、把东西拖进另一块） ----------
+  //   起点和点一样边走边看；拖完看画面变没变。没变就按久一点、走慢一倍再拖一次——哪种管用记进这个软件的经验，
+  //   下次直接用（不写死哪个软件要慢）。to：{ x, y }（0～1）或 { dx, dy }（按截图的像素挪）
+  async function dragChecked(x0, y0, to, a = {}) {
+    const F = sightState && sight && sight.frame ? sight.frame() : null;
+    const x1 = to.x != null ? to.x : x0 + (F ? (to.dx || 0) / F.w : 0), y1 = to.y != null ? to.y : y0 + (F ? (to.dy || 0) / F.h : 0);
+    const xa = sightState && sight ? sight.app() : "", xel = worldElAt(x0, y0);
+    let slow = !!(xa && sight.exp.dragOf(xa).slow);
+    for (let k = 0; k < 2; k++) {
+      const from = await before();
+      const aimAt = { x: x0, y: y0 }; let tgt = xel;
+      const track = xel && o.freshAim !== false ? async (strict) => { const r = await freshAim(tgt, aimAt, strict); if (r && r.q) tgt = r.q; if (r && !r.gone && (r.dx || r.dy)) { aimAt.x += r.dx; aimAt.y += r.dy; } return r; } : null;
+      const ev = withMods(hm.drag(x0, y0, x1, y1, { aspect: aspect(), slow }), a.mods);
+      try { await act({ kind: "drag", x: x0, y: y0, to: { x: x1, y: y1 }, from: await fromNow(), label: a.label || "", mods: a.mods || null, risky: !!a.risky, confirmed: !!a.confirmed, track, reroute: (nx, ny) => hm.moveTo(nx, ny, { aspect: aspect() }) }, ev); }
+      catch (e) { if (e && e.code === "GONE") return { refused: true, changed: false, gone: true, note: e.message + "：没拖，先看一眼现在的样子" }; throw e; }
+      if (!from) { await sleep(650); return { changed: null }; }
+      const st = await sight.settle({ from, max: 2500, grace: 500 });
+      if (xa) sight.exp.dragNote(xa, slow, !!st.changed);
+      if (st.changed) return { changed: true, ...(k ? { note: "第一次拖画面没变，按久一点、走慢一倍又拖了一次，成了（这个软件记下了：拖要慢）" } : {}) };
+      if (slow) break;
+      slow = true;
+    }
+    return { changed: false, why: "拖了画面一点没变（按久一点、走慢一倍也一样）：起点多半不是能拖的东西，或者这个软件不认这样拖" };
   }
   // 这些组合键会切换显示器（只用第二屏 = 主屏黑掉）、重启显卡驱动（黑屏一下）、锁屏、切虚拟桌面（窗口全「不见了」）：不按
   const DANGER = [["win", "p"], ["win", "ctrl", "shift", "b"], ["win", "l"], ["win", "ctrl", "d"], ["win", "ctrl", "f4"], ["win", "ctrl", "left"], ["win", "ctrl", "right"], ["ctrl", "alt", "delete"], ["ctrl", "alt", "del"]];
@@ -995,9 +1027,9 @@ function create(o = {}) {
     if (ch && ch._ic) { const k = ch._ic; delete ch._ic; try { const v = verifyIcon(k.xel, k.xa, k.rr, k.near0, ch.heard, k.all0); if (v) ch.icon = v; } catch (e) { log("核对图标的意思出错：" + e.message); } }
     return ch;
   }
-  // 要点的东西还在原地吗：先只比它那一块的方块指纹（几毫秒）；那块变了才重新看一眼，找回「同一个东西」现在在哪
-  //   返回 null（没动）/ { dx, dy }（挪了，0～1）/ { gone, why }（找不到了）
-  //   strict（按下去前最后那一下）：光标刚滑到它上面，它自己变亮、旁边冒出提示条是正常的——要它四周至少三边都变了（窗口被拖），
+  // 眼睛盯着要点的那一个（手边走边问，见 clickChecked0）：先只比它那一块的方块指纹（几毫秒）；那块变了才重新看一眼，找回「同一个东西」现在在哪
+  //   返回 null（那块没变）/ { q }（重看了，还在原地）/ { dx, dy, q }（挪了，0～1）/ { gone, why }（找不到了）
+  //   strict（光标已经走到附近以后的每一眼）：光标刚滑到它上面，它自己变亮、旁边冒出提示条是正常的——要它四周至少三边都变了（窗口被拖），
   //     或者上下两边都变了（列表在滚：同一行左右的行号、歌手可能一样），才重看一眼。多看一眼只费几十毫秒，认错由下面的「同一个东西」把关
   //   同一个东西是哪个：
   //     · 框里的字是框里的内容，不是框的名字：点它就是点这个框，框还在就是它（搜索框里的字换了，它还是那个搜索框）
@@ -1049,9 +1081,9 @@ function create(o = {}) {
       q = near[0].c;
     }
     const nx = (q.box.x + q.box.w / 2) / F.w, ny = (q.box.y + q.box.h / 2) / F.h, dx = nx - at.x, dy = ny - at.y;
-    if (Math.abs(dx) * F.w < 3 && Math.abs(dy) * F.h < 3) return null;
-    log(`点之前核对：「${what}」挪了 ${Math.round(dx * F.w)},${Math.round(dy * F.h)} 像素，跟着挪过去点`);
-    return { dx, dy };
+    if (Math.abs(dx) * F.w < 3 && Math.abs(dy) * F.h < 3) return { q };
+    log(`边走边看：「${what}」挪了 ${Math.round(dx * F.w)},${Math.round(dy * F.h)} 像素，跟着挪过去点`);
+    return { dx, dy, q };
   }
   // 关掉上一次点开的东西：按这个软件里记得最管用的办法（Esc、再点它一下、点新冒出来的 ×、点「返回」），每试一种看一眼回去没有
   async function undoLast(label) {
@@ -1075,6 +1107,44 @@ function create(o = {}) {
     return { ok: false };
   }
   let lastAimMoved = false;   // 上一次点之前核对时，要点的东西挪了地方（跟着挪过去点的）
+  // ---------- 碰到了没反应：这时才问落点下面是谁（平常一下都不多问，不多花时间） ----------
+  //   被别的软件的窗口挡着 / 那个窗口是管理员身份（Windows 悄悄扔掉普通程序的点击）/ 软件自己说这个控件禁用了 / 光标是沙漏（软件在忙）；
+  //   都不是：落点下面是能读回状态的控件（开关、选中、展开），就不动鼠标、直接让它做，读回核对
+  const ACTCN = { toggle: "拨了开关", select: "选中了它", expand: "展开了它", collapse: "收起了它" };
+  const ACTABLE = /Button|CheckBox|RadioButton|MenuItem|Hyperlink|TabItem|ListItem|ComboBox|Edit|SplitButton|Slider/;
+  async function touchOf(x, y) {
+    if (!drv.hit) return null;
+    let h = null; try { h = await drv.hit({ x, y, uia: true }); } catch (e) { return null; }
+    if (!h) return null;
+    const F = sight && sight.frame && sight.frame(), w = sight && sight.world.win && sight.world.win();
+    const inWin = !!(F && w && x * F.w >= w.x && x * F.w <= w.x + w.w && y * F.h >= w.y && y * F.h <= w.y + w.h);
+    const u = h.uia || null;
+    //   能直接让它做的：落点上（往上几层）能读回状态的控件，大小像一个控件（不是一整块面板）
+    const small = !!(u && u.pbox && F && w && u.pbox.w * F.w * u.pbox.h * F.h <= w.w * w.h * 0.25);
+    const act = u && small ? (u.tg ? "toggle" : u.sel === false ? "select" : u.ex === "c" ? "expand" : u.ex === "e" ? "collapse" : "") : "";
+    return {
+      elev: h.elev === 1 && h.selfElev !== 1, cover: inWin && !h.self && !h.fg && !h.fgSame ? String(h.title || h.cls || "别的软件").slice(0, 20) : "",
+      off: !!(u && u.en === false && (ACTABLE.test(u.type || "") || u.tg || u.sel != null || u.ex || u.inv)), busy: h.shape === "wait", act, title: String(h.title || "").slice(0, 20),
+      box: small ? u.pbox : null,
+    };
+  }
+  function whyNot(t, label) {
+    if (!t) return "";
+    if (t.elev) return `落点下面「${t.title || "那个窗口"}」是以管理员身份运行的：Windows 会把普通程序的点击悄悄扔掉。让老师右键捞小智「以管理员身份运行」，或者把那个软件用普通方式重新打开`;
+    if (t.cover) return `落点被「${t.cover}」的窗口挡着，点到它上面去了：先把它关掉或挪开`;
+    if (t.off) return `「${label}」现在是禁用的（软件自己说的），点了也没反应：多半要先做完别的一步`;
+    if (t.busy) return "光标是沙漏，软件在忙，点了还没反应：等它忙完再点";
+    return `光标到了，落点就是「${t.title || "这个窗口"}」、没被挡、不是管理员窗口，软件没反应：多半点到的不是它能点的地方，或者它不认模拟点击`;
+  }
+  // 不动鼠标，直接让控件做；读回状态变了、画面也稳下来才算
+  async function direct(x, y, act) {
+    if (!drv.uiaDo || !act) return null;
+    const from = await before();
+    let r = null; try { r = await drv.uiaDo({ x, y, act }); } catch (e) { return null; }
+    if (!r || !r.ok || !r.after || r.after === r.before) return null;
+    const st = from ? await sight.settle({ from, max: 2000, grace: 400 }) : { changed: true, stable: true, ms: 0 };
+    return { ...r, st };
+  }
   async function clickChecked0(x, y, a = {}) {
     lastAimMoved = false;
     // 慧眼：点之前取一次方块指纹，点完一直看到画面稳下来（变了就等它变完；一直没变等到 0.5 秒为止）——不再固定等 650 毫秒、截两张整屏比
@@ -1092,24 +1162,44 @@ function create(o = {}) {
       let react = null; try { react = xel && xa ? sight.exp.reactOf({ app: xa, win: xw, el: xel }) : null; } catch (e) {}
       // 点过好几次都管用的：预览短一点（0.12 秒，老师照样看得见）
       if (react && react.ok >= 3 && !react.fail && !a.risky && !a.unsure) a = { ...a, known: true };
-      const from = await before();
-      // 按下去之前最后再核对一次它还在不在原地（见 freshAim）
-      const aimAt = { x, y };
-      // 先核对一次（模型看完屏幕到现在可能过了好几秒，列表滚了、窗口挪了）：挪了就跟着改；不见了就不点
-      if (xel && o.freshAim !== false) {
-        const r0 = await freshAim(xel, aimAt, false);
-        if (r0 && r0.gone) { log("点之前核对：" + r0.why); return { refused: true, changed: false, gone: true, note: r0.why + "：没点，先看一眼现在的样子" }; }
-        if (r0 && (r0.dx || r0.dy)) { aimAt.x += r0.dx; aimAt.y += r0.dy; x = aimAt.x; y = aimAt.y; lastAimMoved = true; if (a.box) a = { ...a, box: { ...a.box, x: a.box.x + r0.dx, y: a.box.y + r0.dy } }; }   // 框跟着点一起挪：预览画的就是要点的
+      // 经验：这个东西点了不管用、直接让控件做才管用——圈出来给老师看（光标不动），直接让它做
+      if (xel && xa && !a.risky && !a.double && !a.button && !(a.mods && a.mods.length) && sight.exp.viaOf({ app: xa, win: xw, el: xel }) === "uia") {
+        const t0 = await touchOf(x, y);
+        if (t0 && t0.act) {
+          await act({ kind: "click", x, y, label: a.label || "", box: a.box || null, known: true }, []);
+          const d0 = await direct(x, y, t0.act);
+          if (d0) { sight.exp.viaNote({ app: xa, win: xw, el: xel, how: "uia", ok: true }); sight.exp.outcome({ app: xa, win: xw, el: xel, act: "click", changed: !!d0.st.changed, ms: d0.st.ms, how: "uia", res: d0.st.changed ? "local" : "none" }); return { changed: true, settled: d0.st.stable, ms: d0.st.ms, res: "local", via: "uia", note: `这个在这里点了不管用，按经验直接${ACTCN[t0.act]}（控件自己的接口，没动鼠标）：${d0.before} → ${d0.after}` }; }
+        }
       }
-      const retarget = xel && o.freshAim !== false ? async () => { const r = await freshAim(xel, aimAt, true); if (r && !r.gone && (r.dx || r.dy)) { aimAt.x += r.dx; aimAt.y += r.dy; } return r; } : null;
-      try { await clickAt(x, y, { ...a, retarget }); }
-      catch (e) { if (e && e.code === "GONE") { log("点之前核对：" + e.message); return { refused: true, changed: false, gone: true, note: e.message + "：没点，先看一眼现在的样子" }; } throw e; }
+      const from = await before();
+      // 边走边看（见 freshAim、core/hand.js 的 act）：眼睛一直盯着要点的那一个，跟着它挪；剩下的路线从光标现在的位置重新走
+      const aimAt = { x, y }; let tgt = xel;
+      const track = xel && o.freshAim !== false ? async (strict) => { const r = await freshAim(tgt, aimAt, strict); if (r && r.q) tgt = r.q; if (r && !r.gone && (r.dx || r.dy)) { aimAt.x += r.dx; aimAt.y += r.dy; } return r; } : null;
+      try { await clickAt(x, y, { ...a, track, reroute: (nx, ny) => hm.moveTo(nx, ny, { aspect: aspect() }) }); }
+      catch (e) { if (e && e.code === "GONE") { log("边走边看：" + e.message); return { refused: true, changed: false, gone: true, note: e.message + "：没点，先看一眼现在的样子" }; } throw e; }
       if (aimAt.x !== x || aimAt.y !== y) { x = aimAt.x; y = aimAt.y; lastAimMoved = true; }
       if (!from) { await sleep(a.double ? 900 : 650); return null; }
       try {
         const near = { x: x * from.w, y: y * from.h, r: Math.max(from.w, from.h) * 0.08 };
         const st = await sight.settle({ from, near, max: a.double ? 3500 : 2500, grace: a.double ? 700 : 500 });
         const rr = await resultOf(st, { from, near, ov0, scr0 });
+        //   碰到了没反应：问落点下面是谁；能读回状态的控件直接让它做（成了记下：这个东西点了不管用、控件做管用）
+        //   点的是一个控件：它自己那一块里变了就是点成了（开关的圆点在离字几百像素的地方挪了一下，只占一两块，不在「点的附近」）——
+        //   这时绝不能再直接拨一次（那就拨回去了）；那一块里一点没变，才直接让它做
+        let why = "";
+        if (!st.changed && !a.risky && drv.hit) {
+          const t1 = await touchOf(x, y);
+          const inCtl = (b) => { if (!b || !st.last) return false; const dd = FRAME.diff(from, st.last) || [], T = from.tile; return dd.some((i) => { const cx = ((i % from.cols) + 0.5) * T, cy = (((i / from.cols) | 0) + 0.5) * T; return cx >= b.x * from.w - T / 2 && cx <= (b.x + b.w) * from.w + T / 2 && cy >= b.y * from.h - T / 2 && cy <= (b.y + b.h) * from.h + T / 2; }); };
+          if (t1 && inCtl(t1.box)) { st.changed = true; rr.res = "local"; }
+          else if (t1 && !t1.elev && !t1.cover && !t1.off && t1.act && !(a.mods && a.mods.length)) {
+            const d1 = await direct(x, y, t1.act);
+            if (d1) {
+              if (xel && xa) { sight.exp.viaNote({ app: xa, win: xw, el: xel, how: "click", ok: false }); sight.exp.viaNote({ app: xa, win: xw, el: xel, how: "uia", ok: true }); sight.exp.outcome({ app: xa, win: xw, el: xel, act: "click", changed: true, ms: d1.st.ms, how: "uia", res: "local" }); }
+              return { changed: true, settled: d1.st.stable, ms: st.ms + d1.st.ms, res: "local", via: "uia", note: `点了画面没变，直接${ACTCN[t1.act]}（控件自己的接口，没动鼠标）：${d1.before} → ${d1.after}` };
+            }
+          }
+          if (!st.changed) why = whyNot(t1, String((xel && (xel.label || xel.text)) || a.label || "这个").slice(0, 16));
+        }
         if (xel && xa) sight.exp.outcome({ app: xa, win: xw, el: xel, act: a.double ? "double" : "click", changed: st.changed, ms: st.ms, how: a.how, res: rr.res, say: rr.say });
         // 这个按钮后面是什么：点完新冒出来的名字（下次要找它们，就知道先点这个）
         //   顺带记下是哪一种（弹出一小块 / 换页 / 弹窗 / 换窗口 / 只是这里变了）：用的就是这两眼，不多看
@@ -1135,7 +1225,7 @@ function create(o = {}) {
             if (st2.changed) return { changed: true, settled: st2.stable, ms: st.ms + st2.ms, res: rr2.res, say: rr2.say, ov: rr2.ov, dbl: "单击没反应，双击了一下就好了（" + why + "，已经记住）" };
           }
         }
-        return { changed: st.changed, settled: st.stable, ms: st.ms, res: rr.res, say: rr.say, ov: rr.ov, ...(match ? { match } : {}), ...(dbl ? { dbl: dbl + "，按经验直接双击了" } : {}), ...(near0 ? { _ic: { xel, xa, rr, near0, all0 } } : {}) };
+        return { changed: st.changed, settled: st.stable, ms: st.ms, res: rr.res, say: rr.say, ov: rr.ov, ...(why ? { why } : {}), ...(match ? { match } : {}), ...(dbl ? { dbl: dbl + "，按经验直接双击了" } : {}), ...(near0 ? { _ic: { xel, xa, rr, near0, all0 } } : {}) };
       } catch (e) { log("等画面稳没成：" + e.message); return null; }
     }
     let prevShot = null;
@@ -1615,19 +1705,26 @@ function create(o = {}) {
         if (!r.found) return { found: false, why: r.note || r.why || "" };
         const it = r.n ? (lastUi.items || []).find((z) => z.n === r.n) : null;
         const s2 = lastSightFind;
-        return { found: true, x: it ? it.x + it.w / 2 : r.x / 1000, y: it ? it.y + it.h / 2 : r.y / 1000, sure: r.sure !== false, how: r.how, why: r.note,
+        const box = it ? { x: it.x, y: it.y, w: it.w, h: it.h } : s2 && s2.box && s2.box.w <= 1 ? s2.box : null;
+        return { found: true, x: it ? it.x + it.w / 2 : r.x / 1000, y: it ? it.y + it.h / 2 : r.y / 1000, box, sure: r.sure !== false, how: r.how, why: r.note,
           el: s2 && s2.el ? { label: s2.el.label || "", kind: s2.el.kind } : { label: r.name || "", kind: r.type || "" }, rel: s2 ? s2.rel : null };
       },
       click: async (x, y, a2 = {}) => {
         busy("点「" + String(a2.target || "").slice(0, 16) + "」");
         const found = lastSightFind;
         const tgt = String(a2.target || "");
-        const ch = await clickChecked(x, y, { ...aim({ name: found && found.name ? found.name : tgt, n: found ? found.n : 0 }, null), query: tgt, double: a2.double, button: a2.button, risky: RISKY.test(tgt) || RISKY.test((found && found.name) || ""), confirmed: !!planOk });
+        const ch = await clickChecked(x, y, { ...aim({ name: found && found.name ? found.name : tgt, n: found ? found.n : 0 }, null), query: tgt, double: a2.double, button: a2.button, mods: a2.mods, risky: RISKY.test(tgt) || RISKY.test((found && found.name) || ""), confirmed: !!planOk });
         if (ch && ch.refused) throw new Error(ch.note);
         if (ch && found) { if (ch.changed) sight.confirm(found); else sight.reject(found); }
         // 弹出来的框说的是「暂无、失败、无法……」：后面几步多半做不下去了，先停下说清楚
         if (ch && ch.res === "overlay" && ERRISH.test(ch.say || "")) throw new Error(`点了「${tgt}」，弹出一个框：「${ch.say}」（背后变暗了）——后面几步先不做了`);
-        return { changed: ch ? ch.changed : null };
+        //   why：点了没反应时查出来的原因；note：换了一条路做成的（直接让控件做了）——都告诉模型
+        return { changed: ch ? ch.changed : null, ...(ch && ch.why ? { why: ch.why } : {}), ...(ch && ch.via ? { note: ch.note } : {}) };
+      },
+      drag: async (x, y, to, a2 = {}) => {
+        busy("拖「" + String(a2.target || "").slice(0, 16) + "」");
+        const tgt = String(a2.target || "") + " " + String(a2.to || "");
+        return dragChecked(x, y, to, { label: "拖「" + String(a2.target || "").slice(0, 12) + "」", mods: a2.mods, risky: RISKY.test(tgt), confirmed: !!planOk });
       },
       type: async (t) => { busy("打字"); const tt = String(t).slice(0, 2000); const F = sightState && sight ? sight.frame() : null, b = lastSightFind && lastSightFind.box; const ty = await typeSafe(tt, { box: b, boxPx: F && b ? { x: b.x * F.w, y: b.y * F.h, w: b.w * F.w, h: b.h * F.h } : null }); if (ty.ok === false) throw new Error(`打出来的字不对（看到的是「${String(ty.seen).slice(0, 20)}」）`); },
       keys: async (k) => { parseKeys(k); busy("按 " + k); await keys(k, { confirmed: !!planOk }); },
@@ -2389,6 +2486,7 @@ function create(o = {}) {
             busy("按计划做 " + (plan.length + segs.filter((g) => g.extra).length) + " 步");
             hand.plan(segs.flatMap((g) => (g.extra ? [g.extra] : g.plan.map((p2) => stepText(p2, vars)))));   // 意图层上列出接下来的几步
             const r = { ok: false, done: 0, total: 0, steps: [], trace: [], ms: 0 }, t0 = now();
+            await hand.run(true);   // 程序真正在做：这几秒鼠标键盘交给捞小智（老师连按两下 Esc 拿回）
             try {
               for (const g of segs) {
                 if (g.extra) {
@@ -2403,7 +2501,9 @@ function create(o = {}) {
                 if (x2.error) { r.error = x2.error; break; }
                 if (x2.failed) { r.failed = { ...x2.failed, step: x2.failed.step + off }; if (x2.interrupted) r.interrupted = x2.interrupted; if (x2.halt) r.halt = true; break; }
               }
-            } finally { planOk = false; }
+            } finally { planOk = false; await hand.run(false); }
+            // 最后一步刚做完老师就接手了：这次就处理，不留到下一件事一上来把它打断
+            if (!r.interrupted && hand.interrupted()) r.interrupted = "INTERRUPTED";
             r.ok = !r.failed && !r.error && r.done === r.total; r.ms = now() - t0;
             if (r.interrupted) { const ir = await interrupted({ message: "老师接手了" }); return { ...ir, done: r.done, total: r.total, steps: r.steps.map((x) => `${x.i}. ${x.act} ${String(x.what || "").slice(0, 24)} ${x.ok ? "✓" : "✗ " + (x.why || "")}`) }; }
             if (skill) sight.skills.result(skill.name, r.ok);
@@ -2510,12 +2610,16 @@ function create(o = {}) {
     // 打字、按键做完：顺手说一句屏幕上变了什么（新出现 / 没了哪些字和按钮），模型就不用再花一个来回 pc_see 看一眼
     //   用的是做完以后反正要看的那一眼（只重看变了的地方），不多截屏
     const AFTER = new Set(["pc_type", "pc_keys"]);
+    //   动手的这段时间（老师这时动手才算接手）：pc_do 自己管（只在程序真正在做的那几秒，还要独占）；本机内部的老工具整段都算、不独占；
+    //   只看不动手的不算
+    const LOOKS = new Set(["pc_do", "pc_look", "pc_listen", "pc_learned", "pc_health", "pc_speed", "pc_watch", "pc_see", "pc_ui", "pc_windows", "pc_apps", "pc_remember", "pc_plan"]);
     for (const t of T) {
-      const orig = t.run;
+      const orig = t.run, acts = !LOOKS.has(t.name);
       t.run = async (a) => {
         track(t.name);
         const snapA = AFTER.has(t.name) && sightState && sight && sight.frame() ? visSnap() : null;
         toolDepth++;
+        if (acts) await hand.run(true, { grab: false });
         try {
           const r = await orig(a);
           try { troubleNote(t.name, r); } catch (e) {}
@@ -2523,7 +2627,7 @@ function create(o = {}) {
           return r;
         }
         catch (e) { if (e && (e.code === "INTERRUPTED" || e.code === "CANCELLED")) return interrupted(e); throw e; }   // 老师接手了：等老师做完，告诉大模型看懂了什么
-        finally { toolDepth = Math.max(0, toolDepth - 1); if (!toolDepth) try { mind.settle(); } catch (e) {} }   // 做完了：小窗趁大模型想下一步的时候画
+        finally { if (acts) await hand.run(false, { grab: false }); toolDepth = Math.max(0, toolDepth - 1); if (!toolDepth) try { mind.settle(); } catch (e) {} }   // 做完了：小窗趁大模型想下一步的时候画
       };
     }
     return T;

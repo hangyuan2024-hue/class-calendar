@@ -13,13 +13,22 @@
 //     双击 第一首歌
 "use strict";
 
-// 动作：中文、英文，和「大脑」用的短写（core/brain.js：o f c dc rc t k s w ?）
+// 动作：中文、英文，和「大脑」用的短写（core/brain.js：o f c dc rc dr t k s w ?；前面可加 ctrl / shift / alt）
 const ACTS = {
   open: /^(打开|启动|运行|open|launch|o)$/i, focus: /^(切换到|切换|切到|focus|switch|f)$/i,
   click: /^(点击|点|单击|click|tap|c)$/i, double: /^(双击|double|dblclick|dc)$/i, right: /^(右键|右击|右键点击|rightclick|right|rc)$/i,
+  drag: /^(拖|拖动|拖到|drag|dr)$/i,
   type: /^(输入|打字|填写|填|type|input|t)$/i, keys: /^(按键|按|快捷键|keys|key|press|k)$/i, scroll: /^(滚动|滚|scroll|s)$/i,
   wait: /^(等待|等|wait|w)$/i, check: /^(确认|检查|核对|check|assert|\?)$/i,
 };
+// 写在动作前面的修饰键：ctrl c #12（按住 Ctrl 点：多选）、shift c #20（连选）、ctrl dr …（复制着拖）
+const MODS = /^(ctrl|control|shift|alt)(\+(ctrl|control|shift|alt))*$/i;
+// 拖到哪：另一个东西（#30、"文字"、S1），或者按截图的像素挪：+200,0 / -40,+80
+const BY = /^([+-]\d+)\s*,\s*([+-]?\d+)$/;
+// 目标后面带 @0.7 / @0.7,0.2：这个东西里从左往右 70%（从上往下 20%）的地方（进度条、滑块、一长条里的某一处）
+const AT = /^(.*?)@(0?\.\d+|[01](?:\.0+)?)(?:\s*,\s*(0?\.\d+|[01](?:\.0+)?))?$/;
+function splitAt(t) { const m = String(t || "").match(AT); return m ? { t: m[1].trim(), fx: +m[2], fy: m[3] != null ? +m[3] : null } : { t: String(t || ""), fx: null, fy: null }; }
+function pointOf(r, sp) { if (sp.fx == null || !r.box) return { x: r.x, y: r.y }; return { x: r.box.x + r.box.w * sp.fx, y: r.box.y + r.box.h * (sp.fy == null ? 0.5 : sp.fy) }; }
 // 「+"字"」= 出现、「-"字"」= 消失（短写）；后面可跟「 5s」等几秒
 const APPEAR = /^([+-])\s*(.+?)(?:\s+(\d+(?:\.\d+)?)\s*s)?$/i;
 const unq = (s) => String(s || "").trim().replace(/^["“「『]|["”」』]$/g, "");
@@ -36,8 +45,13 @@ function parseLine(line) {
   return st0 && expect ? { ...st0, ...expect } : st0;
 }
 function parseLine0(s) {
-  const m = s.match(/^(\S+)\s*(.*)$/); if (!m) return null;
-  const head = m[1], rest = m[2].trim();
+  let m = s.match(/^(\S+)\s*(.*)$/); if (!m) return null;
+  let mods = null;
+  if (MODS.test(m[1]) && m[2]) { mods = m[1].toLowerCase().replace(/control/g, "ctrl").split("+"); m = m[2].trim().match(/^(\S+)\s*(.*)$/); if (!m) return null; }
+  const st0 = parseLine1(m[1], m[2].trim(), m[0]);
+  return st0 && mods && (st0.act === "click" || st0.act === "drag") ? { ...st0, mods } : st0;
+}
+function parseLine1(head, rest, s) {
   const act = Object.keys(ACTS).find((k) => ACTS[k].test(head));
   if (!act) return { act: "click", target: unq(s) };   // 没写动作：当成点它
   const step = { act: act === "double" ? "click" : act === "right" ? "click" : act };
@@ -51,6 +65,10 @@ function parseLine0(s) {
     if (quoted) { step.text = quoted[1]; if (quoted[2]) step.into = unq(quoted[2]); }
     else if (into && into[1]) { step.text = unq(into[1]); step.into = unq(into[2]); }
     else step.text = unq(r);
+  } else if (act === "drag") {
+    const t = rest.match(/^(.+?)\s*(?:>|→|到)\s*(.+)$/);
+    if (!t) step.target = unq(rest);
+    else { step.target = unq(t[1]); const by = t[2].trim().match(BY); if (by) step.by = { dx: +by[1], dy: +by[2] }; else step.to = unq(t[2]); }
   } else if (act === "keys") {
     const t = rest.match(/^(.+?)\s*(\d+)\s*(?:次|x)$/i); step.keys = t ? t[1].trim() : rest; if (t) step.times = +t[2];
   } else if (act === "scroll") {
@@ -84,7 +102,7 @@ function normStep(x) {
   if (!x || typeof x !== "object") return null;
   const a = String(x.act || x.action || x.do || "").toLowerCase();
   const act = { double_click: "click", dblclick: "click", doubleclick: "click", right_click: "click", press: "keys", key: "keys", hotkey: "keys", input: "type", launch: "open", switch: "focus", assert: "check" }[a] || a;
-  if (!["open", "focus", "click", "type", "keys", "scroll", "wait", "check"].includes(act)) return null;
+  if (!["open", "focus", "click", "drag", "type", "keys", "scroll", "wait", "check"].includes(act)) return null;
   const st = { ...x, act };
   if (/double/.test(a)) st.double = true; if (/right/.test(a)) st.button = "right";
   if (st.expect && typeof st.expect === "string") { const t = parseLine("等待 " + st.expect); if (t) { if (t.appear) st.expectAppear = t.appear; if (t.gone) st.expectGone = t.gone; } }
@@ -113,6 +131,14 @@ async function run(plan, env, o = {}) {
       await sleep(Math.min(400, Math.max(120, ms / 20)));
     }
   };
+  // 找目标：找不到等一下再找一次（界面可能还没出来）；拿不准不动手
+  const findIt = async (target, hint, risky) => {
+    let r = await env.find(target, hint);
+    if (!r.found) { await env.settle({ max: 1500 }); r = await env.find(target, hint); }
+    if (!r.found) throw new Error(`没找到「${target}」：${r.why || r.note || ""}`);
+    if (r.sure === false && !risky) throw new Error(`找到一个像「${target}」的，但拿不准，没动它（${r.why || ""}）`);
+    return r;
+  };
   for (let i = 0; i < steps.length; i++) {
     if (env.stopped && env.stopped()) { out.error = "老师点了停下"; break; }
     const st = Object.fromEntries(Object.entries(steps[i]).map(([k, v]) => [k, fill(v, vars)]));
@@ -123,17 +149,27 @@ async function run(plan, env, o = {}) {
       else if (st.act === "focus") { await env.focus(st.target); await env.settle({ max: 1500 }); rec.ok = true; }
       else if (st.act === "type" && st.into && env.typeInto) { await env.typeInto(st.text, st.into, !!st.enter); rec.ok = true; }   // 往哪打字：交给最会打字的那一个（找框、关输入法、核对字进去了）
       else if (st.act === "click" || (st.act === "type" && st.into)) {
-        const target = st.act === "click" ? st.target : st.into;
+        const target = st.act === "click" ? st.target : st.into, sp = splitAt(target);
         const hint = (o.hints || [])[i] ? Object.fromEntries(Object.entries(o.hints[i]).map(([k, v]) => [k, fill(v, vars)])) : null;
-        let r = await env.find(target, hint);
-        if (!r.found) { await env.settle({ max: 1500 }); r = await env.find(target, hint); }   // 可能界面还没出来：等一下再找一次
-        if (!r.found) throw new Error(`没找到「${target}」：${r.why || r.note || ""}`);
-        if (r.sure === false && !st.risky) throw new Error(`找到一个像「${target}」的，但拿不准，没点（${r.why || ""}）`);
-        const c = await env.click(r.x, r.y, { double: !!st.double, button: st.button, target });
-        rec.at = { x: Math.round(r.x * 1000), y: Math.round(r.y * 1000) }; rec.how = r.how;
-        out.trace[i] = { target, el: r.el ? { label: r.el.label || "", kind: r.el.kind } : null, x: r.x, y: r.y, rel: r.rel || null };
-        if (c && c.changed === false && st.act === "click" && !st.expectAppear && !st.expectGone && !st.nochange) throw new Error(`点了「${target}」，但画面一点没变（多半没点中，或者软件不认模拟点击）`);
+        const r = await findIt(sp.t, hint, st.risky);
+        const p = pointOf(r, sp);
+        const c = await env.click(p.x, p.y, { double: !!st.double, button: st.button, target, mods: st.mods });
+        rec.at = { x: Math.round(p.x * 1000), y: Math.round(p.y * 1000) }; rec.how = r.how;
+        out.trace[i] = { target, el: r.el ? { label: r.el.label || "", kind: r.el.kind } : null, x: p.x, y: p.y, rel: r.rel || null };
+        if (c && c.note) rec.why = c.note;
+        if (c && c.changed === false && st.act === "click" && !st.expectAppear && !st.expectGone && !st.nochange) throw new Error(`点了「${target}」，但画面一点没变：${c.why || "多半没点中，或者软件不认模拟点击"}`);
         if (st.act === "type") { await sleep(120); await env.type(st.text); if (st.enter) { await sleep(80); await env.keys("enter"); } await env.settle({ max: 2500 }); }
+        rec.ok = true;
+      } else if (st.act === "drag") {
+        if (!env.drag) throw new Error("这台电脑上还不会拖");
+        if (!st.to && !st.by) throw new Error(`拖「${st.target}」到哪？写成 dr ${st.target} > #编号 或 dr ${st.target} > +200,0`);
+        const a = splitAt(st.target), r0 = await findIt(a.t, null, st.risky), p0 = pointOf(r0, a);
+        let to = st.by || null;
+        if (!to) { const b = splitAt(st.to), r1 = await findIt(b.t, null, st.risky); to = pointOf(r1, b); }
+        const c = await env.drag(p0.x, p0.y, to, { target: st.target, to: st.to || "", mods: st.mods });
+        rec.at = { x: Math.round(p0.x * 1000), y: Math.round(p0.y * 1000) };
+        if (c && c.note) rec.why = c.note;
+        if (c && c.changed === false && !st.expectAppear && !st.expectGone) throw new Error(`拖「${st.target}」：${c.why || "画面一点没变"}`);
         rec.ok = true;
       } else if (st.act === "type") { await env.type(st.text); if (st.enter) { await sleep(80); await env.keys("enter"); } await env.settle({ max: 2500 }); rec.ok = true; }
       else if (st.act === "keys") { for (let k = 0; k < Math.max(1, Math.min(20, st.times || 1)); k++) { await env.keys(st.keys); await sleep(90); } await env.settle({ max: 2000 }); rec.ok = true; }

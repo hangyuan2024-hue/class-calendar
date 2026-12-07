@@ -6,6 +6,7 @@
      core/hand.js 通过 window.lgIntent({ op, ... }) 告诉这里画什么：
        show（click / keys / type / scroll）、fire（按下去闪一下）、clear、countdown / countdown-end、toast、plan、
        redraw（它眼里的这一屏：把它按自己的理解画的 SVG 半透明叠在真窗口上，没看懂的地方橙色框；SVG 先净化再放）
+       grab（独占开着：底下一直亮「连按两下 Esc 马上拿回」）
        ghost / ghost-end（经验对照：把学到的东西按位置画在真窗口上，白 = 可信、黄 = 拿不准、红 = 老出错，和真界面一比就知道哪个学歪了） -->
 <style>
   :root { --c: #4dabf7; --ink: #0f1d33; }
@@ -52,6 +53,10 @@
   .plan li.now { color: #fff; font-weight: 700; } .plan li.now::before { background: var(--c); color: var(--ink); }
   .burst { position: fixed; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; border: 3px solid var(--c); animation: burst .35s ease-out forwards; }
   @keyframes burst { to { transform: scale(3.2); opacity: 0; } }
+  .grab { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 9px; padding: 7px 14px; border-radius: 999px;
+    background: rgba(15, 29, 51, .9); border: 1px solid rgba(77,171,247,.55); font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: 0 8px 22px rgba(0,0,0,.3); }
+  .grab i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px rgba(77,171,247,.25); animation: blink 1.2s steps(1) infinite; }
+  .grab kbd { font: inherit; font-weight: 800; padding: 1px 7px; border-radius: 6px; background: #fff; color: #17263d; }
   .ghost { position: fixed; border: 2px solid #e9edf2; border-radius: 5px; background: rgba(233,237,242,.07); box-shadow: 0 0 0 1px rgba(5,6,7,.55); }
   .ghost.mid { border-color: #f3c34b; border-style: dashed; background: rgba(243,195,75,.08); } .ghost.bad { border-color: #ff5a5f; border-style: dashed; background: rgba(255,90,95,.1); }
   .ghost b { position: absolute; left: -2px; top: -20px; padding: 1px 6px; border-radius: 4px; background: rgba(5,6,7,.86); color: #e9edf2; font-size: 11px; font-weight: 600; white-space: nowrap; }
@@ -127,6 +132,8 @@
       shown.push(mk("dot", { left: px(x), top: px(y) }));
       if (ev.kind === "scroll") shown.push(mk("pill", { left: px(x + 30), top: px(y - 16) }, ev.dir === "up" ? "↑ 往上滚" : "↓ 往下滚"));
       trail(ev.from, x, y);
+      // 拖：按住的地方一个圈，放下的地方一个点，中间一条虚线（拖去哪看得见）
+      if (ev.kind === "drag" && ev.to) { const tx = ev.to.x * W(), ty = ev.to.y * H(); shown.push(mk("dot", { left: px(tx), top: px(ty) }), mk("ring", { left: px(tx), top: px(ty), width: px(26), height: px(26) })); trail({ x: ev.x, y: ev.y }, tx, ty); }
       pill(ev, x, y, r + 10, frame && { l: Math.min(frame.l, x - r - 6), t: Math.min(frame.t, y - r - 6), r: Math.max(frame.r, x + r + 6), b: Math.max(frame.b, y + r + 6) });
     } else if (ev.kind === "keys") {
       const box = mk("keys", {});
@@ -224,6 +231,17 @@
     ghostEls.push(h);
     ghostT = setTimeout(ghostEnd, Math.max(2000, Math.min(60000, ev.ms || 12000)));
   }
+  // 独占：捞小智在动手时一直亮着，告诉老师怎么马上拿回鼠标键盘
+  let grabEl = null;
+  function grab(ev) {
+    if (!ev.on) { if (grabEl) { grabEl.remove(); grabEl = null; } return; }
+    if (grabEl) return;
+    grabEl = mk("grab", {}, null, FX);
+    grabEl.appendChild(document.createElement("i"));
+    grabEl.appendChild(document.createTextNode("捞小智在操作，鼠标键盘先交给它 · 连按两下 "));
+    const k = document.createElement("kbd"); k.textContent = "Esc"; grabEl.appendChild(k);
+    grabEl.appendChild(document.createTextNode(" 马上拿回"));
+  }
   function clearAll() { clearShow(); endCount(); ghostEnd(); if (planEl) { planEl.remove(); planEl = null; } if (toastEl) { toastEl.remove(); toastEl = null; } last = null; }
   window.lgIntent = (ev) => {
     try {
@@ -238,6 +256,7 @@
       else if (ev.op === "ghost") ghost(ev);
       else if (ev.op === "redraw") redraw(ev);
       else if (ev.op === "ghost-end") ghostEnd();
+      else if (ev.op === "grab") grab(ev);
     } catch (e) {}
   };
 })();

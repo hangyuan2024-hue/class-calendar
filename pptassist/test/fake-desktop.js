@@ -63,6 +63,8 @@ function create(opt = {}) {
   const WECHAT = opt.app === "wechat", TITLE = WECHAT ? "微信" : "酷狗音乐";
   const G = opt.glyphs || null, T0 = Date.now();   // 图标照真的样子画、有悬停和提示
   const GLYPH_OF = { 搜索: "search", 设置: "settings", 播放: "play", 暂停: "pause", 收藏: "like", 上一首: "prev", 下一首: "next", 表情: "emoji", 文件: "folder", 语音: "volume" };
+  Object.assign(st, { sw: {}, cover: null, coverClicks: 0, dropped: 0, uiaDos: 0 });
+  Object.assign(st, { grab: false, grabUntil: 0, escAt: 0, swallowed: 0, grabLog: [], seek: 0.1, seekDrags: 0, seekClicks: 0, edrag: null, picked: new Set(), anchor: null, shift: false });
   Object.assign(st, { menu: null, wsettings: false, winfo: false, emoji: false, wside: "", adClosed: false, adPop: !!opt.adPopup, hoverKey: "", hoverSince: 0 });
   // 会话很多（opt.chats）：列表要往下滚才看得到后面的（「文件传输助手」常在下面）；{ name, msgs } 可以带语音消息 { me:false, voice:{ secs, text } }
   if (opt.chats) { st.chats = {}; for (const c of opt.chats) { const nm = typeof c === "string" ? c : c.name; st.chats[nm] = typeof c === "string" ? [{ me: false, text: "好的" }] : (c.msgs || []).slice(); } st.chat = Object.keys(st.chats)[0]; }
@@ -138,9 +140,11 @@ function create(opt = {}) {
         const play = () => later(() => { if (gray) { st.modal = { title: "歌曲暂无音源", sub: "暂时听不了这首歌", btn: "查看歌曲评论", song: s[0] }; st.modals++; } else { st.playing = s; st.paused = false; } });
         // opt.rowHover：真酷狗那样——鼠标停在哪一行，那一行整行变深，行尾冒出几个按钮把长歌名挡掉半截（认出来的字跟着变）
         const hov = opt.rowHover && (() => { const c = lcur(); return c.x >= mx - 10 && c.x < mx + 990 && c.y >= y && c.y < y + 40; })();
-        add({ kind: "panel", x: mx - 10, y, w: 1000, h: 40, color: hov ? [226, 232, 240] : i % 2 ? [242, 242, 242] : [250, 250, 250], dbl: play });
+        // opt.select：单击选中一行，按住 Ctrl 点再加一行（再点一次去掉），按住 Shift 点选一段（st.picked 是选中的行号）
+        const pick = opt.select ? () => { if (st.shift && st.anchor != null) { st.picked = new Set(); for (let k = Math.min(st.anchor, i); k <= Math.max(st.anchor, i); k++) st.picked.add(k); } else if (st.ctrl) { if (st.picked.has(i)) st.picked.delete(i); else st.picked.add(i); st.anchor = i; } else { st.picked = new Set([i]); st.anchor = i; } } : undefined;
+        add({ kind: "panel", x: mx - 10, y, w: 1000, h: 40, color: st.picked.has(i) ? [205, 225, 250] : hov ? [226, 232, 240] : i % 2 ? [242, 242, 242] : [250, 250, 250], dbl: play, click: pick });
         add({ kind: "text", text: String(i + 1), x: mx + 6, y: y + 12, size: 14, color: [150, 150, 150] });
-        add({ kind: "text", text: hov && [...s[0]].length > 4 ? [...s[0]].slice(0, 4).join("") + "…" : s[0], x: mx + 50, y: y + 12, size: 15, color: gray ? [168, 168, 168] : on ? [40, 120, 230] : [30, 30, 30], dbl: play });
+        add({ kind: "text", text: hov && [...s[0]].length > 4 ? [...s[0]].slice(0, 4).join("") + "…" : s[0], x: mx + 50, y: y + 12, size: 15, color: gray ? [168, 168, 168] : on ? [40, 120, 230] : [30, 30, 30], dbl: play, click: pick });
         if (hov) add({ kind: "icon", name: "更多", shape: "ring", x: mx + 50 + 4 * 15 + 24, y: y + 11, w: 18, h: 18, color: [90, 90, 90], click: () => {} });
         add({ kind: "text", text: s[1], x: mx + 290, y: y + 12, size: 14, color: [90, 90, 90] });
         add({ kind: "text", text: s[2], x: mx + 450, y: y + 12, size: 14, color: [90, 90, 90] });
@@ -148,7 +152,19 @@ function create(opt = {}) {
         add({ kind: "icon", name: "播放", shape: "tri", x: mx + 790, y: y + 10, w: 20, h: 20, color: [20, 180, 80], click: play });
         add({ kind: "icon", name: "收藏", shape: "ring", x: mx + 830, y: y + 11, w: 18, h: 18, color: [200, 80, 80], click: () => {} });
       });
-    } else add({ kind: "text", text: st.page === "settings" ? "设置" : st.page === "ad" ? st.pageName || "会员活动页" : st.pageName || "我的音乐", x: mx, y: my, size: 20, color: [30, 30, 30] });
+    } else if (st.page === "settings") {
+      add({ kind: "text", text: "设置", x: mx, y: my, size: 20, color: [30, 30, 30] });
+      // 一行一个开关（整行是一个控件：点字、点开关都行）。opt.uiaOnly：这几个开关鼠标点不动，只认控件自己的接口（像 Windows 设置里有的开关）；
+      //   opt.disabled：这几行软件说是禁用的，点了没反应
+      [["桌面歌词", "lyrics"], ["开机启动", "boot"], ["清除缓存", "clear"]].forEach(([t, k], i) => {
+        const y = my + 60 + i * 56, off = (opt.disabled || []).includes(t), on = !!st.sw[k];
+        const flip = () => { if (!off && !(opt.uiaOnly || []).includes(t)) st.sw[k] = !st.sw[k]; };
+        add({ kind: "panel", x: mx, y, w: 600, h: 44, color: [246, 246, 246], click: flip, uia: { type: "Button", name: t, en: !off, tg: () => (st.sw[k] ? "on" : "off"), flip: () => { st.sw[k] = !st.sw[k]; } } });
+        add({ kind: "text", text: t, x: mx + 16, y: y + 14, size: 15, color: off ? [170, 170, 170] : [30, 30, 30], click: flip });
+        add({ kind: "panel", x: mx + 530, y: y + 12, w: 44, h: 20, color: on ? [40, 120, 230] : [200, 200, 200], click: flip });
+        add({ kind: "panel", x: on ? mx + 554 : mx + 532, y: y + 14, w: 16, h: 16, color: [255, 255, 255], click: flip });
+      });
+    } else add({ kind: "text", text: st.page === "ad" ? st.pageName || "会员活动页" : st.pageName || "我的音乐", x: mx, y: my, size: 20, color: [30, 30, 30] });
     // 底部播放条
     const by = WIN.y + WIN.h - 70;
     add({ kind: "panel", x: WIN.x, y: by, w: WIN.w, h: 70, color: [45, 45, 45] });
@@ -158,6 +174,13 @@ function create(opt = {}) {
     // 正在放的歌的封面（每首歌颜色不同：换歌时画面真的会变）
     if (st.playing) { const k = Math.max(0, SONGS.findIndex((x) => x[0] === st.playing[0])); add({ kind: "panel", x: WIN.x + 606, y: by + 15, w: 40, h: 40, color: [(k * 67 + 40) % 256, (k * 113 + 90) % 256, (k * 29 + 160) % 256] }); }
     add({ kind: "text", text: st.playing ? "正在播放：" + st.playing[0] + " - " + st.playing[1] : "未在播放", x: WIN.x + 660, y: by + 28, size: 14, color: [235, 235, 235] });
+    // 进度条：按住圆点拖到哪就放到哪（st.seek 0～1）；在条上点一下也跳过去。opt.dragMoves：这个软件要按住挪够几下才认是拖（有的软件挑剔）
+    if (st.playing) {
+      const tx = WIN.x + 880, tw = 280, ty = by + 34, at = (fx) => Math.max(0, Math.min(1, ((XF ? ux(fx * (SW - 1)) : fx * (W - 1)) - tx) / tw));
+      add({ kind: "panel", x: tx, y: ty - 3, w: tw, h: 6, color: [110, 110, 110], click: () => { st.seek = at(st.cur.x); st.seekClicks++; } });
+      add({ kind: "panel", x: tx, y: ty - 3, w: Math.max(1, Math.round(tw * st.seek)), h: 6, color: [40, 160, 255] });
+      add({ kind: "icon", name: "进度", shape: "disc", x: tx + Math.round(tw * st.seek) - 7, y: ty - 7, w: 14, h: 14, color: [250, 250, 250], drag: (fx) => { st.seek = at(fx); st.seekDrags++; } });
+    }
     // 「歌曲暂无音源」：右边内容区整片压暗（侧边栏、标题栏、播放条不压），中间一个白框；罩子底下点了没用
     if (G && st.menu === "main") {
       const qx = WIN.x + 960, qy = WIN.y + 46;
@@ -185,8 +208,10 @@ function create(opt = {}) {
       add({ kind: "text", text: st.modal.btn, x: px + pw / 2 - 45, y: py + 141, size: 15, color: [255, 255, 255] });
       add({ kind: "text", text: "×", x: px + pw - 34, y: py + 14, size: 18, color: [120, 120, 120], click: () => later(() => { st.modal = null; }) });
     }
-    const L3 = hoverFx(L);
-    return XF ? L3.map(xform) : L3;
+    const L3 = hoverFx(L), L4 = XF ? L3.map(xform) : L3;
+    // 别的软件的通知盖在上面（屏幕坐标）：画在最上面
+    if (st.cover) { const C = st.cover; L4.push({ kind: "panel", x: C.x, y: C.y, w: C.w, h: C.h, color: [40, 44, 52] }, { kind: "text", text: C.title + " 新消息", x: C.x + 14, y: C.y + 14, size: 14, color: [240, 240, 240] }); }
+    return L4;
   }
   // 鼠标停在一个能点的图标 / 按钮 / 菜单项上：它的底色变亮（深色背景上）或变暗（浅色背景上）；停够 0.6 秒，旁边冒出提示
   function hoverFx(L) {
@@ -475,6 +500,8 @@ function create(opt = {}) {
     else if (vk === 38) { if (!st.wmax) maxToggle(); }
     else if (vk === 40) { if (st.wmax || st.wsnap) { st.wmax = false; st.wsnap = null; if (st.wprev) Object.assign(WP, st.wprev); } else st.wmin = true; }
   }
+  // 落点上最上面的、能点或能拖的那一个（拖东西从这里认：进度条的圆点压在条上面）
+  const hitAny = (px, py) => { const L = layout(); for (let i = L.length - 1; i >= 0; i--) { const w = L[i], ww = w.kind === "text" ? textW(w.text, w.size) : w.w, hh = w.kind === "text" ? w.size : w.h; if (px >= w.x && px <= w.x + ww && py >= w.y && py <= w.y + hh && (w.click || w.drag)) return w; } return null; };
   const hit = (px, py, dbl) => { const L = layout(); for (let i = L.length - 1; i >= 0; i--) { const w = L[i], ww = w.kind === "text" ? textW(w.text, w.size) : w.w, hh = w.kind === "text" ? w.size : w.h; if (px >= w.x && px <= w.x + ww && py >= w.y && py <= w.y + hh && (dbl ? w.dbl : w.click)) return w; } return null; };
 
   const drv = {
@@ -500,7 +527,22 @@ function create(opt = {}) {
     // 软件还活着吗：st.hung 时说没响应（1 好好的 / 0 没响应）
     alive: async () => { st.aliveCalls++; return st.hung ? 0 : 1; },
     // 手
-    handCaps: async () => ({ overlay: opt.overlay !== false, captureSafe: opt.captureSafe !== false, hooks: opt.hooks !== false }),
+    handCaps: async () => ({ overlay: opt.overlay !== false, captureSafe: opt.captureSafe !== false, hooks: opt.hooks !== false, hold: opt.grab !== false }),
+    // 独占：和真钩子一样——开着时老师的手不往下传（松开放过），连按两下 Esc 交还（推「brake」），到点没续自己松开（推「grab-end」）
+    // 落点下面是谁：st.cover 盖着的地方是别的软件（不是前台那个）；opt.elevated：整个窗口是管理员身份；uia：那一点上带 uia 的控件
+    hit: async (p) => {
+      flush(); const px = p.x * (SW - 1), py = p.y * (SH - 1), C = st.cover, inCov = !!C && px >= C.x && px <= C.x + C.w && py >= C.y && py <= C.y + C.h;
+      let u = null;
+      if (p.uia && !inCov) { const L = layout(); for (let i = L.length - 1; i >= 0; i--) { const w = L[i]; if (!w.uia) continue; const ww = w.kind === "text" ? textW(w.text, w.size) : w.w, hh = w.kind === "text" ? w.size : w.h; if (px >= w.x && px <= w.x + ww && py >= w.y && py <= w.y + hh) { u = { type: w.uia.type || "Button", name: w.uia.name || "", en: w.uia.en !== false, ...(w.uia.tg ? { tg: w.uia.tg() } : {}), pbox: { x: w.x / (SW - 1), y: w.y / (SH - 1), w: ww / (SW - 1), h: hh / (SH - 1) } }; break; } } }
+      return { hwnd: inCov ? 99 : 7, pid: inCov ? 4242 : 1000, fg: !inCov, fgSame: !inCov, top: inCov, title: inCov ? C.title : opt.appName || (WECHAT ? "微信" : "酷狗音乐"), cls: "", shape: shapeAt(st.cur), elev: opt.elevated ? 1 : 0, selfElev: 0, ...(p.uia ? { uia: u || { type: "Pane", name: "", en: true, pbox: null } } : {}) };
+    },
+    uiaDo: async (p) => {
+      st.uiaDos++; if (opt.elevated) return { ok: false, err: "denied" };
+      const px = p.x * (SW - 1), py = p.y * (SH - 1), L = layout();
+      for (let i = L.length - 1; i >= 0; i--) { const w = L[i]; if (!w.uia) continue; if (px >= w.x && px <= w.x + w.w && py >= w.y && py <= w.y + w.h) { if (w.uia.en === false) return { ok: false, err: "disabled" }; if (p.act !== "toggle" || !w.uia.tg) return { ok: false, err: "none" }; const before = w.uia.tg(); w.uia.flip(); return { ok: true, before, after: w.uia.tg() }; } }
+      return { ok: false, err: "none" };
+    },
+    hold: async (on, ms) => { st.grab = !!on; st.grabUntil = Date.now() + (ms || 20000); st.escAt = 0; st.grabLog.push(!!on); return true; },
     setOverlay: (on) => { opt.overlay = !!on; return !!on; }, setHooks: (on) => { opt.hooks = !!on; if (!on) st.watching = false; return !!on; },
     health: () => ({ fake: true, overlay: opt.overlay !== false ? "开着" : "关掉了" }),
     intent: (ev) => { st.intents.push({ ...ev, t: Date.now() }); return true; },
@@ -532,6 +574,10 @@ function create(opt = {}) {
       const downs = [];
       for (const e of ev) {
         if (e.t === "move" || e.t === "moveq" || e.t === "down") st.cur = { x: e.x, y: e.y };
+        // 拖东西（进度条圆点这种 drag 的）：按下记住，按住挪过 4 像素（还要挪够 opt.dragMoves 下）才算拖，松开放到那儿；没拖开就是点
+        if ((e.t === "move" || e.t === "moveq") && st.edrag) { const D = st.edrag, px = e.x * (SW - 1), py = e.y * (SH - 1); D.n++; if (Math.hypot(px - D.sx, py - D.sy) >= 4 && D.n >= (opt.dragMoves || 1)) D.on = true; continue; }
+        if (e.t === "up" && st.edrag) { const D = st.edrag; st.edrag = null; if (D.on) D.w.drag(e.x); else if (D.w.click) D.w.click(); continue; }
+        if (e.t === "down" && e.b === 0 && !st.drag) { const w0 = hitAny(e.x * (SW - 1), e.y * (SH - 1)); if (w0 && w0.drag) { st.edrag = { w: w0, sx: e.x * (SW - 1), sy: e.y * (SH - 1), n: 0, on: false }; continue; } }
         if ((e.t === "move" || e.t === "moveq") && st.drag) { dragMove(e.x * (SW - 1), e.y * (SH - 1)); continue; }
         if (e.t === "up" && st.drag) { dragEnd(); continue; }
         if (e.t === "down" && e.b === 0) {
@@ -540,10 +586,13 @@ function create(opt = {}) {
           if (inBand(px, py) && !hit(px, py, false) && st.lastBand && t - st.lastBand.t < 500 && Math.hypot(px - st.lastBand.px, py - st.lastBand.py) < 8) { st.lastBand = null; st.drag = null; later(() => maxToggle()); continue; }
           if (dragStart(px, py)) { if (st.drag.kind === "move") st.lastBand = { px, py, t }; continue; }
         }
-        if (e.t === "down") downs.push({ px: e.x * (SW - 1), py: e.y * (SH - 1) });
+        if (e.t === "down" && opt.elevated) { st.dropped++; continue; }   // 管理员身份的窗口：Windows 悄悄扔掉普通程序的点击（不报错）
+        if (e.t === "down" && st.cover) { const C = st.cover, px = e.x * (SW - 1), py = e.y * (SH - 1); if (px >= C.x && px <= C.x + C.w && py >= C.y && py <= C.y + C.h) { st.coverClicks++; continue; } }   // 点到盖在上面的别的软件
+        if (e.t === "down") downs.push({ px: e.x * (SW - 1), py: e.y * (SH - 1), ctrl: st.ctrl, shift: st.shift });   // 按下那一刻按着哪些修饰键（真软件就看这一刻）
         else if (e.t === "text") { if (st.focused) { const s = garble(e.s); later(() => edit((v) => v + s), 30); } }
         else if (e.t === "wheel") { st.wheels++; wheel(e.d); }
         else if (e.t === "key" && e.vk === 17) st.ctrl = !!e.down;
+        else if (e.t === "key" && e.vk === 16) st.shift = !!e.down;
         else if (e.t === "key" && e.vk === 91) st.winKey = !!e.down;
         else if (e.t === "key" && e.down && st.winKey && [37, 38, 39, 40].includes(e.vk)) winKey(e.vk);
         else if (e.t === "key" && e.down) key(e.vk);
@@ -554,10 +603,10 @@ function create(opt = {}) {
         if (st.focused && !(w && w.kind === "input")) st.focused = false;
         if (st.menu && !(w && (w.menuItem || w.menuBtn))) st.menu = null;
         if (st.emoji && !(w && (w.popup || w.name === "表情"))) st.emoji = false;
-        if (w) (downs.length > 1 && w.dbl ? w.dbl : w.click)();
+        if (w) { const keep = { ctrl: st.ctrl, shift: st.shift }; st.ctrl = !!d.ctrl; st.shift = !!d.shift; try { (downs.length > 1 && w.dbl ? w.dbl : w.click)(); } finally { Object.assign(st, keep); } }
       }
       if (G && ev.some((e) => e.t === "move" || e.t === "moveq")) layout();   // 鼠标挪了：从现在开始算停了多久（提示要停 0.6 秒才冒出来）
-      return { sent: ev.length, failed: 0, err: 0, moveMiss: 0, cursor: { x: 0.5, y: 0.5 }, fgElev: 0, selfElev: 0 };
+      return { sent: ev.length, failed: 0, err: 0, moveMiss: 0, cursor: { ...st.cur }, fgElev: 0, selfElev: 0 };
     },
     busy: () => {}, idle: () => {},
   };
@@ -566,6 +615,12 @@ function create(opt = {}) {
   const waitIdle = async () => { flush(); while (st.pending.length) { await new Promise((r) => setTimeout(r, 20)); flush(); } await new Promise((r) => setTimeout(r, 10)); };
   // 老师亲手动了鼠标键盘：钩子开着才报给手；同时真的作用在软件上
   function user(e) {
+    if (st.grab && Date.now() > st.grabUntil) { st.grab = false; for (const cb of listeners) cb({ k: "grab-end" }); }
+    if (st.grab && e.k !== "u") {
+      st.swallowed++;
+      if (e.k === "kd" && e.vk === 27) { const t = Date.now(); if (st.escAt && t - st.escAt < 700) { st.grab = false; st.escAt = 0; for (const cb of listeners) cb({ k: "brake" }); } else st.escAt = t; }
+      return;
+    }
     const ev = { ...e };
     if (st.watching) for (const cb of listeners) cb(ev);
     if (e.k === "d") {

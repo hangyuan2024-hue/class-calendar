@@ -79,7 +79,8 @@ async function until(fn, ms = 8000, step = 50) { const end = Date.now() + ms; wh
     const show = log.find((l) => l.e.op === "show"), clickB = inj.find((b) => b.ev.some((e) => e.t === "down"));
     assert.ok(show && show.e.kind === "click" && show.e.text === "点击「播放」" && show.e.from && show.e.x === 0.5, JSON.stringify(show && show.e));
     assert.ok(show.t <= inj[0].t, "先亮意图，再动");
-    assert.ok(inj.length >= 2 && inj[0].ev.every((e) => e.t === "move" || e.t === "sleep") && clickB.ev[0].t === "sleep", "光标先沿着路线走过去（老师看得见它往哪去），到了停一下再按");
+    const flat = inj.flatMap((b) => b.ev), iDown = flat.findIndex((e) => e.t === "down");
+    assert.ok(inj.length >= 2 && inj[0].ev.every((e) => e.t === "move" || e.t === "sleep") && flat[iDown - 1].t === "sleep" && flat[iDown - 1].ms >= 100, "光标先沿着路线走过去（老师看得见它往哪去），到了停一下再按");
     assert.ok(clickB.t - t0 >= 200 && clickB.t - t0 < 600, "预览约 0.2 秒就点：" + (clickB.t - t0) + "ms");
     const iClear = log.findIndex((l) => l.e.op === "clear");
     assert.ok(iClear > 0 && log[iClear].t <= clickB.t, "老电脑：点之前收起意图层（不然截屏会截到它）");
@@ -270,7 +271,9 @@ async function until(fn, ms = 8000, step = 50) { const end = Date.now() + ms; wh
     for (const c of clicks) { const dn = c.ev.find((e) => e.t === "down"); assert.ok(!c.first || Math.hypot(c.first.x - dn.x, c.first.y - dn.y) < 0.01, "点击那一批从目标上开始，不从起点再走：" + JSON.stringify(c.first) + " → " + JSON.stringify(dn)); }
     const paths = d.st.inputLog.filter((l) => l.kinds.length && l.kinds.every((k) => k === "move" || k === "sleep") && l.kinds.filter((k) => k === "move").length >= 3);
     assert.ok(paths.length >= 1, "光标沿着一条路线走过去（不是一下瞬移到目标）：" + JSON.stringify(d.st.inputLog.map((l) => l.kinds.join(","))).slice(0, 600));
-    for (const c of clicks) { const i = c.kinds.indexOf("down"), dwell = c.ev.slice(0, i).filter((e) => e.t === "sleep").reduce((t, e) => t + e.ms, 0); assert.ok(dwell >= 90, "到了先停一下再按（软件和人都看得见「到了」）：" + dwell + "ms"); }
+    //   停的那一下单独先发（眼睛趁这时再看一眼），按下那一批紧跟着：在整串里数按下前连着停了多久
+    const flat = d.st.inputLog.flatMap((l) => l.ev);
+    flat.forEach((e, k) => { if (e.t !== "down") return; let dwell = 0; for (let i = k - 1; i >= 0 && flat[i].t === "sleep"; i--) dwell += flat[i].ms; assert.ok(dwell >= 90, "到了先停一下再按（软件和人都看得见「到了」）：" + dwell + "ms"); });
     for (const c of clicks) { const i = c.kinds.indexOf("down"); assert.ok(c.kinds[i + 1] === "sleep" && c.kinds[i + 2] === "up", "按下以后按住几十毫秒再松（以前按下立刻松开）：" + c.kinds.join(",")); }
     const typed = d.st.inputLog.find((l) => l.kinds.filter((k) => k === "text").length === 2);
     assert.ok(typed && typed.kinds.join(",") === "text,sleep,text", "「晴天」一个字一个字打（以前一整段一瞬间涌进去）：" + (typed && typed.kinds.join(",")));

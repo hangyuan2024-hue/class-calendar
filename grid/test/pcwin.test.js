@@ -196,7 +196,11 @@ const ok = (m) => console.log("✓ " + m);
     };
     const sent = [], busy = [];
     const d3 = P.create({ platform: "win32", spawn: fake3, cacheDir: fs.mkdtempSync(path.join(require("os").tmpdir(), "pcc-")), bar: (t) => busy.push(t), hideSelf: () => busy.push("hide"), showSelf: () => busy.push("show"), intentLayer: { send: (e) => sent.push(e) }, captureSafe: true });
-    assert.deepEqual(await d3.handCaps(), { overlay: true, captureSafe: true, hooks: true });
+    assert.deepEqual(await d3.handCaps(), { overlay: true, captureSafe: true, hooks: true, hold: true });
+    // 独占：发 grab（时长夹在 1～120 秒）；没编出「摸一摸」时落点核对、直接让控件做都说不知道（null），手照常点
+    assert.ok((await d3.hold(true, 999999)) === true && got3.some((q) => q.op === "hold" && q.on === true && q.ms === 120000), "独占：发给钩子，最长两分钟");
+    assert.ok((await d3.hold(false)) === true && got3.some((q) => q.op === "hold" && q.on === false));
+    assert.ok((await d3.hit({ x: 0.5, y: 0.5, uia: true })) === null && (await d3.uiaDo({ x: 0.5, y: 0.5, act: "toggle" })) === null && !got3.some((q) => q.op === "hit" || q.op === "uiado"), "没有摸一摸：不问");
     const evs = []; d3.onUser((e) => evs.push(e));
     assert.equal(await d3.watch(true), true); assert.equal(got3.find((q) => q.op === "watch").on, true);
     out3.write('LGEV {"k":"d","b":0,"x":0.5,"y":0.25}\nLGEV {"k":"kd","vk":0,"p":1}\nLGEV 坏的\n');
@@ -334,7 +338,7 @@ const ok = (m) => console.log("✓ " + m);
       for (const m of new Set([...ps.matchAll(new RegExp(`\\[${name}\\]::(\\w+)\\(`, "g"))].map((x) => x[1]))) if (!new RegExp(`public static [\\w<>\\[\\]]+ ${m}\\(`).test(src)) bad.push(`PowerShell 调了 ${name} 里没有的方法：` + m);
       const code = src.replace(/\/\/[^\n]*/g, "");
       if (/\$"|\?\.|\bout var\b|\bnameof\(|=>\s*[^;{]*;\s*$/m.test(code)) bad.push(name + " 用了 C# 6 以后的写法（Windows PowerShell 5.1 编不了）");
-      for (const f of [...code.matchAll(/\b([A-Z]\w+)\(/g)].map((x) => x[1]).filter((f) => /^(GetCursorInfo|LoadCursor|GetGUIThreadInfo|GetForegroundWindow|GetWindowThreadProcessId|ClientToScreen|GetSystemMetrics)$/.test(f))) if (!new RegExp(`static extern [\\w]+ ${f}\\(`).test(code)) bad.push(`${name} 用了没声明的系统函数 ${f}`);
+      for (const f of [...code.matchAll(/\b([A-Z]\w+)\(/g)].map((x) => x[1]).filter((f) => /^(GetCursorInfo|LoadCursor|GetGUIThreadInfo|GetForegroundWindow|GetWindowThreadProcessId|ClientToScreen|GetSystemMetrics|WindowFromPoint|GetAncestor|GetWindowLong|GetWindowText|GetClassName)$/.test(f))) if (!new RegExp(`static extern [\\w]+ ${f}\\(`).test(code)) bad.push(`${name} 用了没声明的系统函数 ${f}`);
     }
     // COM 接口：方法的顺序就是虚表顺序，少一个、多一个都会调错（关键的几个对一下）
     const ac = /interface IAudioClient \{([\s\S]*?)\n  \}/.exec(P.EARCS)[1].match(/void (\w+)\(/g).map((x) => x.slice(5, -1));

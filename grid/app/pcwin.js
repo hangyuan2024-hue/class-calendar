@@ -81,6 +81,9 @@ public static class LgPc {
     } finally { CloseHandle(p); }
   }
   static int FgElev() { IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return -1; uint pid; GetWindowThreadProcessId(h, out pid); return Elev(pid); }
+  // 落点下面那个窗口的进程是不是管理员身份（摸一摸先告诉是哪个进程）；捞小智自己是不是
+  public static int ElevOf(long pid) { return pid <= 0 ? -1 : Elev((uint)pid); }
+  public static int SelfElev() { return selfElev; }
   public static string Stat() {
     PT c; bool g = GetCursorPos(out c);
     return "{\\"failed\\":" + failed + ",\\"err\\":" + lastErr + ",\\"moveMiss\\":" + moveMiss +
@@ -499,6 +502,21 @@ public static class LgHook {
   static readonly AutoResetEvent sig = new AutoResetEvent(false);
   static bool ctrl, alt, win, shift;
   static int lastMx = -99999, lastMy = -99999, lastMt;
+  // 独占：捞小智动手时，老师的鼠标键盘先不往下传（捞小智发的模拟输入照常走）；连按两下 Esc 马上交还（报「brake」）；
+  //   到点没续（JS 卡住、忘了关）自己松开（报「grab-end」）；松开按键、松开鼠标键照常放过，免得 Ctrl 之类的卡在按下
+  static volatile bool grab;
+  static int grabUntil, escAt;
+  public static string Hold(bool on, int ms) {
+    grabUntil = Environment.TickCount + Math.Max(1000, Math.Min(120000, ms));
+    escAt = 0; grab = on;
+    if (on) Start();
+    return "true";
+  }
+  static bool Held() {
+    if (!grab) return false;
+    if (unchecked(Environment.TickCount - grabUntil) > 0) { grab = false; Push("{\"k\":\"grab-end\"}"); return false; }
+    return true;
+  }
   static string N(double d) { return d.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture); }
 
   public static bool Running() { return running; }
@@ -547,6 +565,7 @@ public static class LgHook {
         var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL));
         if ((d.flags & 0x3u) == 0) {               // LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED：模拟的不报
           int msg = w.ToInt32();
+          if (msg != 0x202 && msg != 0x205 && msg != 0x208 && Held()) return new IntPtr(1);   // 独占：老师的手先不往下传（松开放过）
           double sw = Math.Max(1, GetSystemMetrics(0) - 1), sh = Math.Max(1, GetSystemMetrics(1) - 1);
           string xy = ",\"x\":" + N(d.x / sw) + ",\"y\":" + N(d.y / sh);
           if (msg == 0x200) {                      // 移动：60 毫秒最多报一次，或者一下挪了 40 像素以上
@@ -569,6 +588,11 @@ public static class LgHook {
           int msg = w.ToInt32();
           bool down = msg == 0x100 || msg == 0x104;
           uint vk = d.vk;
+          if (down && Held()) {                     // 独占：按下的键先不往下传；连按两下 Esc（0.7 秒内）马上交还
+            int t0 = Environment.TickCount;
+            if (vk == 27) { if (escAt != 0 && unchecked(t0 - escAt) < 700) { grab = false; escAt = 0; Push("{\"k\":\"brake\"}"); } else escAt = t0; }
+            return new IntPtr(1);
+          }
           if (vk == 17 || vk == 162 || vk == 163) ctrl = down;
           else if (vk == 18 || vk == 164 || vk == 165) alt = down;
           else if (vk == 91 || vk == 92) win = down;
@@ -698,6 +722,11 @@ public static class LgProbe {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int idx);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   // 输入法（中文输入法开着时，按 Unicode 送的字会被它截去拼音、变成乱码）：打字前关掉、打完按原样恢复
   [DllImport("imm32.dll")] static extern IntPtr ImmGetDefaultIMEWnd(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
@@ -729,13 +758,7 @@ public static class LgProbe {
   public static string At(double x, double y, bool uia) {
     var sb = new StringBuilder("{");
     double sw = Math.Max(1, GetSystemMetrics(0) - 1), sh = Math.Max(1, GetSystemMetrics(1) - 1);
-    var ci = new CURSORINFO(); ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
-    string shape = "other";
-    if (GetCursorInfo(ref ci)) {
-      if (ci.hCursor == IntPtr.Zero || (ci.flags & 1) == 0) shape = "hidden";
-      else for (int i = 0; i < IDS.Length; i++) if (LoadCursor(IntPtr.Zero, new IntPtr(IDS[i])) == ci.hCursor) { shape = NAMES[i]; break; }
-    }
-    sb.Append("\"shape\":\"").Append(shape).Append('"');
+    sb.Append("\"shape\":\"").Append(Shape()).Append('"');
     // 系统光标：用系统光标的软件才有（记事本、大多数输入框）；自己画光标的（微信）这里没有，要靠看它闪不闪
     var gi = new GUITHREADINFO(); gi.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
     uint pid; uint tid = GetWindowThreadProcessId(GetForegroundWindow(), out pid);
@@ -766,6 +789,122 @@ public static class LgProbe {
       } catch { }
     }
     return sb.Append('}').ToString();
+  }
+  static string Shape() {
+    var ci = new CURSORINFO(); ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+    if (!GetCursorInfo(ref ci)) return "other";
+    if (ci.hCursor == IntPtr.Zero || (ci.flags & 1) == 0) return "hidden";
+    for (int i = 0; i < IDS.Length; i++) if (LoadCursor(IntPtr.Zero, new IntPtr(IDS[i])) == ci.hCursor) return NAMES[i];
+    return "other";
+  }
+  static string Js(string s) {
+    if (s == null) return "\"\"";
+    var b = new StringBuilder("\"");
+    foreach (char c in s) {
+      if (c == '"') b.Append("\\\""); else if (c == '\\') b.Append("\\\\");
+      else if (c < 32) b.Append("\\u").Append(((int)c).ToString("x4"));
+      else b.Append(c);
+    }
+    return b.Append('"').ToString();
+  }
+  static string Clip(string s, int n) { if (s == null) return ""; return s.Length > n ? s.Substring(0, n) : s; }
+  static string TgName(ToggleState t) { return t == ToggleState.On ? "on" : t == ToggleState.Off ? "off" : "mixed"; }
+  static string ExName(ExpandCollapseState e) { return e == ExpandCollapseState.Collapsed ? "c" : e == ExpandCollapseState.Expanded ? "e" : e == ExpandCollapseState.PartiallyExpanded ? "p" : "l"; }
+
+  // ---------- 手的本体感觉：按下去之前，落点下面是谁 ----------
+  //   那一点最上面的顶层窗口：哪个进程的（LastPid 给 PowerShell 查是不是管理员身份）、是不是置顶、是不是前台那个软件的、标题和类名；
+  //   鼠标现在什么形状（等待的沙漏 = 软件在忙）；uia=true 再问 UI Automation 这一点上的控件：能不能用、
+  //   往上最多三层里能读回状态的（开关 tg、选中 sel、展开 ex）和能直接按的（inv）——最多等 250 毫秒，慢的软件不拖住手
+  public static uint LastPid = 0;
+  public static string Hit(double x, double y, bool uia) {
+    double sw = Math.Max(1, GetSystemMetrics(0) - 1), sh = Math.Max(1, GetSystemMetrics(1) - 1);
+    var p = new POINT(); p.x = (int)Math.Round(x * sw); p.y = (int)Math.Round(y * sh);
+    IntPtr h = WindowFromPoint(p);
+    IntPtr root = h == IntPtr.Zero ? IntPtr.Zero : GetAncestor(h, 2);
+    uint pid = 0; if (root != IntPtr.Zero) GetWindowThreadProcessId(root, out pid);
+    IntPtr fg = GetForegroundWindow(); uint fpid = 0; if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fpid);
+    LastPid = pid;
+    var t = new StringBuilder(256); var c = new StringBuilder(128);
+    if (root != IntPtr.Zero) { GetWindowText(root, t, 256); GetClassName(root, c, 128); }
+    bool top = root != IntPtr.Zero && (GetWindowLong(root, -20) & 0x8) != 0;
+    bool isFg = root != IntPtr.Zero && fg != IntPtr.Zero && root == GetAncestor(fg, 2);
+    var sb = new StringBuilder("{");
+    sb.Append("\"hwnd\":").Append(root.ToInt64()).Append(",\"pid\":").Append(pid).Append(",\"fg\":").Append(isFg ? "true" : "false")
+      .Append(",\"fgSame\":").Append(pid != 0 && pid == fpid ? "true" : "false").Append(",\"top\":").Append(top ? "true" : "false")
+      .Append(",\"title\":").Append(Js(Clip(t.ToString(), 60))).Append(",\"cls\":").Append(Js(Clip(c.ToString(), 60))).Append(",\"shape\":\"").Append(Shape()).Append('"');
+    if (uia) { string u = UiaAt(p.x, p.y, sw, sh); if (u != null) sb.Append(",\"uia\":").Append(u); }
+    return sb.Append('}').ToString();
+  }
+  static string UiaAt(int px, int py, double sw, double sh) {
+    string res = null;
+    var th = new System.Threading.Thread(new System.Threading.ThreadStart(delegate () { try { res = UiaAt0(px, py, sw, sh); } catch { res = null; } }));
+    th.IsBackground = true; th.Start();
+    return th.Join(250) ? res : null;
+  }
+  static string UiaAt0(int px, int py, double sw, double sh) {
+    var pt = new System.Windows.Point(px, py);
+    var el = AutomationElement.FromPoint(pt);
+    if (el == null) return null;
+    var ct = el.Current.ControlType;
+    var sb = new StringBuilder("{\"type\":\"");
+    sb.Append(ct != null ? ct.ProgrammaticName.Replace("ControlType.", "") : "").Append("\",\"name\":").Append(Js(Clip(el.Current.Name, 40)))
+      .Append(",\"en\":").Append(el.Current.IsEnabled ? "true" : "false").Append(",\"box\":").Append(Box(el.Current.BoundingRectangle, sw, sh));
+    var w = TreeWalker.ControlViewWalker; var cur = el; object o; bool any = false;
+    for (int k = 0; k < 4 && cur != null; k++) {
+      var r = cur.Current.BoundingRectangle;
+      if (r.IsEmpty || !r.Contains(pt)) break;
+      bool hit = false;
+      if (cur.TryGetCurrentPattern(TogglePattern.Pattern, out o)) { sb.Append(",\"tg\":\"").Append(TgName(((TogglePattern)o).Current.ToggleState)).Append('"'); hit = true; }
+      if (cur.TryGetCurrentPattern(SelectionItemPattern.Pattern, out o)) { sb.Append(",\"sel\":").Append(((SelectionItemPattern)o).Current.IsSelected ? "true" : "false"); hit = true; }
+      if (cur.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out o)) { sb.Append(",\"ex\":\"").Append(ExName(((ExpandCollapsePattern)o).Current.ExpandCollapseState)).Append('"'); hit = true; }
+      if (cur.TryGetCurrentPattern(InvokePattern.Pattern, out o)) { sb.Append(",\"inv\":true"); hit = true; }
+      if (hit) { sb.Append(",\"pbox\":").Append(Box(r, sw, sh)); any = true; break; }
+      cur = w.GetParent(cur);
+    }
+    if (!any) sb.Append(",\"pbox\":null");
+    return sb.Append('}').ToString();
+  }
+  // ---------- 不动鼠标，直接让控件做：toggle 拨开关、select 选中、expand / collapse 展开收起、invoke 按下；做完读回状态 ----------
+  //   只认落点上（往上最多三层、而且还包着这一点）的那个控件；最多等 1.5 秒（没响应的软件不拖住手）
+  public static string Do(double x, double y, string act) {
+    double sw = Math.Max(1, GetSystemMetrics(0) - 1), sh = Math.Max(1, GetSystemMetrics(1) - 1);
+    var pt = new System.Windows.Point(Math.Round(x * sw), Math.Round(y * sh));
+    string res = null;
+    var th = new System.Threading.Thread(new System.Threading.ThreadStart(delegate () {
+      try { res = Do0(pt, act, sw, sh); } catch (Exception e) { res = "{\"ok\":false,\"err\":" + Js(Clip(e.Message, 80)) + "}"; }
+    }));
+    th.IsBackground = true; th.Start();
+    return th.Join(1500) && res != null ? res : "{\"ok\":false,\"err\":\"timeout\"}";
+  }
+  static string Do0(System.Windows.Point pt, string act, double sw, double sh) {
+    AutomationPattern pat = act == "toggle" ? TogglePattern.Pattern : act == "select" ? SelectionItemPattern.Pattern : (act == "expand" || act == "collapse") ? ExpandCollapsePattern.Pattern : act == "invoke" ? InvokePattern.Pattern : null;
+    if (pat == null) return "{\"ok\":false,\"err\":\"act\"}";
+    var w = TreeWalker.ControlViewWalker; var cur = AutomationElement.FromPoint(pt); object o = null;
+    for (int k = 0; k < 4 && cur != null; k++) {
+      var r = cur.Current.BoundingRectangle;
+      if (r.IsEmpty || !r.Contains(pt)) { cur = null; break; }
+      if (cur.TryGetCurrentPattern(pat, out o)) break;
+      o = null; cur = w.GetParent(cur);
+    }
+    if (cur == null || o == null) return "{\"ok\":false,\"err\":\"none\"}";
+    if (!cur.Current.IsEnabled) return "{\"ok\":false,\"err\":\"disabled\"}";
+    string before = St(cur, act);
+    if (act == "toggle") ((TogglePattern)o).Toggle();
+    else if (act == "select") ((SelectionItemPattern)o).Select();
+    else if (act == "expand") ((ExpandCollapsePattern)o).Expand();
+    else if (act == "collapse") ((ExpandCollapsePattern)o).Collapse();
+    else ((InvokePattern)o).Invoke();
+    System.Threading.Thread.Sleep(80);
+    return "{\"ok\":true,\"before\":" + Js(before) + ",\"after\":" + Js(St(cur, act)) + ",\"box\":" + Box(cur.Current.BoundingRectangle, sw, sh) + "}";
+  }
+  static string St(AutomationElement e, string act) {
+    object o;
+    try {
+      if (act == "toggle" && e.TryGetCurrentPattern(TogglePattern.Pattern, out o)) return TgName(((TogglePattern)o).Current.ToggleState);
+      if (act == "select" && e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out o)) return ((SelectionItemPattern)o).Current.IsSelected ? "selected" : "unselected";
+      if ((act == "expand" || act == "collapse") && e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out o)) return ExName(((ExpandCollapsePattern)o).Current.ExpandCollapseState);
+    } catch { }
+    return "";
   }
 }
 `;
@@ -1207,6 +1346,9 @@ while ($true) {
       'imeoff'  { if ($script:LgProbeOk) { Reply $q.id $true ([string]([LgProbe]::ImeOff())) } else { Reply $q.id $true '-1' } }
       'imeset'  { if ($script:LgProbeOk) { Reply $q.id $true ($(if ([LgProbe]::ImeSet([int]$q.open)) { 'true' } else { 'false' })) } else { Reply $q.id $true 'false' } }
       'probe'   { if ($script:LgProbeOk) { Reply $q.id $true ([LgProbe]::At([double]$q.x, [double]$q.y, [bool]$q.uia)) } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
+      'hit'     { if ($script:LgProbeOk) { $j = [LgProbe]::Hit([double]$q.x, [double]$q.y, [bool]$q.uia); Reply $q.id $true ($j.Substring(0, $j.Length - 1) + ',"elev":' + [LgPc]::ElevOf([long][LgProbe]::LastPid) + ',"selfElev":' + [LgPc]::SelfElev() + '}') } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
+      'uiado'   { if ($script:LgProbeOk) { Reply $q.id $true ([LgProbe]::Do([double]$q.x, [double]$q.y, [string]$q.act)) } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
+      'hold'    { Reply $q.id $true ([LgHook]::Hold([bool]$q.on, [int]$q.ms)) }
       'ear'     { if ($script:LgEarOk) { if ([bool]$q.on) { Reply $q.id $true ([LgEar]::Start()) } else { Reply $q.id $true ([LgEar]::Stop()) } } else { Reply $q.id $false ('ear: ' + $script:LgEarErr) } }
       'audio'   { if ($script:LgEarOk) { Reply $q.id $true ([LgEar]::Read()) } else { Reply $q.id $false ('ear: ' + $script:LgEarErr) } }
       'clipfiles' { Reply $q.id $true (Lg-ClipFiles $q.paths) }
@@ -1588,7 +1730,7 @@ function create(o = {}) {
     // ---------- 慧眼 ----------
     caps: () => capsFn(),
     // ---------- 手 ----------
-    handCaps: async () => { const c = await capsFn(); let el = !!o.intentLayer; if (!el) { try { require("electron"); el = true; } catch (e) {} } return { overlay: isWin && el && overlayCheck(), captureSafe: captureSafe(), hooks: !!c.eye && !hooksOff }; },
+    handCaps: async () => { const c = await capsFn(); let el = !!o.intentLayer; if (!el) { try { require("electron"); el = true; } catch (e) {} } return { overlay: isWin && el && overlayCheck(), captureSafe: captureSafe(), hooks: !!c.eye && !hooksOff, hold: !!c.eye && !hooksOff }; },
     // 排查用：单独关掉 / 打开意图层、钩子（core/pc.js 的 pc_health）
     setOverlay: (on) => { if (on) { if (/关掉了/.test(overlayOff)) overlayOff = ""; } else { overlayOff = "关掉了"; intentHide(); } return !overlayOff; },
     setHooks: (on) => { hooksOff = !on; if (hooksOff) req("watch", { on: false }, 6000).catch(() => {}); return !hooksOff; },
@@ -1620,6 +1762,13 @@ function create(o = {}) {
     cursor: async () => statOf(await req("cursor", {}, 5000), 0),
     // 摸一摸：鼠标现在什么形状、系统光标在哪、（uia）这个点上的东西能不能滚 / 打字 / 点
     probe: async (p = {}) => { const c = await capsFn(); if (!c.probe) return null; return req("probe", { x: Number.isFinite(+p.x) ? +p.x : -1, y: Number.isFinite(+p.y) ? +p.y : -1, uia: !!p.uia }, 5000); },
+    // 手的本体感觉：落点下面是谁（窗口、进程是不是管理员身份、置顶、是不是前台那个软件的、鼠标形状；uia 时加上那一点的控件和它的状态）
+    //   落点下面是捞小智自己的窗口（意图层、小窗）：标 self，不当成「被别的软件挡着」
+    hit: async (p = {}) => { const c = await capsFn(); if (!c.probe) return null; const r = await req("hit", { x: +p.x || 0, y: +p.y || 0, uia: !!p.uia }, 3000); return r && r.pid === process.pid ? { ...r, self: true } : r; },
+    // 不动鼠标、直接让控件做（toggle / select / expand / collapse / invoke），回做之前和之后的状态
+    uiaDo: async (p = {}) => { const c = await capsFn(); if (!c.probe) return null; return req("uiado", { x: +p.x || 0, y: +p.y || 0, act: String(p.act || "") }, 4000); },
+    // 独占：捞小智动手时老师的鼠标键盘先不往下传（ms 内没续自己松开）；连按两下 Esc 马上交还
+    hold: async (on, ms) => { const c = await capsFn(); if (!c.eye || hooksOff) return false; return !!(await req("hold", { on: !!on, ms: Math.max(1000, Math.min(120000, ms | 0 || 20000)) }, 4000)); },
     // 听：开 / 关系统输出的回环录音；audio 取回上次以后的声音（16k 单声道）和每个软件的音量表
     listen: async (on) => { const c = await capsFn(); if (!c.ear) return { ok: false, why: "这台电脑上回环录音没编出来" }; earLast = 0; return req("ear", { on: !!on }, 8000); },
     audio: async () => decodeAudio(await req("audio", {}, 8000)),
