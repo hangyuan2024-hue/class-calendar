@@ -1,9 +1,12 @@
-# 自动打包「捞捞算力」Windows 安装包（几台电脑一起训练捞捞的模型）：改了 grid/ 里的文件、或者在 Actions 页面手动点「Run workflow」时运行。
+# 自动打包「捞小智」Windows 安装包：改了 grid/ 里的文件、或者在 Actions 页面手动点「Run workflow」时运行。
+#   只有这一个安装包：捞小智（讲题、做 PPT、PPT 讲课、办教务的事、操作电脑）+ 捞捞算力（拿到邀请链接的电脑一起训练捞捞的模型）。
+#   以前的「捞小智体验版」「捞捞算力通用版」不再打包。
 # 先跑测试（调度中心、断电测试：随机拔电源后接力训练的结果和一台电脑算的一模一样、客户端），过了再打包。
-# 发布到仓库 Releases 的 laolao-grid（固定标签，每次覆盖），不抢 latest；配了国内存储（CN_S3_*）还会传一份到国内：
-#   https://github.com/<仓库>/releases/download/laolao-grid/LaolaoGrid-Setup.exe
+# 发布到仓库 Releases 的 laolao-xiaozhi（固定标签，每次覆盖），不抢 latest；配了国内存储（CN_S3_*）还会传一份到国内：
+#   https://github.com/<仓库>/releases/download/laolao-xiaozhi/LaolaoXiaozhi-Setup.exe
+# 以前装的「捞捞算力」查的是 download/grid-version.json：这里写一样的内容，它们自动原地升级成捞小智（appId、数据文件夹都没变）。
 # 调度中心（服务器）不用打包：在云服务器上 git clone 后 bash grid/server/deploy.sh，见 grid/README.md。
-name: 捞捞算力
+name: 捞小智
 
 on:
   push:
@@ -106,20 +109,27 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npx electron-builder --win nsis --publish never
-      - name: 发布到 Releases（laolao-grid，不抢 latest）
+      - name: 发布到 Releases（laolao-xiaozhi，不抢 latest）
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $notes = "捞捞算力 Windows 版 $v`n`n几台电脑一起训练捞捞自己的模型：一台停了，下一台接着算。装好后粘贴管理员发的邀请链接加入，按「任务向导」一步一步来（体检 → 装环境 → 跑通测试 → 录表情 → 挂机设置）。`n`n下载：https://github.com/${{ github.repository }}/releases/download/laolao-grid/LaolaoGrid-Setup.exe`n`n安装时如果 Windows 提示「已保护你的电脑」，点「更多信息 → 仍要运行」。"
+          $notes = "捞小智 Windows 版 $v`n`n捞捞的 AI 助教：讲题、做 PPT 并接着改、PPT 讲课（老师的分身讲课件）、定时任务、办教务的事（模拟演示数据）、操作电脑、像打电话一样语音对话。大模型在你自己的电脑上跑。`n`n拿到管理员邀请链接的电脑，还可以在里面用密钥登录「捞捞算力」：空闲时一起训练捞捞的模型，一台停了，下一台接着算。训练、考试通过的新版模型会自动下载、换上。`n`n以前装的「捞捞算力」会自动升级成捞小智，数据都在。`n`n回答由 AI 生成，可能有错，仅供参考。"
+          gh release view laolao-xiaozhi --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload laolao-xiaozhi dist\LaolaoXiaozhi-Setup.exe --repo "${{ github.repository }}" --clobber
+            gh release edit laolao-xiaozhi --repo "${{ github.repository }}" --title "捞小智 Windows 版 $v" --notes $notes --latest=false
+          } else {
+            gh release create laolao-xiaozhi dist\LaolaoXiaozhi-Setup.exe --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "捞小智 Windows 版 $v" --notes $notes --latest=false
+          }
+          # 老的「捞捞算力」发布页（laolao-grid）不再放新版：只改个说明指到捞小智（老链接、调度中心的下载门口还会用到它，先别删）
           gh release view laolao-grid --repo "${{ github.repository }}" *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload laolao-grid dist\LaolaoGrid-Setup.exe --repo "${{ github.repository }}" --clobber
-            gh release edit laolao-grid --repo "${{ github.repository }}" --title "捞捞算力 Windows 版 $v" --notes $notes --latest=false
-          } else {
-            gh release create laolao-grid dist\LaolaoGrid-Setup.exe --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "捞捞算力 Windows 版 $v" --notes $notes --latest=false
+            gh release edit laolao-grid --repo "${{ github.repository }}" --title "捞捞算力（已改名捞小智）" --notes "捞捞算力已经并进捞小智，只有一个安装包了：到 laolao-xiaozhi 下载 LaolaoXiaozhi-Setup.exe。`n`n已经装了的电脑会自动升级成捞小智，数据都在。这里的旧安装包装上以后也会自己升级。" --latest=false
           }
-      # 传一份到国内存储；写官网的 download/grid-version.json（版本、地址、大小、sha256），客户端每 2 小时查一次，空闲时自动更新
+          $global:LASTEXITCODE = 0
+      # 传一份到国内存储；写官网的 download/xiaozhi-version.json（版本、地址、大小、sha256）：官网的下载按钮读它
+      #   download/grid-version.json 写一样的内容：以前装的「捞捞算力」每隔一会儿查它，空闲时自动升级成捞小智
       - name: 传到国内存储，写版本号
         shell: bash
         working-directory: .
@@ -134,14 +144,14 @@ jobs:
         run: |
           set -euo pipefail
           V="0.1.${{ github.run_number }}"
-          SRC="${GITHUB_WORKSPACE}/grid/dist/LaolaoGrid-Setup.exe"
+          SRC="${GITHUB_WORKSPACE}/grid/dist/LaolaoXiaozhi-Setup.exe"
           SIZE=$(stat -c %s "$SRC" 2>/dev/null || wc -c < "$SRC")
           SHA=$(sha256sum < "$SRC" | cut -d' ' -f1)
-          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/laolao-grid/LaolaoGrid-Setup.exe"
-          CN=$(bash .github/workflows/cn-upload.sh "$SRC" "grid/LaolaoGrid-Setup-${V}.exe")
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/laolao-xiaozhi/LaolaoXiaozhi-Setup.exe"
+          CN=$(bash .github/workflows/cn-upload.sh "$SRC" "xiaozhi/LaolaoXiaozhi-Setup-${V}.exe")
           echo "国内下载地址：${CN:-（没配国内存储）}"
           if [ -n "$CN" ]; then echo "### 国内下载地址：$CN" >> "$GITHUB_STEP_SUMMARY"; fi
-          PUB="${RUNNER_TEMP}/grid-publish"
+          PUB="${RUNNER_TEMP}/xiaozhi-publish"
           git fetch --no-tags origin "$BRANCH"
           git worktree add --detach "$PUB" FETCH_HEAD
           git -C "$PUB" config user.name "github-actions[bot]"
@@ -149,86 +159,15 @@ jobs:
           for ATTEMPT in 1 2 3; do
             if [ "$ATTEMPT" -gt 1 ]; then git -C "$PUB" fetch --no-tags origin "$BRANCH"; git -C "$PUB" reset --hard FETCH_HEAD; fi
             mkdir -p "$PUB/download"
-            echo "{\"version\": \"${V}\", \"url\": \"${URL}\", \"cn\": \"${CN}\", \"size\": ${SIZE}, \"sha256\": \"${SHA}\", \"notes\": \"捞捞算力 ${V}\", \"at\": \"$(date -u +%FT%TZ)\"}" > "$PUB/download/grid-version.json"
-            cat "$PUB/download/grid-version.json"
-            git -C "$PUB" add -- download/grid-version.json
+            echo "{\"version\": \"${V}\", \"url\": \"${URL}\", \"cn\": \"${CN}\", \"size\": ${SIZE}, \"sha256\": \"${SHA}\", \"notes\": \"捞小智 ${V}\", \"at\": \"$(date -u +%FT%TZ)\"}" > "$PUB/download/xiaozhi-version.json"
+            cp "$PUB/download/xiaozhi-version.json" "$PUB/download/grid-version.json"
+            cat "$PUB/download/xiaozhi-version.json"
+            git -C "$PUB" add -- download/xiaozhi-version.json download/grid-version.json
             if git -C "$PUB" diff --cached --quiet; then echo "已经是最新"; exit 0; fi
-            git -C "$PUB" commit -m "捞捞算力 ${V}"
+            git -C "$PUB" commit -m "捞小智 ${V}"
             if git -C "$PUB" push origin "HEAD:${BRANCH}"; then exit 0; fi
           done
-          echo "::error::安装包发布了，但写 download/grid-version.json 失败"; exit 1
-      # 捞小智电脑版（只有捞小智：讲题、做 PPT、办教务的事、打电话；模型从公开发布清单自动下载、换上）
-      #   只打包 xz/builder.json 里列的文件：不带配方、训练计划、调度中心、领任务的代码
-      - name: 打包捞小智电脑版
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npx electron-builder --config xz/builder.json --win nsis --publish never
-      # 捞捞算力 通用版（别人自己搭调度中心用）：不带捞捞的训练配方、捞小智；调度中心另打一个压缩包（带搭建说明）
-      - name: 打包捞捞算力通用版
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: |
-          node scripts/open.js
-          npx electron-builder --config open-builder.json --win nsis --publish never
-          node scripts/open-server.js dist-open/LaolaoGrid-Open-Server.zip
-          Remove-Item app/edition.json, open-builder.json -Force
-      - name: 发布捞小智、通用版到 Releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          function Pub($tag, $title, $notes, $files) {
-            gh release view $tag --repo "${{ github.repository }}" *> $null
-            if ($LASTEXITCODE -eq 0) {
-              gh release upload $tag @files --repo "${{ github.repository }}" --clobber
-              gh release edit $tag --repo "${{ github.repository }}" --title $title --notes $notes --latest=false
-            } else {
-              gh release create $tag @files --repo "${{ github.repository }}" --target "${{ github.sha }}" --title $title --notes $notes --latest=false
-            }
-          }
-          Pub "laolao-xiaozhi" "捞小智 Windows 版 $v（体验版）" "捞小智：捞捞的 AI 助教（体验版）。讲题、做 PPT、办教务的事（模拟演示）、打电话。`n`n模型还没有正式训练好，现在用的是临时版；捞捞算力每训练、考试通过一版，软件会自动下载、换上。第一次提问要先下载大模型（约 2.5G）。" @("dist-xz\LaolaoXiaozhi-Setup.exe")
-          Pub "laolao-grid-open" "捞捞算力 通用版 $v" "捞捞算力 通用版：用自己的服务器搭训练网，几台电脑一起训练模型，一台停了下一台接着算。`n`n· LaolaoGrid-Open-Setup.exe：出力的电脑装这个`n· LaolaoGrid-Open-Server.zip：调度中心（装到你的 Linux 服务器上，里面有 README 搭建说明）" @("dist-open\LaolaoGrid-Open-Setup.exe", "dist-open\LaolaoGrid-Open-Server.zip")
-      - name: 捞小智、通用版传到国内存储，写版本文件
-        shell: bash
-        working-directory: .
-        env:
-          BRANCH: ${{ github.ref_name }}
-          CN_S3_ENDPOINT: ${{ secrets.CN_S3_ENDPOINT }}
-          CN_S3_REGION: ${{ secrets.CN_S3_REGION }}
-          CN_S3_BUCKET: ${{ secrets.CN_S3_BUCKET }}
-          CN_S3_KEY_ID: ${{ secrets.CN_S3_KEY_ID }}
-          CN_S3_SECRET: ${{ secrets.CN_S3_SECRET }}
-          CN_DL_BASE: ${{ secrets.CN_DL_BASE }}
-        run: |
-          set -euo pipefail
-          V="0.1.${{ github.run_number }}"
-          GH="https://github.com/${GITHUB_REPOSITORY}/releases/download"
-          meta() { local f="$1"; echo "$(stat -c %s "$f" 2>/dev/null || wc -c < "$f") $(sha256sum < "$f" | cut -d' ' -f1)"; }
-          XZ="${GITHUB_WORKSPACE}/grid/dist-xz/LaolaoXiaozhi-Setup.exe"
-          OC="${GITHUB_WORKSPACE}/grid/dist-open/LaolaoGrid-Open-Setup.exe"
-          OS="${GITHUB_WORKSPACE}/grid/dist-open/LaolaoGrid-Open-Server.zip"
-          read XZS XZH <<< "$(meta "$XZ")"; read OCS OCH <<< "$(meta "$OC")"; read OSS OSH <<< "$(meta "$OS")"
-          XZC=$(bash .github/workflows/cn-upload.sh "$XZ" "xiaozhi/LaolaoXiaozhi-Setup-${V}.exe")
-          OCC=$(bash .github/workflows/cn-upload.sh "$OC" "grid/LaolaoGrid-Open-Setup-${V}.exe")
-          OSC=$(bash .github/workflows/cn-upload.sh "$OS" "grid/LaolaoGrid-Open-Server-${V}.zip")
-          PUB="${RUNNER_TEMP}/xz-open-publish"
-          git fetch --no-tags origin "$BRANCH"
-          git worktree add --detach "$PUB" FETCH_HEAD
-          git -C "$PUB" config user.name "github-actions[bot]"
-          git -C "$PUB" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for ATTEMPT in 1 2 3; do
-            if [ "$ATTEMPT" -gt 1 ]; then git -C "$PUB" fetch --no-tags origin "$BRANCH"; git -C "$PUB" reset --hard FETCH_HEAD; fi
-            mkdir -p "$PUB/download"
-            AT="$(date -u +%FT%TZ)"
-            echo "{\"version\": \"${V}\", \"url\": \"${GH}/laolao-xiaozhi/LaolaoXiaozhi-Setup.exe\", \"cn\": \"${XZC}\", \"size\": ${XZS}, \"sha256\": \"${XZH}\", \"trial\": true, \"notes\": \"捞小智 ${V}（体验版：模型还没正式训练好）\", \"at\": \"${AT}\"}" > "$PUB/download/xiaozhi-version.json"
-            echo "{\"version\": \"${V}\", \"url\": \"${GH}/laolao-grid-open/LaolaoGrid-Open-Setup.exe\", \"cn\": \"${OCC}\", \"size\": ${OCS}, \"sha256\": \"${OCH}\", \"server\": {\"url\": \"${GH}/laolao-grid-open/LaolaoGrid-Open-Server.zip\", \"cn\": \"${OSC}\", \"size\": ${OSS}, \"sha256\": \"${OSH}\"}, \"notes\": \"捞捞算力 通用版 ${V}\", \"at\": \"${AT}\"}" > "$PUB/download/grid-open-version.json"
-            cat "$PUB/download/xiaozhi-version.json" "$PUB/download/grid-open-version.json"
-            git -C "$PUB" add -- download/xiaozhi-version.json download/grid-open-version.json
-            if git -C "$PUB" diff --cached --quiet; then echo "已经是最新"; exit 0; fi
-            git -C "$PUB" commit -m "捞小智、捞捞算力通用版 ${V}"
-            if git -C "$PUB" push origin "HEAD:${BRANCH}"; then exit 0; fi
-          done
-          echo "::error::安装包发布了，但写版本文件失败"; exit 1
+          echo "::error::安装包发布了，但写 download/xiaozhi-version.json 失败"; exit 1
       - name: 让国内网站也同步
         shell: bash
         working-directory: .
