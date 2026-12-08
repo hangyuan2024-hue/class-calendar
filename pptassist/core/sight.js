@@ -491,7 +491,7 @@ function create(o = {}) {
       }
       const c = await getCaps();
       const t0 = now();
-      const fr = await capture();
+      const fr = await capture(), capMs = now() - t0;
       frame = fr.img;
       // 视频流说哪块是整块挪过去的（拖窗口、有的软件滚动）：世界里那块的东西跟着挪——编号不变，等下重认时直接对上
       for (const m of retina.movesSince(movedSeq)) world.shift(m);
@@ -518,12 +518,12 @@ function create(o = {}) {
       try { barPass(fr.F); } catch (e) {}
       if (app) { try { st.screen = exp.observe({ app, win: world.win(), els: world.list(), overlay: ovInfo() }); } catch (e) {} }
       if (overlay) st.overlay = true;
-      st.total = now() - t0; lastSt = st;
+      st.total = now() - t0; st.capMs = capMs; lastSt = st;
       if (st.mode !== "same") { scene++; nothere.clear(); }
       st.scene = scene;
       return st;
     })();
-    try { return await perceiving; } finally { perceiving = null; if (o.onPerceive) { try { o.onPerceive(); } catch (e) {} } }   // 看过一眼：告诉「它眼里的样子」可以更新了（它自己排队，不在这里算）
+    try { return await perceiving; } finally { perceiving = null; if (o.onPerceive) { try { o.onPerceive(lastSt, { minted: world.stats().minted, elements: world.stats().elements, src: retina.stats().src }); } catch (e) {} } }   // 看过一眼：告诉「它眼里的样子」可以更新了（它自己排队，不在这里算）
   }
 
   // ---------- 场面：弹窗挡着没有、字是什么颜色（sight-scene.js） ----------

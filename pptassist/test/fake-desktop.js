@@ -568,12 +568,13 @@ function create(opt = {}) {
     // 手
     handCaps: async () => ({ overlay: opt.overlay !== false, captureSafe: opt.captureSafe !== false, hooks: opt.hooks !== false, hold: opt.grab !== false }),
     // 独占：和真钩子一样——开着时老师的手不往下传（松开放过），连按两下 Esc 交还（推「brake」），到点没续自己松开（推「grab-end」）
-    // 落点下面是谁：st.cover 盖着的地方是别的软件（不是前台那个）；opt.elevated：整个窗口是管理员身份；uia：那一点上带 uia 的控件
+    // 落点下面是谁：st.cover 盖着的地方是别的软件（不是前台那个）；opt.elevated：整个窗口是管理员身份——像真 Windows 一样，令牌读不出来（elev -1），
+    //   投过去的消息被拦下（uipi 1），输入回报里前台也收不到（fgUipi 1）；uia：那一点上带 uia 的控件
     hit: async (p) => {
       flush(); const px = p.x * (SW - 1), py = p.y * (SH - 1), C = st.cover, inCov = !!C && px >= C.x && px <= C.x + C.w && py >= C.y && py <= C.y + C.h;
       let u = null;
       if (p.uia && !inCov) { const L = layout(); for (let i = L.length - 1; i >= 0; i--) { const w = L[i]; if (!w.uia) continue; const ww = w.kind === "text" ? textW(w.text, w.size) : w.w, hh = w.kind === "text" ? w.size : w.h; if (px >= w.x && px <= w.x + ww && py >= w.y && py <= w.y + hh) { u = { type: w.uia.type || "Button", name: w.uia.name || "", en: w.uia.en !== false, ...(w.uia.tg ? { tg: w.uia.tg() } : {}), pbox: { x: w.x / (SW - 1), y: w.y / (SH - 1), w: ww / (SW - 1), h: hh / (SH - 1) } }; break; } } }
-      return { hwnd: inCov ? 99 : 7, pid: inCov ? 4242 : 1000, fg: !inCov, fgSame: !inCov, top: inCov, title: inCov ? C.title : opt.appName || (WECHAT ? "微信" : "酷狗音乐"), cls: "", shape: shapeAt(st.cur), elev: opt.elevated ? 1 : 0, selfElev: 0, ...(p.uia ? { uia: u || { type: "Pane", name: "", en: true, pbox: null } } : {}) };
+      return { hwnd: inCov ? 99 : 7, pid: inCov ? 4242 : 1000, fg: !inCov, fgSame: !inCov, top: inCov, title: inCov ? C.title : opt.appName || (WECHAT ? "微信" : "酷狗音乐"), cls: "", shape: shapeAt(st.cur), elev: opt.elevated ? -1 : 0, uipi: opt.elevated && !inCov ? 1 : 0, selfElev: 0, ...(p.uia ? { uia: u || { type: "Pane", name: "", en: true, pbox: null } } : {}) };
     },
     uiaDo: async (p) => {
       st.uiaDos++; if (opt.elevated) return { ok: false, err: "denied" };
@@ -645,7 +646,7 @@ function create(opt = {}) {
         if (w) { const keep = { ctrl: st.ctrl, shift: st.shift }; st.ctrl = !!d.ctrl; st.shift = !!d.shift; try { (downs.length > 1 && w.dbl ? w.dbl : w.click)(); } finally { Object.assign(st, keep); } }
       }
       if (G && ev.some((e) => e.t === "move" || e.t === "moveq")) layout();   // 鼠标挪了：从现在开始算停了多久（提示要停 0.6 秒才冒出来）
-      return { sent: ev.length, failed: 0, err: 0, moveMiss: 0, cursor: { ...st.cur }, fgElev: 0, selfElev: 0 };
+      return { sent: ev.length, failed: 0, err: 0, moveMiss: 0, cursor: { ...st.cur }, fgElev: opt.elevated ? -1 : 0, fgUipi: opt.elevated ? 1 : 0, selfElev: 0 };
     },
     busy: () => {}, idle: () => {},
   };

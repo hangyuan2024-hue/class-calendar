@@ -191,13 +191,14 @@ const results = (d) => { d.st.search = "周杰伦"; d.st.page = "results"; d.st.
     assert.ok(!r.ok && /禁用/.test(r.forModel.split("\n")[0]) && !d.st.sw.clear, "禁用的：说清是软件自己禁用的：" + r.forModel.split("\n")[0]);
     pc.stop();
   }
-  // 管理员身份运行的窗口：Windows 悄悄扔掉普通程序的点击——说清楚为什么点不动、怎么办（不去直接拨：控件接口也一样被挡）
+  // 管理员身份运行的窗口：Windows 悄悄扔掉普通程序的点击——说清楚为什么点不动、怎么办（不去直接拨：控件接口也一样被挡）。
+  //   像真 Windows 一样，普通程序读不出管理员程序的令牌（只得到「不知道」），靠投消息被拦认出来；手还在路上就知道了，不按下去白点
   {
     const { d, pc, go } = mk({ elevated: true });
     d.st.page = "settings"; await d.waitIdle();
     const s = (await go({ full: true })).forModel;
     const r = await go({ steps: "c #" + idOf(s, "开机启动") }); await d.waitIdle();
-    assert.ok(!r.ok && /管理员身份/.test(r.forModel.split("\n")[0]) && d.st.dropped >= 1 && d.st.uiaDos === 0 && !d.st.sw.boot, "管理员窗口：照实说为什么点不动：" + r.forModel.split("\n")[0]);
+    assert.ok(!r.ok && /管理员身份/.test(r.forModel.split("\n")[0]) && /正常打开/.test(r.forModel) && d.st.dropped === 0 && d.st.uiaDos === 0 && !d.st.sw.boot, "管理员窗口：手在路上就认出来、不白点，照实说为什么、怎么办：" + r.forModel.split("\n")[0] + " 扔掉了 " + d.st.dropped + " 次");
     pc.stop();
   }
   ok("碰到了没反应才查：鼠标点不动的开关直接拨（控件自己的接口）、读回核对，记下来下次直接拨（不先白点）；点得动的照常点、不多问；软件说禁用的、管理员身份的窗口，照实说为什么、怎么办");

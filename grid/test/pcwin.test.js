@@ -88,7 +88,10 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(/0x4000u \| 0x8000u/.test(cs), "移动走 SendInput 绝对坐标（整个虚拟桌面）");
     assert.ok(/\\"self\\":/.test(cs), "窗口矩形带上是不是捞小智自己");
     // 回报解析
-    assert.deepEqual(P.statOf({ failed: 1, err: 5, moveMiss: 0, cx: 0.5, cy: 0.25, fgElev: 1, selfElev: 0 }, 9), { sent: 9, failed: 1, err: 5, moveMiss: 0, cursor: { x: 0.5, y: 0.25 }, fgElev: 1, selfElev: 0 });
+    assert.deepEqual(P.statOf({ failed: 1, err: 5, moveMiss: 0, cx: 0.5, cy: 0.25, fgElev: 1, selfElev: 0 }, 9), { sent: 9, failed: 1, err: 5, moveMiss: 0, cursor: { x: 0.5, y: 0.25 }, fgElev: 1, fgUipi: -1, selfElev: 0 });
+    assert.equal(P.statOf({ failed: 0, cx: 0.5, cy: 0.5, fgElev: -1, fgUipi: 1, selfElev: 0 }, 2).fgUipi, 1, "前台收不收得到我们发的东西（投消息被拦）也带回来：令牌读不出（-1）时靠它认管理员窗口");
+    assert.ok(/public static int Uipi\(long hwnd\)/.test(P.CS) && /PostMessage\(new IntPtr\(hwnd\), probeMsg/.test(P.CS) && /GetLastWin32Error\(\) == 5/.test(P.CS) && /SetLastError = true\)\] static extern bool PostMessage/.test(P.CS), "投一条自己注册的空消息、被拒绝访问（5）就是收不到");
+    assert.ok(/'hit'[^\n]*"uipi":' \+ \[LgPc\]::Uipi\(\[long\]\[LgProbe\]::LastRoot\)/.test(P.PS) && /fgUipi/.test(P.CS), "落点下面是谁、每一批输入的回报，都带上收不收得到");
     assert.deepEqual(P.statOf(true, 3), { sent: 3, failed: 0, moveMiss: 0, unknown: true }, "老注入器只回 true：当不知道，不误报");
     ok("C# 静态检查（括号、方法、声明）；动作回报真实结果（拦下、光标没到位、管理员身份）");
   }

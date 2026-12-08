@@ -56,10 +56,11 @@ function create(o = {}) {
   let F = null, W = 0, H = 0, gen = 0, nextId = 1, mask = [], win = null, title = "", lastUiaAt = 0;
   const els = new Map();
   let reported = new Map();   // describe 上次报给大模型的：编号 → 字（下次只报变化）
-  const stat = { updates: 0, full: 0, partial: 0, same: 0, ocrPx: 0, ocrCalls: 0, cvCalls: 0, uiaCalls: 0, last: null };
+  const stat = { updates: 0, full: 0, partial: 0, same: 0, ocrPx: 0, ocrCalls: 0, cvCalls: 0, uiaCalls: 0, minted: 0, last: null };
 
   const label = (e) => e.name || e.text || e.lex || "";
   function add(e, reuse) {
+    if (!reuse) stat.minted++;   // 新编号：同一个东西每一眼都换新号，模型手里的 #编号就一直失效（诊断日志看这个数）
     e.id = reuse || nextId++; e.seen = gen; if (!e.born) e.born = gen;
     e.label = label(e); els.set(e.id, e); return e;
   }

@@ -123,7 +123,7 @@ function create(o = {}) {
     if (o.sight === false || !drv) return false;
     if (sightState != null) return sightState;
     if (o.sight !== true && !drv.caps) return (sightState = false);
-    if (!sight) sight = SIGHT.create({ driver: drv, log, now, onPerceive: () => mind.dirty(), dir: () => o.sightDir || path.join(workdir(), "慧眼记忆"), encode: (im) => enc(im), debug: (u, t, q, a2) => saveDebug(u, "慧眼-" + t, q, a2), force: o.sight === true });
+    if (!sight) sight = SIGHT.create({ driver: drv, log, now, onPerceive: (st, w) => { mind.dirty(); lookNote(st, w); }, dir: () => o.sightDir || path.join(workdir(), "慧眼记忆"), encode: (im) => enc(im), debug: (u, t, q, a2) => saveDebug(u, "慧眼-" + t, q, a2), force: o.sight === true });
     try { sightState = await sight.ready(); } catch (e) { log("慧眼没开起来：" + e.message); sightState = false; }
     // 在听的时候：每看一眼记一个小快照（红点几个、标题、列表最上面写着什么），带时间——听到声音时拿「出声之前最后一眼」来比
     if (sightState && !sight._snapWrapped) { const p0 = sight.perceive; sight.perceive = async (...a) => { const r = await p0(...a); if (ear.on()) snapPush(); return r; }; sight._snapWrapped = true; }
@@ -428,6 +428,15 @@ function create(o = {}) {
     }
     return out;
   }
+  // 每一眼看屏幕记一行：花了多久（拿像素、认字、找框、读控件）、怎么看的（same 没变 / partial 只看变了的 / full 整屏）、
+  //   这一眼新造了多少编号（同一个东西一直换新号 = 模型手里的 #编号一直失效）、视频流来源。只有数字，没有屏幕上的字
+  let mintedAt = 0;
+  function lookNote(st, w) {
+    if (!st || !w) return;
+    const minted = w.minted - mintedAt; mintedAt = w.minted;
+    if (st.mode === "same" && minted === 0) return;
+    note("look", { ms: st.total | 0, cap: st.capMs | 0, ocr: st.ocrMs | 0, cv: st.cvMs | 0, uia: st.uiaMs | 0, mode: st.mode || "", minted, els: w.elements, src: w.src || "" });
+  }
   // 按下真的发出去了几次（诊断日志里每一次点击的来龙去脉要用：手没按下去，还是按下去了软件没反应）
   const press = { n: 0, stat: null };
   // 一次点击的来龙去脉记进诊断日志：要点哪、按没按下去、按的时候前台是不是管理员身份、光标停在哪、画面变没变、没变时落点下面是谁
@@ -441,12 +450,23 @@ function create(o = {}) {
     const r = await drv.input(ev);
     const ms = now() - t0;
     note("input", { n: ev.length, kinds: [...new Set(ev.map((e) => e.t))].join(","), ms, fail: r && r.failed ? r.failed : 0 });
-    if (ev.some((e) => e.t === "down")) { press.n++; press.stat = r && typeof r === "object" ? { fgElev: r.fgElev, selfElev: r.selfElev, cur: r.cursor || null } : null; }
+    if (ev.some((e) => e.t === "down")) { press.n++; press.stat = r && typeof r === "object" ? { fgElev: r.fgElev, fgUipi: r.fgUipi, selfElev: r.selfElev, cur: r.cursor || null } : null; }
     if (r && typeof r === "object") {
       if (r.cursor && Number.isFinite(r.cursor.x) && Number.isFinite(r.cursor.y)) { hm.setCurrent({ x: r.cursor.x, y: r.cursor.y }); realCur = { x: r.cursor.x, y: r.cursor.y }; }
       if ((r.failed > 0) || (r.moveMiss > 0)) {
         log("动作没生效：" + JSON.stringify(r));
         throw Object.assign(new Error("刚才的操作没有真正生效：" + blockedWhy(r) + "。"), { code: "INPUT_BLOCKED", halt: true });
+      }
+      // 手还在路上，注入器顺带报回：前台窗口收不到我们发的东西（管理员身份，Windows 拦着）。落点下面真是它（一个窗口只问一次）就不按了——
+      //   按下去也会被悄悄扔掉，白点一下、白等画面变。只管鼠标：键盘上的播放、音量这类系统按键由 Windows 自己处理，照样管用
+      const mouse = ev.filter((e) => e.t === "move" || e.t === "moveq" || e.t === "down").pop();
+      if (r.fgUipi === 1 && r.selfElev !== 1 && mouse && drv.hit) {
+        let h = null; try { h = await drv.hit({ x: mouse.x, y: mouse.y }); } catch (e) { h = null; }
+        if (h && h.uipi === 1 && !h.self) {
+          const say = `「${String(h.title || sight && sight.world.title() || "这个软件").slice(0, 20)}」是以管理员身份运行的：Windows 会把普通程序发的点击悄悄扔掉（鼠标移过去它有反应，点下去没有）。从托盘右键完全退出它、再从开始菜单正常打开就好；或者右键捞小智「以管理员身份运行」。键盘上的播放、音量这类系统按键不受影响`;
+          note("uipi", { title: String(h.title || "").slice(0, 24) });
+          throw Object.assign(new Error(say), { code: "UIPI", halt: true });
+        }
       }
     }
     return r;
@@ -1137,14 +1157,14 @@ function create(o = {}) {
     const small = !!(u && u.pbox && F && w && u.pbox.w * F.w * u.pbox.h * F.h <= w.w * w.h * 0.25);
     const act = u && small ? (u.tg ? "toggle" : u.sel === false ? "select" : u.ex === "c" ? "expand" : u.ex === "e" ? "collapse" : "") : "";
     return {
-      elev: h.elev === 1 && h.selfElev !== 1, cover: inWin && !h.self && !h.fg && !h.fgSame ? String(h.title || h.cls || "别的软件").slice(0, 20) : "",
+      elev: (h.elev === 1 || h.uipi === 1) && h.selfElev !== 1,   // 查令牌常常只得到「不知道」；投消息被 Windows 拦下（uipi）才是确定的 cover: inWin && !h.self && !h.fg && !h.fgSame ? String(h.title || h.cls || "别的软件").slice(0, 20) : "",
       off: !!(u && u.en === false && (ACTABLE.test(u.type || "") || u.tg || u.sel != null || u.ex || u.inv)), busy: h.shape === "wait", act, title: String(h.title || "").slice(0, 20),
       box: small ? u.pbox : null,
     };
   }
   function whyNot(t, label) {
     if (!t) return "";
-    if (t.elev) return `落点下面「${t.title || "那个窗口"}」是以管理员身份运行的：Windows 会把普通程序的点击悄悄扔掉。让老师右键捞小智「以管理员身份运行」，或者把那个软件用普通方式重新打开`;
+    if (t.elev) return `落点下面「${t.title || "那个窗口"}」是以管理员身份运行的：Windows 会把普通程序的点击悄悄扔掉（鼠标移过去它有反应，点下去没有）。从托盘右键完全退出它、再从开始菜单正常打开就好；或者右键捞小智「以管理员身份运行」`;
     if (t.cover) return `落点被「${t.cover}」的窗口挡着，点到它上面去了：先把它关掉或挪开`;
     if (t.off) return `「${label}」现在是禁用的（软件自己说的），点了也没反应：多半要先做完别的一步`;
     if (t.busy) return "光标是沙漏，软件在忙，点了还没反应：等它忙完再点";
@@ -1193,6 +1213,7 @@ function create(o = {}) {
       try { await clickAt(x, y, { ...a, track, reroute: (nx, ny) => hm.moveTo(nx, ny, { aspect: aspect() }) }); }
       catch (e) {
         journey({ ...jx, pressed: press.n > p0, stop: (e && e.code) || "error", why: String((e && e.message) || "").slice(0, 80) });
+        if (e && e.code === "UIPI") { log("点不了：" + e.message); return { refused: true, changed: false, note: "没点：" + e.message }; }
         if (e && e.code === "GONE") { log("边走边看：" + e.message); return { refused: true, changed: false, gone: true, note: e.message + "：没点，先看一眼现在的样子" }; }
         throw e;
       }
@@ -2642,8 +2663,10 @@ function create(o = {}) {
         const snapA = AFTER.has(t.name) && sightState && sight && sight.frame() ? visSnap() : null;
         toolDepth++;
         if (acts) await hand.run(true, { grab: false });
+        const tt0 = now();
         try {
           const r = await orig(a);
+          note("tool", { name: t.name, ms: now() - tt0, ok: !(r && r.ok === false) });
           try { troubleNote(t.name, r); } catch (e) {}
           if (snapA && r && typeof r === "object" && r.ok !== false && !r.after) { const af = await afterView(snapA); if (af) return { ...r, after: af }; }
           return r;

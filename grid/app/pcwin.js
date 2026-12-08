@@ -42,6 +42,8 @@ public static class LgPc {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string s);
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -83,12 +85,21 @@ public static class LgPc {
   static int FgElev() { IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return -1; uint pid; GetWindowThreadProcessId(h, out pid); return Elev(pid); }
   // 落点下面那个窗口的进程是不是管理员身份（摸一摸先告诉是哪个进程）；捞小智自己是不是
   public static int ElevOf(long pid) { return pid <= 0 ? -1 : Elev((uint)pid); }
+  // 我们发的东西它收不收得到（UIPI）：往那个窗口投一条自己注册的空消息——Windows 拦下来（拒绝访问）就是权限比我们高，模拟的点击也会被悄悄扔掉。
+  //   比查令牌可靠：普通程序打不开管理员程序的令牌，查令牌只会得到「不知道」；投消息被拦是确定的。没人处理这条消息，投过去也什么都不发生
+  static uint probeMsg;
+  public static int Uipi(long hwnd) {
+    if (hwnd == 0) return -1;
+    if (probeMsg == 0) probeMsg = RegisterWindowMessage("LgUipiProbe");
+    if (PostMessage(new IntPtr(hwnd), probeMsg, IntPtr.Zero, IntPtr.Zero)) return 0;
+    return Marshal.GetLastWin32Error() == 5 ? 1 : -1;
+  }
   public static int SelfElev() { return selfElev; }
   public static string Stat() {
     PT c; bool g = GetCursorPos(out c);
     return "{\\"failed\\":" + failed + ",\\"err\\":" + lastErr + ",\\"moveMiss\\":" + moveMiss +
       ",\\"cx\\":" + (g ? N((double)c.X / Math.Max(1, SW - 1)) : "null") + ",\\"cy\\":" + (g ? N((double)c.Y / Math.Max(1, SH - 1)) : "null") +
-      ",\\"fgElev\\":" + FgElev() + ",\\"selfElev\\":" + selfElev + "}";
+      ",\\"fgElev\\":" + FgElev() + ",\\"fgUipi\\":" + Uipi(GetForegroundWindow().ToInt64()) + ",\\"selfElev\\":" + selfElev + "}";
   }
   static int SW { get { return Math.Max(1, GetSystemMetrics(0)); } }
   static int SH { get { return Math.Max(1, GetSystemMetrics(1)); } }
@@ -1076,7 +1087,7 @@ public static class LgProbe {
   //   那一点最上面的顶层窗口：哪个进程的（LastPid 给 PowerShell 查是不是管理员身份）、是不是置顶、是不是前台那个软件的、标题和类名；
   //   鼠标现在什么形状（等待的沙漏 = 软件在忙）；uia=true 再问 UI Automation 这一点上的控件：能不能用、
   //   往上最多三层里能读回状态的（开关 tg、选中 sel、展开 ex）和能直接按的（inv）——最多等 250 毫秒，慢的软件不拖住手
-  public static uint LastPid = 0;
+  public static uint LastPid = 0; public static long LastRoot = 0;
   public static string Hit(double x, double y, bool uia) {
     double sw = Math.Max(1, GetSystemMetrics(0) - 1), sh = Math.Max(1, GetSystemMetrics(1) - 1);
     var p = new POINT(); p.x = (int)Math.Round(x * sw); p.y = (int)Math.Round(y * sh);
@@ -1084,7 +1095,7 @@ public static class LgProbe {
     IntPtr root = h == IntPtr.Zero ? IntPtr.Zero : GetAncestor(h, 2);
     uint pid = 0; if (root != IntPtr.Zero) GetWindowThreadProcessId(root, out pid);
     IntPtr fg = GetForegroundWindow(); uint fpid = 0; if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fpid);
-    LastPid = pid;
+    LastPid = pid; LastRoot = root.ToInt64();
     var t = new StringBuilder(256); var c = new StringBuilder(128);
     if (root != IntPtr.Zero) { GetWindowText(root, t, 256); GetClassName(root, c, 128); }
     bool top = root != IntPtr.Zero && (GetWindowLong(root, -20) & 0x8) != 0;
@@ -1608,7 +1619,7 @@ while ($true) {
       'imeoff'  { if ($script:LgProbeOk) { Reply $q.id $true ([string]([LgProbe]::ImeOff())) } else { Reply $q.id $true '-1' } }
       'imeset'  { if ($script:LgProbeOk) { Reply $q.id $true ($(if ([LgProbe]::ImeSet([int]$q.open)) { 'true' } else { 'false' })) } else { Reply $q.id $true 'false' } }
       'probe'   { if ($script:LgProbeOk) { Reply $q.id $true ([LgProbe]::At([double]$q.x, [double]$q.y, [bool]$q.uia)) } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
-      'hit'     { if ($script:LgProbeOk) { $j = [LgProbe]::Hit([double]$q.x, [double]$q.y, [bool]$q.uia); Reply $q.id $true ($j.Substring(0, $j.Length - 1) + ',"elev":' + [LgPc]::ElevOf([long][LgProbe]::LastPid) + ',"selfElev":' + [LgPc]::SelfElev() + '}') } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
+      'hit'     { if ($script:LgProbeOk) { $j = [LgProbe]::Hit([double]$q.x, [double]$q.y, [bool]$q.uia); Reply $q.id $true ($j.Substring(0, $j.Length - 1) + ',"elev":' + [LgPc]::ElevOf([long][LgProbe]::LastPid) + ',"uipi":' + [LgPc]::Uipi([long][LgProbe]::LastRoot) + ',"selfElev":' + [LgPc]::SelfElev() + '}') } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
       'uiado'   { if ($script:LgProbeOk) { Reply $q.id $true ([LgProbe]::Do([double]$q.x, [double]$q.y, [string]$q.act)) } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
       'hold'    { Reply $q.id $true ([LgHook]::Hold([bool]$q.on, [int]$q.ms)) }
       'ear'     { if ($script:LgEarOk) { if ([bool]$q.on) { Reply $q.id $true ([LgEar]::Start()) } else { Reply $q.id $true ([LgEar]::Stop()) } } else { Reply $q.id $false ('ear: ' + $script:LgEarErr) } }
@@ -1652,12 +1663,12 @@ while ($true) {
 if ($script:safeOk) { [void][LgSafe]::ReleaseHeld() } else { [LgPc]::Release() }
 `;
 
-// 注入器的回报 → { sent, failed, err, moveMiss, cursor, fgElev, selfElev }；老版本注入器只回 true，就当不知道（不报错）
+// 注入器的回报 → { sent, failed, err, moveMiss, cursor, fgElev, fgUipi, selfElev }（fgUipi：前台窗口收不收得到我们发的东西，1 收不到）；老版本注入器只回 true，就当不知道（不报错）
 function statOf(r, sent) {
   if (!r || typeof r !== "object") return { sent, failed: 0, moveMiss: 0, unknown: true };
   const num = (v) => (Number.isFinite(+v) ? +v : 0);
   const cur = r.cx != null && r.cy != null && Number.isFinite(+r.cx) && Number.isFinite(+r.cy) ? { x: +r.cx, y: +r.cy } : null;
-  return { sent, failed: num(r.failed) + num(r.safeFailed), err: num(r.err), moveMiss: num(r.moveMiss), cursor: cur, fgElev: r.fgElev == null ? -1 : num(r.fgElev), selfElev: r.selfElev == null ? -1 : num(r.selfElev) };
+  return { sent, failed: num(r.failed) + num(r.safeFailed), err: num(r.err), moveMiss: num(r.moveMiss), cursor: cur, fgElev: r.fgElev == null ? -1 : num(r.fgElev), fgUipi: r.fgUipi == null ? -1 : num(r.fgUipi), selfElev: r.selfElev == null ? -1 : num(r.selfElev) };
 }
 
 // 程序名找最像的：完全一样 > 开头一样 > 包含 > 去掉空格、大小写再比
@@ -1863,7 +1874,9 @@ function create(o = {}) {
     }).catch(() => {});
     return intentWin;
   }
+  let grabShown = false;   // 意图层底部那条「捞小智在操作，鼠标键盘先交给它」亮着没有（世界引擎不看那一块）
   function intent(ev) {
+    if (ev && ev.op === "grab") grabShown = !!ev.on; else if (ev && ev.op === "hide") grabShown = false;
     const w = intentLayer(); if (!w) return false;
     if (o.intentLayer) { try { w.send(ev); } catch (e) {} return true; }
     const js = `window.lgIntent && window.lgIntent(${JSON.stringify(ev)})`;
@@ -2061,11 +2074,17 @@ function create(o = {}) {
     ocr: async (rect, scale = 1) => req("ocr", { file: pathx.join(tmp(), `lgocr-${process.pid}-${ocrSeq++ % 2}.bmp`), x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h), scale: Number(scale) || 1 }, 30000),
     ocrFile: async (file) => req("ocr", { file: String(file) }, 30000),
     uiFast: async (a = {}) => { const ms = Math.max(500, Math.min(8000, a.ms || 2500)); return req("uifast", { hwnd: Number(a.hwnd) || 0, max: Math.min(600, a.max || 300), scopes: a.scopes || 1, ms }, ms + 8000); },
-    // 屏幕上不看的地方：「捞小智正在操作电脑」提示条（0～1，对应主屏幕）
+    // 屏幕上不看的地方（0～1，对应主屏幕）：捞小智自己的窗口——世界引擎看到的应该只有别的软件。
+    //   主窗口露着（一轮做完弹回来、正在缩下去）的时候也不看：以前它一露脸，底下的酷狗、桌面就被换成捞小智自己的聊天内容，
+    //   下一眼又整片换回来——整片重新认字、整片发新编号（录屏里一步新造七百多个编号、看一眼十几秒）。盖着的地方原来认出的东西留着，等它让开再对上
     mask: () => {
       try {
         const out = [], d = require("electron").screen.getPrimaryDisplay(), B = d.bounds;
-        if (barWin && !barWin.isDestroyed()) { const b = barWin.getBounds(); out.push({ x: (b.x - B.x) / B.width, y: (b.y - B.y) / B.height, w: b.width / B.width, h: b.height / B.height }); }
+        const put = (b) => out.push({ x: (b.x - B.x) / B.width, y: (b.y - B.y) / B.height, w: b.width / B.width, h: b.height / B.height });
+        if (barWin && !barWin.isDestroyed()) put(barWin.getBounds());
+        const mw = W(); if (mw && !mw.isDestroyed() && mw.isVisible() && !mw.isMinimized()) put(mw.getBounds());
+        // 意图层底部「鼠标键盘先交给它 · 连按两下 Esc 马上拿回」：截屏看得见时那一条不看（它跟着每一段程序亮、灭）
+        if (grabShown && !captureSafe()) out.push({ x: 0.5 - 380 / B.width, y: (B.height - 80) / B.height, w: 760 / B.width, h: 80 / B.height });
         // 老 Windows 上意图层会被截进去：它的提示条（顶上中间）不看
         if (!captureSafe() && intentWin && !intentWin.isDestroyed() && intentWin.isVisible()) out.push({ x: 0.5 - 340 / B.width, y: 40 / B.height, w: 680 / B.width, h: 70 / B.height });
         // 老 Windows 上「它眼里的样子」小窗也截得进去：那一块不看（它一直在变，不挡着的话画面永远「没稳」）
