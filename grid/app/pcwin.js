@@ -19,7 +19,7 @@ function clean(evs) {
   for (const e of Array.isArray(evs) ? evs : []) {
     if (!e || typeof e !== "object") continue;
     if (e.t === "move" || e.t === "moveq") out.push({ t: e.t, x: num(e.x, 0, 1), y: num(e.y, 0, 1) });
-    else if (e.t === "down" || e.t === "up") out.push({ t: e.t, b: [0, 1, 2].includes(+e.b) ? +e.b : 0, x: num(e.x, 0, 1), y: num(e.y, 0, 1) });
+    else if (e.t === "down" || e.t === "up") out.push({ t: e.t, b: [0, 1, 2].includes(+e.b) ? +e.b : 0, x: num(e.x, 0, 1), y: num(e.y, 0, 1), ...(e.via === "post" ? { via: "post" } : {}) });
     else if (e.t === "wheel") out.push({ t: "wheel", d: Math.round(num(e.d, -3600, 3600)) });
     else if (e.t === "key") { const vk = Math.round(num(e.vk, 1, 254)); if (vk) out.push({ t: "key", vk, down: !!e.down }); }
     else if (e.t === "text" && typeof e.s === "string" && e.s) out.push({ t: "text", s: e.s.slice(0, 2000) });
@@ -963,6 +963,54 @@ public static class LgSafe {
     Thread.Sleep(80);
     return GetForegroundWindow() == h;
   }
+  // ---------- 投递点击：自己画界面的软件（酷狗、微信）有时不认 SendInput 的按下 / 松开——鼠标移过去有反应、点下去没反应。
+  //   这时把按下 / 松开直接放进光标下面那个窗口的消息队列（和系统送给它的是同一种消息）。光标已经用正常的输入挪到了这一点（悬停照常），
+  //   坐标换成那个窗口自己的客户区坐标：线程临时按物理像素看（每个显示器各算各的），再用客户区两个角在屏幕上的位置换算——
+  //   软件认不认高分屏缩放都对。回 1 投出去了 / 0 被拦下（管理员身份的窗口）/ -1 落点下面没有能投的（是捞小智自己的窗口）
+  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct RC { public int L; public int T; public int R; public int B; }
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out PT p);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref PT p);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RC r);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetDoubleClickTime();
+  [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] static extern IntPtr GetClassLong64(IntPtr h, int i);
+  [DllImport("user32.dll", EntryPoint = "GetClassLongW")] static extern uint GetClassLong32(IntPtr h, int i);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+  static IntPtr postH = IntPtr.Zero, postL = IntPtr.Zero;
+  static int postB = -1, postAt, postX, postY;
+  static IntPtr PerMonitor() { try { return SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { return IntPtr.Zero; } }
+  static long ClassStyle(IntPtr h) { return IntPtr.Size == 8 ? GetClassLong64(h, -26).ToInt64() : GetClassLong32(h, -26); }
+  public static int Post(int b, bool down) {
+    uint dn = b == 2 ? 0x204u : b == 1 ? 0x207u : 0x201u, mk = b == 2 ? 0x2u : b == 1 ? 0x10u : 0x1u;
+    if (!down) {                                   // 松开：投给按下时的那个窗口、同一点（像系统按住时的「捕获」）
+      if (postH == IntPtr.Zero || postB != b || !IsWindow(postH)) return -1;
+      return PostMessage(postH, dn + 1, IntPtr.Zero, postL) ? 1 : 0;
+    }
+    IntPtr old = PerMonitor();
+    try {
+      PT p; if (!GetCursorPos(out p)) return -1;
+      IntPtr h = WindowFromPoint(p); if (h == IntPtr.Zero) return -1;
+      uint pid; GetWindowThreadProcessId(h, out pid); if (pid == GetCurrentProcessId()) return -1;
+      IntPtr root = GetAncestor(h, 2);
+      if (root != IntPtr.Zero && GetForegroundWindow() != root) Focus(root.ToInt64());   // 前台换过去（打字框要有焦点才认）
+      RC r; PT o; o.X = 0; o.Y = 0; PT e;
+      if (!GetClientRect(h, out r) || !ClientToScreen(h, ref o)) return -1;
+      e.X = r.R; e.Y = r.B; if (!ClientToScreen(h, ref e)) return -1;
+      double sx = r.R > 0 && e.X > o.X ? (double)(e.X - o.X) / r.R : 1, sy = r.B > 0 && e.Y > o.Y ? (double)(e.Y - o.Y) / r.B : 1;
+      int cx = (int)Math.Round((p.X - o.X) / sx), cy = (int)Math.Round((p.Y - o.Y) / sy);
+      IntPtr lp = new IntPtr((long)(uint)(((cy & 0xFFFF) << 16) | (cx & 0xFFFF)));
+      int t = Environment.TickCount; uint msg = dn;
+      // 第二下落在同一个窗口、同一点、双击间隔以内，而且这个窗口认双击：投「双击」（系统自己送也是这样）
+      if (h == postH && b == postB && unchecked(t - postAt) <= (int)GetDoubleClickTime() && Math.Abs(cx - postX) <= 4 && Math.Abs(cy - postY) <= 4 && (ClassStyle(h) & 0x8) != 0) { msg = dn + 2; t = 0; }   // 双击过的不再算进下一次双击
+      postH = h; postL = lp; postB = b; postAt = t; postX = cx; postY = cy;
+      PostMessage(h, 0x200u, IntPtr.Zero, lp);      // WM_MOUSEMOVE：先让它知道鼠标在这儿
+      return PostMessage(h, msg, new IntPtr(mk), lp) ? 1 : 0;
+    } finally { if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+  }
   public static int ReleaseHeld() {
     int n = 0;
     int[] ks = new int[] { 160, 161, 162, 163, 164, 165, 91, 92 };
@@ -1626,15 +1674,15 @@ while ($true) {
       'audio'   { if ($script:LgEarOk) { Reply $q.id $true ([LgEar]::Read()) } else { Reply $q.id $false ('ear: ' + $script:LgEarErr) } }
       'clipfiles' { Reply $q.id $true (Lg-ClipFiles $q.paths) }
       'input'   {
-        $slept = 0; $sf = 0; $held = @{}
+        $slept = 0; $sf = 0; $po = 0; $pm = 0; $held = @{}
         [LgPc]::ResetStat()
         try {
           foreach ($e in $q.ev) {
             switch ($e.t) {
               'move'  { [LgPc]::Move([double]$e.x, [double]$e.y) }
               'moveq' { if ($script:safeOk) { if (-not [LgSafe]::MoveQ([double]$e.x, [double]$e.y)) { $sf++ } } else { [LgPc]::Move([double]$e.x, [double]$e.y) } }
-              'down'  { [LgPc]::Move([double]$e.x, [double]$e.y); [LgPc]::Btn([int]$e.b, $true) }
-              'up'    { [LgPc]::Move([double]$e.x, [double]$e.y); [LgPc]::Btn([int]$e.b, $false); Start-Sleep -Milliseconds 12 }
+              'down'  { [LgPc]::Move([double]$e.x, [double]$e.y); if ($e.via -eq 'post' -and $script:safeOk) { if ([LgSafe]::Post([int]$e.b, $true) -eq 1) { $po++ } else { $pm++ } } else { [LgPc]::Btn([int]$e.b, $true) } }
+              'up'    { [LgPc]::Move([double]$e.x, [double]$e.y); if ($e.via -eq 'post' -and $script:safeOk) { if ([LgSafe]::Post([int]$e.b, $false) -eq 1) { $po++ } else { $pm++ } } else { [LgPc]::Btn([int]$e.b, $false) }; Start-Sleep -Milliseconds 12 }
               'wheel' { [LgPc]::Wheel([int]$e.d) }
               'key'   { $vk = [int]$e.vk; $dn = [bool]$e.down; if ($dn) { $held[$vk] = $true } else { $held.Remove($vk) }; if ($script:safeOk) { if (-not [LgSafe]::Key($vk, $dn)) { $sf++ } } else { [LgPc]::Key($vk, $dn) } }
               'text'  { [LgPc]::Text([string]$e.s) }
@@ -1645,7 +1693,7 @@ while ($true) {
           # 这一批里按下去的键一定松开（中途出错也一样）：Ctrl / Alt / Win 卡在按下的状态，后面老师一按键全乱套
           foreach ($k in @($held.Keys)) { if ($script:safeOk) { [void][LgSafe]::Key([int]$k, $false) } else { [LgPc]::Key([int]$k, $false) } }
         }
-        Reply $q.id $true ([LgPc]::Stat().Replace('{"failed":', '{"safeFailed":' + $sf + ',"failed":'))
+        Reply $q.id $true ([LgPc]::Stat().Replace('{"failed":', '{"safeFailed":' + $sf + ',"posted":' + $po + ',"postMiss":' + $pm + ',"failed":'))
       }
       'apps'    {
         $a = @()
@@ -1668,7 +1716,7 @@ function statOf(r, sent) {
   if (!r || typeof r !== "object") return { sent, failed: 0, moveMiss: 0, unknown: true };
   const num = (v) => (Number.isFinite(+v) ? +v : 0);
   const cur = r.cx != null && r.cy != null && Number.isFinite(+r.cx) && Number.isFinite(+r.cy) ? { x: +r.cx, y: +r.cy } : null;
-  return { sent, failed: num(r.failed) + num(r.safeFailed), err: num(r.err), moveMiss: num(r.moveMiss), cursor: cur, fgElev: r.fgElev == null ? -1 : num(r.fgElev), fgUipi: r.fgUipi == null ? -1 : num(r.fgUipi), selfElev: r.selfElev == null ? -1 : num(r.selfElev) };
+  return { sent, failed: num(r.failed) + num(r.safeFailed), err: num(r.err), moveMiss: num(r.moveMiss), ...(num(r.posted) || num(r.postMiss) ? { posted: num(r.posted), postMiss: num(r.postMiss) } : {}), cursor: cur, fgElev: r.fgElev == null ? -1 : num(r.fgElev), fgUipi: r.fgUipi == null ? -1 : num(r.fgUipi), selfElev: r.selfElev == null ? -1 : num(r.selfElev) };
 }
 
 // 程序名找最像的：完全一样 > 开头一样 > 包含 > 去掉空格、大小写再比
@@ -2049,6 +2097,8 @@ function create(o = {}) {
     // 手的本体感觉：落点下面是谁（窗口、进程是不是管理员身份、置顶、是不是前台那个软件的、鼠标形状；uia 时加上那一点的控件和它的状态）
     //   落点下面是捞小智自己的窗口（意图层、小窗）：标 self，不当成「被别的软件挡着」
     hit: async (p = {}) => { const c = await capsFn(); if (!c.probe) return null; const r = await req("hit", { x: +p.x || 0, y: +p.y || 0, uia: !!p.uia }, 3000); return r && r.pid === process.pid ? { ...r, self: true } : r; },
+    // 投递点击（LgSafe.Post）：down / up 带 via: "post" 就直接放进落点下面那个窗口的消息队列（不认 SendInput 点击的软件用）
+    canPost: async () => !!(await capsFn()).safe,
     // 不动鼠标、直接让控件做（toggle / select / expand / collapse / invoke），回做之前和之后的状态
     uiaDo: async (p = {}) => { const c = await capsFn(); if (!c.probe) return null; return req("uiado", { x: +p.x || 0, y: +p.y || 0, act: String(p.act || "") }, 4000); },
     // 独占：捞小智动手时老师的鼠标键盘先不往下传（ms 内没续自己松开）；连按两下 Esc 马上交还

@@ -877,6 +877,21 @@ function create(o = {}) {
     if (!v || !v.uia || !v.click) return null;
     return v.uia.ok >= 1 && v.uia.ok > v.uia.fail && v.click.fail >= 1 && v.click.ok === 0 ? "uia" : null;
   }
+  // ---------- 这个软件认哪种点法：正常的模拟点击（send），还是把点击直接投给窗口（post） ----------
+  //   有的软件（自己画界面的）不认模拟的按下 / 松开：鼠标移过去有反应，点下去没反应。点了画面一点没变、换成投给窗口又点成了，就记下；
+  //   投的成功率明显比正常点高，以后在这个软件里先投（不先白点一次、白等两秒半）。投的也老不管用，就换回正常点
+  function pressNote(app, how, ok) {
+    const b = book(app); if (!b || (how !== "send" && how !== "post")) return null;
+    const P = b.quirks.press || (b.quirks.press = { send: { ok: 0, fail: 0 }, post: { ok: 0, fail: 0 } });
+    if (ok) P[how].ok++; else P[how].fail++;
+    touch(b);
+    return P;
+  }
+  function pressOf(app) {
+    const b = book(app), P = b && b.quirks.press; if (!P) return "send";
+    const rate = (c) => (c.ok + c.fail ? c.ok / (c.ok + c.fail) : 0);
+    return P.post.ok >= 1 && P.send.fail >= 1 && rate(P.post) > rate(P.send) + 0.2 ? "post" : "send";
+  }
   function dragOf(app) {
     const b = book(app), D = b && b.quirks.drag;
     return { slow: !!D && D.slow.ok >= 1 && D.fast.fail >= 1 && D.slow.ok >= D.fast.ok };
@@ -911,6 +926,7 @@ function create(o = {}) {
     const b = book(app); if (!b) return [];
     const out = [];
     for (const [k, q] of Object.entries(b.quirks.dbl || {})) if (q.ok >= 2 && q.single >= 1 && q.ok > q.fail * 2) out.push(`这个软件里「${kcn(k.split("@")[0])}」（第 ${(+k.split("@")[1] || 0) + 1} 列）要双击才打开`);
+    if (pressOf(b.app) === "post") out.push("这个软件不认模拟的鼠标点击：点的时候直接投给它的窗口（已经自动这样做）");
     const bad = Object.values(b.els).filter((E) => { const B = belief(E.ev, E.at, now()); return B.p <= 0.3 && B.n >= 3; }).slice(0, 2);
     for (const E of bad) out.push(`点「${E.name || "?"}」以前老没反应，换个办法`);
     const c = cur.get(b.app);
@@ -1069,7 +1085,7 @@ function create(o = {}) {
   }
 
   return { observe, screen, outcome, llmSaid, verdict, pick, veto, wantDouble, expect, advise, share, adopt, summary, list, audit, flush, stat: () => ({ ...stat }), keyOf, relOf, book,
-    predict, hint, demo, closed, dragNote, dragOf, viaNote, viaOf, routeHere, reveal, revealFail, effOf, escNote, effOfEl, expectShows, reactOf, foundVia, undoNote, undoPlan, meaning, lookNote, lookOf, winNote, winOf, typeNote, typeOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
+    predict, hint, demo, closed, dragNote, dragOf, pressNote, pressOf, viaNote, viaOf, routeHere, reveal, revealFail, effOf, escNote, effOfEl, expectShows, reactOf, foundVia, undoNote, undoPlan, meaning, lookNote, lookOf, winNote, winOf, typeNote, typeOf, EFF_CN, plan, logic, canonKey, knownOverlay, clsOf, clsCn, RES, RESCN, structNote, structOf, soundNote, soundOf, SOUND_SAY, iconNote, iconOf, iconAny, langNote, langOf };
 }
 
 module.exports = { create, belief, roleOf, catOf, ROLES, W };

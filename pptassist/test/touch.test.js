@@ -201,7 +201,33 @@ const results = (d) => { d.st.search = "周杰伦"; d.st.page = "results"; d.st.
     assert.ok(!r.ok && /管理员身份/.test(r.forModel.split("\n")[0]) && /正常打开/.test(r.forModel) && d.st.dropped === 0 && d.st.uiaDos === 0 && !d.st.sw.boot, "管理员窗口：手在路上就认出来、不白点，照实说为什么、怎么办：" + r.forModel.split("\n")[0] + " 扔掉了 " + d.st.dropped + " 次");
     pc.stop();
   }
-  ok("碰到了没反应才查：鼠标点不动的开关直接拨（控件自己的接口）、读回核对，记下来下次直接拨（不先白点）；点得动的照常点、不多问；软件说禁用的、管理员身份的窗口，照实说为什么、怎么办");
+  // 不认模拟点击的软件（自己画界面的酷狗、微信有时这样）：点了画面没变 → 自己换成投给窗口再点，成了；记进这个软件的经验，
+  //   下一次直接投（不先白点一次、白等两秒半）；诊断里记一条 route；正常软件照常点、一次投递都没有
+  {
+    const { d, pc, go } = mk({ noSendClick: true });
+    results(d); await d.waitIdle();
+    let s = (await go({ full: true })).forModel;
+    const r = await go({ steps: "dc #" + idOf(s, "七里香") }); await d.waitIdle();
+    assert.ok(r.ok && d.st.playing && d.st.playing[0] === "七里香" && d.st.dropped >= 1 && d.st.posted >= 2 && /投给它的窗口/.test(r.forModel), "点了没反应，换成投给窗口：" + r.forModel.split("\n")[0] + " 扔掉 " + d.st.dropped + " 投了 " + d.st.posted);
+    const n0 = d.st.dropped;
+    s = (await go({ full: true })).forModel;
+    const r2 = await go({ steps: "dc #" + idOf(s, "晴天") }); await d.waitIdle();
+    assert.ok(r2.ok && d.st.playing && d.st.playing[0] === "晴天" && d.st.dropped === n0, "记住了：第二首直接投，不先白点：" + r2.forModel.split("\n")[0] + " 扔掉 " + (d.st.dropped - n0));
+    assert.ok(pc.sight().exp.pressOf(pc.sight().app()) === "post", "经验里记的是投给窗口");
+    pc.stop();
+    const { d: d2, pc: pc2, go: go2 } = mk({ noSendClick: true, post: false });
+    results(d2); await d2.waitIdle();
+    const s2 = (await go2({ full: true })).forModel;
+    const r3 = await go2({ steps: "dc #" + idOf(s2, "七里香") }); await d2.waitIdle();
+    assert.ok(d2.st.posted === 0 && !(d2.st.playing && d2.st.playing[0] === "七里香") && /不认模拟点击/.test(r3.forModel), "驱动投不了：不乱投，照实说：" + r3.forModel.split("\n").slice(0, 2).join(" / "));
+    pc2.stop();
+    const { d: d3, pc: pc3, go: go3 } = mk();
+    results(d3); await d3.waitIdle();
+    const s3 = (await go3({ full: true })).forModel;
+    assert.ok((await go3({ steps: "dc #" + idOf(s3, "七里香") })).ok && d3.st.posted === 0, "正常的软件照常点，一次也不投");
+    pc3.stop();
+  }
+  ok("碰到了没反应才查：鼠标点不动的开关直接拨（控件自己的接口）、读回核对，记下来下次直接拨（不先白点）；不认模拟点击的软件换成投给窗口、记下来下次直接投；点得动的照常点、不多问；软件说禁用的、管理员身份的窗口，照实说为什么、怎么办");
 
   console.log("手的闭环：全部通过");
   process.exit(0);

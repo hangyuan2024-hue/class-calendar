@@ -270,7 +270,7 @@ const ok = (m) => console.log("✓ " + m);
       if (new RegExp(`\\b${f}\\(`).test(code) && !new RegExp(`static extern \\w+ ${f}\\(`).test(code)) bad.push("LgSafe 用了没声明的系统函数：" + f);
     for (const m of new Set([...code.matchAll(/\b([A-Z]\w+)\(/g)].map((x) => x[1]))) {
       if (["IntPtr", "Marshal", "Math", "Thread", "IN", "DllImport", "StructLayout", "FieldOffset"].includes(m)) continue;
-      if (!new RegExp(`(static extern \\w+|static \\w+|public static \\w+) ${m}\\(`).test(code) && !/^(Sleep|Round|Max|Min|SizeOf)$/.test(m)) bad.push("LgSafe 调了没定义的函数：" + m);
+      if (!new RegExp(`(static extern \\w+|static \\w+|public static \\w+) ${m}\\(`).test(code) && !/^(Sleep|Round|Max|Min|SizeOf|Abs|ToInt64)$/.test(m)) bad.push("LgSafe 调了没定义的函数：" + m);
     }
     if (/\$"|\?\.|nameof\(|=>\s*[^;]*;\s*$|\bvar\s+\w+\s*=\s*default\b/m.test(code.replace(/"[^"\n]*"/g, '""'))) bad.push("LgSafe 用了 C# 6 以后的写法");
     assert.deepEqual(bad, [], bad.join("\n"));
@@ -286,7 +286,7 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(/public static bool Place\(long id, int x, int y, int w, int h\)/.test(sf) && /if \(IsIconic\(p\) \|\| IsZoomed\(p\)\) \{ ShowWindow\(p, 9\);/.test(sf) && /SetWindowPos\(p, IntPtr\.Zero, x, y, w, h, 0x0004u \| 0x0010u\)/.test(sf) && /w < 320 \|\| h < 240/.test(sf), "LgSafe.Place");
     assert.ok(ps.includes("'place'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Place([long]$q.hwnd, [int]$q.x, [int]$q.y, [int]$q.w, [int]$q.h))).ToLower() } else { Reply $q.id $true 'false' } }"), "place 请求（没有 LgSafe 就不挪）");
     assert.ok(ps.includes("'moveq' {") && ps.includes("if ($dn) { $held[$vk] = $true } else { $held.Remove($vk) }") && /\} finally \{[\s\S]{0,200}foreach \(\$k in @\(\$held\.Keys\)\)/.test(ps), "这一批按下去的键在 finally 里松开");
-    assert.ok(ps.includes("Reply $q.id $true ([LgPc]::Stat().Replace('{\"failed\":', '{\"safeFailed\":' + $sf + ',\"failed\":'))"), "LgSafe 发失败的也算进回报");
+    assert.ok(ps.includes("Reply $q.id $true ([LgPc]::Stat().Replace('{\"failed\":', '{\"safeFailed\":' + $sf + ',\"posted\":' + $po + ',\"postMiss\":' + $pm + ',\"failed\":'))"), "LgSafe 发失败的也算进回报");
     assert.ok(ps.includes("if ($script:safeOk) { [void][LgSafe]::ReleaseHeld() } else { [LgPc]::Release() }"), "退出时只松开真按着的");
     assert.ok(ps.includes("[System.Threading.Thread]::CurrentThread.Priority = [System.Threading.ThreadPriority]::BelowNormal"), "截屏、读控件的线程低一档");
     assert.ok(/hookThread\.Priority = ThreadPriority\.Highest;/.test(eye), "钩子线程最高优先级");
@@ -295,6 +295,11 @@ const ok = (m) => console.log("✓ " + m);
     // 回报、清洗
     assert.deepEqual(P.clean([{ t: "moveq", x: 2, y: 0.5 }]), [{ t: "moveq", x: 1, y: 0.5 }], "途中的移动也收，数值夹住");
     assert.equal(P.statOf({ failed: 1, safeFailed: 2, cx: 0.1, cy: 0.1 }, 3).failed, 3, "两边失败的都算");
+    // 投递点击：down / up 带 via 才走 LgSafe.Post（坐标按落点窗口的客户区、线程临时按物理像素、松开投给按下的那个窗口、认双击的窗口第二下投双击）；投没投出去单独回报，不算「被系统拦下」
+    assert.deepEqual(P.clean([{ t: "down", b: 0, x: 0.5, y: 0.5, via: "post" }, { t: "up", b: 0, x: 0.5, y: 0.5, via: "evil" }]), [{ t: "down", b: 0, x: 0.5, y: 0.5, via: "post" }, { t: "up", b: 0, x: 0.5, y: 0.5 }], "只认 via: post");
+    assert.ok(/public static int Post\(int b, bool down\)/.test(sf) && /SetThreadDpiAwarenessContext\(new IntPtr\(-4\)\)/.test(sf) && /ClientToScreen\(h, ref o\)/.test(sf) && /ClientToScreen\(h, ref e\)/.test(sf) && /PostMessage\(postH, dn \+ 1, IntPtr\.Zero, postL\)/.test(sf) && /msg = dn \+ 2/.test(sf) && /pid == GetCurrentProcessId\(\)/.test(sf), "LgSafe.Post");
+    assert.ok(ps.includes("if ($e.via -eq 'post' -and $script:safeOk) { if ([LgSafe]::Post([int]$e.b, $true) -eq 1) { $po++ } else { $pm++ } } else { [LgPc]::Btn([int]$e.b, $true) }") && ps.includes("',\"posted\":' + $po + ',\"postMiss\":' + $pm"), "input 里 via=post 的按下 / 松开走投递");
+    { const r = P.statOf({ failed: 0, safeFailed: 0, posted: 1, postMiss: 1 }, 2); assert.ok(r.failed === 0 && r.posted === 1 && r.postMiss === 1, "投递的回报单独带回来、不算失败：" + JSON.stringify(r)); }
     // 一问一答：alive、开关、意图层的默认和显卡保护
     const got = [], times = [];
     let caps = '{"eye":true,"ocr":true,"safe":true,"lang":"zh-Hans-CN","max":10000,"err":""}';

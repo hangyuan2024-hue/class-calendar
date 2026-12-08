@@ -238,6 +238,9 @@ function create(o) {
     // 几个软件里分别做、做完还要衔接：宏观并行（core/conductor.js）
     if (conductor && has("pc") && (teamMode || RE_MULTI.test(text) || appsIn(text) >= 2)) names.add("multi_task");
     if (folder && folder.root()) for (const t of folderTools) names.add(t.name);
+    // 话里点了某个工具的名字（「用 pc_health 把 hooks 关掉」）：照着带上——分类猜错不该把点名要的工具挡在外面（大脑底下的手眼工具除外）
+    const said = String(text || "").toLowerCase();
+    for (const t of tools) if (/_/.test(t.name) && new RegExp("(^|[^a-z_])" + t.name + "($|[^a-z_])").test(said) && (!t.name.startsWith("pc_") || PC_FACE.has(t.name))) names.add(t.name);
     void only;
     return names;
   }

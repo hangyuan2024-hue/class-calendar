@@ -167,6 +167,9 @@ const by = (T, n) => T.find((t) => t.name === n);
   assert.ok(!n.has("pc_click") && !n.has("cmd_run"), "讲题不带操作电脑的工具");
   n = x.pick("帮我放首歌");
   assert.ok(n.has("pc_do") && !n.has("pc_click") && !n.has("pc_media") && n.has("cmd_run") && !n.has("edit_slide"), "模型只看见大脑（pc_do 看和做），手眼是本机的：" + [...n].join(","));
+  n = x.pick("用 pc_health 把 hooks 关掉");
+  assert.ok(n.has("pc_health") && !n.has("pc_click"), "话里点了工具的名字就带上它（分类猜成执行命令也一样）：" + [...n].join(","));
+  assert.ok(!x.pick("用 pc_click 点一下").has("pc_click"), "大脑底下的手眼工具点名了也不直接给模型");
   n = x.pick("帮我装一下 python 环境，写个爬虫跑起来");
   assert.ok(n.has("cmd_run") && n.has("file_write") && !n.has("pc_click"), [...n].join(","));
   // 几个软件里分别做、做完还要衔接：带上宏观并行（core/conductor.js）；一件事不带

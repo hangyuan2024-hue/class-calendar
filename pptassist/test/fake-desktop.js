@@ -12,6 +12,7 @@
 //     停 0.6 秒冒出提示（软件自己说它叫什么）。微信多一竖排图标（聊天、通讯录、收藏、聊天文件、朋友圈，最下面 ≡ 更多 → 菜单里有「设置」→ 设置窗口），
 //     聊天右上角 ⋯（聊天信息）、输入框上面一排（表情 → 表情面板、文件、截图、聊天记录）、窗口右上角 — □ ×；酷狗顶部多 ‹ › 刷新、≡ 主菜单、— □ ×
 //   · opt.hoverFill：鼠标停上去铺一条实心亮底（往右长出一截，像带字的亮条）、图标换色（像真酷狗），不是淡淡一层
+//   · opt.noSendClick：软件不认 SendInput 的按下 / 松开（移过去有反应、点下去没反应），down / up 带 via: "post"（投进窗口的）才认；opt.post=false：驱动投不了
 //   · opt.ads：酷狗首页一条横幅广告（左上角写着「广告」、右上角一个小 ×、中间「立即领取」）；点横幅进「会员活动页」，点小 × 关掉
 //   · opt.blank：微信刚打开、还没选中任何会话——右边只有一块灰底（没有标题、聊天记录、工具栏、输入区、发送）；点一个会话才出来
 //   · opt.scale（1.25 / 1.5，屏幕缩放）、opt.screen { w, h }（屏幕多大）、opt.winSize { w, h }（窗口多大）：界面照 100% 画，
@@ -64,7 +65,7 @@ function create(opt = {}) {
   const WECHAT = opt.app === "wechat", TITLE = WECHAT ? "微信" : "酷狗音乐";
   const G = opt.glyphs || null, T0 = Date.now();   // 图标照真的样子画、有悬停和提示
   const GLYPH_OF = { 搜索: "search", 设置: "settings", 播放: "play", 暂停: "pause", 收藏: "like", 上一首: "prev", 下一首: "next", 表情: "emoji", 文件: "folder", 语音: "volume" };
-  Object.assign(st, { sw: {}, cover: null, coverClicks: 0, dropped: 0, uiaDos: 0 });
+  Object.assign(st, { sw: {}, cover: null, coverClicks: 0, dropped: 0, uiaDos: 0, posted: 0 });
   Object.assign(st, { grab: false, grabUntil: 0, escAt: 0, swallowed: 0, grabLog: [], seek: 0.1, seekDrags: 0, seekClicks: 0, edrag: null, picked: new Set(), anchor: null, shift: false });
   Object.assign(st, { menu: null, wsettings: false, winfo: false, emoji: false, wside: "", adClosed: false, adPop: !!opt.adPopup, hoverKey: "", hoverSince: 0 });
   // 会话很多（opt.chats）：列表要往下滚才看得到后面的（「文件传输助手」常在下面）；{ name, msgs } 可以带语音消息 { me:false, voice:{ secs, text } }
@@ -582,6 +583,7 @@ function create(opt = {}) {
       for (let i = L.length - 1; i >= 0; i--) { const w = L[i]; if (!w.uia) continue; if (px >= w.x && px <= w.x + w.w && py >= w.y && py <= w.y + w.h) { if (w.uia.en === false) return { ok: false, err: "disabled" }; if (p.act !== "toggle" || !w.uia.tg) return { ok: false, err: "none" }; const before = w.uia.tg(); w.uia.flip(); return { ok: true, before, after: w.uia.tg() }; } }
       return { ok: false, err: "none" };
     },
+    canPost: async () => opt.post !== false,
     hold: async (on, ms) => { st.grab = !!on; st.grabUntil = Date.now() + (ms || 20000); st.escAt = 0; st.grabLog.push(!!on); return true; },
     setOverlay: (on) => { opt.overlay = !!on; return !!on; }, setHooks: (on) => { opt.hooks = !!on; if (!on) st.watching = false; return !!on; },
     health: () => ({ fake: true, overlay: opt.overlay !== false ? "开着" : "关掉了" }),
@@ -627,6 +629,8 @@ function create(opt = {}) {
           if (dragStart(px, py)) { if (st.drag.kind === "move") st.lastBand = { px, py, t }; continue; }
         }
         if (e.t === "down" && opt.elevated) { st.dropped++; continue; }   // 管理员身份的窗口：Windows 悄悄扔掉普通程序的点击（不报错）
+        if ((e.t === "down" || e.t === "up") && e.via === "post") st.posted++;
+        if (e.t === "down" && opt.noSendClick && e.via !== "post") { st.dropped++; continue; }   // 不认模拟点击的软件：移过去有反应，SendInput 的按下不认；投进窗口的认
         if (e.t === "down" && st.cover) { const C = st.cover, px = e.x * (SW - 1), py = e.y * (SH - 1); if (px >= C.x && px <= C.x + C.w && py >= C.y && py <= C.y + C.h) { st.coverClicks++; continue; } }   // 点到盖在上面的别的软件
         if (e.t === "down") downs.push({ px: e.x * (SW - 1), py: e.y * (SH - 1), ctrl: st.ctrl, shift: st.shift });   // 按下那一刻按着哪些修饰键（真软件就看这一刻）
         else if (e.t === "text") { if (st.focused) { const s = garble(e.s); later(() => edit((v) => v + s), 30); } }
@@ -646,7 +650,8 @@ function create(opt = {}) {
         if (w) { const keep = { ctrl: st.ctrl, shift: st.shift }; st.ctrl = !!d.ctrl; st.shift = !!d.shift; try { (downs.length > 1 && w.dbl ? w.dbl : w.click)(); } finally { Object.assign(st, keep); } }
       }
       if (G && ev.some((e) => e.t === "move" || e.t === "moveq")) layout();   // 鼠标挪了：从现在开始算停了多久（提示要停 0.6 秒才冒出来）
-      return { sent: ev.length, failed: 0, err: 0, moveMiss: 0, cursor: { ...st.cur }, fgElev: opt.elevated ? -1 : 0, fgUipi: opt.elevated ? 1 : 0, selfElev: 0 };
+      const np = ev.filter((e) => (e.t === "down" || e.t === "up") && e.via === "post").length;
+      return { sent: ev.length, failed: 0, err: 0, moveMiss: 0, ...(np ? { posted: np, postMiss: 0 } : {}), cursor: { ...st.cur }, fgElev: opt.elevated ? -1 : 0, fgUipi: opt.elevated ? 1 : 0, selfElev: 0 };
     },
     busy: () => {}, idle: () => {},
   };

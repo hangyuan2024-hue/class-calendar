@@ -450,7 +450,7 @@ function create(o = {}) {
     const r = await drv.input(ev);
     const ms = now() - t0;
     note("input", { n: ev.length, kinds: [...new Set(ev.map((e) => e.t))].join(","), ms, fail: r && r.failed ? r.failed : 0 });
-    if (ev.some((e) => e.t === "down")) { press.n++; press.stat = r && typeof r === "object" ? { fgElev: r.fgElev, fgUipi: r.fgUipi, selfElev: r.selfElev, cur: r.cursor || null } : null; }
+    if (ev.some((e) => e.t === "down")) { press.n++; press.stat = r && typeof r === "object" ? { fgElev: r.fgElev, fgUipi: r.fgUipi, selfElev: r.selfElev, cur: r.cursor || null, ...(r.posted || r.postMiss ? { posted: r.posted || 0, postMiss: r.postMiss || 0 } : {}) } : null; }
     if (r && typeof r === "object") {
       if (r.cursor && Number.isFinite(r.cursor.x) && Number.isFinite(r.cursor.y)) { hm.setCurrent({ x: r.cursor.x, y: r.cursor.y }); realCur = { x: r.cursor.x, y: r.cursor.y }; }
       if ((r.failed > 0) || (r.moveMiss > 0)) {
@@ -480,7 +480,10 @@ function create(o = {}) {
     lastPt = { x, y };
     const b = a.button === "right" ? 2 : a.button === "middle" ? 1 : 0;
     const from = await fromNow();
-    const ev = withMods(hm.click(x, y, { b, double: a.double, aspect: aspect() }), a.mods);
+    let ev = withMods(hm.click(x, y, { b, double: a.double, aspect: aspect() }), a.mods);
+    // 没说走哪条路（关弹窗、点条上某一处这些内部的点）：照这个软件的经验——它不认模拟点击就投给窗口
+    if (a.via == null && sightState && sight && sight.app() && sight.exp.pressOf(sight.app()) === "post" && (await postable())) a = { ...a, via: "post" };
+    if (a.via === "post") ev = ev.map((e) => (e.t === "down" || e.t === "up" ? { ...e, via: "post" } : e));   // 这个软件不认模拟的按下 / 松开：直接投给窗口
     // 手：先在屏幕上圈出要点的地方、标上要点什么，光标滑过去再点（老师看得见、来得及拦）
     await act({ kind: "click", x, y, from, label: a.label || "", query: a.query || "", box: a.box || null, el: a.el || null, double: !!a.double, button: a.button, mods: a.mods || null, risky: !!a.risky, confirmed: !!a.confirmed, unsure: !!a.unsure, known: !!a.known, win: a.win || "", track: a.track || null, reroute: a.reroute || null }, ev);
   }
@@ -1146,6 +1149,9 @@ function create(o = {}) {
   //   都不是：落点下面是能读回状态的控件（开关、选中、展开），就不动鼠标、直接让它做，读回核对
   const ACTCN = { toggle: "拨了开关", select: "选中了它", expand: "展开了它", collapse: "收起了它" };
   const ACTABLE = /Button|CheckBox|RadioButton|MenuItem|Hyperlink|TabItem|ListItem|ComboBox|Edit|SplitButton|Slider/;
+  // 驱动能不能把点击直接投给窗口（Windows 上 LgSafe 编出来了才行）：问一次记住
+  let postP = null;
+  function postable() { if (!drv.canPost) return Promise.resolve(false); return postP || (postP = Promise.resolve().then(() => drv.canPost()).then((v) => !!v, () => false)); }
   async function touchOf(x, y) {
     if (!drv.hit) return null;
     let h = null; try { h = await drv.hit({ x, y, uia: true }); } catch (e) { return null; }
@@ -1157,18 +1163,19 @@ function create(o = {}) {
     const small = !!(u && u.pbox && F && w && u.pbox.w * F.w * u.pbox.h * F.h <= w.w * w.h * 0.25);
     const act = u && small ? (u.tg ? "toggle" : u.sel === false ? "select" : u.ex === "c" ? "expand" : u.ex === "e" ? "collapse" : "") : "";
     return {
-      elev: (h.elev === 1 || h.uipi === 1) && h.selfElev !== 1,   // 查令牌常常只得到「不知道」；投消息被 Windows 拦下（uipi）才是确定的 cover: inWin && !h.self && !h.fg && !h.fgSame ? String(h.title || h.cls || "别的软件").slice(0, 20) : "",
+      elev: (h.elev === 1 || h.uipi === 1) && h.selfElev !== 1,   // 查令牌常常只得到「不知道」；投消息被 Windows 拦下（uipi）才是确定的
+      cover: inWin && !h.self && !h.fg && !h.fgSame ? String(h.title || h.cls || "别的软件").slice(0, 20) : "",
       off: !!(u && u.en === false && (ACTABLE.test(u.type || "") || u.tg || u.sel != null || u.ex || u.inv)), busy: h.shape === "wait", act, title: String(h.title || "").slice(0, 20),
       box: small ? u.pbox : null,
     };
   }
-  function whyNot(t, label) {
-    if (!t) return "";
+  function whyNot(t, label, both) {
+    if (!t) return both ? "正常点、直接投给窗口两种点法都试了，画面都没变：多半点到的不是它能点的地方" : "";
     if (t.elev) return `落点下面「${t.title || "那个窗口"}」是以管理员身份运行的：Windows 会把普通程序的点击悄悄扔掉（鼠标移过去它有反应，点下去没有）。从托盘右键完全退出它、再从开始菜单正常打开就好；或者右键捞小智「以管理员身份运行」`;
     if (t.cover) return `落点被「${t.cover}」的窗口挡着，点到它上面去了：先把它关掉或挪开`;
     if (t.off) return `「${label}」现在是禁用的（软件自己说的），点了也没反应：多半要先做完别的一步`;
     if (t.busy) return "光标是沙漏，软件在忙，点了还没反应：等它忙完再点";
-    return `光标到了，落点就是「${t.title || "这个窗口"}」、没被挡、不是管理员窗口，软件没反应：多半点到的不是它能点的地方，或者它不认模拟点击`;
+    return `光标到了，落点就是「${t.title || "这个窗口"}」、没被挡、不是管理员窗口，软件没反应：` + (both ? "正常点、直接投给窗口两种点法都试了，多半点到的不是它能点的地方" : "多半点到的不是它能点的地方，或者它不认模拟点击");
   }
   // 不动鼠标，直接让控件做；读回状态变了、画面也稳下来才算
   async function direct(x, y, act) {
@@ -1192,6 +1199,9 @@ function create(o = {}) {
       let dbl = null;
       if (!a.double && !a.button && xel && xa) { dbl = sight.exp.wantDouble({ app: xa, el: xel, win: xw }); if (dbl) a = { ...a, double: true }; }
       const pred = xel && xa ? sight.exp.predict({ app: xa, el: xel, win: xw }) : null;
+      // 这个软件认哪种点法（经验）：不认模拟点击的，直接投给窗口
+      const post = xa ? await postable() : false, via = post && sight.exp.pressOf(xa) === "post" && !a.via ? "post" : a.via || "";
+      if (via) a = { ...a, via };
       const ov0 = sight.overlay(), scr0 = sight.screen(), names0 = xel && xa ? visSnap() : null, title0 = sight.world.title ? sight.world.title() : "";
       let react = null; try { react = xel && xa ? sight.exp.reactOf({ app: xa, win: xw, el: xel }) : null; } catch (e) {}
       // 点过好几次都管用的：预览短一点（0.12 秒，老师照样看得见）
@@ -1209,7 +1219,7 @@ function create(o = {}) {
       // 边走边看（见 freshAim、core/hand.js 的 act）：眼睛一直盯着要点的那一个，跟着它挪；剩下的路线从光标现在的位置重新走
       const aimAt = { x, y }; let tgt = xel;
       const track = xel && o.freshAim !== false ? async (strict) => { const r = await freshAim(tgt, aimAt, strict); if (r && r.q) tgt = r.q; if (r && !r.gone && (r.dx || r.dy)) { aimAt.x += r.dx; aimAt.y += r.dy; } return r; } : null;
-      const p0 = press.n, jl = (xel && (xel.label || xel.text)) || a.label || "", jx = { label: jl, kind: xel ? xel.kind : "", x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, double: !!a.double };
+      const p0 = press.n, jl = (xel && (xel.label || xel.text)) || a.label || "", jx = { label: jl, kind: xel ? xel.kind : "", x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, double: !!a.double, via: via || "send" };
       try { await clickAt(x, y, { ...a, track, reroute: (nx, ny) => hm.moveTo(nx, ny, { aspect: aspect() }) }); }
       catch (e) {
         journey({ ...jx, pressed: press.n > p0, stop: (e && e.code) || "error", why: String((e && e.message) || "").slice(0, 80) });
@@ -1224,6 +1234,7 @@ function create(o = {}) {
         const near = { x: x * from.w, y: y * from.h, r: Math.max(from.w, from.h) * 0.08 };
         const st = await sight.settle({ from, near, max: a.double ? 3500 : 2500, grace: a.double ? 700 : 500 });
         const rr = await resultOf(st, { from, near, ov0, scr0 });
+        if (post && st.changed) sight.exp.pressNote(xa, via || "send", true);
         //   碰到了没反应：问落点下面是谁；能读回状态的控件直接让它做（成了记下：这个东西点了不管用、控件做管用）
         //   点的是一个控件：它自己那一块里变了就是点成了（开关的圆点在离字几百像素的地方挪了一下，只占一两块，不在「点的附近」）——
         //   这时绝不能再直接拨一次（那就拨回去了）；那一块里一点没变，才直接让它做
@@ -1239,7 +1250,26 @@ function create(o = {}) {
               return { changed: true, settled: d1.st.stable, ms: st.ms + d1.st.ms, res: "local", via: "uia", note: `点了画面没变，直接${ACTCN[t1.act]}（控件自己的接口，没动鼠标）：${d1.before} → ${d1.after}` };
             }
           }
-          if (!st.changed) why = whyNot(t1, String((xel && (xel.label || xel.text)) || a.label || "这个").slice(0, 16));
+          // 光标到了、没被挡、不是管理员窗口、软件也不忙，就是没反应：换一种点法再点一次（正常点 ↔ 投给窗口），哪种管用记进这个软件的经验
+          let tried2 = false;
+          if (!st.changed && post && !(t1 && (t1.elev || t1.cover || t1.off || t1.busy)) && !(a.mods && a.mods.length) && a.retry !== false) {
+            const alt = via === "post" ? "send" : "post", from2 = await before(); tried2 = true;
+            sight.exp.pressNote(xa, via || "send", false);
+            try { await clickAt(x, y, { ...a, via: alt === "post" ? "post" : "", known: true }); }
+            catch (e) { if (e && (e.code === "GONE" || e.code === "UIPI")) return { refused: true, changed: false, ...(e.code === "GONE" ? { gone: true } : {}), note: e.message + "：没再点" }; throw e; }
+            const st2 = from2 ? await sight.settle({ from: from2, near, max: a.double ? 3500 : 2500, grace: a.double ? 700 : 500 }) : { changed: false, stable: false, ms: 0 };
+            const rr2 = await resultOf(st2, { from: from2 || from, near, ov0, scr0 });
+            sight.exp.pressNote(xa, alt, !!st2.changed);
+            note("route", { app: String(xa).slice(0, 24), from: via || "send", to: alt, ok: !!st2.changed, ms: st2.ms, ...(press.stat && press.stat.postMiss ? { postMiss: press.stat.postMiss } : {}) });
+            if (st2.changed) {
+              journey({ ...jx, via: alt, pressed: true, changed: true, settled: !!st2.stable, ms: st.ms + st2.ms, res: rr2.res, retry: true });
+              if (xel) sight.exp.outcome({ app: xa, win: xw, el: xel, act: a.double ? "double" : "click", changed: true, ms: st2.ms, how: a.how, res: rr2.res, say: rr2.say });
+              const learned = sight.exp.pressOf(xa) === alt;
+              return { changed: true, settled: st2.stable, ms: st.ms + st2.ms, res: rr2.res, say: rr2.say, ov: rr2.ov, via: alt,
+                note: alt === "post" ? `点了画面没变：这个软件不认模拟的鼠标点击，把点击直接投给它的窗口又点了一次，成了${learned ? "（记下了：以后在它里面直接这样点）" : ""}` : "投给窗口没反应，换回正常的点法又点了一次，成了" };
+            }
+          }
+          if (!st.changed) why = whyNot(t1, String((xel && (xel.label || xel.text)) || a.label || "这个").slice(0, 16), tried2);
           if (!st.changed) jx.under = t1 ? { title: String(t1.title || "").slice(0, 24), elev: !!t1.elev, cover: !!t1.cover, off: !!t1.off, busy: !!t1.busy, act: t1.act || "" } : null;
         }
         journey({ ...jx, moved: lastAimMoved || (aimAt.x !== x || aimAt.y !== y), changed: !!st.changed, settled: !!st.stable, ms: st.ms, res: rr.res });
