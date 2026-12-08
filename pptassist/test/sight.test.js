@@ -329,7 +329,7 @@ const by = (T, n) => T.find((t) => t.name === n);
     assert.ok(!r.ok && r.failed.step === 2 && r.screen, "卡在第 2 步，附上屏幕：" + JSON.stringify(r.failed));
     assert.ok(asked.length <= 2, "整个过程看图 " + asked.length + " 次：" + asked.join(" / "));
     assert.ok(fs.existsSync(path.join(work, "慧眼记忆", "技能.json")), "技能存在本机");
-    assert.ok(/pc_do/.test(pc.RULES) && /不写 steps 看一眼/.test(pc.RULES), "规则里教了大模型用 pc_do 看和做");
+    assert.ok(/pc_task/.test(pc.RULES) && /字典语/.test(pc.RULES) && !/pc_do/.test(pc.RULES), "规则里教了大模型用 pc_task 交字典语（不再读屏幕、挑编号）");
     ok(`接进 pc.js：找搜索框不用看图（${tFind}ms 找到并点中、画面变了）；打字回车出结果；pc_see 列出歌、pc_click 编号双击放歌；pc_do 一口气 6 步做完（${tDo}ms）并存成技能，换个歌名照做；卡住时说清楚`);
   }
   // 6) 检测不到新本事（老驱动 / OCR 没装）：一律走原来的路

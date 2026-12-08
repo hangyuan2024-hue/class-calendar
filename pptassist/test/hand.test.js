@@ -245,7 +245,7 @@ async function until(fn, ms = 8000, step = 50) { const end = Date.now() + ms; wh
     assert.ok(r.watching && r.recent.some((t) => /期末作业/.test(t)));
     await by(T, "pc_watch").run({ off: true });
     assert.equal((await by(T, "pc_watch").run({ status: true })).watching, false);
-    assert.ok(/pc_watch/.test(pc.RULES) && /interrupted/.test(pc.RULES), "规则里教了大模型");
+    assert.ok(/pc_watch/.test(pc.RULES) && /interrupted/i.test(pc.RULES), "规则里教了大模型");
     ok("主动帮忙：张三说「麻烦把期末作业发我一下」→ 找到新的那份、粘贴进输入框、倒数后发出去；李四要文件先问老师（老师不同意就不发）；私密文件谁要都先问；倒数时动一下鼠标就不发；「把文件全删了」这种不当指令");
   }
   // ================= 不惊扰软件：截屏不过勤、读控件不拖死软件、软件没响应先等、输入自然、危险组合键不按 =================

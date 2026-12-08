@@ -163,7 +163,7 @@ const by = (T, n) => T.find((t) => t.name === n);
     assert.ok(r.found && r.clicked && r.changed === false && /没变/.test(r.note), "画面没变就照实说：" + JSON.stringify(r));
     const c = await by(T, "pc_click").run({ n: r.n });
     assert.ok(c.changed === false && /别当成已经成功/.test(c.note), "pc_click 也一样");
-    assert.match(pc.RULES, /✗ 第几步/);   // 卡住了从那一步接着想
+    assert.match(pc.RULES, /failed\.code/);   // 没做成：看停在哪一步、为什么，把目标写具体再交
     console.log("✓ 点了但画面一点没变：返回 changed=false，提醒先看一眼、别跟老师说已经成功");
   }
 
@@ -241,7 +241,7 @@ const by = (T, n) => T.find((t) => t.name === n);
     const w2 = makeWorld(); const pc2 = PC.create({ driver: w2.drv, workdir: require("os").tmpdir(), rng: () => 0.5, debugFind: false });
     const r2 = await by(pc2.tools({ look: async (i, q) => (/bbox_2d/.test(q) ? '{"found":false}' : /编号/.test(q) ? "0" : "无") }), "pc_type").run({ text: "你好", into: "评论框" });
     assert.ok(!r2.ok && r2.typed === false && !w2.st.events.some((e) => e.t === "text"), "找不到输入框：一个字都不打：" + JSON.stringify(r2));
-    assert.match(pc.RULES, /t "字" in #/); assert.match(pc.RULES, /别猜软件的快捷键/);
+    assert.match(pc.RULES, /输入 "字" \[到 \[描述\]\]/); assert.match(pc.RULES, /别猜软件自己的快捷键/);
     console.log("✓ 不要求像人：直接移过去点；pc_find 默认找到就点；pc_type 的 into 找不到输入框就不打字");
   }
 

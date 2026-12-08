@@ -464,6 +464,18 @@ function create(o = {}) {
     for (const m of ms) for (const h of LANG.hidesBehind(m)) for (const e of pool) if (e.icon.id === h && e.icon.sure && !hides.some((x) => x.n === e.id)) hides.push({ n: e.id, id: h, cn: ICONS.nameOf(e.icon), for: m });
     return hides.length ? { hides: hides.slice(0, 3) } : null;
   }
+  // 装着这个图标的输入框（图标在框里，或者紧挨着框的一头、上下对得齐）；点框里离图标远的那一侧——那里是打字的地方
+  function boxOfIcon(ic) {
+    if (!ic || !ic.box) return null;
+    const c = { x: ic.box.x + ic.box.w / 2, y: ic.box.y + ic.box.h / 2 };
+    const ins = world.list(world.win() || undefined).filter((e) => e.kind === "input" && e.box && e.id !== ic.id && e.box.w >= ic.box.w * 2);
+    let hit = ins.filter((e) => c.x >= e.box.x - 2 && c.x <= e.box.x + e.box.w + 2 && c.y >= e.box.y - 2 && c.y <= e.box.y + e.box.h + 2);
+    if (!hit.length) hit = ins.filter((e) => c.y >= e.box.y - 4 && c.y <= e.box.y + e.box.h + 4 && (Math.abs(c.x - e.box.x) <= ic.box.w * 1.8 || Math.abs(c.x - (e.box.x + e.box.w)) <= ic.box.w * 1.8));
+    if (!hit.length) return null;
+    const e = hit.sort((p, q) => p.box.w * p.box.h - q.box.w * q.box.h)[0], b = e.box;
+    const px = c.x < b.x + b.w / 2 ? b.x + b.w * 0.62 : b.x + b.w * 0.35;
+    return { el: e, x: px / W_(), y: (b.y + b.h / 2) / H_() };
+  }
   // 画出它理解的这一屏、和截图比（sight-redraw.js）：同一屏只算一次
   let drawMemo = null;
   function redraw(opt = {}) {
@@ -640,6 +652,14 @@ function create(o = {}) {
     if (xp && !(advice && xp.el === r.best.el) && !(P.kind === "input" && xp.el && xp.el.kind !== "input" && xp.el.kind !== "text")) { stat.local++; stat.exp = (stat.exp || 0) + 1; stat.ms += now() - T0; return pack(xp.el, xp.why, !xp.transfer, { ...base, ms: now() - T0, exp: true, transfer: !!xp.transfer, ...(advice ? { advice } : {}) }); }
     // 潜在语言：要找的是「设置」「搜索」「关闭」这种意思，屏幕上有这个意思的图标（形状像、软件自己说过、学过）——不用问看图模型
     const lg = opt.noLang ? null : langPick(what);
+    // 要的是框（搜索框、地址栏）：按意思认出来的是框里的图标（放大镜）时，点装着它的那个框里打字的地方——图标本身不顶替框。
+    //   真酷狗的搜索框自己不写「搜索」（灰字是一会儿一换的热搜词），框里只有放大镜认得出「搜索」；框里没字时点放大镜什么都不发生，
+    //   这就是真机上的「点搜索框点不动」（还会被当成软件不认模拟点击，换一种点法再点一次放大镜）
+    if (lg && lg.hit && P.kind === "input" && lg.hit.el.kind !== "input") {
+      const bx = boxOfIcon(lg.hit.el);
+      if (bx) { stat.local++; stat.lang = (stat.lang || 0) + 1; stat.ms += now() - T0; return pack(bx.el, `要的是框：框里的「${String(lg.hit.el.label || "图标").slice(0, 8)}」认出它是「${String(what).slice(0, 12)}」，点框里打字的地方（不点图标）`, lg.hit.sure, { ...base, ms: now() - T0, lang: true, x: bx.x, y: bx.y }); }
+      lg.hit = null;
+    }
     if (lg && lg.hit && !(advice && lg.hit.el === r.best.el)) { stat.local++; stat.lang = (stat.lang || 0) + 1; stat.ms += now() - T0; return pack(lg.hit.el, lg.hit.why, lg.hit.sure, { ...base, ms: now() - T0, lang: true }); }
     hides = lg && lg.hides ? lg.hides : null;
     if (!look || opt.noLook) return { found: false, why: advice || r.why, cands: r.cands.length, ...(advice ? { advice } : {}), ...(hides ? { hides } : {}), ...base, ms: now() - T0 };

@@ -70,6 +70,17 @@ const { wrap } = require("../core/cloud");
     const pNo = VPLAN.plan({ tierKey: "4b", hasLocal: true, hasCloud: false, localReady: false });
     assert.deepEqual(pNo.order, ["local"]); assert.match(pNo.why, /下载/);
     console.log("✓ 本机看图模型没下好：先用云端、后台准备本机，好了自动换回；调度提示只说一次，不刷屏");
+
+    // 操作电脑的决策大脑用 lookLocal：没显卡（计划先走云端）也只走本机，参数原样带过去；本机下没下好照实说
+    calls.length = 0;
+    let optSeen = null;
+    const eyesCpu2 = { pick: () => ({ key: "cpu" }), ready: () => false, look: async (i, p, opt) => { calls.push("local"); optSeen = opt; return "本机答"; } };
+    const w5 = wrap(local, cloudEyes, { eyes: eyesCpu2, onRoute: () => {} });
+    assert.equal(await w5.lookLocal(["data:,x"], "找搜索框", { gui: true, maxTokens: 300 }), "本机答");
+    assert.deepEqual(calls, ["local"], "只走本机，一次云端都没发");
+    assert.ok(optSeen && optSeen.gui && optSeen.maxTokens === 300, "参数带过去了");
+    assert.equal(w5.eyesReady(), false);
+    console.log("✓ lookLocal（操作电脑的决策大脑用）：计划先走云端时也只走本机，截图不出这台电脑");
     console.log("看图混合调度：全部通过");
   })().catch((e) => { console.error(e); process.exit(1); });
 }

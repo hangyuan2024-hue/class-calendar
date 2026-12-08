@@ -426,8 +426,8 @@ function wrap(local, cloud, env = {}) {
   let lastVisionPlan = null, lastRouteSay = "", warmingBg = null;
   w.visionPlan = () => lastVisionPlan;
   const lookCloud = async (imgs, prompt) => { if (!(cloud.eyesList && cloud.eyesList().length)) throw Object.assign(new Error("云端没接好"), { code: "NOEYES" }); return cloud.look(imgs, prompt); };
-  const lookLocal = async (imgs, prompt) => {
-    if (env.eyes) return env.eyes.look(imgs, prompt);   // 本机看图引擎（grid/app/eyes.js）：没下载会自动下（带进度）
+  const lookLocal = async (imgs, prompt, opt) => {
+    if (env.eyes) return env.eyes.look(imgs, prompt, opt || {});   // 本机看图引擎（grid/app/eyes.js）：没下载会自动下（带进度）
     // 没有独立看图引擎（老版本客户端）：让对话大模型自己带上视觉组件看
     const r = await viaLocal([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 900 }, true)
       .catch((e) => { throw new Error("这台电脑还看不了图：更新到带看图引擎的新版客户端，或在「设置 → 准备组件 → 看图引擎」里开通，或接一个云端看图模型的 Key"); });
@@ -457,6 +457,10 @@ function wrap(local, cloud, env = {}) {
     }
     throw last || new Error("看图没成功");
   };
+  // 只走本机看图：操作电脑的决策大脑用（截图不出这台电脑，也不让云端模型决定点哪）。w.look 会按调度走云端，这里不走
+  w.lookLocal = (imgs, prompt, opt) => lookLocal(imgs, prompt, opt);
+  w.eyesReady = () => { try { return env.eyes && env.eyes.ready ? !!env.eyes.ready() : true; } catch (e) { return true; } };
+  w.eyesWarm = () => (env.eyes && env.eyes.warm ? env.eyes.warm() : Promise.resolve(null));
   w.cloud = cloud;
   w.isCloud = () => cloud.active();
   return w;

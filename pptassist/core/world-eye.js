@@ -1,0 +1,210 @@
+// 世界之眼：视频流 → 世界引擎（lg-world，接口 lg.world/1）→ 本机执行字典程序时看的那个世界
+//   ┌ 视网膜（sight-stream.js）一直接着屏幕的流：哪几块变了、整块挪了多少、光标在哪
+//   ├ 这里按「人眼的刷新率」（默认每秒 30 拍，最快 60）把变了的那几块交给世界引擎：只变一处几毫秒，没变的一拍不花力气
+//   ├ 世界引擎给每样东西一个稳定的编号（悬停变色、滚动、拖动都不换号）——手认准一个编号走过去，不会被同名的东西拽走
+//   └ 识别器（本机小模型）：字的内容、图标的意思。只在东西刚出现、样子变了的时候认一次，按外观指纹缓存：
+//       · 字：本机 OCR 小模型（model-eye.js 装好了用它；没装用 Windows 自带的 OCR）。几行字攒成一批认，不一行问一次
+//       · 图标：形状码（sight-shape.js）对潜在语言手册（ui-lang.js）的 60 种原型
+"use strict";
+const crypto = require("crypto");
+const LGW = require("./lgw-index");
+const ICONS = require("./sight-icons");
+const SH = require("./sight-shape");
+const LANG = require("./ui-lang");
+
+const MAXLOG = 3000;
+const AD_RE = /^(广告|ad|ads|推广|赞助|sponsored)$/i;
+
+function create(o = {}) {
+  const drv = o.driver || {}, log = o.log || (() => {}), now = o.now || Date.now;
+  const retina = () => (typeof o.retina === "function" ? o.retina() : o.retina);
+  const fps = Math.max(5, Math.min(60, o.fps || 30)), gap = 1000 / fps;
+  const model = o.model || null;   // 本机小模型（model-eye.js）：{ read(img) → 字 | null }，没有就用驱动的 OCR
+  let eng = null, unsub = null, on = false, pumping = false, again = false, lastPump = 0, tiles = null, moves = [], cur = null, winT = 0, winBusy = false;
+  const changes = [], waiters = new Set();
+  const stat = { frames: 0, ms: 0, maxMs: 0, ocrCalls: 0, ocrItems: 0, model: 0, icons: 0, lastTier: "" };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const wake = () => { for (const w of [...waiters]) w(); };
+
+  // ---------- 识别器：字（几行攒一批认）----------
+  let q = [], qT = null;
+  const ocrP = {
+    name: "eye-ocr", kinds: ["text", "icon"],
+    recognize: (img, e) => new Promise((res) => { q.push({ img, e, res }); if (!qT) qT = setTimeout(flush, 12); }),
+  };
+  const area = (b) => b.w * b.h;
+  const ov = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  async function flush() {
+    qT = null; const batch = q.splice(0); if (!batch.length) return;
+    const useModel = !!(model && (await model.available().catch(() => false)));   // 小模型装好了用它；没装用驱动的 OCR（Windows 自带）
+    // 挨得近的放一组，一组认一次（整屏换页时几十行字也就认几次）
+    batch.sort((a, b) => a.e.box.y - b.e.box.y || a.e.box.x - b.e.box.x);
+    const groups = [];
+    for (const it of batch) {
+      const b = it.e.box, g = groups.find((G) => b.y <= G.y1 + 80 && b.y + b.h >= G.y0 - 80 && G.n < 40);
+      if (g) { g.items.push(it); g.x0 = Math.min(g.x0, b.x); g.y0 = Math.min(g.y0, b.y); g.x1 = Math.max(g.x1, b.x + b.w); g.y1 = Math.max(g.y1, b.y + b.h); g.n++; }
+      else groups.push({ items: [it], x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h, n: 1 });
+    }
+    for (const g of groups) {
+      let words = [];
+      if (!useModel && drv.ocr) {
+        const U = { x: Math.max(0, Math.floor(g.x0) - 3), y: Math.max(0, Math.floor(g.y0) - 3), w: Math.ceil(g.x1 - g.x0) + 6, h: Math.ceil(g.y1 - g.y0) + 6 };
+        try {
+          stat.ocrCalls++; stat.ocrItems += g.items.length;
+          const r = await drv.ocr(U, 1);
+          for (const l of (r && r.lines) || []) {
+            const ws = l.ws && l.ws.length ? l.ws.map((w) => ({ t: w[0], x: U.x + w[1], y: U.y + (w[2] != null ? w[2] : l.y), w: w[3] != null ? w[3] : l.w, h: w[4] != null ? w[4] : l.h })) : [{ t: l.t, x: U.x + l.x, y: U.y + l.y, w: l.w, h: l.h }];
+            words.push(...ws);
+          }
+        } catch (e) { words = []; }
+      }
+      for (const it of g.items) {
+        const b = it.e.box;
+        let text = null;
+        if (useModel) { try { stat.model++; text = await model.read(it.img, it.e); } catch (e) { text = null; } }
+        else {
+          const pad = { x: b.x - 2, y: b.y - 3, w: b.w + 4, h: b.h + 6 };
+          const hit = words.filter((w) => { const c = { x: w.x + w.w / 2, y: w.y + w.h / 2 }; return (c.x >= pad.x && c.x <= pad.x + pad.w && c.y >= pad.y && c.y <= pad.y + pad.h) || ov(w, b) >= 0.5 * Math.min(area(w), area(b)); });
+          if (hit.length) text = hit.sort((p, q2) => p.x - q2.x).map((w) => w.t).join(/[一-鿿]$/.test(hit[0].t) ? "" : " ");
+        }
+        if (text && String(text).trim() && !(it.e.kind === "icon" && b.h > 40)) { it.res({ text: String(text).trim(), kind: "text", conf: 0.85 }); continue; }
+        if (it.e.kind === "icon") { it.res(iconName(it.img)); continue; }
+        it.res(null);
+      }
+    }
+  }
+  // 图标的意思：形状码对手册里的原型，认得准（像、而且比第二像的明显像）才给名字
+  function iconName(img) {
+    try {
+      if (!img || img.w < 8 || img.h < 8 || img.w > 96 || img.h > 96) return null;
+      const sh = ICONS.shapeOf(img, { box: { x: 0, y: 0, w: img.w, h: img.h } });
+      if (!sh || !sh.code) return null;
+      const g = SH.guess(sh.code, { top: 2 });
+      if (g.length && g[0].sim >= 0.5 && (g.length < 2 || g[0].sim - g[1].sim >= 0.08)) { stat.icons++; const ic = LANG.ICON[g[0].id]; return { name: ic ? ic.cn : g[0].id, conf: Math.min(0.95, g[0].sim) }; }
+    } catch (e) {}
+    return null;
+  }
+
+  // ---------- 喂帧 ----------
+  function rects(set, F) {
+    if (!set || !F) return undefined;
+    const T = F.tile, out = [], rows = new Map();
+    for (const i of set) { const r = (i / F.cols) | 0, c = i % F.cols; if (!rows.has(r)) rows.set(r, []); rows.get(r).push(c); }
+    for (const [r, cs] of rows) { cs.sort((a, b) => a - b); let s = cs[0], p = cs[0]; for (let k = 1; k <= cs.length; k++) { if (k < cs.length && cs[k] === p + 1) { p = cs[k]; continue; } out.push({ x: s * T, y: r * T, w: (p - s + 1) * T, h: T }); if (k < cs.length) { s = p = cs[k]; } } }
+    return out;
+  }
+  async function pump() {
+    if (!on) return;
+    if (pumping) { again = true; return; }
+    pumping = true;
+    try {
+      do {
+        again = false;
+        const w = lastPump + gap - now(); if (w > 0) await sleep(w);
+        const R = retina(); if (!R || !on) break;
+        const f = await R.frame();
+        lastPump = now();
+        const dirty = tiles ? rects(tiles, f.F) : undefined; tiles = new Set();
+        const mv = moves.splice(0).map((m) => ({ from: { x: m.x, y: m.y, w: m.w, h: m.h }, to: { x: m.x + m.dx, y: m.y + m.dy } }));
+        const t0 = now();
+        const tick = eng.frame({ t: now(), w: f.img.w, h: f.img.h, data: f.img.data, format: "rgba", ...(dirty ? { dirty } : {}), ...(mv.length ? { moves: mv } : {}), ...(cur ? { cursor: { x: cur.x, y: cur.y } } : {}) });
+        const d = now() - t0; stat.frames++; stat.ms += d; if (d > stat.maxMs) stat.maxMs = d; stat.lastTier = tick && tick.tier;
+        if (now() - winT > 1000) windows();
+      } while (again && on);
+    } catch (e) { log("世界之眼：喂帧出错：" + String(e.message || e).slice(0, 120)); }
+    finally { pumping = false; }
+  }
+  // 窗口列表交给世界引擎：每个窗口一个实体，看到的界面挂在它下面（字典里「在 "酷狗音乐" 里」靠它）
+  async function windows() {
+    if (winBusy || !drv.windows || !eng) return; winBusy = true; winT = now();
+    try {
+      const R = retina(), F = R && R.snap ? R.snap() : null, W = F ? F.w : 1920, H = F ? F.h : 1080;
+      const list = ((await drv.windows()) || []).filter((w) => !w.hidden).map((w, i) => ({ id: w.id, title: String(w.title || ""), app: String(w.app || ""), box: { x: Math.round((w.fx || 0) * W), y: Math.round((w.fy || 0) * H), w: Math.max(1, Math.round((w.fw || 0) * W)), h: Math.max(1, Math.round((w.fh || 0) * H)) }, z: w.z != null ? w.z : i, focused: !!w.active, minimized: !!w.min }));
+      eng.hint({ kind: "windows", list, t: now() });
+    } catch (e) {} finally { winBusy = false; }
+  }
+  async function start() {
+    if (on) return true;
+    const R = retina(); if (!R) return false;
+    if (!(await R.ensure())) return false;
+    eng = LGW.createEngine({ now, providers: [ocrP], concurrency: 4, onError: (e) => log("世界之眼：识别器出错：" + String(e && e.message || e).slice(0, 80)) });
+    eng.on("change", (c) => { changes.push({ ...c, t: c.t != null ? c.t : now() }); if (changes.length > MAXLOG) changes.splice(0, changes.length - MAXLOG); wake(); });
+    eng.on("tick", () => wake());
+    on = true; tiles = null; R.keep(true);
+    unsub = R.on((info) => { if (!info) return; if (info.cur) cur = info.cur; if (info.tiles == null) tiles = null; else if (tiles) for (const i of info.tiles) tiles.add(i); if (info.moves && info.moves.length) moves.push(...info.moves); pump(); });
+    await windows();
+    await pump();
+    return true;
+  }
+  async function stop() { if (!on) return; on = false; if (unsub) { unsub(); unsub = null; } const R = retina(); if (R) R.keep(false); if (eng) eng.close(); eng = null; wake(); }
+  // 现在的世界（给字典的执行器）：快照 + 现在的窗口 + 盖在最上面的那一块 + 声音
+  function view() {
+    if (!eng) return { entities: [] };
+    const W = eng.world();
+    const win = W.entities.find((e) => e.kind === "window" && e.state && e.state.focused) || null;
+    const ov = overlay(W, win);
+    return { entities: W.entities, screen: W.screen, sounds: W.sounds, cursor: cur, win, overlay: ov, sig: sigOf(W, win, ov) };
+  }
+  // 这一屏「内容」的指纹：只看有哪些字、大概在哪（8 像素一格）、哪个窗口在前、有没有弹窗——
+  //   鼠标挪动、悬停变色、识别器补认都不改它：同一屏、同一个问题只问一次模型，答案也一样
+  function sigOf(W, win, ov) {
+    const parts = [];
+    for (const e of W.entities) if (e.kind === "text" && e.text && e.text.value && e.box) parts.push(`${e.text.value}@${e.box.x >> 3},${e.box.y >> 3}`);
+    parts.sort();
+    const h = crypto.createHash("sha1").update(`${win ? win.name || win.id : ""}|${ov ? [ov.x >> 3, ov.y >> 3, ov.w >> 3, ov.h >> 3].join(",") : "-"}|`).update(parts.join("|"));
+    return h.digest("hex").slice(0, 16);
+  }
+  // 盖在最上面的那一块：动手以后冒出来、比旁边都高一层、不太大也不太小的一块底（弹窗、菜单）；慧眼认出的罩子优先
+  let actAt = 0;
+  function overlay(W, win) {
+    try { const s = o.sight && o.sight(); const ov2 = s && s.overlay ? s.overlay() : null; const r = ov2 && (ov2.rect || ov2.box); if (r && r.w > 0) return r; } catch (e) {}
+    const scope = win ? win.box : { x: 0, y: 0, w: W.screen.w, h: W.screen.h };
+    const cands = W.entities.filter((e) => (e.kind === "panel" || e.kind === "window") && e !== win && e.born != null && e.born >= actAt - 50 && actAt > 0 && e.box.w * e.box.h >= scope.w * scope.h * 0.03 && e.box.w * e.box.h <= scope.w * scope.h * 0.7);
+    if (!cands.length) return null;
+    // 真的弹窗、菜单是「盖在」原来就有的东西上面的：底下压着动手之前就在的东西、层级比它们高。整页换掉（搜索结果出来）不算弹窗
+    const byId = new Map(W.entities.map((e) => [e.id, e]));
+    const anc = (a, b) => { let p = byId.get(b.parent), n = 0; while (p && n++ < 32) { if (p.id === a.id) return true; p = byId.get(p.parent); } return false; };
+    const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    const covers = (c) => W.entities.some((e) => e !== c && e.born != null && e.born < actAt - 50 && e.kind !== "window" && e.kind !== "screen" && e.kind !== "cursor" && e.kind !== "panel" && (e.z || 0) < (c.z || 0) && !anc(c, e) && !anc(e, c) && hit(e.box, c.box));
+    // 或者是「浮着」的一块：离窗口四边都有空、够大、里面有字或按钮、而且只有它一块（弹窗、下拉菜单）——
+    //   整页换掉的内容是贴着边铺满的；一排一排的列表（搜索结果）是好几块一样大小的，都不算
+    const kidsOf = (c) => W.entities.some((e) => e.parent === c.id && (e.kind === "text" || e.kind === "control" || e.kind === "icon"));
+    const twins = (c) => W.entities.some((e) => e !== c && e.kind === "panel" && e.parent === c.parent && Math.abs(e.box.w - c.box.w) <= c.box.w * 0.1 && Math.abs(e.box.h - c.box.h) <= c.box.h * 0.25);
+    const floating = (c) => c.box.w >= 120 && c.box.h >= 48 && c.box.x >= scope.x + 8 && c.box.y >= scope.y + 8 && c.box.x + c.box.w <= scope.x + scope.w - 8 && c.box.y + c.box.h <= scope.y + scope.h - 8 && c.box.w * c.box.h <= scope.w * scope.h * 0.6 && kidsOf(c) && !twins(c);
+    const pops = cands.filter((c) => covers(c) || floating(c));
+    if (!pops.length) return null;
+    pops.sort((a, b) => (b.z || 0) - (a.z || 0) || b.born - a.born);
+    return pops[0].box;
+  }
+  function act(a) { actAt = now(); try { return eng ? eng.act({ ...a, t: now() }) : null; } catch (e) { return null; } }
+  function since(t0) { return changes.filter((c) => c.t >= t0); }
+  function wait(ms) { return new Promise((res) => { const t = setTimeout(done, Math.max(1, ms)); function done() { clearTimeout(t); waiters.delete(done); res(); } waiters.add(done); }); }
+  // 认识的东西：字比同一行、同一列的淡很多 = 灰的；带「广告」角标的那一块里 = 广告
+  const lum = (c) => (c ? 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] : 0);
+  function grayOf(e) {
+    if (!e.style || !e.style.ink || !e.style.fill) return false;
+    const k = Math.abs(lum(e.style.ink) - lum(e.style.fill));
+    if (k >= 110) return false;
+    const W = eng ? eng.world() : { entities: [] };
+    return W.entities.some((q2) => q2 !== e && q2.style && q2.style.ink && q2.style.fill && Math.abs((q2.box.y + q2.box.h / 2) - (e.box.y + e.box.h / 2)) < 200 && Math.abs(q2.box.x - e.box.x) < 30 && Math.abs(lum(q2.style.ink) - lum(q2.style.fill)) >= 150);
+  }
+  function adBoxes() {
+    if (!eng) return [];
+    const W = eng.world(), out = [];
+    for (const t of W.entities) {
+      const s = String((t.text && t.text.value) || "").trim(); if (!AD_RE.test(s) || t.box.h > 24) continue;
+      const host = W.entities.filter((p) => (p.kind === "panel" || p.kind === "control" || p.kind === "image") && p.box.w > t.box.w * 3 && t.box.x >= p.box.x - 2 && t.box.y >= p.box.y - 2 && t.box.x + t.box.w <= p.box.x + p.box.w + 2 && t.box.y + t.box.h <= p.box.y + p.box.h + 2 && (t.box.y - p.box.y < 30 || p.box.y + p.box.h - t.box.y < 30)).sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h)[0];
+      if (host) out.push(host.box);
+    }
+    return out;
+  }
+  function inAd(e) { const c = { x: e.box.x + e.box.w / 2, y: e.box.y + e.box.h / 2 }; return adBoxes().some((b) => c.x >= b.x && c.x <= b.x + b.w && c.y >= b.y && c.y <= b.y + b.h); }
+  const iconOf = (e) => { if (e.kind !== "icon" || !e.name) return null; for (const ic of LANG.ICONS) if (ic.cn === e.name || ic.id === e.name) return ic.id; return null; };
+  return {
+    start, stop, view, act, since, wait, grayOf, inAd, iconOf, live: () => on,
+    engine: () => eng, get: (id) => (eng ? eng.get(id) : null), settle: (o2) => (eng ? eng.settle(o2) : Promise.resolve({ changed: false })),
+    stats: () => ({ ...stat, avgMs: stat.frames ? Math.round((stat.ms / stat.frames) * 10) / 10 : 0, fps, entities: eng ? eng.stats().entities : 0, pending: eng ? eng.stats().pending : 0 }),
+  };
+}
+
+module.exports = { create };

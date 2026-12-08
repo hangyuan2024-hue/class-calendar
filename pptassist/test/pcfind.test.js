@@ -188,7 +188,7 @@ const rgbAt = (im, x, y) => { const i = (y * im.w + x) * 4; return [im.data[i + 
 
   // 规矩：不让模型自己估坐标
   // 模型只说编号或描述，位置由本机定（屏幕不给坐标）；看不见屏幕别重试
-  assert.match(pc.RULES, /#编号/); assert.match(pc.RULES, /一句描述/); assert.match(pc.RULES, /blind/); assert.match(pc.RULES, /别重试/);
+  assert.match(pc.RULES, /字典语/); assert.match(pc.RULES, /不写坐标、不写编号/); assert.match(pc.RULES, /BLIND/); assert.match(pc.RULES, /别重试/);
   assert.match(by(T, "pc_click").desc, /不要自己估/);
   console.log("找准位置：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

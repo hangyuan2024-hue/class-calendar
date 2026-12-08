@@ -119,7 +119,7 @@ function create(o = {}) {
   //   ev：真正的鼠标键盘动作；inject：发给驱动（core/pc.js 的 inject：查前台窗口、看回报）
   async function act(it, ev, inject) {
     await getCaps();
-    if (!caps.on) return inject(ev);
+    if (!caps.on) { if (it.onFire) { try { it.onFire(); } catch (e) {} } return inject(ev); }
     if (intr) throw stopErr();
     it = { ...it, risky: !!(it.risky || (it.label && RISKY.test(it.label))) };
     cur = it; last = it;
@@ -181,6 +181,7 @@ function create(o = {}) {
       ev = rest;
       if (!caps.captureSafe) { show({ op: "clear" }); await sleep(34); }   // 老 Windows 截屏会把意图层截进去：动手前收起
       else show({ op: "fire", kind: it.kind });
+      if (it.onFire) { try { it.onFire(); } catch (e) {} }   // 真正按下去的那一刻（看画面变没变从这一刻算）
       const r = await inject(ev);
       cur = null;
       return r;

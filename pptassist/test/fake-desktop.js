@@ -92,11 +92,15 @@ function create(opt = {}) {
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, color: [247, 247, 247] });
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: 60, color: [30, 120, 220] });
     add({ kind: "text", text: "酷狗音乐", x: WIN.x + 20, y: WIN.y + 20, size: 18, color: [255, 255, 255] });
-    const box = add({ kind: "input", name: "搜索框", x: WIN.x + 420, y: WIN.y + 13, w: 300, h: 34, color: [255, 255, 255], border: st.focused ? [255, 140, 0] : [200, 200, 200],
-      click: () => { st.focused = true; } });
+    // opt.realSearch：真酷狗的搜索框——框自己不写「搜索」，灰字是一会儿一换的热搜词；放大镜在框里右头，鼠标移上去提示「搜索」；
+    //   框里没字时点放大镜什么都不发生（真机上「点搜索框点不动」就是点成了它）；没有边线，浅色底衬在蓝色顶栏上
+    const RS = !!opt.realSearch, HOT = ["热搜：海屿你", "大家都在搜：小城夏天", "猜你喜欢：起风了"];
+    const box = add({ kind: "input", name: RS ? "" : "搜索框", x: WIN.x + 420, y: WIN.y + 13, w: 300, h: 34, color: RS && !st.focused ? [226, 236, 250] : [255, 255, 255], border: st.focused ? [255, 140, 0] : RS ? null : [200, 200, 200],
+      click: () => { st.boxClicks = (st.boxClicks || 0) + 1; if (!opt.deadBox) st.focused = true; } });   // opt.deadBox：点了框也不认（模拟点不进去）
     if (st.search) add({ kind: "text", text: st.search, x: box.x + 12, y: box.y + 10, size: 14, color: [30, 30, 30] });
-    else add({ kind: "text", text: "搜索音乐、歌手、歌词", x: box.x + 12, y: box.y + 10, size: 14, color: [160, 160, 160] });
-    add({ kind: "icon", name: "搜索", shape: "ring", x: box.x + box.w + 10, y: WIN.y + 20, w: 20, h: 20, color: [255, 255, 255], click: () => { if (st.search) doSearch(); } });
+    else add({ kind: "text", text: RS ? HOT[Math.floor(now() / 3000) % HOT.length] : "搜索音乐、歌手、歌词", x: box.x + 12, y: box.y + 10, size: 14, color: [160, 160, 160] });
+    if (RS) add({ kind: "icon", glyph: "search", shape: "ring", name: "搜索", tip: "搜索", x: box.x + box.w - 30, y: box.y + 7, w: 20, h: 20, color: [110, 130, 160], click: () => { if (st.search) doSearch(); else st.glassClicks = (st.glassClicks || 0) + 1; } });
+    else add({ kind: "icon", name: "搜索", shape: "ring", x: box.x + box.w + 10, y: WIN.y + 20, w: 20, h: 20, color: [255, 255, 255], click: () => { if (st.search) doSearch(); } });
     add({ kind: "icon", name: "设置", shape: "gear", x: WIN.x + 1080, y: WIN.y + 19, w: 22, h: 22, color: [225, 235, 250], click: () => later(() => { st.page = "settings"; }) });
     if (G) {
       add({ kind: "icon", glyph: "back", name: "后退", tip: "后退", x: WIN.x + 150, y: WIN.y + 20, w: 20, h: 20, color: [225, 235, 250], click: () => later(() => { st.page = "home"; }) });

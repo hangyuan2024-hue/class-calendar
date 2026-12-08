@@ -118,7 +118,8 @@ function create(o = {}) {
     return r;
   }
   async function look(imgs, prompt, opt = {}) {
-    const r = await chat([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { maxTokens: opt.maxTokens || 700, detail: opt.detail });
+    // 操作电脑的决策大脑问的（opt.gui）：温度 0，同一屏同一个问题答得一样
+    const r = await chat([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { maxTokens: opt.maxTokens || 700, detail: opt.detail, ...(opt.temperature != null ? { temperature: opt.temperature } : {}) });
     return String(r.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   }
   // 「先看后想」：把对话里的图片换成看到的文字，交给对话大脑

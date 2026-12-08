@@ -309,7 +309,7 @@ function create(o) {
     const hasBlender = names ? names.has("blender_run") : blenderTools.length > 0;
     const hasOffice = names ? names.has("office_edit") : officeTools.length > 0;
     const hasBrowser = names ? names.has("browser_open") : browserTools.length > 0;
-    const hasPc = names ? (names.has("pc_do") || names.has("cmd_run")) : pcAll.length > 0;
+    const hasPc = names ? (names.has("pc_task") || names.has("cmd_run")) : pcAll.length > 0;
     return `你是「捞小智」，捞捞课程表的校园智能体：会讲题、会做 PPT 和改 PPT、会帮师生办教务的事。
 
 你会${hasCheck ? "四" : "三"}类事，按对方说的挑：
@@ -347,7 +347,7 @@ ${names && names.has("schedule_add") ? `定时任务：对方说「每天 / 每�
    · Blender 的代码只写在 blender_run 里，回答里不要贴代码，用一句话说做了什么。
 ` : ""}${hasOffice ? `六、${officeNow ? "（现在电脑上：" + officeNow + "。）\n" : ""}${OFFICE.RULES}
 ` : ""}${hasBrowser ? `七、${BROWSE.RULES}
-` : ""}${hasPc ? `八、${o.pc.RULES}${names && !names.has("pc_do") ? "\n（这一句只带了执行命令的工具；要操作软件的话告诉对方说清楚要操作哪个软件。）" : ""}
+` : ""}${hasPc ? `八、${o.pc.RULES}${names && !names.has("pc_task") ? "\n（这一句只带了执行命令的工具；要操作软件的话告诉对方说清楚要操作哪个软件。）" : ""}
 （命令默认在「${o.pc.workdir()}」里执行，你写的文件也放这里。）
 ` : ""}回答用简体中文，口语化；不要输出 JSON 和代码（公式的 LaTeX、讲题时的代码除外）。
 回答要有内容：讲题、讲知识至少讲清楚一个完整的点——是什么、为什么、举一个具体的例子（五到八句话）。对方说了想学什么就直接讲下去，不要只说一两句就反问「你从哪一步开始」；讲完一个点，最后再问一句要不要接着讲下一步。办事、闲聊照常简短。${hasTeam ? `
@@ -463,11 +463,25 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const scheduleTools = o.schedule ? o.schedule.tools() : [];
   // 操作电脑（core/pc.js）：模拟鼠标键盘用电脑上的软件（pc_*，要有 driver：电脑版 Windows 上才有）、执行命令写代码（cmd_run、file_*）
   const PC = require("./pc");
-  const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look }) : [];
+  // 决策大脑是本地视觉语言模型（宿主的看图引擎，本机 llama-server：UI-TARS-2B / Qwen-VL）：交给 pc 的字典执行器认「描述的是哪一个」、自己挑下一下。
+  //   o.pcBrain = { call(imgs, prompt, opt), profile() } 可以单独指定一个 GUI 模型；没给就用宿主本机的看图引擎（o.llm.lookLocal）——
+  //   只走本机：截图不出这台电脑，也不让云端模型决定点哪（look 会按调度走云端，这里不用它）。
+  //   本机看图模型还没下好：不在这一步干等下载，后台开始准备，这次照实回「没装好」（NO_MODEL）
+  let brainWarm = null;
+  const lookLocalOnly = o.llm && o.llm.lookLocal ? async (imgs, prompt, opt) => {
+    if (o.llm.eyesReady && !o.llm.eyesReady()) {
+      if (!brainWarm && o.llm.eyesWarm) brainWarm = Promise.resolve().then(() => o.llm.eyesWarm()).catch((e) => { try { (o.log || (() => {}))("本机看图模型没准备成：" + e.message); } catch (x) {} }).finally(() => { brainWarm = null; });
+      throw new Error("本机看图模型还没准备好（第一次用要下载，已经在后台准备，好了再做）");
+    }
+    return o.llm.lookLocal(imgs, prompt, opt);
+  } : null;
+  const brainCall = o.pcBrain && o.pcBrain.call ? o.pcBrain.call : lookLocalOnly || look, brainProfile = o.pcBrain && o.pcBrain.profile ? o.pcBrain.profile : o.llm && o.llm.visionProfile ? () => o.llm.visionProfile() : "qwen3vl";
+  const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look: o.pcVision === true ? look : null, vlm: brainCall, vlmProfile: brainProfile }) : [];   // 老的找东西不再问看图模型（o.pcVision 才给）
   const pcTools = pcAll.filter((t) => t.name.startsWith("pc_")), cmdTools = pcAll.filter((t) => !t.name.startsWith("pc_"));
-  // 和模型打交道的是大脑（core/brain.js）：pc_do 看和做、pc_look 看图、pc_listen 听；pc_click、pc_find 这些是大脑底下的手眼，模型不直接用
+  // 和模型打交道的只有 pc_task：模型写字典语，本机（世界引擎 + 本机小模型 + 手）照着做；pc_click、pc_find 这些是本机自己的手眼，模型不直接用
   //   另外几个是老师直接交代的事（不是一步一步点）：盯着微信发文件、快慢、看学会了什么、电脑卡了查一查
-  const PC_FACE = new Set(["pc_do", "pc_look", "pc_listen", "pc_watch", "pc_speed", "pc_learned", "pc_health"]);
+  // 模型只拆任务：pc_task 交一段字典语（lg.dict/1），本机用视频流实时看、照着做。以前的 pc_do（模型读一屏、挑编号）、pc_look（看图模型）、pc_listen 不再给模型
+  const PC_FACE = new Set(["pc_task", "pc_watch", "pc_speed", "pc_learned", "pc_health"]);
   // 宏观并行（core/conductor.js）：长任务拆成几条线，在几个软件里同时做（gui 线用的还是上面这些 pc 工具，确认框照旧）
   //   gui / cmd 线用现在的大脑（要会用工具、看得懂屏幕）；查资料、动脑的线用干活模型（便宜）
   const CONDUCT = require("./conductor");

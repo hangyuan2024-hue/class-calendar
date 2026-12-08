@@ -252,11 +252,13 @@ const T = (app, lane) => [["pc_type", { app, lane }]];
     const d = FD.create({});
     let stage = null;
     const pc = PC.create({ driver: d.drv, workdir: fs.mkdtempSync(path.join(os.tmpdir(), "cd-")), rng: () => 0.5, sight: true, debugFind: false, stage: () => stage });
-    const kit = pc.laneKit({});
+    // 认「是哪一个」的本地视觉语言模型：测试里用一个假的（照着假桌面找输入框，按 UI-TARS 的格式回答）
+    const vlm = async () => { const b = d.layout().find((w) => w.kind === "input"); return b ? `Action: click(start_box='(${Math.round(((b.x + b.w * 0.35) / d.W) * 1000)},${Math.round(((b.y + b.h / 2) / d.H) * 1000)})')` : "Action: call_user()"; };
+    const kit = pc.laneKit({ vlm, vlmProfile: "uitars" });
     const names = kit.tools("gui").map((t) => t.name);
-    assert.deepEqual(names.sort(), ["pc_do", "pc_look"], "gui 线只和大脑说话（看、做、看图）：" + names.join(","));
-    const gd = kit.tools("gui").find((t) => t.name === "pc_do");
-    for (const bad of ["o 微信", "f 张三", "w 5s", "win max"]) { let e = null; try { await gd.run({ steps: bad }); } catch (x) { e = x; } assert.ok(e && /不切窗口|lane_wait/.test(e.message), "gui 线不切窗口 / 开软件 / 干等：" + bad + " → " + (e && e.message)); }
+    assert.deepEqual(names.sort(), ["pc_task"], "gui 线也只交字典语（pc_task）：" + names.join(","));
+    const gd = kit.tools("gui").find((t) => t.name === "pc_task");
+    for (const bad of ["打开 微信", "切到 张三", "等 5 秒"]) { let e = null; try { await gd.run({ program: bad }); } catch (x) { e = x; } assert.ok(e && /不切窗口|lane_wait/.test(e.message), "gui 线不切窗口 / 开软件 / 干等：" + bad + " → " + (e && e.message)); }
     assert.deepEqual(kit.tools("cmd").map((t) => t.name).sort(), ["cmd_run", "file_read", "file_write"]);
     assert.equal(await kit.ensure({ app: "酷狗音乐" }), false, "酷狗开着：不用再开");
     assert.ok(await kit.front({ app: "酷狗音乐" }), "切到酷狗（按别名找到 KuGou 的窗口）");
@@ -270,7 +272,7 @@ const T = (app, lane) => [["pc_type", { app, lane }]];
     await assert.rejects(kit.front({ app: "Photoshop" }), /没找到「Photoshop」/);
     assert.ok(kit.userIdleMs() > 1e6, "老师没动过鼠标");
     // 一条真的 gui 线：在酷狗里搜歌
-    const scripts = { 搜歌: [[["pc_do", {}]], [["pc_do", { steps: 't "周杰伦" in 搜索框 enter' }]], [["lane_done", { result: "搜到了" }]]], 记下来: ["记好了"] };
+    const scripts = { 搜歌: [[["pc_task", { program: '输入 "周杰伦" 到 搜索框 回车' }]], [["lane_done", { result: "搜到了" }]]], 记下来: ["记好了"] };
     const res = await CD.create({ llm: fakeLLM(scripts, 20), kit }).start({ goal: "x", lanes: [{ id: "s", title: "搜歌", kind: "gui", app: "酷狗", todo: "搜周杰伦" }, { id: "n", title: "记下来", kind: "think", todo: "记", needs: ["s"] }] }).wait();
     await d.waitIdle();
     assert.ok(res.ok && d.st.search === "周杰伦", "真的在假桌面上搜了：" + JSON.stringify(res.lanes) + " 搜索框：" + d.st.search);

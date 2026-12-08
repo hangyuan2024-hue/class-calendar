@@ -163,10 +163,26 @@ const by = (T, n) => T.find((t) => t.name === n);
   } };
   const x = XZ.create({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "pcxz-")), llm, pc: PC.create({ driver: drv, workdir: work }), router: false });
   await x.ready();
+  {
+    // 决策大脑只走本机看图（lookLocal）：llm.look 会按调度走云端，不用它；本机看图模型没下好就不干等下载，后台准备、这次照实回没装好
+    let ready = false, warmed = 0, cloudLooks = 0, localLooks = 0, seen = null;
+    const llmV = { ...llm, look: async () => { cloudLooks++; return "云端答"; }, lookLocal: async (imgs, p, opt) => { localLooks++; seen = opt; return "本机答"; }, eyesReady: () => ready, eyesWarm: async () => { warmed++; } };
+    const pcV = PC.create({ driver: drv, workdir: work }), tools0 = pcV.tools;
+    let got = null; pcV.tools = (o2) => { if (o2 && o2.vlm) got = o2; return tools0(o2); };
+    XZ.create({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "pcxz-")), llm: llmV, pc: pcV, router: false });
+    assert.ok(got && typeof got.vlm === "function", "接上了决策大脑");
+    await assert.rejects(got.vlm(["data:,x"], "找搜索框", {}), /还没准备好/, "本机看图模型没下好：这次照实回没装好（pc_task 回 NO_MODEL），不干等下载");
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(warmed, 1, "后台开始准备本机看图模型");
+    ready = true;
+    assert.equal(await got.vlm(["data:,x"], "找搜索框", { gui: true }), "本机答");
+    assert.ok(localLooks === 1 && cloudLooks === 0 && seen && seen.gui, "只走本机，一次云端都没发：" + cloudLooks);
+    console.log("✓ 决策大脑只走本机看图引擎（截图不出这台电脑、不让云端决定点哪）；没下好就后台准备、照实回没装好");
+  }
   let n = x.pick("讲讲二次函数的顶点式");
   assert.ok(!n.has("pc_click") && !n.has("cmd_run"), "讲题不带操作电脑的工具");
   n = x.pick("帮我放首歌");
-  assert.ok(n.has("pc_do") && !n.has("pc_click") && !n.has("pc_media") && n.has("cmd_run") && !n.has("edit_slide"), "模型只看见大脑（pc_do 看和做），手眼是本机的：" + [...n].join(","));
+  assert.ok(n.has("pc_task") && !n.has("pc_do") && !n.has("pc_look") && !n.has("pc_click") && !n.has("pc_media") && n.has("cmd_run") && !n.has("edit_slide"), "模型只交字典语（pc_task），看屏幕、手眼都在本机：" + [...n].join(","));
   n = x.pick("用 pc_health 把 hooks 关掉");
   assert.ok(n.has("pc_health") && !n.has("pc_click"), "话里点了工具的名字就带上它（分类猜成执行命令也一样）：" + [...n].join(","));
   assert.ok(!x.pick("用 pc_click 点一下").has("pc_click"), "大脑底下的手眼工具点名了也不直接给模型");
@@ -174,7 +190,7 @@ const by = (T, n) => T.find((t) => t.name === n);
   assert.ok(n.has("cmd_run") && n.has("file_write") && !n.has("pc_click"), [...n].join(","));
   // 几个软件里分别做、做完还要衔接：带上宏观并行（core/conductor.js）；一件事不带
   n = x.pick("在酷狗里找周杰伦的歌单，同时在WPS里建个表，再把歌名填进去发给张三");
-  assert.ok(n.has("multi_task") && n.has("pc_do"), "几个软件里分别做：带 multi_task：" + [...n].join(","));
+  assert.ok(n.has("multi_task") && n.has("pc_task"), "几个软件里分别做：带 multi_task：" + [...n].join(","));
   assert.ok(!x.pick("帮我放首歌").has("multi_task"), "一件事不带 multi_task");
   assert.ok(typeof x.conductor === "function" && x.conductor() && typeof x.conductor().start === "function", "操控台拿得到指挥");
   // 真的跑一遍：同意一次，四步做完
@@ -190,8 +206,8 @@ const by = (T, n) => T.find((t) => t.name === n);
   assert.ok(ev.some((e) => e.vk === 179 && e.down), "按了播放键");
   assert.equal(asked4.length, 1, "整件事只问了一次");
   assert.equal(barState, "idle", "整件事做完：捞小智的窗口恢复（做的过程中一直缩着，不再 8 秒就自己弹回来）");
-  assert.match(sys, /操作电脑/); assert.match(sys, /k playpause/); assert.match(sys, /工作区/);
-  assert.ok(toolNames.includes("pc_do") && toolNames.includes("cmd_run") && !toolNames.includes("pc_media"), "模型只看见大脑：" + toolNames.join(","));
+  assert.match(sys, /操作电脑/); assert.match(sys, /播放暂停/); assert.match(sys, /工作区/);
+  assert.ok(toolNames.includes("pc_task") && !toolNames.includes("pc_do") && toolNames.includes("cmd_run") && !toolNames.includes("pc_media"), "模型只交字典语（pc_task）：" + toolNames.join(","));
   // 看不见屏幕又读不出按钮:别空转到 40 步,几次之后强停,把原因告诉老师(agent 的 halt)
   {
     let finds = 0;
