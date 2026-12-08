@@ -1,6 +1,6 @@
 "use strict";
 // 操控台（app/console.js + renderer/console.html）：几条线同时做时的全屏界面
-//   · 接进两个版本：拆好线时自动打开（能关）、别的页面发来的不理、舞台位置换成屏幕像素交给 show.js、收起来时舞台作废
+//   · 接进捞小智：拆好线时自动打开（能关）、别的页面发来的不理、舞台位置换成屏幕像素交给 show.js、收起来时舞台作废
 //   · 每条 gui 线的软件拍缩略图（按窗口句柄对上）；只发给操控台自己
 //   · 页面（有 playwright + Chrome 才查）：每条线的意图、进度、最近几步；拿着手的那条亮；舞台；先后和黑板；详情、我来操作、还回来；做完写快了几倍
 const assert = require("assert");
@@ -15,12 +15,12 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
 (async () => {
   // ---------- 接线 ----------
   {
-    for (const f of ["app/main.js", "xz/main.js"]) {
+    for (const f of ["app/main.js"]) {
       const t = R(f);
       assert.ok(/require\("(\.\/|\.\.\/app\/)console"\)\.create\(\{/.test(t) && /state: \(\) => \w+\.H\.showConsoleState\(\), act: \(op, a\) => \w+\.H\.showConsoleAct\(op, a\), stage: \(r, big\) => \w+\.H\.showConsoleStage\(r, big\)/.test(t), f + " 建了操控台");
       assert.ok(t.includes("openConsole: () => consoleWin.open(), onMulti: (e) => consoleWin.onMulti(e),"), f + " 事件交给操控台");
     }
-    for (const f of ["app/service.js", "xz/service.js"]) {
+    for (const f of ["app/service.js"]) {
       const t = R(f);
       for (const m of ["showConsoleOpen", "showConsoleState", "showConsoleAct", "showConsoleStage"]) assert.ok(t.includes(m + ": async"), f + " 有 " + m);
       assert.ok(t.includes("onMulti: (e) => { try { o.onMulti && o.onMulti(e); } catch (x) {} },"), f + " 把几条线的事件交上去");
@@ -28,15 +28,13 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
     const show = R("app/show.js");
     assert.ok(show.includes("stage: () => stageRect, stageBig: () => bigRect,") && /if \(e && e\.type === "multi" && o\.onMulti\)/.test(show), "show.js：舞台位置交给 pc.js、几条线的事件交给操控台");
     assert.ok(/if \(op === "pause"\)[\s\S]{0,400}throw new Error\("不支持：" \+ op\)/.test(show), "show.js 只认那几个动作");
-    const xzb = JSON.parse(R("xz/builder.json")).files;
-    for (const f of ["app/console.js", "app/console-preload.js", "app/renderer/console.html", "app/expmap.js", "app/exp-preload.js", "shared/exp-map.html"]) assert.ok(xzb.includes(f), "捞小智电脑版打包里有 " + f);
-    // xz/main.js 用到的 app/ 下的模块都要打进去（漏了一个，打开就报找不到模块）
-    for (const m of R("xz/main.js").matchAll(/require\("\.\.\/app\/([\w-]+)"\)/g)) assert.ok(xzb.includes(`app/${m[1]}.js`) || xzb.includes("app/**"), "捞小智电脑版打包里少了 app/" + m[1] + ".js");
+    const files = JSON.parse(R("package.json")).build.files;
+    for (const f of ["app/console.js", "app/console-preload.js", "app/renderer/console.html", "app/expmap.js", "app/exp-preload.js", "shared/exp-map.html"]) assert.ok(fs.existsSync(path.join(__dirname, "..", f)) && files.includes(f.split("/")[0] + "/**"), "捞小智的安装包里有 " + f);
     const pre = R("app/console-preload.js");
     assert.ok(/exposeInMainWorld\("lgConsole"/.test(pre) && !/require\("(fs|child_process|path)"\)/.test(pre) && ["hello", "act", "stage", "on"].every((k) => pre.includes(k + ": ")), "桥只给操控台用的几样");
     const chat = R("app/renderer/show.js");
     assert.ok(chat.includes('if (e.type === "multi") { multiStep(e); return; }') && chat.includes('call("showConsoleOpen")'), "对话里显示几条线、能打开操控台");
-    ok("操控台接进两个版本：事件从 show.js 一路交给操控台；只认那几个动作；捞小智电脑版打包里有操控台、经验地图的文件；对话里一行一条线、一个按钮打开操控台");
+    ok("操控台接进捞小智：事件从 show.js 一路交给操控台；只认那几个动作；安装包里有操控台、经验地图的文件；对话里一行一条线、一个按钮打开操控台");
   }
 
   // ---------- 窗口模块 ----------

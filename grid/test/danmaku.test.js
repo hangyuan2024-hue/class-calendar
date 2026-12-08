@@ -66,10 +66,10 @@ function serve(rooms) {
   assert.ok(big.status === 413 || big.status === 400);
   ok("教室的网址：学生网页（带安全策略）、过期的教室说清楚、开教室要 POST、老师口令不对不让关、太大的不收");
   const idx = fs.readFileSync(path.join(R, "server", "index.js"), "utf8");
-  assert.match(idx, /startsWith\("\/dl\/class\/"\) && await classRooms\.handle/); assert.ok(idx.indexOf("classRooms.handle") < idx.indexOf('u.pathname.startsWith("/dl/") && OPEN'), "要在 /dl/ 下载那一段前面");
-  const pack = fs.readFileSync(path.join(R, "xz", "builder.json"), "utf8");
-  for (const f of ["app/danmaku.js", "shared/class-room.js", "shared/class-student.html", "app/renderer/qr.js"]) assert.ok(pack.includes(`"${f}"`), "捞小智电脑版打包少了 " + f);
-  for (const f of ["app/renderer/index.html", "xz/renderer/index.html", "app/renderer/overlay.html"]) assert.match(fs.readFileSync(path.join(R, f), "utf8"), /qr\.js/, f + " 要带 qr.js");
+  assert.match(idx, /startsWith\("\/dl\/class\/"\) && await classRooms\.handle/); assert.ok(idx.indexOf('if (u.pathname.startsWith("/dl/")) { let key') > 0 && idx.indexOf("classRooms.handle") < idx.indexOf('if (u.pathname.startsWith("/dl/")) { let key'), "要在 /dl/ 下载那一段前面");
+  const packed = (f) => JSON.parse(fs.readFileSync(path.join(R, "package.json"), "utf8")).build.files.includes(f.split("/")[0] + "/**");
+  for (const f of ["app/danmaku.js", "shared/class-room.js", "shared/class-student.html", "app/renderer/qr.js"]) assert.ok(fs.existsSync(path.join(R, f)) && packed(f), "捞小智的安装包少了 " + f);
+  for (const f of ["app/renderer/index.html", "app/renderer/overlay.html"]) assert.match(fs.readFileSync(path.join(R, f), "utf8"), /qr\.js/, f + " 要带 qr.js");
   ok("服务器接上了：走 dl 域名的 /dl/class/…（HTTPS 已经通，不用改 Caddy）");
 
   // ---------- 2. 老师电脑 ----------

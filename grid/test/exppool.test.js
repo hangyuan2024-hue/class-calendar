@@ -188,20 +188,20 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
     app.close();
     ok("调度中心：两台电脑交经验 → 第三台拿到合并好的；只有一台交时不发；同一台 30 秒内只收一次；没加入的电脑拿不到；管理员在经验地图上说不对，马上不发");
   }
-  // ---------- 捞小智电脑版接上调度中心 ----------
+  // ---------- 捞小智接上调度中心 ----------
   {
     const show = fs.readFileSync(path.join(__dirname, "..", "app", "show.js"), "utf8");
     assert.ok(show.includes('expShare = o.server && o.token ?') && show.includes('"/api/exp/push"') && show.includes("expShare,"), "show.js 把经验共享接给 pc");
-    ok("捞小智电脑版：加入了调度中心就自动共享（只交结构），没加入就只留在本机");
+    ok("捞小智：加入了调度中心就自动共享（只交结构），没加入就只留在本机");
   }
-  // ---------- 经验地图接进两个版本：窗口、桥、设置页的按钮、在真窗口上对照 ----------
+  // ---------- 经验地图接进捞小智：窗口、桥、设置页的按钮、在真窗口上对照 ----------
   {
     const R = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
     const show = R("app/show.js");
     assert.ok(/expMap: async \(op, a\) => \{ if \(!\["list", "summary", "audit", "skills", "verdict", "share", "ghost", "lang", "icons", "redraw"\]\.includes\(op\)\)/.test(show), "show.js 只放行经验地图要的几种操作");
-    for (const f of ["app/service.js", "xz/service.js"]) { const t = R(f); assert.ok(t.includes("showExpMap: async (op, a) => show.expMap(op, a)") && t.includes("showExpMapOpen"), f + " 接了经验地图"); }
-    for (const f of ["app/main.js", "xz/main.js"]) { const t = R(f); assert.ok(/require\("(\.\/|\.\.\/app\/)expmap"\)\.create\(/.test(t) && t.includes("openExpMap: (a) => expMap.open(a)"), f + " 建了经验地图窗口"); }
-    for (const f of ["app/renderer/index.html", "xz/renderer/index.html"]) { const t = R(f); assert.ok(t.includes('id="stExpMap"') && t.includes('id="stExpShare"'), f + " 设置页有经验地图的按钮和分享开关"); }
+    for (const f of ["app/service.js"]) { const t = R(f); assert.ok(t.includes("showExpMap: async (op, a) => show.expMap(op, a)") && t.includes("showExpMapOpen"), f + " 接了经验地图"); }
+    for (const f of ["app/main.js"]) { const t = R(f); assert.ok(/require\("(\.\/|\.\.\/app\/)expmap"\)\.create\(/.test(t) && t.includes("openExpMap: (a) => expMap.open(a)"), f + " 建了经验地图窗口"); }
+    for (const f of ["app/renderer/index.html"]) { const t = R(f); assert.ok(t.includes('id="stExpMap"') && t.includes('id="stExpShare"'), f + " 设置页有经验地图的按钮和分享开关"); }
     assert.ok(R("app/renderer/xset.js").includes('call("showExpMapOpen")'), "设置页的按钮打开经验地图");
     const pre = R("app/exp-preload.js");
     for (const fn of ["list", "summary", "audit", "verdict", "skills", "share", "ghost", "lang", "icons", "redraw"]) assert.ok(new RegExp("\\b" + fn + ": ").test(pre), "桥里有 " + fn);
@@ -307,7 +307,7 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
       await br.close();
       ok("在浏览器里：意图层画出经验对照（颜色按可信度、名字不当 HTML）；本机的经验地图画出学到的、自查、点对错");
     } else console.log("（没有 playwright / Chrome，跳过浏览器里的检查）");
-    ok("经验地图接进两个版本：设置页「学到的经验」一个按钮打开（单独的沙箱窗口，只有一座桥）；在真窗口上对照时地图先收下去；调度中心的控制台里也是这一页");
+    ok("经验地图接进捞小智：设置页「学到的经验」一个按钮打开（单独的沙箱窗口，只有一座桥）；在真窗口上对照时地图先收下去；调度中心的控制台里也是这一页");
   }
   console.log("经验共享：全部通过");
   process.exit(0);

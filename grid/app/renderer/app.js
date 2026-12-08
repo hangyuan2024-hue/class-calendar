@@ -12,19 +12,19 @@
 
   let S = null, page = "show", ov = null, curTask = null, metricKey = null;
   const curve = [];
-  document.body.classList.add("clean");   // 捞小智版：简洁风格（通用版在 edition() 里去掉）
+  document.body.classList.add("clean");   // 简洁风格（黑白，和捞小智的对话页一体）
   window.LaoBg($("#bg"));
   const star = window.LaoStar($("#star"));
 
   // ---------- 页面切换 ----------
   // 左上角「对话 / 捞捞算力」切换：对话那边左栏是历史对话，算力那边是星图、我的电脑这些（要用密钥登录过才有）
-  let lastGrid = "home", isOpen = false;
+  let lastGrid = "home";
   const CHAT_PAGES = ["show", "plugins", "class", "lecvid", "mindmap", "tasks", "xset"];   // 捞小智这边：对话、插件、上课（捞捞PPT助手）、讲课视频（插件里进）、定时任务、左下角设置
   function paintMode(p) {
-    const joined = !!(S && S.joined), grid = isOpen || !CHAT_PAGES.includes(p);
+    const joined = !!(S && S.joined), grid = !CHAT_PAGES.includes(p);
     if (!CHAT_PAGES.includes(p)) lastGrid = p;
     document.body.classList.toggle("m-grid", grid);
-    const sw = $("#modeSw"); if (sw) { sw.hidden = isOpen || !joined; sw.querySelectorAll("[data-m]").forEach((b) => { const on = (b.dataset.m === "grid") === grid; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); }); }
+    const sw = $("#modeSw"); if (sw) { sw.hidden = !joined; sw.querySelectorAll("[data-m]").forEach((b) => { const on = (b.dataset.m === "grid") === grid; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); }); }
     const nc = $("#navChat"); if (nc) nc.hidden = grid;
     $("#navGrid").hidden = !joined || !grid;
     $("#gridFoot").hidden = !joined || !grid;
@@ -406,7 +406,7 @@
     finally { $("#lanScan").disabled = false; }
     const e = (x) => String(x == null ? "" : x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
     $("#lanTbl").innerHTML = lanPeers.length ? lanPeers.map((p, i) => `<tr><td>${e(p.member ? p.member + " · " : "")}${e(p.name)}<div class="muted small">${e(p.ip)}</div></td><td>${p.accepts ? `<button class="btn small" data-lan="${i}" data-m="control">远程协助</button> <button class="btn small" data-lan="${i}" data-m="view">只看屏幕</button>` : `<span class="muted small">对方关了远程协助</span>`}</td></tr>`).join("")
-      : `<tr><td class="muted">没找到：对方要开着捞捞算力、和你在同一个网络里；有的校园网不让电脑之间直接连，那就用控制中心里的远程协助</td></tr>`;
+      : `<tr><td class="muted">没找到：对方要开着捞小智、和你在同一个网络里；有的校园网不让电脑之间直接连，那就用控制中心里的远程协助</td></tr>`;
     $$("#lanTbl [data-lan]").forEach((b) => (b.onclick = guard(async () => {
       const p = lanPeers[+b.dataset.lan];
       await call("lanAssist", p, b.dataset.m);
@@ -469,22 +469,9 @@
   $("#adminGo").onclick = guard(async () => { if (!(await call("openAdmin"))) toast("只有管理员能打开", true); });
 
   // ---------- 启动 ----------
-  // 通用版（自己搭调度中心的训练网用）：没有成品展示，加入页的说明不提捞捞的模型
-  function edition() {
-    document.title = "捞捞算力 通用版"; document.body.classList.remove("clean");
-    isOpen = true;
-    document.querySelectorAll('#p-show, #p-plugins, #p-xset, #p-ppt, #p-tasks, .side-bottom, #navJoin, #modeSw, #navChat').forEach((el) => el.remove());
-    document.title = "捞捞算力 通用版";
-    const sub = $("#joinPage .sub"); if (sub) sub.textContent = "几台电脑一起训练模型：一台停了，下一台接着算。（通用版：加入你们自己搭的训练网）";
-    const c = $("#jConsent"); if (c && c.parentNode) c.parentNode.lastChild.textContent = " 我同意：用这台电脑的空闲算力帮这个训练网训练模型；录表情时只上传表情参数和录音，不上传视频；随时可以暂停或退出。";
-    const b = $(".brand b"); if (b) b.textContent = "捞捞算力 通用版";
-  }
   async function boot() {
     S = await call("status");
-    if (S.edition === "open") edition();
-    const open = S.edition === "open";
-    // 通用版（只是训练网）：没登录就是登录页；捞小智版：没登录也直接进捞小智，捞捞算力那几页藏着
-    if (open && !S.joined) { $("#joinPage").hidden = false; $("#appShell").hidden = true; return; }
+    // 没登录也直接进捞小智；捞捞算力那几页（星图、我的电脑……）用密钥登录以后才出现
     $("#joinPage").hidden = true; $("#appShell").hidden = false;
     $("#verLabel").textContent = "v" + (S.version || "");
     paintMode(page); if ($("#navJoin")) $("#navJoin").hidden = !!S.joined;
@@ -496,9 +483,8 @@
     paintUpdate(await call("updateStatus").catch(() => null));
     if (S.agent) { paintState(S.agent); if (S.agent.task) { curTask = S.agent.task; $("#lvJob").textContent = S.agent.task.job.name; const src = await call("source", S.agent.task.id); showSource(src); } S.agent.logs.slice(-80).forEach(addLog); paintGpu(S.agent.gpu); }
     paintGuide();
-    const first = ["probe", "env", "test", "ai", "record", "policy"].find((k) => !S.steps[k]);
-    // 打开默认进捞小智；通用版没有捞小智，照旧进星图 / 任务向导
-    go(!open ? (boot.went ? page : "show") : first && !S.steps.probe ? "guide" : "home"); boot.went = true;
+    // 打开默认进捞小智
+    go(boot.went ? page : "show"); boot.went = true;
     clearInterval(boot.t); boot.t = setInterval(() => { if (page === "home") refreshOverview(); else if (page === "review" && !rv) loadReview(); }, 3000);
     refreshOverview();
   }

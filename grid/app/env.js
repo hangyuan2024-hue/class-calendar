@@ -129,7 +129,7 @@ function create({ dir, onEvent, python: given, mirror = MIRROR, fetchImpl, baseP
         catch (e) { say("python", "这个地址不行：" + e.message); }
       }
       if (!got) throw new Error("Python 安装包下载不下来，检查一下网络");
-      say("python", "安装 Python（只装在捞捞算力自己的文件夹里）");
+      say("python", "安装 Python（只装在捞小智自己的文件夹里）");
       const instArgs = ["/quiet", "InstallAllUsers=0", `TargetDir=${pyDir}`, "Include_launcher=0", "PrependPath=0", "Include_test=0", "Include_doc=0", "Shortcuts=0", "AssociateFiles=0"];
       await run(inst, instArgs, "python");
       // 坑：Windows 上同一个版本的 Python 只能装一份。数据文件夹换过盘（或者旧文件夹被删了），系统里还登记着「已经装过」，

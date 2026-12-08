@@ -371,8 +371,7 @@ body.show-full .sh-ticker b { color: var(--cy); font-weight: 600; } body.show-fu
 
 /* ======== 捞小智（和捞捞算力合成一个软件）：白色为主的浅色主题 ========
    白底、浅灰的线分区，字是近黑的墨色；只有发送、开关打开、进度这些「在动的东西」用捞捞绿。
-   对话页像一张白纸：回答不套气泡，长的讲解、公式读起来和课本一样；自己问的话放在右边的浅灰小块里。
-   通用版（训练网）不用这一套：body 没有 .clean */
+   对话页像一张白纸：回答不套气泡，长的讲解、公式读起来和课本一样；自己问的话放在右边的浅灰小块里。 */
 body.clean {
   --bg-app: #ffffff; --bg-side: #f7f7f7; --bg-soft: #f3f3f3; --bg-hover: #eeeeee; --card: #ffffff;
   --ink: #111111; --ink2: #4a4a4a; --mut: #8a8a8a; --faint: #b5b5b5;

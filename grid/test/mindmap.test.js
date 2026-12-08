@@ -104,18 +104,18 @@ const AiMod = require("../app/mmai");
   await C.call("stop", []); assert.ok(!C.state().map.show);
   ok("上课：导图送到学生那边、整屏投到投影（投着的时候跟着变）、Ctrl+Alt+M 收放、下课收起");
 
-  // 两个版本都接上了
-  for (const f of ["app/renderer/index.html", "xz/renderer/index.html"]) {
+  // 捞小智接上了
+  for (const f of ["app/renderer/index.html"]) {
     const h = fs.readFileSync(path.join(R, f), "utf8");
     assert.match(h, /mmview\.js[\s\S]*mm-core\.js[\s\S]*mm-page\.js/); assert.ok(!/mapdesk\.js|mmframe\.js|<iframe[^>]*mmFrame|lgmm:/.test(h), f + "：不嵌网页了");
     for (const id of ["p-mindmap", "mmCanvas", "mmList", "mmLive", "mmShow", "mmNew", "mmTrash", "mdCardGo"]) assert.ok(h.includes(`id="${id}"`), f + " 少了 #" + id);
     assert.ok(/data-go="mindmap"/.test(h));
   }
-  for (const f of ["app/main.js", "xz/main.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); assert.ok(!/lgmm|mmhost/.test(s2), f + " 不再开导图网页的协议"); }
-  for (const f of ["app/service.js", "xz/service.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); for (const k of ["showMm", "showMmAi", "showMapLiveMap", "showMapTree"]) assert.ok(s2.includes(k + ":"), f + " 少了 " + k); }
-  const pack = fs.readFileSync(path.join(R, "xz", "builder.json"), "utf8"); for (const f of ["app/mapdesk.js", "app/mmai.js", "app/mmstore.js", "app/renderer/mmview.js", "app/renderer/mm-core.js", "app/renderer/mm-page.js"]) assert.ok(pack.includes(`"${f}"`), "打包少了 " + f);
+  for (const f of ["app/main.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); assert.ok(!/lgmm|mmhost/.test(s2), f + " 不再开导图网页的协议"); }
+  for (const f of ["app/service.js"]) { const s2 = fs.readFileSync(path.join(R, f), "utf8"); for (const k of ["showMm", "showMmAi", "showMapLiveMap", "showMapTree"]) assert.ok(s2.includes(k + ":"), f + " 少了 " + k); }
+  const packed = (f) => JSON.parse(fs.readFileSync(path.join(R, "package.json"), "utf8")).build.files.includes(f.split("/")[0] + "/**"); for (const f of ["app/mapdesk.js", "app/mmai.js", "app/mmstore.js", "app/renderer/mmview.js", "app/renderer/mm-core.js", "app/renderer/mm-page.js"]) assert.ok(fs.existsSync(path.join(R, f)) && packed(f), "打包少了 " + f);
   assert.ok(!fs.existsSync(path.join(R, "app", "mmhost.js")) && (() => { const pj = fs.readFileSync(path.join(R, "scripts", "prepare.js"), "utf8"); return !/walk\(""\)|cpSync\([^\n]*"js"\)|path\.join\(R, "app", "mindmap"\)\)/.test(pj) && (pj.match(/cpSync\(/g) || []).every(() => true) && !/cpSync\(src, /.test(pj); })(), "不再把网站的导图拷进来（只拿 KaTeX、PDF.js 这两个第三方库）");
-  ok("两个版本：思维导图是捞小智自己写的页面（不嵌网页、不拷网站代码）；后台接口都在；打包带上了");
+  ok("捞小智：思维导图是捞小智自己写的页面（不嵌网页、不拷网站代码）；后台接口都在；打包带上了");
 
   // ---------- 5. 导图库（app/mmstore.js）：和网站 / 课程表电脑版同一个格式 ----------
   const Store = require("../app/mmstore");

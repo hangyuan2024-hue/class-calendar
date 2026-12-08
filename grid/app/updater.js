@@ -102,7 +102,7 @@ function create(o) {
       const overdue = st.readyAt && Date.now() - st.readyAt > (o.overdueH || 6) * 3600e3;
       if (!quiet && !overdue) { if (st.waiting !== "等你不用电脑时自动更新（大约 20 秒）") set({ waiting: "等你不用电脑时自动更新（大约 20 秒）" }); return false; }
       if (!quiet) {
-        if (!st.noticeAt) { set({ noticeAt: Date.now(), waiting: "1 分钟后自动重启更新（大约 20 秒）" }); o.notify && o.notify("捞捞算力 1 分钟后更新", `新版 ${st.latest} 已下载好，1 分钟后自动重启更新，大约 20 秒`); return false; }
+        if (!st.noticeAt) { set({ noticeAt: Date.now(), waiting: "1 分钟后自动重启更新（大约 20 秒）" }); o.notify && o.notify("捞小智 1 分钟后更新", `新版 ${st.latest} 已下载好，1 分钟后自动重启更新，大约 20 秒`); return false; }
         if (Date.now() - st.noticeAt < 60e3) return false;
       }
     }
@@ -146,9 +146,4 @@ function create(o) {
   return { check, maybeApply, start, stop, pending, status: () => ({ ...st }), now: async () => { if (st.state !== "ready") await check(true); return maybeApply(true); } };
 }
 
-// 通用版（自己搭调度中心的人用）：单独的版本文件，和内部版各更各的
-const OPEN_SOURCES = [
-  "https://www.laolaokechengbiao.cn/download/grid-open-version.json",
-  "https://raw.githubusercontent.com/hangyuan2024-hue/class-calendar/main/download/grid-open-version.json",
-];
-module.exports = { create, newer, SOURCES, OPEN_SOURCES };
+module.exports = { create, newer, SOURCES };

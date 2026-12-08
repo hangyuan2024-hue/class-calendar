@@ -150,7 +150,7 @@ function create(o = {}) {
     if (!srv) await start();
     const s = relay.start({ name: `${peer.member ? peer.member + " · " : ""}${peer.name || peer.ip}`, by: `${me().member ? me().member + " · " : ""}${me().name}`, mode });
     try { await post(`http://${peer.ip}:${peer.port}/lan/ask`, { from: `${me().member ? me().member + " 的 " : ""}${me().name}`, port, s: s.id, token: s.token, mode: s.mode }, 8000); }
-    catch (e) { relay.end(s.id, "没连上对方：" + e.message); throw new Error("连不上对方的电脑：" + e.message + "（对方要开着捞捞算力；Windows 防火墙弹窗时选「允许」）"); }
+    catch (e) { relay.end(s.id, "没连上对方：" + e.message); throw new Error("连不上对方的电脑：" + e.message + "（对方要开着捞小智；Windows 防火墙弹窗时选「允许」）"); }
     return { s: s.id, url: `http://127.0.0.1:${port}/viewer.html#s=${encodeURIComponent(s.id)}&k=${encodeURIComponent(viewKey)}&name=${encodeURIComponent(s.name)}` };
   }
 

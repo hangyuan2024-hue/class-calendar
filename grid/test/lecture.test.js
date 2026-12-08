@@ -1,6 +1,6 @@
 // 插件「讲课视频」（原来的捞捞PPT助手，现在不再嵌一个单独的界面）：
 //   · 主进程的 ppthost 只放行讲课视频用得到的操作；声音可以由捞小智念好送进来；能直接打开捞小智刚做的 PPT
-//   · 两个版本（捞捞算力 / 捞小智电脑版）的页面都有 lecture.js、classroom.js 要的元素，没有 WebContentsView 了
+//   · 捞小智的页面有 lecture.js、classroom.js 要的元素，没有 WebContentsView 了
 //   · 真的在浏览器里走一遍：打开 PPT → 勾一页 → 草稿 → 捞小智的声音配音 → 画视频 → 做出带视频的 PPT（要 playwright + Chrome；没有就跳过这一段）
 "use strict";
 process.removeAllListeners("warning"); process.on("warning", () => {});
@@ -41,24 +41,24 @@ function sineWav(sec = 1.4, rate = 16000) {
   assert.ok(await host.call("previewAudio", ["n1"]), "配好的声音能试听");
   ok("ppthost：只放行讲课视频用到的操作；能直接打开捞小智的 PPT；捞小智念好的声音能当这一段的配音");
 
-  // 2. 页面：没有 WebContentsView / pptLayout；两个版本都有要的元素
-  for (const f of ["app/main.js", "xz/main.js", "app/service.js", "xz/service.js"]) {
+  // 2. 页面：没有 WebContentsView / pptLayout；要的元素都在
+  for (const f of ["app/main.js", "app/service.js"]) {
     const s = fs.readFileSync(path.join(R, f), "utf8");
     assert.ok(!/WebContentsView|pptLayout|pptui/.test(s), f + " 里不该再嵌 PPT助手的界面");
   }
-  for (const f of ["app/main.js", "xz/main.js"]) assert.match(fs.readFileSync(path.join(R, f), "utf8"), /method === "ppt"[^\n]*pptHost\.call/, f + " 要把 ppt 调用交给 ppthost");
+  for (const f of ["app/main.js"]) assert.match(fs.readFileSync(path.join(R, f), "utf8"), /method === "ppt"[^\n]*pptHost\.call/, f + " 要把 ppt 调用交给 ppthost");
   // 旧的 pptpage.js 留在仓库里也没关系：只要页面不再引用它（删不删由老师决定）
   const ids = new Set();
   for (const f of ["lecture.js", "classroom.js"]) { const src = fs.readFileSync(path.join(R, "app", "renderer", f), "utf8"); for (const m of src.matchAll(/\$\("#(\w+)"\)/g)) if (!src.includes(`id="${m[1]}"`)) ids.add(m[1]); }   // 自己画出来的（id="…" 在 js 里）不算
-  for (const f of ["app/renderer/index.html", "xz/renderer/index.html"]) {
+  for (const f of ["app/renderer/index.html"]) {
     const h = fs.readFileSync(path.join(R, f), "utf8");
     for (const id of ids) assert.ok(h.includes(`id="${id}"`), `${f} 少了 #${id}`);
     assert.ok(h.includes('data-p="class"') && !h.includes('data-p="ppt"'), f + "：左边是「上课」");
     assert.match(h, /lecture\.js/); assert.match(h, /classroom\.js/); assert.ok(!/pptpage\.js/.test(h));
   }
   const pre = fs.readFileSync(path.join(R, "app", "preload.js"), "utf8"); assert.match(pre, /"ppt"[,\]]/, "preload 放行 ppt 事件");
-  for (const f of ["app/service.js", "xz/service.js"]) { const s = fs.readFileSync(path.join(R, f), "utf8"); assert.match(s, /showSpeakFor:/); assert.match(s, /showLastPpt:/); }
-  ok(`页面：两个版本左边都是「上课」，讲课视频是捞小智自己的界面（${ids.size} 个元素都在），不再嵌 PPT助手的窗口`);
+  for (const f of ["app/service.js"]) { const s = fs.readFileSync(path.join(R, f), "utf8"); assert.match(s, /showSpeakFor:/); assert.match(s, /showLastPpt:/); }
+  ok(`页面：左边是「上课」，讲课视频是捞小智自己的界面（${ids.size} 个元素都在），不再嵌 PPT助手的窗口`);
 
   // 3. 浏览器里走一遍
   let chromium = null; try { ({ chromium } = require("playwright")); } catch (e) {}

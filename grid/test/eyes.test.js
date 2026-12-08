@@ -127,11 +127,11 @@ const imgs = (m) => m.messages.flatMap((x) => (Array.isArray(x.content) ? x.cont
 
   // 接线
   const read = (f) => fs.readFileSync(path.join(R, f), "utf8");
-  for (const f of ["app/service.js", "xz/service.js"]) { assert.ok(/port: 18300/.test(read(f)) && /llm, eyesLlm,/.test(read(f)) && /showEyesWarm/.test(read(f)), f); }
+  for (const f of ["app/service.js"]) { assert.ok(/port: 18300/.test(read(f)) && /llm, eyesLlm,/.test(read(f)) && /showEyesWarm/.test(read(f)), f); }
   assert.ok(/eyes: eyesE,/.test(read("app/show.js")) && /if \(opt && opt\.eyes && !eyesE\) eyes = true/.test(read("app/show.js")));
-  assert.ok(JSON.parse(read("xz/builder.json")).files.includes("app/eyes.js"));
+  assert.ok(JSON.parse(read("package.json")).build.files.includes("app/**") && fs.existsSync(path.join(R, "app", "eyes.js")));
   assert.ok(/eyesWarm\(\)/.test(read("app/renderer/show.js")));
-  ok("接线：两个版本都开第二个 llama-server（18300）给看图；有看图引擎时看图不再重启对话大模型；放图片、开看屏幕就热身；打包带上");
+  ok("接线：开第二个 llama-server（18300）给看图；有看图引擎时看图不再重启对话大模型；放图片、开看屏幕就热身；打包带上");
   srv.s.close(); srv2.s.close();
   console.log("看图引擎：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

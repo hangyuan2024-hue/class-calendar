@@ -33,7 +33,7 @@
         pos[d.id].a = pos[d.id].a * 0.9 + a * 0.1;
       });
     }
-    // 捞小智版是白底：换一套浅色的配色（通用版照旧深色星空）
+    // 白底（body.clean）：换一套浅色的配色
     const DARK = { orbit: "rgba(120,170,255,.08)", hub0: "rgba(140,200,255,.95)", hub1: "rgba(90,120,255,.45)", hub2: "rgba(90,120,255,0)", hubTx: "#dbe8ff", lnBusy: "rgba(62,240,161,.35)", lnOn: "rgba(54,226,255,.16)", lnOff: "rgba(255,255,255,.04)", busy: "62,240,161", on: "54,226,255", off: "120,130,160", ring: "rgba(255,255,255,.8)", nameOn: "#e6eeff", nameOff: "#6a7796", subBusy: "#3ef0a1", sub: "#7d8bab", up: "rgba(62,240,161,.95)", down: "rgba(54,226,255,.95)", glow: 0.6 };
     const LIGHT = { orbit: "rgba(23,120,90,.12)", hub0: "rgba(23,147,106,.9)", hub1: "rgba(23,147,106,.28)", hub2: "rgba(23,147,106,0)", hubTx: "#33413b", lnBusy: "rgba(23,147,106,.45)", lnOn: "rgba(60,110,200,.22)", lnOff: "rgba(0,0,0,.08)", busy: "23,160,110", on: "64,120,220", off: "160,170,168", ring: "rgba(31,43,39,.55)", nameOn: "#1f2b27", nameOff: "#9aa5a0", subBusy: "#12865d", sub: "#7d8a85", up: "rgba(23,160,110,.95)", down: "rgba(64,120,220,.95)", glow: 0.28 };
     // ---------- 捞小智版（白底黑白）：一台电脑一颗星（它的 CPU、第 2 块显卡这些工位并在一起）；

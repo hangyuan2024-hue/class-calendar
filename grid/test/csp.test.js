@@ -1,7 +1,7 @@
 // 界面页的安全策略（Content-Security-Policy）：connect-src 'none' 的页面里，我们自己的脚本不能用 fetch / XMLHttpRequest
 //   （会被挡掉：之前用 fetch("data:…") 解 3D 形象，结果形象一直「读不出来」）。第三方的 three.js 不查（它的 loader 在这里不走 fetch）
 const assert = require("assert"), fs = require("fs"), path = require("path");
-const pages = ["app/renderer/index.html", "xz/renderer/index.html"].map((p) => path.join(__dirname, "..", p));
+const pages = ["app/renderer/index.html"].map((p) => path.join(__dirname, "..", p));
 let n = 0;
 for (const page of pages) {
   const html = fs.readFileSync(page, "utf8");

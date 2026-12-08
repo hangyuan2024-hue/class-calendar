@@ -7,7 +7,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-// 本机念的那套在 app/ 里；通用版调度中心不带客户端，用到时再加载
+// 本机念的那套在 app/ 里，用到时再加载
 let LITE = null;
 const lite = () => LITE || (LITE = require("../app/litevoice"));
 

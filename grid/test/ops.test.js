@@ -164,7 +164,7 @@ const Tools = require("../tools/grid");
   let dv;
   await until(async () => { dv = await Tools.api(admin, "/api/admin/device?id=" + devId); return dv.logs.length === 1; }, "交日志");
   const logTxt = await (await fetch(dv.logs[0].url)).text();
-  assert.match(logTxt, /捞捞算力诊断信息[\s\S]*控制中心让这台电脑：停止/);
+  assert.match(logTxt, /捞小智诊断信息[\s\S]*控制中心让这台电脑：停止/);
   assert.ok(!/"token"/.test(logTxt), "口令不放进日志");
   assert.ok(dv.commands.every((c) => c.state === "done" && c.ok));
   await Tools.api(admin, "/api/admin/device/cmd", { id: devId, cmd: "restart" });

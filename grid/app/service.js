@@ -24,7 +24,6 @@ const Lan = require("./lan");
 const RECIPES = path.join(__dirname, "..", "recipes").replace(/app\.asar([\\/])/, "app.asar.unpacked$1");  // 打包后 Python 读不了 asar 里的文件
 
 function createService(o) {
-  const EDITION = o.edition || require("./edition");   // 通用版：没有成品展示，新版本查通用版的版本文件
   const dir = o.user;
   fs.mkdirSync(dir, { recursive: true });
   const CFG = path.join(dir, "grid.json");
@@ -65,7 +64,7 @@ function createService(o) {
   let agent = null, lastProbe = cfg.probe || null, sources = {};
   // 捞捞模型仓库：这台电脑上几个捞捞软件共用一份大模型、一套声音组件 / AI 引擎（core/modelstore.js）
   //   仓库默认在数据文件夹的 models 里（别的软件已经建了仓库就用那个）
-  const store = o.store || (!o.sharedStore ? null : (() => { try { return require(path.join(__dirname, "ppt", "modelstore.js")).create({ app: EDITION.open ? "捞捞算力通用版" : "捞小智", defaultDir: () => path.join(base(), "models") }); } catch (e) { return null; } })());
+  const store = o.store || (!o.sharedStore ? null : (() => { try { return require(path.join(__dirname, "ppt", "modelstore.js")).create({ app: "捞小智", defaultDir: () => path.join(base(), "models") }); } catch (e) { return null; } })());
   // AI 引擎（ComfyUI + 画 Q版的模型），装在数据文件夹的 ai 里
   const ai = (o.aiFactory || AI.create)({ store, get: () => cfg.ai, set: (v) => { cfg.ai = v; save(); }, onEvent: (e) => send("ai", e),
     vram: () => (lastProbe && lastProbe.caps && lastProbe.caps.vram) || 0, gpuName: () => (lastProbe && lastProbe.caps && lastProbe.caps.gpu) || "", mirrorOpt: { region: regionNow }, engineOpt: { env: () => cacheEnvOf(work()) }, ...(o.aiOpt || {}) });
@@ -133,6 +132,9 @@ function createService(o) {
   };
   if (!o.noMemTimers) mem.start();
   if (cfg.autostart === undefined && cfg.set === undefined && o.setAutostart) { cfg.autostart = true; try { o.setAutostart(true); } catch (e) {} save(); }   // 第一次用：默认开机自启（藏在托盘里，接着上次的状态）
+  // 开着自启的：每次启动按现在的程序再登记一次。「捞捞算力」改名成「捞小智」以后程序文件也换了名字（捞小智.exe），
+  //   不重新登记的话，开机自启还指着已经删掉的「捞捞算力.exe」，同事的电脑开机就不会自己接着算了
+  else if (cfg.autostart && o.setAutostart && !o.noAutostartRefresh) { try { o.setAutostart(true); } catch (e) {} }
   const gallery = [];
 
   // ---------- 远程协助（被协助的这一边）：每次都弹窗问；设置里能整个关掉 ----------
@@ -298,7 +300,7 @@ function createService(o) {
     // ---- 加入 ----
     async status() {
       return {
-        joined: !!cfg.token, server: cfg.server || "", dataDir: base(), me: cfg.member || null, deviceId: cfg.device || null, recorded: cfg.recorded || 0, deviceName: cfg.deviceName || "", version: o.version, edition: EDITION.open ? "open" : "",
+        joined: !!cfg.token, server: cfg.server || "", dataDir: base(), me: cfg.member || null, deviceId: cfg.device || null, recorded: cfg.recorded || 0, deviceName: cfg.deviceName || "", version: o.version,
         agent: agent ? agent.status() : null, lanes: lanes.map((a) => { const x = a.status(); return { state: x.state, why: x.why, task: x.task && { job: x.task.job, progress: x.task.progress }, gpu: x.gpu }; }), probe: lastProbe, policy: cfg.policy || (agent && agent.policy) || null, paused: cfg.manual === "off", manual: cfg.manual || "auto",
         python: cfg.python || "", env: cfg.envOk || null, testResult: cfg.testResult || null, consent: cfg.consent || null, autostart: !!cfg.autostart,
         ai: aiInfo(),
@@ -495,7 +497,7 @@ function createService(o) {
   const updater = Updater.create({ dir: base, version: o.version, agent: () => agent, busy: () => lanes.some((l) => l.current && l.current()),
     gate: async (v, cur) => (agent && agent.api ? agent.api("/api/update-gate", { version: v, current: cur }) : { ok: true }), idleSecs: o.idleSecs, windowHidden: o.windowHidden, recording: () => recording,
     install: o.install || (async () => { throw new Error("这个版本不能自动更新"); }), onEvent: (e) => { send("update", e); if (e.state === "ready" && !e.waiting) L(`新版 ${e.latest} 下载好了`, "info", "更新"); },
-    notify: (t, b) => notify(t, b, "update"), ...(EDITION.open ? { sources: Updater.OPEN_SOURCES } : {}), ...(o.updaterOpt || {}) });
+    notify: (t, b) => notify(t, b, "update"), ...(o.updaterOpt || {}) });
   if (o.install && o.autoUpdate !== false) updater.start();
   H.updateStatus = async () => updater.status();
   H.updateCheck = async () => updater.check();
@@ -556,7 +558,7 @@ function createService(o) {
   function diagText() {
     const c = { ...cfg }; delete c.token; delete c.pubkey;   // 口令不放进去
     const a = agent ? agent.status() : null;
-    return ["===== 捞捞算力诊断信息 =====", `版本 ${o.version}  系统 ${os.platform()} ${os.release()}  ${os.cpus()[0] ? os.cpus()[0].model : ""}  内存 ${Math.round(os.totalmem() / 1e9)}G`,
+    return ["===== 捞小智诊断信息 =====", `版本 ${o.version}  系统 ${os.platform()} ${os.release()}  ${os.cpus()[0] ? os.cpus()[0].model : ""}  内存 ${Math.round(os.totalmem() / 1e9)}G`,
       "设置：" + JSON.stringify(set()), "体检：" + JSON.stringify(lastProbe && lastProbe.caps), "状态：" + JSON.stringify(a && { state: a.state, why: a.why, manual: a.manual, task: a.task && a.task.job && a.task.job.name }),
       "配置：" + JSON.stringify(c).slice(0, 4000), "防休眠：" + JSON.stringify(power.status()), "下载源：" + JSON.stringify(region.info()), ""].join("\n");
   }
@@ -631,7 +633,7 @@ function createService(o) {
         if (r.freed > 0) L(`硬盘快满了：自动清理腾出 ${(r.freed / 1e9).toFixed(2)}G`, "warn", "硬盘");
         fr = await disk.free(base());
       }
-      if (fr != null && fr < 20e9 && Date.now() - (cfg.lowDiskAt || 0) > 86400e3) { cfg.lowDiskAt = Date.now(); save(); notify("硬盘快满了", `数据文件夹所在的盘只剩 ${(fr / 1e9).toFixed(1)}G：打开捞捞算力「设置 → 硬盘」清理一下`, "disk"); }
+      if (fr != null && fr < 20e9 && Date.now() - (cfg.lowDiskAt || 0) > 86400e3) { cfg.lowDiskAt = Date.now(); save(); notify("硬盘快满了", `数据文件夹所在的盘只剩 ${(fr / 1e9).toFixed(1)}G：打开捞小智「设置 → 硬盘」清理一下`, "disk"); }
     } catch (e) {}
   }
   const hk = setInterval(housekeeping, 3600e3); hk.unref && hk.unref();   // 每小时一次（24 小时开着的电脑攒得快）
@@ -673,10 +675,10 @@ function createService(o) {
   // ---------- 专业模式：任务控制台、诊断 ----------
   // ---------- 成品展示「捞小智」（app/show.js）：就在算力客户端里试训练出来的成品；新版一发布自动换上 ----------
   let avRef = null;   // 形象卡片（avatar.js）：Blender 导入的人物交给它换上
-  const show = EDITION.open ? null : (o.showFactory || require("./show").create)({
+  const show = (o.showFactory || require("./show").create)({
     dir: () => path.join(work(), "show"), server: () => cfg.server, token: () => cfg.token,
       // 捞捞内置 DeepSeek 先走 HTTPS 域名（443 端口哪儿都通、口令加密）；不通再走调度中心的地址（http://IP:8787，有的网络连不上这个端口）
-      llmHttps: () => (EDITION.open ? "" : "https://dl.laolaokechengbiao.cn"), llm, eyesLlm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
+      llmHttps: () => "https://dl.laolaokechengbiao.cn", llm, eyesLlm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
     captureScreen: o.captureScreen,
     pcDriver: o.pcDriver, documents: o.documents,
     notify: o.notify, attention: o.attention,

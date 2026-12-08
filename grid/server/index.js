@@ -65,10 +65,8 @@ function create(opt = {}) {
   const maxBlob = opt.maxBlob || 40e9;
   const cycle = Cycle.attach(core, opt);
   // 下载门口：安装包、AI 组件只给中国大陆的 IP，转到 COS 的临时链接（见 dlgate.js）
-  // 通用版（别人自己搭的调度中心，server/edition.json 里 open: true）：不搬捞捞的安装包，也不开下载门口
-  const OPEN = opt.open != null ? !!opt.open : (() => { try { return !!JSON.parse(fs.readFileSync(path.join(__dirname, "edition.json"), "utf8")).open; } catch (e) { return false; } })();
-  const relay = Relay.create({ env, dataDir, noTimer: !!opt.noTick || OPEN, ...(opt.relay || {}), log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); } });
-  const gate = Gate.create({ env, dataDir, relay, ...(OPEN ? { noRefresh: true } : {}), ...(opt.gate || {}), log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); } });
+  const relay = Relay.create({ env, dataDir, noTimer: !!opt.noTick, ...(opt.relay || {}), log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); } });
+  const gate = Gate.create({ env, dataDir, relay, ...(opt.gate || {}), log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); } });
   const tickTimer = opt.noTick ? null : setInterval(() => { try { cycle.tick(); } catch (e) {} try { core.dailyBrief(); } catch (e) {} }, opt.tickMs || 30000);
   // 老师端读的发布清单：每个文件给一个固定地址（/pub/<key>），真正下载时再转到临时链接
   // 帮低配电脑念句子（捞捞声音轻量版，CPU）：见 tts.js
@@ -381,7 +379,7 @@ function create(opt = {}) {
       if (req.method === "OPTIONS") { res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, PUT" }); return res.end(); }
       if (u.pathname.startsWith("/blob/")) return blob(req, res, u);
       if (u.pathname.startsWith("/dl/class/") && await classRooms.handle(req, res, u, Gate.clientIp(req))) return;
-      // 捞小智电脑版读的公开发布清单（走 dl 域名的 HTTPS；只给公开发布的模型，不带存储路径和备注）
+      // 公开发布清单走 dl 域名的 HTTPS（只给公开发布的模型，不带存储路径和备注）
       if (u.pathname === "/dl/models/manifest.json") return json(res, 200, dlManifest(req));
       const dm = /^\/dl\/models\/([\w.-]{1,60})\/(\d{1,9})\/(\d{1,3})(\.[\w]{1,10})?$/.exec(u.pathname);
       if (dm) {
@@ -399,7 +397,6 @@ function create(opt = {}) {
           return res.end(r.wav);
         } catch (e) { return json(res, e.status || 500, { error: e.message || String(e) }); }
       }
-      if (u.pathname.startsWith("/dl/") && OPEN) return json(res, 404, { error: "没有这个文件" });
       if (u.pathname.startsWith("/dl/")) { let key; try { key = decodeURIComponent(u.pathname.slice(4)); } catch (e) { key = ""; } return await gate.handle(req, res, key, Gate.clientIp(req)); }
       if (req.method === "PUT" && u.pathname === "/api/admin/upload") return upload(req, res, u);
       if (u.pathname === "/pub/models/manifest.json") return json(res, 200, pubManifest());

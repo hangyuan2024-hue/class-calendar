@@ -110,13 +110,13 @@ const D = (id, x, w, h) => ({ id, label: "", bounds: { x, y: 0, width: w, height
   await assert.rejects(fetch(st.dm.url + "/info"), "局域网的小服务关了");
   ok("扫码弹幕接在上课上：没上课先开课；弹幕、二维码送到投影那层；Ctrl+Alt+Q 收放二维码；下课一起收");
 
-  // 两个版本都接上了
-  for (const f of ["app/main.js", "xz/main.js"]) { const s = fs.readFileSync(path.join(R, f), "utf8"); assert.match(s, /method === "cls"[^\n]*cls\(\)\.call/); assert.match(s, /classroom\.stop\(\)/); }
+  // 捞小智接上了
+  for (const f of ["app/main.js"]) { const s = fs.readFileSync(path.join(R, f), "utf8"); assert.match(s, /method === "cls"[^\n]*cls\(\)\.call/); assert.match(s, /classroom\.stop\(\)/); }
   assert.match(fs.readFileSync(path.join(R, "app", "preload.js"), "utf8"), /"class"\]/);
-  const pack = fs.readFileSync(path.join(R, "xz", "builder.json"), "utf8");
-  for (const f of ["app/classroom.js", "app/clspre.js", "app/renderer/overlay.html", "app/renderer/overlay.js", "app/renderer/pentools.html", "app/renderer/pentools.js"]) assert.ok(pack.includes(`"${f}"`), "捞小智电脑版打包少了 " + f);
-  for (const f of ["app/renderer/index.html", "xz/renderer/index.html"]) { const h = fs.readFileSync(path.join(R, f), "utf8"); for (const id of ["clLive", "clGo", "clScreens", "clTidy", "clTools", "clScr"]) assert.ok(h.includes(`id="${id}"`), f + " 少了 #" + id); }
-  ok("两个版本：上课页有「画笔和投屏」，主进程接好，下课 / 退出都收；打包带上了");
+  const packed = (f) => JSON.parse(fs.readFileSync(path.join(R, "package.json"), "utf8")).build.files.includes(f.split("/")[0] + "/**");
+  for (const f of ["app/classroom.js", "app/clspre.js", "app/renderer/overlay.html", "app/renderer/overlay.js", "app/renderer/pentools.html", "app/renderer/pentools.js"]) assert.ok(fs.existsSync(path.join(R, f)) && packed(f), "捞小智的安装包少了 " + f);
+  for (const f of ["app/renderer/index.html"]) { const h = fs.readFileSync(path.join(R, f), "utf8"); for (const id of ["clLive", "clGo", "clScreens", "clTidy", "clTools", "clScr"]) assert.ok(h.includes(`id="${id}"`), f + " 少了 #" + id); }
+  ok("捞小智：上课页有「画笔和投屏」，主进程接好，下课 / 退出都收；打包带上了");
 
   // ---------- 2. 浏览器里 ----------
   let chromium = null; try { ({ chromium } = require("playwright")); } catch (e) {}

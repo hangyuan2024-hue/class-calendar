@@ -61,7 +61,7 @@ function create(o) {
     for (const d of days().slice(0, nDays).reverse()) {
       try { out.push(`===== ${d.day} =====`, fs.readFileSync(path.join(dir(), d.day + ".log"), "utf8")); } catch (e) {}
     }
-    const f = path.join(dir(), `捞捞算力日志-${dayOf()}-${Date.now() % 100000}.txt`);
+    const f = path.join(dir(), `捞小智日志-${dayOf()}-${Date.now() % 100000}.txt`);
     fs.mkdirSync(dir(), { recursive: true });
     fs.writeFileSync(f, out.join("\n"));
     return f;

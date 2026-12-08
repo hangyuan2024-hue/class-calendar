@@ -1,13 +1,15 @@
-// 捞捞算力 · Electron 主进程：开窗口、托盘（关掉窗口后台照样算）、开机自启、空闲时间、控制中心窗口
+// 捞小智 · Electron 主进程：开窗口、托盘（关掉窗口后台照样算）、开机自启、空闲时间、控制中心窗口
+//   只有这一个版本：捞小智（讲题、做 PPT、办事……）+ 捞捞算力（拿到邀请链接的电脑一起训练捞捞的模型）。
+//   以前的捞小智体验版（xz/）、捞捞算力通用版（edition.json）都删了。
+//   为了老的「捞捞算力」装好的电脑能原地升级：appId、数据文件夹（LaolaoGrid）、AppUserModelId 都不改
 "use strict";
 const { app, BrowserWindow, ipcMain, shell, Menu, Tray, powerMonitor, powerSaveBlocker, nativeImage, session, dialog, Notification, desktopCapturer, screen } = require("electron");
 const path = require("path");
 const { createService } = require("./service");
 
-const EDITION = require("./edition");   // 通用版和内部版装在同一台电脑上也互不干扰：各用各的数据文件夹
-app.setPath("userData", path.join(app.getPath("appData"), EDITION.open ? "LaolaoGridOpen" : "LaolaoGrid"));
+app.setPath("userData", path.join(app.getPath("appData"), "LaolaoGrid"));
 if (!app.requestSingleInstanceLock()) app.quit();
-app.setAppUserModelId(EDITION.open ? "cn.laolao.grid.open" : "cn.laolao.grid");   // Windows 通知要这个
+app.setAppUserModelId("cn.laolao.grid");   // Windows 通知要这个
 let win = null, tray = null, quitting = false, bar = null;
 const hidden = process.argv.includes("--hidden");
 // 上次下好还没装的新版：一开机就装（大约 20 秒，装完自己打开），免得一直用旧版
@@ -43,7 +45,7 @@ const svc = createService({
   llamaExe: app.isPackaged ? path.join(process.resourcesPath, "llama", "llama-server.exe") : process.env.LG_LLAMA || null,
   send: (ch, d) => {
     if (win && !win.isDestroyed()) win.webContents.send(ch, d);
-    if (ch === "agent" && d && d.k === "state" && tray) { const N = { busy: "在算", idle: "在等任务", waiting: "等着", paused: "停了", offline: "连不上调度中心", starting: "启动中" }; try { tray.setToolTip(`捞捞算力 · ${N[d.v.state] || d.v.state}${d.v.why ? "：" + String(d.v.why).slice(0, 60) : ""}`); } catch (e) {} }
+    if (ch === "agent" && d && d.k === "state" && tray) { const N = { busy: "在算", idle: "在等任务", waiting: "等着", paused: "停了", offline: "连不上调度中心", starting: "启动中" }; try { tray.setToolTip(`捞小智 · ${N[d.v.state] || d.v.state}${d.v.why ? "：" + String(d.v.why).slice(0, 60) : ""}`); } catch (e) {} }
   },
   idleSecs: async () => powerMonitor.getSystemIdleTime(),
   setAutostart: (v) => app.setLoginItemSettings({ openAtLogin: v, args: ["--hidden"] }),
@@ -172,7 +174,7 @@ function cls() {
   if (classroom) return classroom;
   const E = require("electron");
   classroom = require("./classroom").createClassroom({ BrowserWindow: E.BrowserWindow, screen: E.screen, globalShortcut: E.globalShortcut, ipcMain: E.ipcMain, getMain: () => win, docsDir: app.getPath("documents"), reveal: (f) => shell.showItemInFolder(f),
-    relay: EDITION.open ? null : "https://dl.laolaokechengbiao.cn" });   // 扫码弹幕经服务器转发走 HTTPS 域名；通用版没有，就只用局域网直连
+    relay: "https://dl.laolaokechengbiao.cn" });   // 扫码弹幕经服务器转发走 HTTPS 域名；连不上就只用局域网直连
   classroom.onChange((st) => { if (win && !win.isDestroyed()) win.webContents.send("class", st); });
   return classroom;
 }
@@ -207,11 +209,11 @@ const syncUi = (m) => { if (win && !win.isDestroyed()) win.webContents.send("age
 function show() { if (!win) createWindow(); else { win.show(); win.focus(); } }
 function createWindow() {
   Menu.setApplicationMenu(null);
-  win = new BrowserWindow({ width: 1380, height: 880, minWidth: 1100, minHeight: 700, title: EDITION.open ? "捞捞算力 通用版" : "捞小智", backgroundColor: EDITION.open ? "#050914" : "#ffffff", show: false,
-    // 捞小智版：不用系统的标题栏，界面顶上自己画（黑白、和界面一体）；通用版照旧
-    ...(EDITION.open ? {} : { frame: false, icon: path.join(__dirname, "renderer", "icon.png") }),
+  win = new BrowserWindow({ width: 1380, height: 880, minWidth: 1100, minHeight: 700, title: "捞小智", backgroundColor: "#ffffff", show: false,
+    // 不用系统的标题栏，界面顶上自己画（黑白、和界面一体）
+    frame: false, icon: path.join(__dirname, "renderer", "icon.png"),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
-  win.__frameless = !EDITION.open; winEvents(win);
+  win.__frameless = true; winEvents(win);
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   if (!hidden) win.once("ready-to-show", () => win.show());
@@ -232,9 +234,9 @@ app.whenReady().then(() => {
   createWindow();
   try {
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "renderer", "icon.png")).resize({ width: 16, height: 16 }));
-    tray.setToolTip("捞捞算力");
+    tray.setToolTip("捞小智");
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: "打开捞捞算力", click: show },
+      { label: "打开捞小智", click: show },
       { label: "▶ 开始（一直算）", click: () => svc.H.setManual("on").then(syncUi) },
       { label: "⟳ 自动（按挂机设置）", click: () => svc.H.setManual("auto").then(syncUi) },
       { label: "■ 停止", click: () => svc.H.setManual("off").then(syncUi) },

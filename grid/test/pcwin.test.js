@@ -57,13 +57,13 @@ const ok = (m) => console.log("✓ " + m);
 
   // 接线
   const read = (f) => fs.readFileSync(path.join(R, f), "utf8");
-  for (const f of ["app/main.js", "xz/main.js"]) assert.ok(/pcwin"\)\.create\(\{ win: \(\) => win, onStop:/.test(read(f)) && /pcDriver, documents:/.test(read(f)) && /pcDriver\.close\(\)/.test(read(f)), f);
-  for (const f of ["app/service.js", "xz/service.js"]) assert.ok(read(f).includes("pcDriver: o.pcDriver, documents: o.documents"), f);
+  for (const f of ["app/main.js"]) assert.ok(/pcwin"\)\.create\(\{ win: \(\) => win, onStop:/.test(read(f)) && /pcDriver, documents:/.test(read(f)) && /pcDriver\.close\(\)/.test(read(f)), f);
+  for (const f of ["app/service.js"]) assert.ok(read(f).includes("pcDriver: o.pcDriver, documents: o.documents"), f);
   assert.ok(/pc: pc\(\), onAvatar/.test(read("app/show.js")) && /pc: pc\(\), permitAuto: true/.test(read("app/show.js")));
-  const b = JSON.parse(read("xz/builder.json")).files;
-  for (const f of ["app/pcwin.js", "app/pcbar-preload.js", "app/renderer/pc-bar.html"]) assert.ok(b.includes(f), f);
+  const b = JSON.parse(read("package.json")).build.files;
+  for (const f of ["app/pcwin.js", "app/pcbar-preload.js", "app/renderer/pc-bar.html"]) assert.ok(fs.existsSync(path.join(R, f)) && b.includes("app/**"), f);
   assert.ok(fs.existsSync(path.join(R, "..", "pptassist", "core", "pc.js")));
-  ok("接线：两个主进程建 driver（停下 → 捞小智停）、service 传给 show、两处捞小智都带 pc；打包带上新文件");
+  ok("接线：主进程建 driver（停下 → 捞小智停）、service 传给 show、两处捞小智都带 pc；打包带上新文件");
 
   // C# 是在老师电脑上现编译的（这里没有编译器）：静态查一遍，写错一个括号整个操作电脑就起不来
   {
@@ -244,7 +244,7 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(/Content-Security-Policy" content="default-src 'none'/.test(html) && /pointer-events: none/.test(html) && /window\.lgIntent = /.test(html) && /background: transparent/.test(html), "意图层页面");
     for (const op of ["show", "fire", "clear", "countdown", "countdown-end", "toast", "plan"]) assert.ok(html.includes(`ev.op === "${op}"`), "意图层认 " + op);
     assert.ok(/prefers-reduced-motion/.test(html), "关了动画的电脑上不闪");
-    assert.ok(JSON.parse(read("xz/builder.json")).files.includes("app/renderer/intent.html"), "打包带上意图层页面");
+    assert.ok(JSON.parse(read("package.json")).build.files.includes("app/**") && fs.existsSync(path.join(R, "app", "renderer", "intent.html")), "打包带上意图层页面");
     const pcw = read("app/pcwin.js");
     assert.ok(/setIgnoreMouseEvents\(true\)/.test(pcw) && /focusable: false/.test(pcw) && /if \(captureSafe\(\)\) \{ try \{ intentWin\.setContentProtection\(true\)/.test(pcw) && /winBuild\(\) >= 19041/.test(pcw), "意图层：鼠标穿过去、不抢焦点、新 Windows 上截屏看不见它（老 Windows 不设，免得截出一块黑）");
     assert.ok(read("app/show.js").includes('notify: (m) => emit({ type: "note", text: "捞小智：" + m })'), "主动帮忙做了什么，告诉界面");

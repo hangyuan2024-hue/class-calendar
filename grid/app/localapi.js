@@ -47,7 +47,7 @@ function create(o) {
     let body; try { body = JSON.parse(Buffer.concat(parts).toString("utf8")); } catch (e) { return err(res, 400, "不是 JSON", "invalid_request_error"); }
     if (!Array.isArray(body.messages)) return err(res, 400, "缺 messages", "invalid_request_error");
     const busy = o.busy && o.busy();
-    if (busy) return err(res, 503, `这台电脑正在算「${busy}」，显卡腾不出来：在捞捞算力里先暂停计算再试`);
+    if (busy) return err(res, 503, `这台电脑正在算「${busy}」，显卡腾不出来：先在捞小智里暂停计算再试`);
     const eyes = body.messages.some((m) => Array.isArray(m.content) && m.content.some((c) => c && c.type === "image_url"));
     let be;
     try { be = await o.backend({ eyes }); } catch (e) { return err(res, 503, "本机大模型没启动起来：" + e.message); }
