@@ -33,22 +33,23 @@ const imgs = (m) => m.messages.flatMap((x) => (Array.isArray(x.content) ? x.cont
 
   // ---------- 1. 按显卡挑 ----------
   const mk = (x) => E.create({ llm: (x && x.llm) || fakeLlm, big, ...x });
-  assert.deepEqual([mk({ vram: () => 0 }).pick()].map((t) => [t.key, t.cpu]), [["2b", true]], "没独显：2B 放 CPU");
+  assert.deepEqual([mk({ vram: () => 0 }).pick()].map((t) => [t.key, t.cpu]), [["4b", true]], "没独显：4B 放 CPU");
   assert.deepEqual([mk({ vram: () => 8, mainGB: () => 0 }).pick()].map((t) => [t.key, t.cpu]), [["4b", false]], "8G、对话走云端（本机没开大模型）：4B 放显卡");
-  assert.deepEqual([mk({ vram: () => 8, mainGB: () => 3.9 }).pick()].map((t) => [t.key, t.cpu]), [["2b", false]], "8G、对话 4B 没带视觉：2B 放显卡");
+  { const t = mk({ vram: () => 8, mainGB: () => 3.9 }).pick(); assert.deepEqual([t.key, t.cpu, t.ngl, t.layers], ["4b", false, 19, 36], "8G、对话 4B 没带视觉（剩 3.3G）：4B 放得下几层放几层：" + JSON.stringify(t)); }
   assert.equal(mk({ vram: () => 8, mainGB: () => 6.2, canShare: () => true }).pick().key, "share", "8G 被 8B 占满：借对话大模型（换成带视觉的 4B）");
-  assert.deepEqual([mk({ vram: () => 8, mainGB: () => 6.2, canShare: () => false }).pick()].map((t) => [t.key, t.cpu]), [["2b", true]], "借不了：2B 放 CPU");
+  assert.deepEqual([mk({ vram: () => 8, mainGB: () => 6.2, canShare: () => false }).pick()].map((t) => [t.key, t.cpu]), [["4b", true]], "借不了、显卡只剩 1G：4B 放 CPU");
+  assert.ok([mk({}), mk({ vram: () => 16 })].every((e) => [e.pick()].concat([0, 4, 8, 16].map((v) => mk({ vram: () => v }).pick())).every((t) => /4B/.test(t.main.name))), "只有一个看图模型：都是 4B");
   assert.equal(mk({ vram: () => 16, mainGB: () => 6.2 }).pick().key, "4b", "16G：8B 对话 + 4B 看图都放显卡");
   assert.ok(mk({ vram: () => 16, forceCpu: () => true }).pick().cpu, "在算训练任务：看图让出显卡");
-  ok("按显卡挑：没独显 2B 放 CPU；对话走云端 4B；显卡还剩 2.3G 用 2B；被 8B 占满就借对话大模型；在训练时放 CPU");
+  ok("只有一个看图模型（4B，和对话大模型同一个文件）：没独显放 CPU；对话走云端整个放显卡；剩 3.3G 放 19/36 层；被 8B 占满就借对话大模型；在训练时放 CPU");
 
   // ---------- 2. 单独开、热身、缩图、限 token ----------
   const resized = [];
   const eyes = mk({ vram: () => 8, mainGB: () => 3.9, resize: (u, edge) => { resized.push(edge); return u + "#" + edge; } });
   await eyes.warm();
   assert.equal(specs.length, 1); const sp = specs[0];
-  assert.equal(sp.name, "Qwen3VL-2B-Instruct-Q4_K_M.gguf"); assert.equal(sp.mmproj.name, "mmproj-Qwen3VL-2B-Instruct-F16.gguf");
-  assert.deepEqual(sp.extra, ["--image-max-tokens", "1024"]); assert.equal(sp.ctx, 8192); assert.equal(sp.cpu, false);
+  assert.equal(sp.name, "Qwen3VL-4B-Instruct-Q4_K_M.gguf"); assert.equal(sp.mmproj.name, "mmproj-Qwen3VL-4B-Instruct-F16.gguf");
+  assert.deepEqual(sp.extra, ["--image-max-tokens", "1024"]); assert.equal(sp.ctx, 8192); assert.equal(sp.cpu, false); assert.equal(sp.ngl, 19);
   assert.match(JSON.stringify(srv.reqs[0].messages), /这是什么颜色/, "开好以后先看一张小图热身");
   const n0 = srv.reqs.length;
   await eyes.warm(); assert.equal(specs.length, 1, "开着就不重开");
@@ -58,8 +59,8 @@ const imgs = (m) => m.messages.flatMap((x) => (Array.isArray(x.content) ? x.cont
   assert.deepEqual(resized, [1280], "先缩到长边 1280"); assert.equal(imgs(q)[0], "data:image/png;base64,AAA#1280");
   assert.deepEqual(q.chat_template_kwargs, { enable_thinking: false }); assert.ok(q.max_tokens <= 900);
   await eyes.look(["data:image/png;base64,BBB"], "抄题", { detail: true }); assert.equal(resized.at(-1), 1600, "细看：1600");
-  assert.ok(eyes.info().running && eyes.info().tier.key === "2b");
-  ok("单独开看图引擎（2B + 视觉组件，一张图最多 1024 个 token），开好先热身；开着不重开；图先缩小；不让它想（直接看）");
+  assert.ok(eyes.info().running && eyes.info().tier.key === "4b");
+  ok("单独开看图引擎（4B + 视觉组件，前 19 层放显卡，一张图最多 1024 个 token），开好先热身；开着不重开；图先缩小；不让它想（直接看）");
 
   // 第一次用(没下载):自动下,并在对话里明确提示"正在下载"(不静默)
   {
@@ -68,7 +69,7 @@ const imgs = (m) => m.messages.flatMap((x) => (Array.isArray(x.content) ? x.cont
     const e2 = mk({ vram: () => 8, mainGB: () => 3.9, llm: dlLlm, onNote: (m) => notes.push(m) });
     assert.equal(e2.ready(), false, "还没下载");
     await e2.warm();
-    assert.ok(notes.some((m) => /第一次用看图/.test(m) && /下载/.test(m) && /1\.9G/.test(m)), "下载前明确告诉老师在下载:" + JSON.stringify(notes));
+    assert.ok(notes.some((m) => /第一次用看图/.test(m) && /下载/.test(m) && /3\.3G/.test(m)), "下载前明确告诉老师在下载:" + JSON.stringify(notes));
     assert.ok(e2.ready(), "下完就能用");
     notes.length = 0; await e2.warm(); assert.ok(!notes.some((m) => /正在下载|第一次/.test(m)), "下过了不再提示下载");
     ok("第一次用看图会自动下载,并在对话里明确提示(不静默卡住);下过就不再提示");
@@ -131,7 +132,9 @@ const imgs = (m) => m.messages.flatMap((x) => (Array.isArray(x.content) ? x.cont
   assert.ok(/eyes: eyesE,/.test(read("app/show.js")) && /if \(opt && opt\.eyes && !eyesE\) eyes = true/.test(read("app/show.js")));
   assert.ok(JSON.parse(read("package.json")).build.files.includes("app/**") && fs.existsSync(path.join(R, "app", "eyes.js")));
   assert.ok(/eyesWarm\(\)/.test(read("app/renderer/show.js")));
-  ok("接线：开第二个 llama-server（18300）给看图；有看图引擎时看图不再重启对话大模型；放图片、开看屏幕就热身；打包带上");
+  assert.ok(!/shScreen|captureScreen/.test(read("app/renderer/show.js") + read("app/renderer/index.html") + read("app/show.js") + read("app/main.js")), "「看屏幕」开关去掉了（看屏幕走权限：模拟鼠标键盘操作电脑）");
+  assert.ok(!/Qwen3VL-2B/.test(read("app/eyes.js") + read("app/show.js")), "不再有第二个看图模型（2B）");
+  ok("接线：开第二个 llama-server（18300）给看图；有看图引擎时看图不再重启对话大模型；往对话框里放图片就热身；打包带上");
   srv.s.close(); srv2.s.close();
   console.log("看图引擎：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

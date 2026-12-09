@@ -1760,14 +1760,16 @@ function buildScript(jobs) {
 
 // 回环录音取回来的一段 → { rate, t0, t1, pcm: Float32Array, sess: { 软件: Float32Array(每 20 毫秒的峰值) }, vol }
 //   没有声音时回环录音不给数据：按时间补上安静（不然声音和时间对不上）
-function decodeAudioWith(r, state, nowMs) {
+// 捞小智自己的进程名（Electron 的 exe）：自己放出来的声音（控制大屏里你开的视频、它念的话）不算「别的软件在出声」
+const SELF_PROC = (() => { try { return require("path").basename(process.execPath).replace(/\.exe$/i, "").toLowerCase(); } catch (e) { return ""; } })();
+function decodeAudioWith(r, state, nowMs, skip) {
   if (!r || typeof r !== "object") return null;
   const raw = Buffer.from(String(r.pcm || ""), "base64"), n = raw.length >> 1, rate = +r.rate || 16000;
   const t1 = nowMs, dur = n / rate * 1000, gap = state.last ? Math.max(0, Math.min(10000, t1 - state.last - dur)) : 0;
   const pad = gap > 60 ? Math.round(gap / 1000 * rate) : 0, pcm = new Float32Array(pad + n);
   for (let i = 0; i < n; i++) pcm[pad + i] = raw.readInt16LE(i * 2) / 32768;
   const sess = {}, blk = Math.ceil(pcm.length / (rate * 0.02)), padB = Math.round(pad / (rate * 0.02));
-  for (const [k, v] of Object.entries(r.sess || {})) { const b = Buffer.from(String(v), "base64"), a = new Float32Array(blk); for (let i = 0; i < b.length && padB + i < blk; i++) a[padB + i] = b[i] / 255; sess[k] = a; }
+  for (const [k, v] of Object.entries(r.sess || {})) { if (skip && skip.has(String(k).toLowerCase())) continue; const b = Buffer.from(String(v), "base64"), a = new Float32Array(blk); for (let i = 0; i < b.length && padB + i < blk; i++) a[padB + i] = b[i] / 255; sess[k] = a; }
   state.last = t1;
   return { rate, t0: t1 - pcm.length / rate * 1000, t1, pcm, sess, vol: { level: r.vol >= 0 ? +r.vol : null, mute: r.mute === 1 ? true : r.mute === 0 ? false : null }, err: r.err || "" };
 }
@@ -1788,7 +1790,8 @@ function decodeFrame(j) {
 function create(o = {}) {
   const log = o.log || (() => {});
   let earLast = 0; const earState = { get last() { return earLast; }, set last(v) { earLast = v; } };
-  const decodeAudio = (r) => decodeAudioWith(r, earState, Date.now());
+  const selfSkip = new Set([SELF_PROC, ...(o.selfProcs || [])].filter(Boolean).map((x) => String(x).toLowerCase()));
+  const decodeAudio = (r) => decodeAudioWith(r, earState, Date.now(), selfSkip);
   const isWin = (o.platform || process.platform) === "win32";
   let p = null, buf = "", seq = 0, ready = null, lastSize = null, cache = null, capsP = null, ocrSeq = 0;
   const wait = new Map();
@@ -1985,8 +1988,52 @@ function create(o = {}) {
     return intentWin;
   }
   let grabShown = false;   // 意图层底部那条「捞小智在操作，鼠标键盘先交给它」亮着没有（世界引擎不看那一块）
+  // ---------- 意图层画在哪：世界引擎不看这些地方（截屏看得见意图层的时候） ----------
+  //   画之前先按这一下要画什么估一块（目标框、圈、标签、轨迹，宁大勿小），页面画完报回准确的；收起以后再留 0.4 秒（淡出的动画）。
+  //   世界引擎每喂一帧都问一次 mask：画上去之前就已经不看了，收起之前也一直不看——画的东西一帧都漏不进去
+  let iRects = [], iPre = [], iPreUntil = 0, iGraceUntil = 0, iGrace = [], iPollT = null, iActiveUntil = 0;
+  function iPreOf(ev) {
+    if (!ev || !ev.op) return [];
+    if (ev.op === "show" && (ev.x != null || ev.box)) {
+      const out = [], cx = ev.x != null ? ev.x : ev.box.x + ev.box.w / 2, cy = ev.y != null ? ev.y : ev.box.y + ev.box.h / 2;
+      const bx = ev.box ? ev.box : { x: cx, y: cy, w: 0, h: 0 }, gx = 0.03, gy = 0.05;
+      out.push({ x: Math.min(bx.x, cx) - gx, y: Math.min(bx.y, cy) - gy, w: Math.max(bx.w, 0) + 2 * gx, h: Math.max(bx.h, 0) + 2 * gy });
+      out.push({ x: cx - 0.16, y: cy - 0.09, w: 0.32, h: 0.18 });   // 标签（右、上、下、左哪边放得下放哪边）
+      if (ev.from) { const n = 12; for (let k = 0; k <= n; k++) { const t = k / n, x = ev.from.x + (cx - ev.from.x) * t, y = ev.from.y + (cy - ev.from.y) * t; out.push({ x: x - 0.05, y: y - 0.06, w: 0.1, h: 0.12 }); } }
+      return out;
+    }
+    if (ev.op === "fire" || ev.op === "clear") return [];
+    if (ev.op === "grab") return ev.on ? [{ x: 0.3, y: 0.88, w: 0.4, h: 0.12 }] : [];
+    return [{ x: 0, y: 0, w: 1, h: 1 }];   // 倒数、提示、计划、对照、它眼里的这一屏：页面报回来之前整屏先不看（几十毫秒）
+  }
+  function iPoll() {
+    if (iPollT || o.intentLayer) return;
+    const tick = () => {
+      iPollT = null;
+      if (!intentWin || intentWin.isDestroyed() || !intentReady) return;
+      intentWin.webContents.executeJavaScript("window.lgRects ? window.lgRects() : []").then((r) => { iRects = Array.isArray(r) ? r : []; iPreUntil = 0; }).catch(() => {});
+      if (Date.now() < iActiveUntil || iRects.length) { iPollT = setTimeout(tick, 60); if (iPollT.unref) iPollT.unref(); }
+    };
+    tick();
+  }
+  function iNote(ev) {
+    if (captureSafe()) return;
+    const pre = iPreOf(ev);
+    if (ev && (ev.op === "clear" || ev.op === "hide" || (ev.op === "grab" && !ev.on))) { iGrace = iRects.concat(Date.now() < iPreUntil ? iPre : []); iGraceUntil = Date.now() + 400; iRects = []; iPre = []; iPreUntil = 0; }
+    if (pre.length) { iPre = pre; iPreUntil = Date.now() + 1500; }
+    iActiveUntil = Date.now() + 1500; iPoll();
+  }
+  // 现在不看的地方（意图层）
+  function iMask() {
+    const vis = o.intentLayer ? true : !!(intentWin && !intentWin.isDestroyed() && intentWin.isVisible());
+    if (captureSafe() || !vis) return Date.now() < iGraceUntil ? iGrace : [];
+    const t = Date.now();
+    return iRects.concat(t < iPreUntil ? iPre : [], t < iGraceUntil ? iGrace : []);
+  }
   function intent(ev) {
     if (ev && ev.op === "grab") grabShown = !!ev.on; else if (ev && ev.op === "hide") grabShown = false;
+    if (dashOn()) { try { dash.put("intent", ev); } catch (e) {} if (intentWin && !intentWin.isDestroyed() && intentWin.isVisible()) { iNote({ op: "hide" }); intentWin.hide(); } return true; }
+    iNote(ev);
     const w = intentLayer(); if (!w) return false;
     if (o.intentLayer) { try { w.send(ev); } catch (e) {} return true; }
     const js = `window.lgIntent && window.lgIntent(${JSON.stringify(ev)})`;
@@ -1995,7 +2042,7 @@ function create(o = {}) {
     w.webContents.executeJavaScript(js).catch(() => {});
     return true;
   }
-  function intentHide() { if (o.intentLayer) { try { o.intentLayer.send({ op: "clear", all: true }); } catch (e) {} return; } if (intentWin && !intentWin.isDestroyed()) { if (intentReady) intentWin.webContents.executeJavaScript("window.lgIntent && window.lgIntent({op:'clear',all:true})").catch(() => {}); intentWin.hide(); } }
+  function intentHide() { iNote({ op: "hide" }); if (o.intentLayer) { try { o.intentLayer.send({ op: "clear", all: true }); } catch (e) {} return; } if (intentWin && !intentWin.isDestroyed()) { if (intentReady) intentWin.webContents.executeJavaScript("window.lgIntent && window.lgIntent({op:'clear',all:true})").catch(() => {}); intentWin.hide(); } }
 
   // 动手的时候：捞小智缩下去、上方提示条；一会儿没动作恢复（core/pc.js 调）
   // ---------- 「它眼里的样子」：右下角一个小窗，实时画出捞小智理解的软件界面 ----------
@@ -2004,7 +2051,13 @@ function create(o = {}) {
   //     更老的 Windows 截得进去——慧眼不看它那一块（mask），截整屏给看图模型时先把它藏起来
   //   · 画什么由 core/mind.js 算好（在另一个线程里），这里只管显示；o.mind === false 不开
   let mindWin = null, mindReady = false, mindLast = null, mindOff = o.mind === false ? "关掉了" : "", mindDims = null;
+  // 控制大屏（app/dash.js）开着时：它眼里的样子、意图层要画的、上方提示条的字都交给大屏画（大屏盖着整个屏幕，屏幕上的红圈、小窗、提示条没意义）
+  let dash = o.dash || null;
+  const dashOn = () => { try { return !!(dash && dash.isOpen && dash.isOpen()); } catch (e) { return false; } };
+  const dashWin = () => { try { return dash && dash.win ? dash.win() : null; } catch (e) { return null; } };
   const mindProtected = () => winBuild() >= 19041 || o.mindProtect === true;
+  // 小的、不透明的窗口（上方的提示条、大屏）：Windows 10 2004 以后都设「截屏看不见」——你屏幕上照常看得见，世界引擎截到的是底下软件的干净画面
+  const smallProtected = () => (o.smallProtect != null ? !!o.smallProtect : winBuild() >= 19041);
   function mindBounds(aspect) {
     const E = Elec(), wa = E.screen.getPrimaryDisplay().workArea, W = 340, ar = Math.max(0.5, Math.min(3, Number(aspect) || 1.6));
     const H = Math.round(Math.max(150, Math.min(300, W / ar)) + 64);
@@ -2032,6 +2085,7 @@ function create(o = {}) {
   function mind(m) {
     if (m == null) { mindLast = null; if (mindWin && !mindWin.isDestroyed()) mindWin.hide(); return true; }
     mindLast = m;
+    if (dashOn()) { try { dash.put("mind", m); } catch (e) {} if (mindWin && !mindWin.isDestroyed() && mindWin.isVisible()) mindWin.hide(); return true; }
     const w = mindLayer(m.aspect); if (!w) return false;
     if (!w.isVisible() && mindReady) w.showInactive();
     if (w._put) w._put(m);
@@ -2042,7 +2096,8 @@ function create(o = {}) {
     try {
       const E = Elec(); if (!E || !E.BrowserWindow) return false;
       const B = E.screen.getPrimaryDisplay().bounds, px = B.x + x * B.width, py = B.y + y * B.height;
-      return E.BrowserWindow.getAllWindows().some((w) => { if (!w || w.isDestroyed() || !w.isVisible() || w.isMinimized() || w === mindWin || w === intentWin) return false; const b = w.getBounds(); return px >= b.x && px <= b.x + b.width && py >= b.y && py <= b.y + b.height; });
+      const dw = dashWin();
+      return E.BrowserWindow.getAllWindows().some((w) => { if (!w || w.isDestroyed() || !w.isVisible() || w.isMinimized() || w === mindWin || w === intentWin || w === dw) return false; const b = w.getBounds(); return px >= b.x && px <= b.x + b.width && py >= b.y && py <= b.y + b.height; });
     } catch (e) { return false; }
   }
   let hidden = false, barWin = null, barText = "";
@@ -2052,6 +2107,7 @@ function create(o = {}) {
   // 屏幕上方的小条：「捞小智正在操作电脑：点「播放」· 停下」。不抢焦点（不然键盘会打到它身上）
   function bar(text) {
     if (o.bar) return o.bar(text);
+    if (dashOn() && text != null) { try { dash.put("bar", text); } catch (e) {} if (barWin && !barWin.isDestroyed()) { barWin.destroy(); barWin = null; } return; }
     let E; try { E = require("electron"); } catch (e) { return; }
     if (text == null) { if (barWin && !barWin.isDestroyed()) barWin.destroy(); barWin = null; return; }
     barText = String(text).slice(0, 60);
@@ -2062,6 +2118,7 @@ function create(o = {}) {
       alwaysOnTop: true, skipTaskbar: true, focusable: false, show: false, backgroundColor: "#1c3d6e",
       webPreferences: { preload: path.join(__dirname, "pcbar-preload.js"), contextIsolation: true, sandbox: true } });
     barWin.setAlwaysOnTop(true, "screen-saver");
+    if (smallProtected()) { try { barWin.setContentProtection(true); } catch (e) {} }
     barWin.loadFile(path.join(__dirname, "renderer", "pc-bar.html")).then(() => { put(); if (barWin && !barWin.isDestroyed()) barWin.showInactive(); }).catch(() => {});
   }
   try { require("electron").ipcMain.on("pc-stop", (ev) => { if (barWin && !barWin.isDestroyed() && ev.sender === barWin.webContents) { try { o.onStop && o.onStop(); } catch (e) {} idle(); } }); } catch (e) {}
@@ -2104,6 +2161,7 @@ function create(o = {}) {
     show: async (id) => !!(await req("show", { hwnd: Number(id) || 0 })),
     // 工作区（屏幕去掉任务栏），0～1：窗口最大化、贴半边以后应该占的地方
     workArea: async () => { try { const d = require("electron").screen.getPrimaryDisplay(), B = d.bounds, a = d.workArea; return { fx: (a.x - B.x) / B.width, fy: (a.y - B.y) / B.height, fw: a.width / B.width, fh: a.height / B.height }; } catch (e) { return null; } },
+    setDash: (d) => { dash = d || null; return !!dash; }, dashOn,
     mind, mindOn: () => !mindOff && isWin, setMind: (on) => { mindOff = on ? "" : "关掉了"; if (!on && mindWin && !mindWin.isDestroyed()) mindWin.destroy(); return !!on; },
     focus: async (id) => !!(await req("focus", { hwnd: Number(id) || 0 })),
     // 把窗口放进一块地方（屏幕像素；操控台的舞台）：只挪位置和大小，不抢焦点
@@ -2191,19 +2249,20 @@ function create(o = {}) {
     //   主窗口露着（一轮做完弹回来、正在缩下去）的时候也不看：以前它一露脸，底下的酷狗、桌面就被换成捞小智自己的聊天内容，
     //   下一眼又整片换回来——整片重新认字、整片发新编号（录屏里一步新造七百多个编号、看一眼十几秒）。盖着的地方原来认出的东西留着，等它让开再对上
     mask: () => {
+      const out = [];
       try {
-        const out = [], d = require("electron").screen.getPrimaryDisplay(), B = d.bounds;
+        const d = require("electron").screen.getPrimaryDisplay(), B = d.bounds;
         const put = (b) => out.push({ x: (b.x - B.x) / B.width, y: (b.y - B.y) / B.height, w: b.width / B.width, h: b.height / B.height });
-        if (barWin && !barWin.isDestroyed()) put(barWin.getBounds());
+        if (barWin && !barWin.isDestroyed() && !smallProtected()) put(barWin.getBounds());
         const mw = W(); if (mw && !mw.isDestroyed() && mw.isVisible() && !mw.isMinimized()) put(mw.getBounds());
         // 意图层底部「鼠标键盘先交给它 · 连按两下 Esc 马上拿回」：截屏看得见时那一条不看（它跟着每一段程序亮、灭）
         if (grabShown && !captureSafe()) out.push({ x: 0.5 - 380 / B.width, y: (B.height - 80) / B.height, w: 760 / B.width, h: 80 / B.height });
-        // 老 Windows 上意图层会被截进去：它的提示条（顶上中间）不看
-        if (!captureSafe() && intentWin && !intentWin.isDestroyed() && intentWin.isVisible()) out.push({ x: 0.5 - 340 / B.width, y: 40 / B.height, w: 680 / B.width, h: 70 / B.height });
         // 老 Windows 上「它眼里的样子」小窗也截得进去：那一块不看（它一直在变，不挡着的话画面永远「没稳」）
-        if (!mindProtected() && mindWin && !mindWin.isDestroyed() && mindWin.isVisible()) { const b = mindWin.getBounds(); out.push({ x: (b.x - B.x) / B.width, y: (b.y - B.y) / B.height, w: b.width / B.width, h: b.height / B.height }); }
-        return out;
-      } catch (e) { return []; }
+        if (!mindProtected() && mindWin && !mindWin.isDestroyed() && mindWin.isVisible()) put(mindWin.getBounds());
+      } catch (e) {}
+      // 意图层画的东西（AI 的鼠标轨迹、要点的红圈、说明条、倒数……）：截屏看得见意图层的时候，画在哪就不看哪
+      for (const r of iMask()) out.push(r);
+      return out;
     },
     // 抓"最前面那个窗口"的原始像素(不缩放,除非比 maxEdge 还大):模型看到的就是清清楚楚的真窗口
     shotWindow: async (maxEdge = 1600) => aside(async () => {

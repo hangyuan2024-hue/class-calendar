@@ -192,11 +192,25 @@ function create(o = {}) {
     if (!s.slot) s.slot = {};
     return s;
   }
+  // 每个地标「在几成界面里都有」一次算好记下（以前每问一个地标就把所有界面过一遍：
+  //   经验地图自查「这两个界面很像」两两比，235 个界面 × 两两 × 每个地标再过一遍全部界面，主线程卡几十秒，窗口「未响应」）。
+  //   又看了一眼（obs 变了）、界面多了，或者过了 5 秒，才重算；不存盘（不可枚举）
+  function shellTable(b) {
+    const c = b._shellT, obs = b.obs || 0;
+    // 命中时只比一个数（每 1024 次再看一眼过没过 5 秒：别的电脑分享来的界面不涨 obs）
+    if (c && c.obs === obs && ((++c.hits & 1023) || now() - c.at < 5000)) return c;
+    const big = Object.values(b.scr).filter((s) => s.n >= 2), on = big.length >= 2 && obs >= SHELL_N, many = new Map();
+    if (on) for (const s of big) { const cnt = scrOf(s).cnt; for (const k in cnt) if ((cnt[k] || 0) / s.n >= 0.5) many.set(k, (many.get(k) || 0) + 1); }
+    const T = { at: now(), obs, hits: 0, on, big: big.length, many, w: new Map() };
+    Object.defineProperty(b, "_shellT", { value: T, writable: true, configurable: true, enumerable: false });
+    return T;
+  }
   function shellW(b, k) {
-    const big = Object.values(b.scr).filter((s) => s.n >= 2);
-    if (big.length < 2 || (b.obs || 0) < SHELL_N) return edgeKey(k) ? EDGE : 1;
-    const fr = big.filter((s) => ((scrOf(s).cnt[k] || 0) / s.n) >= 0.5).length / big.length;
-    return 1 - 0.8 * Math.max(0, (fr - 0.5) / 0.5);
+    const T = shellTable(b);
+    if (!T.on) return edgeKey(k) ? EDGE : 1;
+    let v = T.w.get(k);
+    if (v === undefined) { const fr = (T.many.get(k) || 0) / T.big; v = 1 - 0.8 * Math.max(0, (fr - 0.5) / 0.5); T.w.set(k, v); }
+    return v;
   }
   // 这一眼（obs：key → kind）像不像界面 s：0 ~ 1
   function likeScr(b, obs, s) {
@@ -233,9 +247,10 @@ function create(o = {}) {
     return (own.length ? own : all).slice(0, 3);
   };
   // 两个界面有多像（自查用）：按外壳打折后的地标重合
-  function scrSim(b, A, B) {
-    const a = new Set(A.anchors), c = new Set(B.anchors); let both = 0, all = 0;
-    for (const k of new Set([...a, ...c])) { const x = shellW(b, k); all += x; if (a.has(k) && c.has(k)) both += x; }
+  function scrSimSet(b, a, c) {
+    let both = 0, all = 0;
+    for (const k of a) { const x = shellW(b, k); all += x; if (c.has(k)) both += x; }
+    for (const k of c) if (!a.has(k)) all += shellW(b, k);
     return all > 0 ? both / all : 0;
   }
   // 看到过、没点过的地标也记下位置（只在本机，经验地图画背景用；不分享）
@@ -1079,8 +1094,9 @@ function create(o = {}) {
     for (const [k, q] of Object.entries(b.quirks.dbl || {})) if (q.ok === 1 && q.single >= 1) out.push({ key: null, quirk: k, name: k, kind: "quirk", why: `只看到过一次「单击不行、双击才行」：再看几次才算数`, score: 0.3 });
     // 举一反三学来的（一类东西点了会怎样）：会拦住没点过的东西，学歪了影响大——老师没确认过的放上来
     for (const [k, C] of Object.entries(b.cls || {})) if (!C.ok && (C.ov || 0) >= 2 && (C.detour || 0) >= C.ov * 0.6) out.push({ key: k, cls: true, name: clsCn(k), kind: "predict", why: `以为点${clsCn(k)}都会弹${C.say ? "「" + C.say + "」" : "一个框"}、只能关掉（${C.ov} 次），没点过的也会提醒：要是不对，点「不对」`, score: 0.55 + 0.05 * Math.min(5, C.ov) });
-    const sc = Object.values(b.scr);
-    for (let i = 0; i < sc.length; i++) for (let j = i + 1; j < sc.length; j++) { const J = scrSim(b, sc[i], sc[j]); if (J >= 0.3 && J < 0.5) out.push({ key: null, screens: [sc[i].id, sc[j].id], name: [sc[i], sc[j]].map((x) => "「" + labelOf(b, x).slice(0, 2).map((k) => k.split("@")[0]).join("·") + "」").join(" 和 "), kind: "screens", why: `这两个界面很像（地标重合 ${Math.round(J * 100)}%）：可能是同一个界面被认成了两个`, score: 0.35 }); }
+    // 两两比界面像不像：每个界面的地标先变成集合（以前每一对都重建一遍）
+    const sc = Object.values(b.scr), sets = sc.map((x) => new Set(x.anchors || []));
+    for (let i = 0; i < sc.length; i++) for (let j = i + 1; j < sc.length; j++) { const J = scrSimSet(b, sets[i], sets[j]); if (J >= 0.3 && J < 0.5) out.push({ key: null, screens: [sc[i].id, sc[j].id], name: [sc[i], sc[j]].map((x) => "「" + labelOf(b, x).slice(0, 2).map((k) => k.split("@")[0]).join("·") + "」").join(" 和 "), kind: "screens", why: `这两个界面很像（地标重合 ${Math.round(J * 100)}%）：可能是同一个界面被认成了两个`, score: 0.35 }); }
     return out.sort((p, q) => q.score - p.score).slice(0, 12);
   }
 

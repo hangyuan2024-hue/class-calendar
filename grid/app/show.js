@@ -87,7 +87,11 @@ const MMPROJ_SPEC = { name: "mmproj-Qwen3VL-4B-Instruct-F16.gguf", mirrorModel: 
 const ANTI_LOOP = { dry_multiplier: 0.8, dry_base: 1.75, dry_allowed_length: 3, dry_penalty_last_n: 1024, repeat_penalty: 1.05, repeat_last_n: 256 };
 function create(o) {
   const XZ = PPT("xiaozhi.js"), GM = PPT("gridmodels.js"), VOICE = PPT("voice.js"), MEDIA = PPT("media.js"), CHAT = PPT("chat.js"), CLOUD = PPT("cloud.js");
-  const emit = (e) => { try { o.send && o.send(e); } catch (x) {} };
+  const emit = (e) => {
+    try { o.send && o.send(e); } catch (x) {}
+    // 控制大屏开着：大模型那边想了多久、调了什么工具也画上去（只有名字和耗时，不带参数、结果）
+    if (o.dash && e && (e.type === "think" || e.type === "tool")) { try { o.dash.agent({ type: e.type, stage: e.stage || "", name: e.name || "", say: e.stage === "start" || e.type === "think" ? String(e.say || "").slice(0, 60) : "", ms: e.ms != null ? e.ms : null, ok: e.ok, round: e.round || 0, tools: Array.isArray(e.tools) ? e.tools.length : 0 }); } catch (x) {} }
+  };
   // 云端大脑（DeepSeek）：选了云端、填了 Key，讲题、做 PPT、办事就交给它（不占这台电脑的显卡）；看图照旧用本机模型。配置存在数据文件夹的 cloud.json
   // 捞捞内置 DeepSeek：加入了捞捞（有设备口令）就能经调度中心用，不用填 Key（密钥只在服务器上）
   const laolao = () => ({ server: o.server ? o.server() : "", https: o.llmHttps ? o.llmHttps() : "", token: o.token ? o.token() : "" });
@@ -127,6 +131,10 @@ function create(o) {
     hear: async (wav) => { const gd = o.gsvDir && o.gsvDir(); if (!gd) throw new Error("没装声音组件（GPT-SoVITS 整合包），听写用不了"); return fixAsr(await ear.hear(gd, wav)); },
     onHeard: (h) => emit({ type: "heard-ask", text: String(h.text || "").slice(0, 300), app: h.app || "", at: h.at || Date.now() }),
     stage: () => stageRect, stageBig: () => bigRect,
+    // 控制大屏（app/dash.js）：派下来的活、现在在哪一段、每一下花了多久交给大屏画；大屏开着时老师一动 = 借走鼠标（AI 停在原地，不算接手、不记）
+    onFlow: (e) => { try { o.dash && o.dash.flow(e); } catch (x) {} },
+    borrowable: () => { try { return !!(o.dash && o.dash.isOpen()); } catch (x) { return false; } },
+    onLend: (on, ms) => { try { o.dash && o.dash.lend(on, ms); } catch (x) {} },
     // 练兵采集的缓存（老师手动打开才存截图）：放在捞小智自己的数据文件夹里，不放「文档」（文档常被同步到网盘）
     drillDir: () => path.join(o.dir(), "练兵缓存"),
     workdir: () => o.pcWorkdir ? o.pcWorkdir() : path.join(o.documents ? o.documents() : path.join(require("os").homedir(), "Documents"), "捞小智工作区") }));
@@ -377,7 +385,8 @@ function create(o) {
     const dir = o.gsvDir ? o.gsvDir() : null;
     if (!dir || ear.ready(dir) || ear.running || ear.preparing || o.noEarPrefetch || (o.busy && o.busy())) return false;   // 这台电脑在算任务时不抢内存
     log("后台先准备听写（第一次打电话要用）");
-    ear.warm(dir, earSay);
+    // 只是先下好：下好、试开一次就关（以前开着 10 分钟，白占一两 G 内存）；正在打电话就留着
+    ear.warm(dir, earSay).then((ok) => { if (ok && !calling) { try { ear.stop(); } catch (e) {} log("听写模型下好了，先关上（打电话时再开）"); } }).catch(() => {});
     return true;
   }
 
@@ -549,7 +558,7 @@ function create(o) {
     { key: "llm", name: "本地大模型", what: "讲题、做 PPT、办事、联网查资料", size: "约 2.5G（8G 以上显卡用更聪明的 8B，约 5G）", required: true },
     { key: "voice", name: "好听的声音", what: "Kokoro 中文女声，本机合成", size: "约 330M", required: true },
     { key: "gsv", name: "声音组件", what: "打电话的听写、真人感声音（GPT-SoVITS）", size: "约 8G", required: false },
-    { key: "eyes", name: "看图引擎", what: "看屏幕、看照片、操作电脑时找按钮（单独开，不用重启对话大模型）", size: "约 1.9G（显卡够大时直接用对话大模型那个 4B，不另外下）", required: false },
+    { key: "eyes", name: "看图引擎", what: "看照片、认屏幕上没有字的图标（屏幕上的字和按钮由世界引擎认）", size: "不用另外下：和本地大模型同一个 4B 文件（对话走云端时才下，约 3.3G）", required: false },
     { key: "ear", name: "听写模型", what: "打电话时把你说的话变成字", size: "约 1G", required: false, after: "gsv" },
     { key: "real", name: "真人感声音的参考录音", what: "公开录音 AISHELL-3 里的一位女声", size: "约 200M", required: false, after: "gsv" },
   ];
@@ -746,19 +755,19 @@ function create(o) {
     return f;
   }
 
+  // 捞小智手上有没有活（说着话、做着定时任务）：有活的时候捞捞算力不自动开始
+  let activeN = 0;
   async function send(text, ids, opt = {}) {
+    // 同一时间只开一边：捞捞算力在算的时候在这里说话 = 打开捞小智（算力先停下、清掉它的进程）
+    if (o.side && o.side() === "grid" && o.toXiaozhi) await o.toXiaozhi("你在捞小智里说了一句话");
     const t = o.busy ? o.busy() : null;
     if (t && !cloudOn()) throw new Error(`这台电脑正在算「${t}」，显卡腾不出来：先点「暂停计算」再试（或者把大脑换成云端，就不用停）`);
     const { xz } = S();
     const m = withAtts(String(text || "").slice(0, 4000), ids);
-    if (opt.screen) {
-      if (!o.captureScreen) throw new Error("这个版本截不了屏幕");
-      const img = await o.captureScreen();
-      m.images.unshift(img);
-      m.text += "\n\n（附：我现在电脑屏幕的截图，是发过来的第 1 张图。我问的可能和屏幕上的内容有关：先看清屏幕上是什么，再回答；看不清就直说）";
-    }
+    // 看屏幕不再每句截一张：要看的时候捞小智自己调 pc_look / pc_see（走「模拟鼠标键盘操作电脑」那条权限）
+    activeN++;
     try { await xz.send(m.text, m.images); }
-    finally { try { chatSave(); } catch (e) { log("对话没存上：" + e.message); } }
+    finally { activeN--; try { chatSave(); } catch (e) { log("对话没存上：" + e.message); } }
     // 这一句说完了：要是刚才下好了新版，现在换上
     fuse("说完一句").catch(() => {});
     return state();
@@ -788,6 +797,10 @@ function create(o) {
   const stamp = () => { const d = o.now ? o.now() : new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
   const notify = (title, body) => { try { o.notify && o.notify(title, String(body || "").slice(0, 200)); } catch (e) {} };
   async function runTask(t, manual) {
+    activeN++;
+    try { return await runTask0(t, manual); } finally { activeN--; }
+  }
+  async function runTask0(t, manual) {
     if (t.kind === "remind") {
       emit({ type: "task", stage: "remind", task: { id: t.id, name: t.name, text: t.text, speak: t.speak } });
       notify("捞小智提醒：" + t.name, t.text);
@@ -822,7 +835,8 @@ function create(o) {
     return { ok, summary, error, chat };
   }
   const queueTask = (t, manual) => (bgChain = bgChain.then(() => runTask(t, manual)).catch((e) => { log("定时任务出错：" + e.message); return { ok: false, error: e.message }; }));
-  const schedTick = () => { try { for (const t of sched().due()) queueTask(t, false); } catch (e) { log("定时任务检查出错：" + e.message); } };
+  // 捞捞算力在算（同一时间只开一边）：定时任务先不做，到点的留着，捞小智打开了再做
+  const schedTick = () => { if (o.side && o.side() === "grid") return; try { for (const t of sched().due()) queueTask(t, false); } catch (e) { log("定时任务检查出错：" + e.message); } };
   const schedTimer = o.noSchedule ? null : setInterval(schedTick, o.scheduleTickMs || 20000);
   if (schedTimer && schedTimer.unref) schedTimer.unref();
   if (!o.noSchedule) { const t0 = setTimeout(schedTick, 3000); if (t0.unref) t0.unref(); }
@@ -956,11 +970,11 @@ function create(o) {
     kbImport: async () => { const k = S().xz.kb; const r = await k.refresh({ media: true, say: (m) => emit({ type: "note", text: m }) }); return { ...r, status: k.status() }; },
     // 训练任务要开始了：把显存让出来（声音组件、听写；本地大模型由 service 关）
     releaseGpu: () => { try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} try { eyesE && eyesE.stop(); } catch (e) {} },
-    // 打开「看屏幕」、往对话框里放图片：后台先把看图引擎开好、热身（等老师发出去时就快了）
+    // 往对话框里放图片：后台先把看图引擎开好、热身（等老师发出去时就快了）
     eyesWarm: () => { if (!eyesE || (o.busy && o.busy())) return { on: false }; if (!eyesE.ready()) return { on: true, ready: false, ...eyesE.info() }; eyesE.warm((m) => emit({ type: "note", text: m })).catch((e) => log("看图引擎没开起来：" + e.message)); return { on: true, ready: true, ...eyesE.info() }; },
     eyesInfo: () => (eyesE ? { on: true, ready: eyesE.ready(), ...eyesE.info() } : { on: false }),
     apiStop: () => api.stop(false),
-    stop: () => S().xz.stop(), reset: () => { S().xz.reset(); chatId = null; return true; },
+    stop: (why) => S().xz.stop(why), reset: () => { S().xz.reset(); chatId = null; return true; },
     attach, outFile, web: () => PPT("websearch.js"), sourceBad: (u) => S().xz.sourceBad(u),
     folderInfo: () => S().folder.info(), folderSet: (dir) => S().folder.set(dir || null),
     chatList: () => chats.list(), chatOpen: (id) => chats.open(id), chatRemove: (id) => chats.remove(id), chatRename: (id, t) => chats.rename(id, t),
@@ -1015,6 +1029,18 @@ function create(o) {
     pptExam: async () => { const t = o.busy ? o.busy() : null; if (t && !cloudOn()) throw new Error(`这台电脑正在算「${t}」，显卡腾不出来：先点「暂停计算」再考`); return S().xz.pptExam(); },
     slides: (rev) => S().xz.slides(rev), pptTheme: (k) => S().xz.pptTheme(k), pptUndo: () => S().xz.pptUndo(),
     openPpt: async (file) => { if (!/\.pptx$/i.test(String(file || ""))) throw new Error("只能打开 .pptx（老版本的 .ppt 先在 PowerPoint 里另存成 .pptx）"); await S().xz.openPpt(file); return state(); },
+    // 捞捞算力开始了：捞小智的服务全关（本地大模型、看图、声音、听写、操作电脑），要用时再开
+    suspend: (why) => {
+      log("捞捞算力开始了（" + (why || "") + "）：捞小智的服务先关上");
+      try { kok.stop(); } catch (e) {} try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} try { eyesE && eyesE.stop(); } catch (e) {}
+      if (cur) { try { cur.models.stop(); } catch (e) {} for (const l of Object.values(cur.lites || {})) { try { l.stop(); } catch (e) {} } }
+      try { if (o.llm && o.llm.running && o.llm.running() && o.llm.stop) o.llm.stop(); } catch (e) {}
+      try { if (pcInst) pcInst.stop(); } catch (e) {}
+      emit({ type: "note", text: "捞捞算力在算：捞小智先关着（显卡和内存都给算力）。在这里说话就会把算力停下" });
+    },
+    activity: () => activeN > 0,
+    // 控制大屏上点的：还给它 / 借走
+    dashAct: (op) => { if (!pcInst) return false; if (op === "giveBack") return pcInst.giveBack(); if (op === "lend") return pcInst.lend(); throw new Error("不支持：" + op); },
     shutdown: () => { try { permitInst && permitInst.close(); } catch (e) {} try { officeInst && officeInst.stop(); } catch (e) {} try { api.stop(false); } catch (e) {} clearInterval(timer); if (schedTimer) clearInterval(schedTimer); try { kok.stop(); } catch (e) {} try { voice.stop(); } catch (e) {} try { ear.stop(); } catch (e) {} try { eyesE && eyesE.stop(); } catch (e) {} if (cur) { try { cur.models.stop(); } catch (e) {} for (const l of Object.values(cur.lites || {})) { try { l.stop(); } catch (e) {} } } tidy(); },
     LLM_SPEC, MMPROJ_SPEC,
   };

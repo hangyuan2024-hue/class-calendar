@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.3.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.5.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // lg.dict/2 参考执行器：实时状态机（不是步骤列表）。
 //   云端只给任务 { goal, scope, done_condition }。本机每 30 毫秒一拍，跑一遍 OODA：
 //     Observe  取世界引擎最新的一帧（lg.world/1 快照）
@@ -25,7 +25,7 @@ const SF = require("./lgd-stepfmt");
 // 时间（毫秒）：一拍 tick；小模型想多久算卡住 think（第一下 thinkFirst：模型可能刚装进显卡）；
 //   动完等画面 settle（有反应就停稳 calm 后走，一点反应没有最多等这么久）；放音乐的那一下 listen（最多听这么久），
 //   quiet（这么久既没声音、画面也没反应 = 没点中，马上想下一下）；识别器还在认字时最多等 readWait 再问（只对看字的模型）
-const DEF = { tick: 30, maxMs: 120000, maxActs: 40, think: 8000, thinkFirst: 30000, settle: 700, listen: 2500, quiet: 900, calm: 120, readWait: 250, open: 12000, modalActs: 4, stuck: 3 };
+const DEF = { tick: 30, maxMs: 120000, maxActs: 40, think: 8000, thinkFirst: 30000, settle: 700, listen: 2500, quiet: 900, calm: 120, readWait: 250, open: 12000, modalActs: 1, stuck: 3, maxPause: 600000 };
 const fail = (code, why, extra) => ({ code, why, ...(extra || {}) });
 const hasAudio = (c) => !!c && (c.c === "music" || c.c === "sound" || (c.all || c.any || []).some(hasAudio) || (c.not ? hasAudio(c.not) : false));
 const MODEL_C = new Set(["appear", "gone", "becomes", "value"]);
@@ -54,17 +54,31 @@ async function run(input, env, opt = {}) {
   const stack = [main], hist = [];
   let scope = null, phase = "start", pending = null, acting = null, settle = null, waitUntil = 0, finished = null;
   let noProgress = 0, discards = 0, hangs = 0, doneClaims = 0, sameAct = 0, lastActKey = "", modalActs = 0, escTried = false;
+  // 关弹窗只试一次：试过关不掉、或者模型说没看到弹窗的那一块，当它不是弹窗（酷狗底下的播放栏、顶上一条被认成了弹窗），这次任务里不再管它；
+  //   noDismiss：下一次问模型时说清楚「这一帧没有弹窗，做正事」（不许连着两轮关弹窗）
+  let ignOv = [], noDismiss = false, dismissStreak = 0;
+  // 做完的动作有几下（真的按下去、看到了结果的）；还没做第一下就冒出来的「老师接手」只认一次（多半是假的）
+  let actsDone = 0, earlyIntr = 0;
+  // 打字：先点进框再打（typeTo：点完接着打的那串字，不再问模型）；打完核对框里真出现了没有；没出现 → 下次先用鼠标重新点框
+  let typeTo = null, lastClick = null, lastTyped = null, needClick = false, reClicked = 0;
   let overlay0 = "", overlaySeen = "", readSince = 0, decSeq = 0, answered = 0, pauseSig = null;
   // 每一下的耗时（真实时间，给老师看「时间花在哪」）：等认字、小模型想、手动、等画面；env 交回来的细节（模型、手）一起记
   const trace = [];
   let stepT0 = 0, stepWait = 0, stepDisc = 0, stepThink = 0, stepModel = null;
+  // 老师借走了鼠标（env.paused()：控制大屏开着时老师一动）：停在原地——不看、不想、不动手、不算时间；还回来以后接着做
+  let pausedAt = 0, pausedMs = 0;
   const doneMemo = { sig: undefined, val: false, busy: false, at: 0 };
   const located = new Map();
   // 经验（只有字典词：哪种动作、点在哪种东西上、世界怎么了）：带进来的 + 这一次学到的，都写进「这一帧」给小模型看
   const facts = (opt.facts || []).map((f) => ({ ...f }));
 
   const stopped = () => !!(env.stopped && env.stopped());
-  const view = async () => (await env.world()) || { entities: [] };
+  // 是谁让停的（老师点了停下 / 连按两下 Esc / 又说话了……）：宿主说得出就写进回报
+  const stopWhy = () => { try { const w = env.stopWhy && env.stopWhy(); return w ? String(w) : "老师让停下"; } catch (e) { return "老师让停下"; } };
+  const ovIou = (a, b) => { const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), i = ix * iy; return i / Math.max(1, a.w * a.h + b.w * b.h - i); };
+  const ovIgnored = (ov) => !!ov && ignOv.some((b) => ovIou(b, ov) >= 0.6);
+  // 认定不是弹窗的那一块：这一帧里当它不存在（不压「先关弹窗」、不挡着点、这一帧的字里也不写成弹窗）
+  const view = async () => { const w = (await env.world()) || { entities: [] }; return w.overlay && ovIgnored(w.overlay) ? { ...w, overlay: null, overlayIgnored: w.overlay } : w; };
   const within = () => (scope ? { app: scope.app, win: scope.win } : null);
   const top = () => stack[stack.length - 1];
   const finish = (f, met) => { if (!finished) finished = f ? { ok: false, failed: f } : { ok: true, goalMet: met }; };
@@ -207,8 +221,16 @@ async function run(input, env, opt = {}) {
   function startAct(a0, w, p) {
     const a = { ...a0 }, I = S.index(w);
     const ent = (id) => (id != null ? I.byId.get(id) || null : null);
-    const e = ent(a.id);
-    if (a.id != null && !e) return skipAct(a, "这一帧里没有这个编号");
+    // 打字：先点进框再打（不往没有焦点的地方空打字）。上一下点的就是它（中间只按了 Ctrl+A、退格这类）才直接打；
+    //   不然先用鼠标点它，点完接着打这串字（不再问模型）；哪个框都说不出来就不打，告诉模型先点框
+    if (a.prim === "type" && a.into === undefined) {
+      const t = typeTarget(a, w, I);
+      if (t.click) { if (needClick) reClicked++; needClick = false; typeTo = { text: a.text, id: t.click.id, p }; out.preClicks = (out.preClicks || 0) + 1; return startAct({ prim: "click", id: t.click.id, pre: true }, w, p); }
+      if (t.none) return skipAct(a, "没点进框就打字：先点一下要打字的那个框（说它的编号），再打字");
+      a.into = t.into;
+    }
+    const e = a.prim === "type" ? null : ent(a.id);
+    if (a.id != null && a.prim !== "type" && !e) return skipAct(a, "这一帧里没有这个编号");
     if (e && a.x == null) { const q = S.pointOf(e, I); a.x = q.x; a.y = q.y; }
     if (e) { a.box = e.box; if (!a.label) a.label = String(I.own(e) || I.deep(e) || "").slice(0, 24); }
     if (a.prim === "drag") { const e2 = ent(a.id2); if (a.id2 != null && !e2) return skipAct(a, "这一帧里没有这个编号"); if (e2 && a.x2 == null) { const q = S.pointOf(e2, I); a.x2 = q.x; a.y2 = q.y; a.label2 = String(I.own(e2) || "").slice(0, 16); } }
@@ -232,9 +254,52 @@ async function run(input, env, opt = {}) {
       note("onAct", a); if (env.onAct) { try { env.onAct(a, said); } catch (x) {} }
       A.t = now();
       return doAct(a);
-    })().then((r) => { A.end = now(); A.res = r || { ok: true }; }, (x) => { A.end = now(); A.res = { code: (x && x.code) || "NO_EFFECT", why: String((x && x.message) || x) }; });
+    })().then((r) => { A.end = now(); A.res = r || { ok: true }; }, (x) => { A.end = now(); A.res = { code: (x && x.code) || "NO_EFFECT", why: String((x && x.message) || x), ...(x && (x.fatal || x.halt) ? { fatal: true } : {}) }; });
   }
   function skipAct(a, why) { hist.push({ a, said: E.action(a), effect: why, t: now(), t0: now() }); noProgress++; phase = "decide"; }
+  // 焦点在哪个框：往回看真做了的几下——点了一个东西（就是它）；打字打进了一个框（还是它）；中间只按了编辑用的键（Ctrl+A、退格……）不算挪走；
+  //   按了回车、Tab、滚了、点了别处：不知道焦点还在不在
+  const EDITK = /^(ctrl\+[axcvz]|ctrl\+backspace|backspace|delete|del|home|end|left|right|shift\+(left|right|home|end))$/i;
+  function focusNow(I) {
+    for (let i = hist.length - 1; i >= 0; i--) {
+      const h = hist[i]; if (!h.a || !h.done) continue;
+      if (h.a.prim === "click" || h.a.prim === "double") return { id: h.a.id != null && I.byId.get(h.a.id) ? h.a.id : null };
+      if (h.a.prim === "type") return h.typedOk === false ? null : { id: h.a.into != null && I.byId.get(h.a.into) ? h.a.into : null };
+      if (h.a.prim === "keys" && EDITK.test(String(h.a.keys || "").trim())) continue;
+      return null;
+    }
+    return null;
+  }
+  // 这一帧里只有一个输入框（世界引擎认成 input 的）：模型没说往哪打时就是它
+  function onlyInput(w) {
+    const sb = scopeBox(w);
+    const ins = (w.entities || []).filter((e) => e.role === "input" && e.box && (!sb || inB({ x: e.box.x + e.box.w / 2, y: e.box.y + e.box.h / 2 }, sb, 0)));
+    return ins.length === 1 ? ins[0] : null;
+  }
+  function typeTarget(a, w, I) {
+    const named = a.id != null ? I.byId.get(a.id) || null : null;
+    const caret = (w.entities || []).find((e) => e.role === "caret" && e.parent != null && I.byId.get(e.parent));
+    const f = focusNow(I) || (caret ? { id: caret.parent } : null);
+    if (needClick) { const e = named || (f && f.id != null ? I.byId.get(f.id) : null) || onlyInput(w); return e ? { click: e } : { none: true }; }
+    if (named) return f && f.id === named.id ? { into: named.id } : { click: named };
+    if (f) return { into: f.id };
+    const e1 = onlyInput(w); return e1 ? { click: e1 } : { none: true };
+  }
+  // 打完核对：框里真出现了打的字没有（认字的结果；还在认就不下结论）。true 出现了 / false 没出现 / null 说不准
+  function typedShows(A, w) {
+    const id = A.a.into; if (id == null) return null;
+    const I = S.index(w), e = I.byId.get(id); if (!e || !e.box) return null;
+    const want = V.norm(sub(A.a.text || "")).replace(/\s+/g, ""); if (!want) return null;
+    const b = e.box, pad = 6;
+    const inside = (x) => x.box && x.box.x + x.box.w / 2 >= b.x - pad && x.box.x + x.box.w / 2 <= b.x + b.w + pad && x.box.y + x.box.h / 2 >= b.y - pad && x.box.y + x.box.h / 2 <= b.y + b.h + pad;
+    const txt = (w.entities || []).filter((x) => x.kind === "text" && inside(x)).map((x) => (x.text && x.text.value) || "").join("") + String(I.deep(e) || "");
+    const raw = txt.replace(/\s+/g, "");
+    if (raw && /^[•●*·∙]+$/.test(raw)) return null;   // 密码框：看不出打的是什么
+    const got = V.norm(txt).replace(/\s+/g, "");
+    if (!got) return (w.pending || 0) > 0 ? null : false;
+    const k = Math.min(want.length, want.length >= 4 ? 3 : 2);
+    return got.includes(want) || got.includes(want.slice(0, k)) || got.includes(want.slice(-k));
+  }
   function doAct(a, alt) {
     const wi = within(), base = { id: a.id, box: a.box, within: wi, label: a.label || "", ...(alt ? { alt } : {}) };
     switch (a.prim) {
@@ -251,9 +316,11 @@ async function run(input, env, opt = {}) {
   }
   // 一下做完、世界有了结果：记进历史（最近 3 下）、经验（字典词）、微调样本（lg.step/1）
   function record(s0, w, cs) {
-    const eff = effectOf(s0.A, cs, w), alt = s0.A.alt;
+    let eff = effectOf(s0.A, cs, w), typedOk;
+    const alt = s0.A.alt;
+    if (s0.A.a.prim === "type") { typedOk = typedShows(s0.A, w); if (typedOk === false) eff = "打了字，可框里没出现"; else if (typedOk) eff = "打进去了"; out.typeChecks = out.typeChecks || { ok: 0, bad: 0 }; if (typedOk != null) out.typeChecks[typedOk ? "ok" : "bad"]++; }
     if (alt && eff !== "没反应" && env.act.learn) { try { env.act.learn({ what: s0.A.a.prim, how: alt, ok: true }); } catch (x) {} }
-    hist.push({ a: s0.A.a, said: s0.A.said + (alt ? `（${alt.via === "post" ? "投进窗口点的" : "换了一种点法"}）` : ""), effect: eff, t: now(), t0: s0.t });
+    hist.push({ a: s0.A.a, said: s0.A.said + (alt ? `（${alt.via === "post" ? "投进窗口点的" : "换了一种点法"}）` : ""), effect: eff, t: now(), t0: s0.t, done: true, ...(typedOk !== undefined ? { typedOk } : {}) });
     if (s0.A.key) {
       const f = { fmt: "lg.fact/1", do: s0.A.a.prim, on: s0.A.key, effect: eff }; note("learn", f);
       const ex = facts.find((x) => x.do === f.do && x.on === f.on && x.effect === f.effect); if (ex) ex.n = (ex.n || 1) + 1; else facts.push({ ...f, n: 1 });
@@ -272,6 +339,15 @@ async function run(input, env, opt = {}) {
   }
   const reaction = (s0) => (env.changes(s0.t) || []).filter((x) => !hoverOnly(x) && x.kind !== "cursor" && !(x.op === "update" && s0.tick && s0.tick.has(x.id)));
   function pushModal(w) { stack.push({ ...MODAL }); overlaySeen = w.overlay ? boxKey(w.overlay) : overlaySeen; modalActs = 0; escTried = false; out.modals = (out.modals || 0) + 1; }
+  // 不是弹窗（或者关不掉）：这一块记下来不再管，弹回主目标；下一次问模型时说清楚这一帧没有弹窗
+  function dropModal(w, why) {
+    const ov = (w && (w.overlay || w.overlayIgnored)) || null;
+    if (ov && !ovIgnored(ov)) ignOv.push({ x: ov.x, y: ov.y, w: ov.w, h: ov.h });
+    while (top().modal) stack.pop();
+    hist.push({ a: null, said: "（弹窗）", effect: why, t: now(), t0: now() });
+    out.fakeModals = (out.fakeModals || 0) + 1;
+    modalActs = 0; escTried = false; noDismiss = true;
+  }
   const playLike = (a) => a.prim === "double" || ((a.prim === "click" || a.prim === "right") && PLAYY.test(a.label || "")) || (a.prim === "keys" && /play|播放/i.test(a.keys || ""));
   function effectOf(A, cs, w) {
     if (w.overlay && !A.pre.overlay) return "弹出了一块";
@@ -282,7 +358,24 @@ async function run(input, env, opt = {}) {
   }
 
   // ---------- 一拍 ----------
+  // 还回来了：借走的时间不算（总时长、等开软件、停一下）；想到一半的作废、动完手等画面的不算数（画面被老师动过了）
+  function resumed() {
+    const d = now() - pausedAt; pausedAt = 0; pausedMs += d;
+    if (waitUntil) waitUntil += d;
+    if (pending) { pending = null; if (phase === "think") phase = "decide"; }
+    if (settle) { hist.push({ a: settle.A.a, said: settle.A.said, effect: "做完以后老师借走了鼠标，没看结果", t: now(), t0: settle.A.t }); settle = null; if (phase === "settle") phase = "decide"; }
+    if (phase === "pause") { pauseSig = null; phase = "decide"; }
+    readSince = 0; stepT0 = 0; stepWait = 0; stepDisc = 0; stepThink = 0; stepModel = null;
+    if (env.onPause) { try { env.onPause(false, d); } catch (x) {} }
+  }
   async function tick() {
+    if (env.paused && env.paused()) {
+      if (stopped()) { finish(fail("INTERRUPTED", stopWhy())); return; }
+      if (!pausedAt) { pausedAt = now(); out.pauses = (out.pauses || 0) + 1; if (env.onPause) { try { env.onPause(true, 0); } catch (x) {} } }
+      else if (now() - pausedAt > o.maxPause) finish(fail("PAUSED", `鼠标借走 ${Math.round(o.maxPause / 60000)} 分钟没还：先停下，要接着做再说一声`));
+      return;
+    }
+    if (pausedAt) resumed();
     let w = await view();                                                      // Observe
     if (phase === "start") { const f = await start(w); if (f) finish(f); return; }
     if (phase === "opening") {
@@ -295,7 +388,7 @@ async function run(input, env, opt = {}) {
     const met = await doneNow(w);
     if (met && !(task.as && out.value == null)) { finish(null, met); return; }
     // ② 老师接手了、又说话了
-    if (stopped()) { finish(fail("INTERRUPTED", "老师接手了")); return; }
+    if (stopped()) { finish(fail("INTERRUPTED", stopWhy())); return; }
     if (env.heard && env.heard(t0)) { finish(fail("INTERRUPTED", "老师又说话了：先停下来听")); return; }
     // ③ 锁定的窗口不在最前面：按句柄切回去（手上有动作在做就等它做完）；它想到一半的作废
     if (scope && !acting && !inScope(w)) {
@@ -316,7 +409,7 @@ async function run(input, env, opt = {}) {
       if (ss.length) { stack.push({ watch: true, id: ss[0].id, keys: ss[0].flow.keys || 0, goal: "看视频里在示范什么" }); pending = null; phase = "decide"; out.watches = (out.watches || 0) + 1; }
     }
     // ⑤ 时间
-    if (now() - t0 > o.maxMs) { finish(fail("TIMEOUT", `${Math.round(o.maxMs / 1000)} 秒还没做到`, { page: await pageOf() })); return; }
+    if (now() - t0 - pausedMs > o.maxMs) { finish(fail("TIMEOUT", `${Math.round(o.maxMs / 1000)} 秒还没做到`, { page: await pageOf() })); return; }
 
     switch (phase) {
       // 停一下：到点了，或者画面已经变了（不用等满）
@@ -335,10 +428,8 @@ async function run(input, env, opt = {}) {
           Promise.resolve().then(() => env.watch({ id: g.id, goal: main.goal, history: demos.slice(-4) }, w)).then((r) => { p.end = now(); p.res = r || {}; }, (x) => { p.end = now(); p.res = { code: (x && x.code) || "NO_MODEL", why: String((x && x.message) || x) }; });
           break;
         }
-        if (g.modal && modalActs >= o.modalActs) {
-          if (!escTried) { escTried = true; startAct({ prim: "keys", keys: "esc" }, w, null); break; }
-          finish(fail("BLOCKED", "有个弹窗关不掉", { page: await pageOf() })); return;
-        }
+        // 关弹窗只试一次：试了还在 = 不是真的弹窗（或者关不掉）——当它不是弹窗，马上回到正事；绝不连着两轮关弹窗
+        if (g.modal && modalActs >= o.modalActs) { dropModal(w, "关了一次没关掉：当它不是弹窗，接着做正事"); stepDone("DISMISS_MODAL", "关了一次没关掉：不管它了"); break; }
         const history = hist.slice(-3).map((h) => `${h.said} → ${h.effect}`);
         const fr = F.frame(w, { within: within(), facts });
         const p = { seq: ++decSeq, sig: w.sig || null, win: w.win ? w.win.id : null, ov: w.overlay ? boxKey(w.overlay) : "", at: now(), res: null, goal: g.goal, history, frame: fr, frameM: env.practice ? F.frame(w, { within: within(), facts, maskInputs: true }) : "", historyM: hist.slice(-3).map((h) => `${h.a ? E.action(h.a, { mask: true }) : h.said} → ${h.effect}`) };
@@ -346,7 +437,9 @@ async function run(input, env, opt = {}) {
         // 跟着视频做：目标后面带上视频里示范过的最近 3 步（最后一条最新）——视频走得比手快时，漏看的那一步还在
         const goalNow = !g.modal && demos.length ? `${g.goal}（视频里示范过的：${demos.slice(-3).map((d, i, a) => (a.length > 1 ? `${i + 1}. ` : "") + d).join("；")}）` : g.goal;
         p.goal = goalNow;
-        Promise.resolve().then(() => env.decide({ seq: p.seq, goal: goalNow, history, frame: fr, within: within(), modal: !!g.modal }, w))
+        // overlay：这一帧有没有（还算数的）弹窗；noDismiss：上一下刚说过要关弹窗 / 刚认定那块不是弹窗——这次必须做正事
+        const nd = noDismiss || !w.overlay; noDismiss = false;
+        Promise.resolve().then(() => env.decide({ seq: p.seq, goal: goalNow, history, frame: fr, within: within(), modal: !!g.modal, overlay: !!w.overlay, noDismiss: !g.modal && nd }, w))
           .then((r) => { p.end = now(); p.res = r || { code: "NO_EFFECT", why: "模型没回" }; }, (x) => { p.end = now(); p.res = { code: (x && x.code) || "NO_MODEL", why: String((x && x.message) || x) }; });
         break;
       }
@@ -379,7 +472,8 @@ async function run(input, env, opt = {}) {
         if (r.code === "NO_MODEL" || r.code === "BLIND") { finish(fail(r.code, r.why)); return; }
         if (r.code === "ASK") { finish(fail("ASK", r.why || "要先问老师")); return; }
         if (r.done) {
-          if (top().modal) { if (!w.overlay) stack.pop(); else modalActs++; phase = "decide"; break; }
+          // 关弹窗那一层里模型说「做完了」：弹窗没了就弹回去；还在 = 模型没看到弹窗，当它不是弹窗
+          if (top().modal) { if (!w.overlay) stack.pop(); else dropModal(w, "模型没看到弹窗：当它不是弹窗，接着做正事"); phase = "decide"; break; }
           if (r.text != null && r.text !== "") out.value = String(r.text).slice(0, 400);
           if (!main.done) { learnOut(E.action({ done: true, text: r.text }), "做完了"); finish(null, "model"); return; }
           // 小模型说做完了：照这一帧把终态核对一次（要问模型的条件这里等它答完——画面一直在补认字时，平时的终态检查可能还没赶上这一帧）
@@ -391,11 +485,20 @@ async function run(input, env, opt = {}) {
           waitUntil = now() + 400; pauseSig = w.sig || null; phase = "pause"; break;
         }
         if (r.dismiss) {
-          if (w.overlay && !top().modal) { learnOut("DISMISS_MODAL", "压一层关弹窗"); pushModal(w); stepDone("DISMISS_MODAL", "压一层关弹窗"); }
-          else { hist.push({ a: null, said: "DISMISS_MODAL", effect: "没看到弹窗", t: now(), t0: now() }); noProgress++; stepDone("DISMISS_MODAL", "没看到弹窗"); }
+          dismissStreak++;
+          if (w.overlay && !top().modal && dismissStreak <= 1) { learnOut("DISMISS_MODAL", "压一层关弹窗"); pushModal(w); stepDone("DISMISS_MODAL", "压一层关弹窗"); }
+          else {
+            // 没有弹窗还要关、已经在关弹窗了又说要关、连着第二次要关：不许空转——那一块当不是弹窗，下一下必须做正事
+            if (top().modal || w.overlay) dropModal(w, w.overlay ? "又说要关弹窗：当它不是弹窗，接着做正事" : "没看到弹窗");
+            else { hist.push({ a: null, said: "DISMISS_MODAL", effect: "没看到弹窗：这一帧没有弹窗，下一下做正事", t: now(), t0: now() }); noDismiss = true; }
+            noProgress++; stepDone("DISMISS_MODAL", "没看到弹窗：下一下做正事");
+            if (noProgress >= o.stuck) { finish(fail("REPLAN", "本机小模型一直要关弹窗，可这里没有能关的弹窗", { page: await pageOf() })); return; }
+          }
           phase = "decide"; break;
         }
+        dismissStreak = 0;
         if (!r.action) {
+          if (top().modal) { dropModal(w, "模型在弹窗里找不到能点的：当它不是弹窗，接着做正事"); stepDone("（没想出来）", "弹窗里没找到能点的：不管它了"); phase = "decide"; break; }
           noProgress++; hist.push({ a: null, said: "（没想出来）", effect: r.why || "模型没给出能做的一下", t: now(), t0: now() });
           stepDone("（没想出来）", String(r.why || "模型没给出能做的一下").slice(0, 40));
           if (noProgress >= o.stuck) { finish(fail("REPLAN", `本机小模型想不出下一下：${r.why || ""}`, { page: await pageOf() })); return; }
@@ -407,8 +510,17 @@ async function run(input, env, opt = {}) {
       case "act": {
         if (!acting || !acting.res) break;
         const A = acting, r = A.res; acting = null;
-        if (r.code === "DECLINED" || r.code === "INTERRUPTED" || r.fatal) { finish(fail(r.code, r.why)); return; }
+        // 还没做成过一下就说「老师接手」：多半是假的（切窗口、上一件留下的）——不算，重来一次；老师真的接手（连按两下 Esc、再来一次）照停
+        if (r.code === "INTERRUPTED" && !actsDone && !stopped() && !r.brake && earlyIntr < 1) {
+          earlyIntr++; out.earlyIntr = earlyIntr; typeTo = null;
+          hist.push({ a: A.a, said: A.said, effect: "还没做第一下就说老师接手：不算，重来", t: now(), t0: A.t });
+          stepT0 = 0; phase = "decide"; break;
+        }
+        if (r.code === "DECLINED" || r.code === "INTERRUPTED" || r.fatal) { finish(fail(r.code, r.why, r.reason ? { reason: r.reason } : undefined)); return; }
+        // 做到一半老师借走了鼠标：这一下没做完，不算没进展，还回来重新想
+        if (r.code === "PAUSED") { hist.push({ a: A.a, said: A.said, effect: "老师借走了鼠标，这一下没做完", t: now(), t0: A.t }); stepT0 = 0; phase = "decide"; break; }
         if (r.code) {
+          typeTo = null;
           hist.push({ a: A.a, said: A.said, effect: r.code === "OUT_OF_SCOPE" ? "在锁定的窗口外面，没点" : "没做成：" + (r.why || r.code), t: now(), t0: A.t });
           stepDone(A.said, hist[hist.length - 1].effect, { actMs: ms((A.end || now()) - (A.t0 || now())) });
           noProgress++; if (noProgress >= o.stuck) { finish(fail("REPLAN", "连着几下都没做成：" + (r.why || r.code), { page: await pageOf() })); return; }
@@ -432,6 +544,8 @@ async function run(input, env, opt = {}) {
           const heard = (env.changes(s0.t) || []).some((x) => x.op === "sound" && x.kind === "start") || (w.sounds || []).some((x) => x.active && x.since != null && x.since >= s0.t - 300);
           why = popped ? "弹出了一块" : timeUp ? (heard ? "听满了" : "等满了") : !heard && !reacted && now() - s0.t >= o.quiet ? "没声音也没反应" : "";
         } else why = reacted && (!lastT || now() - lastT >= o.calm) ? "停稳了" : timeUp ? (reacted ? "等满了" : "没反应") : "";
+        // 打字：识别器还在认字就再等一会儿（最多多等 600 毫秒），框里的字认出来了才核对打进去没有
+        if (why && s0.A.a.prim === "type" && (w.pending || 0) > 0 && now() < s0.until + 600) why = "";
         if (!why) break;
         s0.why = why;
         // 点了没反应：换一种点法再点这一下（不认模拟点击的软件：投进窗口），成了告诉执行的一方记住——不算小模型又想了一下
@@ -444,22 +558,44 @@ async function run(input, env, opt = {}) {
           }
         }
         const eff = record(s0, w, cs);
-        const k = s0.A.said + "|" + (s0.A.pre.sig || "");
+        actsDone++;
+        settle = null;
+        // 先点进框的那一下点完了：接着打那串字（不再问模型）
+        if (s0.A.a.pre && typeTo) { const t = typeTo; typeTo = null; startAct({ prim: "type", text: t.text, into: t.id }, w, t.p); break; }
+        // 同一下：动作 + 对的是哪个东西（不看画面签名：播放时间、轮播的热搜词一直在变，签名每次都不一样，以前就认不出是同一下）
+        const k = s0.A.said + "|" + (s0.A.a.id != null ? s0.A.a.id : s0.A.a.into != null ? "i" + s0.A.a.into : "");
         // 跟着视频做时「等」是在等视频示范下一步：不算没进展
         const waitingVideo = following && s0.A.a.prim === "wait";
+        const typedBad = eff === "打了字，可框里没出现", noGood = eff === "没反应" || typedBad;
         sameAct = k === lastActKey && !waitingVideo ? sameAct + 1 : 0; lastActKey = k;
-        noProgress = eff === "没反应" ? (waitingVideo ? noProgress : noProgress + 1) : 0;
-        settle = null;
-        if (noProgress >= o.stuck || (sameAct >= 2 && eff === "没反应")) { finish(fail("REPLAN", `连着 ${noProgress} 下都没反应（${s0.A.said}）`, { page: await pageOf() })); return; }
+        noProgress = noGood ? (waitingVideo ? noProgress : noProgress + 1) : 0;
+        if (s0.A.a.prim === "type") {
+          if (typedBad) {
+            // 打了字框里没出现：已经用鼠标重新点过一次框了还是不行——停下重想；不然下一次打字先用鼠标重新点框
+            if (reClicked >= 1) { finish(fail("REPLAN", `点进框重新打了字，框里还是没出现（${s0.A.said}）`, { page: await pageOf() })); return; }
+            needClick = true;
+          } else if (eff === "打进去了") { needClick = false; reClicked = 0; }
+          // 同一串字连着打了两次：多半在原地打转（框里越打越多）——停下重想
+          if (sameAct >= 1 && !typedBad) { finish(fail("REPLAN", `同一串字连着打了两次（${s0.A.said}）`, { page: await pageOf() })); return; }
+        } else if (sameAct >= 1 && noGood && s0.A.a.prim !== "wait") {
+          // 同一下连着做了两次都没反应：不许原样再来，停下重想
+          finish(fail("REPLAN", `同一下连着做了两次都没反应（${s0.A.said}）`, { page: await pageOf() })); return;
+        }
+        if (noProgress >= o.stuck) { finish(fail("REPLAN", `连着 ${noProgress} 下都没反应（${s0.A.said}）`, { page: await pageOf() })); return; }
         phase = "decide"; break;
       }
       default: break;
     }
   }
 
+  // 现在在哪一段（给宿主画「看 → 想 → 做 → 等画面」用）：每变一次报一次 env.onPhase(phase, info)
+  const tellPhase = (ph) => { if (!env.onPhase) return; try { env.onPhase(ph, { goal: top().goal, media, listen: !!(settle && settle.listen), modal: !!top().modal, watch: !!top().watch, acts: hist.filter((h) => h.a).length, t: now() }); } catch (x) {} };
+  tellPhase("start");
+  let phSeen = phase, pausedSeen = false;
   while (!finished) {
     const ts = now();
     try { await tick(); } catch (x) { finish(fail((x && x.code) || "NO_EFFECT", String((x && x.message) || x))); }
+    if (phase !== phSeen || !!pausedAt !== pausedSeen) { phSeen = phase; pausedSeen = !!pausedAt; if (!finished) tellPhase(pausedAt ? "paused" : phase); }
     out.ticks++;
     if (finished) break;
     await env.wait(Math.max(1, o.tick - (now() - ts)));
@@ -477,8 +613,9 @@ async function run(input, env, opt = {}) {
   // 时间花在哪：每一下一行（trace），加起来一份（timing）。other = 开软件、切窗口、开头准备、两下之间的空拍
   out.trace = trace.slice();
   const sum = (k) => trace.reduce((n, e) => n + (e[k] || 0), 0);
-  const tm = { steps: trace.length, thinkMs: sum("thinkMs"), waitMs: sum("waitMs"), actMs: sum("actMs"), settleMs: sum("settleMs"), discards: out.discarded || 0, totalMs: out.ms };
-  tm.otherMs = Math.max(0, tm.totalMs - tm.thinkMs - tm.waitMs - tm.actMs - tm.settleMs);
+  if (pausedAt) pausedMs += now() - pausedAt;
+  const tm = { steps: trace.length, thinkMs: sum("thinkMs"), waitMs: sum("waitMs"), actMs: sum("actMs"), settleMs: sum("settleMs"), discards: out.discarded || 0, totalMs: out.ms, ...(pausedMs ? { pausedMs: ms(pausedMs) } : {}) };
+  tm.otherMs = Math.max(0, tm.totalMs - tm.thinkMs - tm.waitMs - tm.actMs - tm.settleMs - (pausedMs || 0));
   out.timing = tm;
   out.scope = scope ? { app: scope.app, win: scope.win } : null;
   if (task.as && out.value != null) out.vars = { [task.as]: out.value };

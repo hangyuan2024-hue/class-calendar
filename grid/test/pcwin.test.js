@@ -57,7 +57,7 @@ const ok = (m) => console.log("✓ " + m);
 
   // 接线
   const read = (f) => fs.readFileSync(path.join(R, f), "utf8");
-  for (const f of ["app/main.js"]) assert.ok(/pcwin"\)\.create\(\{ win: \(\) => win, onStop:/.test(read(f)) && /pcDriver, documents:/.test(read(f)) && /pcDriver\.close\(\)/.test(read(f)), f);
+  for (const f of ["app/main.js"]) assert.ok(/pcwin"\)\.create\(\{ win: \(\) => win, onStop:/.test(read(f)) && /pcDriver, (dash: dashWin, )?documents:/.test(read(f)) && /pcDriver\.close\(\)/.test(read(f)), f);
   for (const f of ["app/service.js"]) assert.ok(read(f).includes("pcDriver: o.pcDriver, documents: o.documents"), f);
   assert.ok(/pc: pc\(\), onAvatar/.test(read("app/show.js")) && /pc: pc\(\), permitAuto: true/.test(read("app/show.js")));
   const b = JSON.parse(read("package.json")).build.files;
@@ -458,6 +458,27 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(/ThreadPriority\]::Normal/.test(hsrc) && /ThreadPriority\]::BelowNormal/.test(msrc) && !hsrc.includes("PS_EYE") && msrc.includes("$script:eyeOk = $true") && !hsrc.includes("$script:eyeOk = $true"), "手的脚本：不带视网膜 / 认字 / 听，线程优先级正常");
     d2.close(); d3.close();
     ok("手单独一个小程序（动鼠标键盘、前台窗口、光标、摸一摸）：认字再慢鼠标也不排队；开始操作就先开起来，还在开 / 它没了的时候这一下照旧走一个、不等；handWorker: false 退回只有一个");
+  }
+  {
+    // 意图层画的东西（轨迹、红圈、说明条）：截屏看得见意图层的时候，画之前就报「这些地方不看」，收起以后再留 0.4 秒；截屏看不见它的时候不报
+    const mkD = (cs) => P.create({ platform: "win32", spawn: () => { const q = new EventEmitter(); q.stdin = new PassThrough(); q.stdout = new PassThrough(); q.stderr = new PassThrough(); q.kill = () => {}; setTimeout(() => q.stdout.write("LGPC_READY\n"), 5); return q; }, handWorker: false, bar: () => {}, hideSelf: () => {}, showSelf: () => {}, intentLayer: { send: () => {} }, captureSafe: cs });
+    const covers = (rs, x, y) => rs.some((r) => x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h);
+    const d = mkD(false);
+    assert.deepEqual(d.mask(), [], "什么都没画：没有不看的地方");
+    d.intent({ op: "show", kind: "click", x: 0.7, y: 0.6, box: { x: 0.68, y: 0.58, w: 0.04, h: 0.04 }, from: { x: 0.1, y: 0.1 }, text: "点「播放」" });
+    let m = d.mask();
+    assert.ok(covers(m, 0.7, 0.6) && covers(m, 0.4, 0.35) && covers(m, 0.12, 0.12) && !covers(m, 0.1, 0.9), "画之前就不看：目标、标签、整条轨迹（别处照看）：" + JSON.stringify(m.slice(0, 3)));
+    d.intent({ op: "clear" });
+    m = d.mask(); assert.ok(covers(m, 0.7, 0.6), "收起以后还留一会儿（淡出的动画）");
+    await new Promise((r) => setTimeout(r, 450));
+    assert.ok(!covers(d.mask(), 0.7, 0.6), "过了 0.4 秒就照常看了");
+    d.intent({ op: "toast", text: "好了" });
+    assert.ok(covers(d.mask(), 0.5, 0.5), "提示、倒数这些：页面报回来之前整屏先不看");
+    const s = mkD(true);
+    s.intent({ op: "show", kind: "click", x: 0.7, y: 0.6, from: { x: 0.1, y: 0.1 } });
+    assert.deepEqual(s.mask(), [], "截屏看不见意图层（Windows 10 2004 以后打开了）：不用报");
+    d.close(); s.close();
+    ok("意图层画的东西：画之前就报给世界引擎「这些地方不看」（目标、标签、整条轨迹），收起后再留 0.4 秒；截屏看不见它的时候不报");
   }
   console.log("操作电脑（Windows 那层）：全部通过");
   process.exit(0);

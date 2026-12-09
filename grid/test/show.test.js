@@ -306,7 +306,7 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
   }
   ok("对话历史：每段存在本机、新的在前；点开以前的接着聊（带的是那段的记录）；改名、删除；新对话另起一段");
 
-  // 6.95 传文件、看屏幕、交文件
+  // 6.95 传文件、不再每句截屏、交文件
   {
     show.reset();
     await assert.rejects(() => show.attach("病毒.exe", Buffer.from("MZ")), /读不了/);
@@ -324,7 +324,9 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
     ok("传文件：读成文字跟着这句话给模型；历史里只显示问的话和文件名");
 
     n0 = reqs.length;
-    await assert.rejects(() => show.send("屏幕上这道题怎么做", [], { screen: true }), /截不了屏幕/);
+    await show.send("屏幕上这道题怎么做", [], { screen: true });
+    last = reqs.slice(n0)[0].messages.filter((m) => m.role === "user").pop();
+    assert.ok(typeof last.content === "string" || !last.content.some((c) => c.type === "image_url"), "不再每句话截一张屏幕（「看屏幕」开关去掉了：要看时捞小智自己调 pc_look / pc_see，走「模拟鼠标键盘操作电脑」的权限）");
     show.reset();
     const F = require("../app/ppt/files.js");
     const T = F.tool({ dir: path.join(tmp, "work", "show") });

@@ -25,7 +25,12 @@ if (app.isPackaged) {
 // 捞小智的内置浏览器（browser.js）：单独的沙箱窗口，用到才建
 const sandboxBrowser = require("./browser").create({ icon: path.join(__dirname, "renderer", "icon.png"), quitting: () => quitting, log: (m) => console.log(m) });
 // 捞小智操作电脑（app/pcwin.js）：模拟鼠标键盘；动手时捞小智窗口缩下去，屏幕上方一条「停下」
-const pcDriver = require("./pcwin").create({ win: () => win, onStop: () => { try { svc.H.showStop(); } catch (e) {} }, log: (m) => console.log(m) });
+const pcDriver = require("./pcwin").create({ win: () => win, onStop: () => { try { svc.H.showStop("你连按了两下 Esc"); } catch (e) {} }, log: (m) => console.log(m) });
+// 控制大屏（app/dash.js）：捞小智操作电脑时盖在整个屏幕上（它自己看不见、鼠标点穿过去），你看它在做什么、看视频；动一下鼠标 = 借走鼠标，点「还给它」接着做
+const dashWin = require("./dash").create({ BrowserWindow, ipcMain, dialog, icon: path.join(__dirname, "renderer", "icon.png"), log: (m) => console.log(m),
+  screen: { getPrimaryDisplay: () => require("electron").screen.getPrimaryDisplay() }, appMetrics: () => app.getAppMetrics(), gpus: () => require("../worker/probe").gpus(),
+  busy: () => { try { return svc.H.showActivity(); } catch (e) { return false; } }, giveBack: () => svc.H.showDashAct("giveBack"), lend: () => svc.H.showDashAct("lend"), stop: () => svc.H.showStop() });
+pcDriver.setDash(dashWin);
 app.on("will-quit", () => { try { pcDriver.close(); } catch (e) {} });
 // 经验地图（app/expmap.js）：捞小智在各个软件里学到了什么、对不对；单独一个窗口
 const expMap = require("./expmap").create({ BrowserWindow, ipcMain, icon: path.join(__dirname, "renderer", "icon.png"), call: (op, a) => svc.H.showExpMap(op, a) });
@@ -33,7 +38,7 @@ const expMap = require("./expmap").create({ BrowserWindow, ipcMain, icon: path.j
 const consoleWin = require("./console").create({ BrowserWindow, ipcMain, icon: path.join(__dirname, "renderer", "icon.png"), electron: () => require("electron"),
   file: () => path.join(app.getPath("userData"), "console.json"), state: () => svc.H.showConsoleState(), act: (op, a) => svc.H.showConsoleAct(op, a), stage: (r, big) => svc.H.showConsoleStage(r, big) });
 const svc = createService({
-  pcDriver, documents: () => app.getPath("documents"),
+  pcDriver, dash: dashWin, documents: () => app.getPath("documents"),
   openExpMap: (a) => expMap.open(a),
   openConsole: () => consoleWin.open(), onMulti: (e) => consoleWin.onMulti(e),
   browserAdapter: sandboxBrowser,
@@ -59,15 +64,6 @@ const svc = createService({
   openPath: (f) => shell.openPath(f),
   // 捞小智要问老师「能不能操作电脑」：窗口拿到前面（缩在托盘里就弹通知，点一下打开）
   attention: (title) => { if (!win) return; if (!win.isVisible()) { try { const n = new Notification({ title: "捞小智想操作你的电脑", body: String(title || "") + "（点这里确认）", icon: path.join(__dirname, "renderer", "icon.png") }); n.on("click", show); n.show(); } catch (e) {} } else { try { if (win.isMinimized()) win.restore(); win.flashFrame(true); } catch (e) {} } },
-  // 「看屏幕」：发这句话的时候截一张主屏幕（缩到 1600 宽），跟着这句话给模型看；只在打开了开关时截
-  captureScreen: async () => {
-    const { desktopCapturer, screen } = require("electron");
-    const d = screen.getPrimaryDisplay(), k = Math.min(1, 1600 / (d.size.width * d.scaleFactor));
-    const srcs = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: Math.round(d.size.width * d.scaleFactor * k), height: Math.round(d.size.height * d.scaleFactor * k) } });
-    const src = srcs.find((x) => x.display_id === String(d.id)) || srcs[0];
-    if (!src || src.thumbnail.isEmpty()) throw new Error("截不到屏幕（系统没给权限？）");
-    return "data:image/jpeg;base64," + src.thumbnail.toJPEG(72).toString("base64");
-  },
   // 新闻、视频：「打开原文」用系统浏览器；「播放」开一个小窗口直接放（只放国内网站的页面）
   openExternal: (u) => shell.openExternal(u),
   openVideo: (u, title) => {

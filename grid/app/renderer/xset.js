@@ -15,6 +15,30 @@
     $("#stVer").textContent = "捞小智 " + (v.version || "");
     const g = $("#stGrid"); if (g) g.hidden = !v.gridSettings;
   }
+  // 软件更新：现在的版本、有没有新版、下载进度、现在就更新、自动更新开关（以前是左下角一个小条，挪到设置里）
+  function paintUpd(u) {
+    const card = $("#stUpd"); if (!card || !u) return;
+    card.hidden = false;
+    const st = u.state, lat = u.latest ? " " + u.latest : "";
+    const say = st === "downloading" ? `正在下载新版${lat}（${Math.round((u.progress || 0) * 100)}%），不影响干活`
+      : st === "ready" ? `新版${lat}已经下好：${u.waiting || "等你不用电脑时自动装"}`
+      : st === "held" ? `有新版${lat}：${u.waiting || "先在别的电脑上试"}`
+      : st === "installing" ? `正在更新到${lat}，一会儿自己重新打开`
+      : u.error ? u.error : u.checked ? "已经是最新的" : "";
+    $("#stUpdNow").textContent = (u.current || "") + (say ? " · " + say : "");
+    $("#stUpdGo").hidden = !(u.canInstall !== false && (st === "ready" || st === "held"));
+    const bar = $("#stUpdBar"); bar.hidden = st !== "downloading"; if (!bar.hidden) bar.firstElementChild.style.width = Math.round((u.progress || 0) * 100) + "%";
+    if (u.auto != null) $("#stUpdAuto").checked = !!u.auto;
+    $("#stUpdAuto").disabled = u.canInstall === false;
+    const dot = $("#navUpdDot"); if (dot) dot.hidden = !(st === "ready" || st === "held");
+  }
+  if ($("#stUpd")) {
+    call("updateStatus").then(paintUpd).catch(() => {});   // 这个版本没有自动更新：卡片不显示
+    window.lg.on("update", (u) => paintUpd({ ...u, checked: 1 }));
+    $("#stUpdCheck").onclick = () => { const b = $("#stUpdCheck"); b.disabled = true; b.textContent = "正在查…"; call("updateCheck").then((u) => { paintUpd({ ...u, checked: 1 }); if (u && u.state === "idle" && !u.error) toast("已经是最新的"); }).catch((e) => toast(msg(e), true)).finally(() => { b.disabled = false; b.textContent = "检查更新"; }); };
+    $("#stUpdGo").onclick = () => { const b = $("#stUpdGo"); b.disabled = true; b.textContent = "正在更新…"; call("updateNow").then((ok) => { if (!ok) { toast("这个版本不能自动更新：去官网下载新版安装包", true); b.disabled = false; b.textContent = "现在就更新"; } }).catch((e) => { toast(msg(e), true); b.disabled = false; b.textContent = "现在就更新"; }); };
+    $("#stUpdAuto").onchange = () => call("updateAuto", $("#stUpdAuto").checked).then((u) => { paintUpd(u); toast(u.auto ? "自动更新开了" : "自动更新关了：要更新时来这里点「检查更新」"); }).catch((e) => toast(msg(e), true));
+  }
   // 安全：每一类「每次问我 / 始终允许 / 不允许」
   const POL = [["ask", "每次问我"], ["always", "始终允许"], ["never", "不允许"]];
   function paintSafe(list) {
@@ -33,6 +57,16 @@
   if ($("#stExp")) {
     $("#stExpMap").onclick = () => call("showExpMapOpen").then((r) => { if (!r || !r.ok) toast("这个版本打不开经验地图", true); }).catch((e) => toast(msg(e), true));
     $("#stExpShare").onchange = () => call("showExpMap", "share", { on: $("#stExpShare").checked }).then((r) => { paintExp({ ...r, apps: null }); call("showExpMap", "list").then(paintExp).catch(() => {}); toast(r.share ? "会把学到的结构经验分享给其他电脑" : "不再分享了"); }).catch((e) => toast(msg(e), true));
+  }
+  // 控制大屏：开关（默认开）；老 Windows 截屏会把大屏截进去，开不了
+  function paintDash(v) {
+    const c = $("#stDashOn"); if (!c || !v) return;
+    c.checked = !!(v.on && v.supported); c.disabled = !v.supported;
+    $("#stDashNote").textContent = v.supported ? "" : "这台电脑的 Windows 太老（要 Windows 10 2004 以后）：截屏会把大屏截进去，还是用右下角的小窗";
+  }
+  if ($("#stDashOn")) {
+    call("dashInfo").then(paintDash).catch(() => {});
+    $("#stDashOn").onchange = () => call("setDash", $("#stDashOn").checked).then((v) => { paintDash(v); toast(v.on ? "操作电脑时会打开控制大屏" : "控制大屏关了：还是右下角的小窗"); }).catch((e) => toast(msg(e), true));
   }
   // 练兵采集：手动打开才存截图（只这一次开着），存了多少，一键销毁原始截图
   const mb = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round((b || 0) / 1024)) + " KB");

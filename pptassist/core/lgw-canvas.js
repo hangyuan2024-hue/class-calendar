@@ -1,4 +1,4 @@
-// 世界引擎 lg-world 1.1.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 世界引擎 lg-world 1.2.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 "use strict";
 // 引擎自己的一张画面：每帧只把变了的地方抄进来（RGBA，不透明）。
 // 调用方给了变化区（屏幕复制接口本来就给）就直接用；没给就按 16×16 的块逐块比，变了的块才抄。
@@ -16,9 +16,12 @@ class Canvas {
   }
 
   // 抄一帧进来，回真正变了的矩形（已经并好）
+  // mask：不看的地方（调用方自己画在屏幕上的东西：轨迹、红圈、小窗）。盖着的块不比、不抄——这张画面里留着盖上之前的样子，
+  //   拿开以后那几块和真画面不一样，自然当成变了重看
   ingest(f) {
     const { w, h } = this, src = view(f.data), stride = f.stride || w * 4, bgra = (f.format || "bgra") === "bgra";
     if (src.length < stride * (h - 1) + w * 4) throw new Error("帧的数据不够 " + w + "×" + h);
+    this.mask = Array.isArray(f.mask) && f.mask.length ? f.mask.map((r) => clip(r, w, h)).filter((r) => r.w > 0 && r.h > 0) : null;
     if (this.fresh) { this.fresh = false; this.copy(src, stride, bgra, { x: 0, y: 0, w, h }); return [{ x: 0, y: 0, w, h }]; }
     if (Array.isArray(f.dirty)) {
       const rs = f.dirty.concat((f.moves || []).map((m) => ({ x: m.to.x, y: m.to.y, w: m.from.w, h: m.from.h }))).map((r) => clip(r, w, h)).filter((r) => r.w && r.h);
@@ -60,6 +63,7 @@ class Canvas {
     for (let ty = y0; ty < r.y + r.h; ty += TILE)
       for (let tx = x0; tx < r.x + r.w; tx += TILE) {
         const t = clip({ x: tx, y: ty, w: TILE, h: TILE }, this.w, this.h);
+        if (this.mask && this.mask.some((m) => t.x < m.x + m.w && m.x < t.x + t.w && t.y < m.y + m.h && m.y < t.y + t.h)) continue;
         if (t.w && t.h && this.differs(src, s32, stride, bgra, t)) { this.copy(src, stride, bgra, t); out.push(t); }
       }
     return out;

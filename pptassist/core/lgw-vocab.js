@@ -1,4 +1,4 @@
-// 世界引擎 lg-world 1.1.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 世界引擎 lg-world 1.2.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 "use strict";
 // lg.world/1 的词表。kind 是封闭的（v1 不再加）；role、anim.kind、motion.model 是开放的：
 // 这里列的是引擎自己会给的值，使用方遇到不认识的值要能照常处理（当成没有）。

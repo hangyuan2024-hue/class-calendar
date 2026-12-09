@@ -88,7 +88,9 @@ function create(o) {
     const ctx = Math.max(2048, +spec.ctx || 16384), slots = Math.max(1, +spec.slots || 2);
     const cpuMode = !!(o.cpu || spec.cpu);   // spec.cpu：这一次放在 CPU 上（比如看图引擎：显卡被对话大模型占满了）
     // CPU 版（o.cpu：CPU 工位用）：不放进显卡，线程数按 o.threads()（默认一半核心）
-    const args = ["-m", file, "--host", "127.0.0.1", "--port", String(port), "-ngl", cpuMode ? "0" : "999", "-c", String(lite ? Math.min(ctx, 8192) : ctx), "-np", String(lite ? 1 : slots), "--jinja"];
+    // spec.ngl：只把前 N 层放进显卡（显卡剩的不够放整个模型时，放得下几层放几层，比全放 CPU 快）
+    const ngl = cpuMode ? "0" : Number.isFinite(+spec.ngl) && spec.ngl != null ? String(Math.max(1, Math.round(+spec.ngl))) : "999";
+    const args = ["-m", file, "--host", "127.0.0.1", "--port", String(port), "-ngl", ngl, "-c", String(lite ? Math.min(ctx, 8192) : ctx), "-np", String(lite ? 1 : slots), "--jinja"];
     // CPU 版：-ngl 0 还不够（Vulkan 版照样会在显卡上开计算缓冲、把大的矩阵乘法搬上显卡，占掉一两 G 显存，同一台电脑的训练就说「显存不够」）
     //   → 加 --device none 一点都不碰显卡；老版本 llama.cpp 不认得这个参数：第二次（lite）不带它再试
     if (cpuMode) { args.push("-t", String(Math.max(1, +(spec.threads || (o.threads ? o.threads() : 0)) || Math.floor(require("os").cpus().length / 2) || 1))); if (!lite) args.push("--device", "none"); }
@@ -116,7 +118,7 @@ function create(o) {
   async function ensure(spec, say = () => {}) {
     if (!ok()) throw new Error("这台电脑的客户端里没有 llama.cpp（更新到新版客户端）");
     if (starting) await starting.catch(() => {});
-    const key = safe(spec.name) + "|" + (spec.ctx || "") + "|" + (spec.slots || "") + "|" + (spec.baseLoras || []).map((x) => x.path + "@" + x.scale).join(",") + "|" + (spec.lora || "") + "|" + (spec.extraLoras || []).join(",") + "|" + (spec.mmproj ? safe(spec.mmproj.name) : "") + "|" + (Array.isArray(spec.rpc) ? spec.rpc.join(",") : "") + "|" + (spec.cpu ? "cpu" : "") + "|" + (spec.extra || []).join(" ");
+    const key = safe(spec.name) + "|" + (spec.ctx || "") + "|" + (spec.slots || "") + "|" + (spec.baseLoras || []).map((x) => x.path + "@" + x.scale).join(",") + "|" + (spec.lora || "") + "|" + (spec.extraLoras || []).join(",") + "|" + (spec.mmproj ? safe(spec.mmproj.name) : "") + "|" + (spec.ngl != null ? "ngl" + spec.ngl : "") + "|" + (Array.isArray(spec.rpc) ? spec.rpc.join(",") : "") + "|" + (spec.cpu ? "cpu" : "") + "|" + (spec.extra || []).join(" ");
     if (child && cur === key && (await ping(port))) { bump(); return `http://127.0.0.1:${port}`; }
     starting = (async () => {
       const file = await fetchModel(spec, say);
@@ -128,7 +130,7 @@ function create(o) {
       for (const lite of [false, true]) {
         say(lite ? "换一种省事的方式再启动一次…" : spec.startSay || "启动本地大模型（把模型放进显卡，大约半分钟）");
         child = launch(file, { ...spec, mmFile }, lite, dev);
-        loadedGB = o.cpu || spec.cpu ? 0 : ((() => { try { return fs.statSync(file).size; } catch (e) { return 0; } })() + (mmFile ? (() => { try { return fs.statSync(mmFile).size; } catch (e) { return 0; } })() : 0)) / 2 ** 30 + 0.8;
+        loadedGB = o.cpu || spec.cpu ? 0 : (((() => { try { return fs.statSync(file).size; } catch (e) { return 0; } })() * (spec.ngl != null && spec.layers ? Math.min(1, spec.ngl / spec.layers) : 1)) + (mmFile ? (() => { try { return fs.statSync(mmFile).size; } catch (e) { return 0; } })() : 0)) / 2 ** 30 + 0.8;
         const c = child;
         let dead = false;
         c.on("exit", () => { dead = true; if (child === c) child = null; });

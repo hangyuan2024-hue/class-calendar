@@ -579,10 +579,9 @@
     if (!cl.on) { avMode("think"); if (IX) IX.userSent(text); else act("think", 1.5); }
     const h = document.querySelector(".sh-hello"); if (h) h.remove();
     spReset(); said = ""; curTurn = "t" + (++turnNo); sp.owner = curTurn;
-    add("sh-msg me", meHtml(text, ups.map((a) => a.name).concat($("#shScreen") && $("#shScreen").checked ? ["屏幕截图.jpg"] : []), ups.filter((a) => a.url).map((a) => ({ url: a.url, name: a.name }))));
+    add("sh-msg me", meHtml(text, ups.map((a) => a.name), ups.filter((a) => a.url).map((a) => ({ url: a.url, name: a.name }))));
     busy = true; $("#shSend").hidden = true; $("#shStop").hidden = false;
-    const scr = !!($("#shScreen") && $("#shScreen").checked);
-    try { S = await call("showSend", text, ups.map((a) => a.id), { screen: scr }); paint(); }
+    try { S = await call("showSend", text, ups.map((a) => a.id)); paint(); }
     catch (e) { endBot(); const m = msgOf(e); if (!/还没说完/.test(m)) add("sh-msg bot err", esc(m)); if (/暂停计算/.test(m)) refresh(); }
     // 这一句的收尾（把最后一段送去合成）等「done」事件来做：回话的最后几个字可能比这里晚到
     finally { busy = false; $("#shSend").hidden = false; $("#shStop").hidden = true; const n = steps.get("note"); if (n) { n.remove(); steps.delete("note"); } }
@@ -613,7 +612,6 @@
       paintAtts();
     }
   }
-  if ($("#shScreen")) { try { $("#shScreen").checked = localStorage.getItem("lg-screen") === "1"; } catch (e) {} $("#shScreen").onchange = () => { try { localStorage.setItem("lg-screen", $("#shScreen").checked ? "1" : "0"); } catch (e) {} if ($("#shScreen").checked) { toast("看屏幕打开了：每次发话都会截一张屏幕给捞小智看（不保存）"); eyesWarm(); } }; }
   // 本机文件夹：选了以后，捞小智问到资料时自己去里面找、读；× 不用了
   function paintFolder(f) {
     if (!$("#shFolder")) return;
@@ -1085,7 +1083,6 @@
     if (!shown) { if (full) setFull(false); callOff(); spReset(); call("showActive", false).catch(() => {}); return; }
     $("#navShow").hidden = true;
     stage();
-    if ($("#shScreen") && $("#shScreen").checked) setTimeout(eyesWarm, 3000);   // 开着「看屏幕」：看图引擎先开好
     guard(async () => { S = await call("showActive", true); paint(); hello(); if (deck && S.ppt) { await deck.refresh(); showDeck(true); } })();
     timer = setInterval(() => { if (!busy) refresh(); }, 15000);
   });

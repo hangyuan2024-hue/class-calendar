@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src data:; media-src file: blob:; connect-src 'none'">
+<title>捞小智 · 控制大屏</title>
+<!-- 控制大屏（app/dash.js 开）：捞小智操作电脑时盖在整个屏幕上；它自己看不见这一页（截屏时被排除），鼠标点穿过去。
+     左边：CPU / 显卡 / 显存 / 内存和谁占了内存；中间：世界引擎眼里的画面（红圈 = 正要点的地方，青色的线 = 它的鼠标走过的路）；
+     右边：现在在哪一段（看 → 想 → 做 → 等画面）和每一下花了多久；左下：你自己的小窗（本机的视频 / 音乐、网页），可以和中间换过来看大的。 -->
+<style>
+  :root { color-scheme: dark; --bg: #02060c; --panel: rgba(8, 20, 34, .72); --line: rgba(92, 242, 255, .22); --line2: rgba(92, 242, 255, .5); --cy: #5cf2ff; --cy2: #2bb8ff; --tx: #d6e6f5; --mu: #7f95ad; --ok: #3ee6a0; --warn: #ffc34d; --bad: #ff5a6a; --vi: #a99bff;
+    --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei UI", monospace; --sans: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--tx); font: 14px/1.45 var(--sans); user-select: none; }
+  body { background:
+      radial-gradient(1200px 700px at 50% 42%, rgba(30, 90, 140, .22), transparent 70%),
+      linear-gradient(rgba(92, 242, 255, .045) 1px, transparent 1px) 0 0 / 48px 48px,
+      linear-gradient(90deg, rgba(92, 242, 255, .045) 1px, transparent 1px) 0 0 / 48px 48px, var(--bg); }
+  .app { display: grid; grid-template-rows: 60px 1fr 34px; height: 100%; padding: 10px 14px 6px; gap: 10px; }
+  /* ---------- 顶栏 ---------- */
+  .top { display: flex; align-items: center; gap: 14px; padding: 0 16px; position: relative; overflow: hidden; }
+  .top::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 0 40%, rgba(92, 242, 255, .08) 50%, transparent 60% 100%); background-size: 300% 100%; animation: sweep 6s linear infinite; pointer-events: none; }
+  @keyframes sweep { from { background-position: 150% 0; } to { background-position: -150% 0; } }
+  .logo { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--cy); box-shadow: 0 0 14px rgba(92, 242, 255, .6), inset 0 0 10px rgba(92, 242, 255, .4); position: relative; flex: none; }
+  .logo::after { content: ""; position: absolute; inset: 8px; border-radius: 50%; background: var(--cy); box-shadow: 0 0 10px var(--cy); animation: beat 1.6s ease-in-out infinite; }
+  @keyframes beat { 50% { transform: scale(.6); opacity: .6; } }
+  .brand { font-size: 18px; font-weight: 700; letter-spacing: 2px; color: #eaf6ff; text-shadow: 0 0 12px rgba(92, 242, 255, .45); white-space: nowrap; }
+  .brand small { font-weight: 400; color: var(--mu); letter-spacing: 1px; margin-left: 6px; font-size: 12px; }
+  .goal { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--tx); font-size: 15px; }
+  .goal b { color: var(--cy); font-weight: 600; }
+  .goal span { color: var(--mu); margin-left: 8px; }
+  .clock { font: 600 20px var(--mono); color: #eaf6ff; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
+  .pill { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line2); font-size: 13px; color: var(--cy); white-space: nowrap; background: rgba(92, 242, 255, .08); }
+  .pill.lent { color: var(--warn); border-color: rgba(255, 195, 77, .6); background: rgba(255, 195, 77, .1); }
+  .pill.done { color: var(--ok); border-color: rgba(62, 230, 160, .6); background: rgba(62, 230, 160, .1); }
+  /* ---------- 面板 ---------- */
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; position: relative; backdrop-filter: none; }
+  .panel::before, .panel::after { content: ""; position: absolute; width: 14px; height: 14px; border: 2px solid var(--cy); pointer-events: none; opacity: .8; }
+  .panel::before { left: -1px; top: -1px; border-right: none; border-bottom: none; border-radius: 10px 0 0 0; }
+  .panel::after { right: -1px; bottom: -1px; border-left: none; border-top: none; border-radius: 0 0 10px 0; }
+  .ph { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; font-size: 12px; letter-spacing: 2px; color: var(--mu); border-bottom: 1px solid var(--line); text-transform: uppercase; }
+  .ph b { color: #cfe9ff; letter-spacing: 1px; font-weight: 600; }
+  .ph .grow { flex: 1; }
+  .main { display: grid; grid-template-columns: 320px minmax(0, 1fr) 380px; grid-template-rows: minmax(0, 1fr) 250px; grid-template-areas: "meters center flow" "dock center flow"; gap: 10px; min-height: 0; }
+  #meters { grid-area: meters; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  #flow { grid-area: flow; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  #world, #media { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; transition: none; }
+  .big { grid-area: center; } .dock { grid-area: dock; }
+  /* ---------- 仪表 ---------- */
+  .gauges { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; }
+  .g { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 6px; background: rgba(4, 12, 22, .6); }
+  .g .k { font-size: 12px; color: var(--mu); letter-spacing: 1px; }
+  .g .v { font: 600 26px/1.1 var(--mono); color: #eaf6ff; font-variant-numeric: tabular-nums; text-shadow: 0 0 10px rgba(92, 242, 255, .35); }
+  .g .v small { font-size: 12px; color: var(--mu); margin-left: 3px; font-weight: 400; }
+  .g .s { font: 11px var(--mono); color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .g svg { display: block; width: 100%; height: 30px; margin-top: 4px; }
+  .g.hot .v { color: var(--warn); }
+  .ledger { flex: 1; min-height: 0; overflow: hidden; padding: 4px 10px 10px; }
+  .lr { display: grid; grid-template-columns: minmax(0, 1fr) 64px; align-items: center; gap: 2px 8px; padding: 5px 0 3px; border-bottom: 1px dashed rgba(92, 242, 255, .1); }
+  .lr .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .lr .n i { color: var(--mu); font-style: normal; font-size: 11px; margin-left: 4px; }
+  .lr .m { font: 12px var(--mono); text-align: right; color: #eaf6ff; }
+  .lr .b { grid-column: 1 / 3; height: 4px; border-radius: 2px; background: rgba(92, 242, 255, .1); overflow: hidden; }
+  .lr .b i { display: block; height: 100%; background: linear-gradient(90deg, var(--cy2), var(--cy)); box-shadow: 0 0 8px rgba(92, 242, 255, .5); }
+  .muted { color: var(--mu); }
+  /* ---------- 世界 ---------- */
+  .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 10px; position: relative; }
+  .stage svg { max-width: 100%; max-height: 100%; display: block; border-radius: 6px; box-shadow: 0 0 0 1px var(--line2), 0 0 40px rgba(43, 184, 255, .15); }
+  .empty { color: var(--mu); text-align: center; line-height: 2; }
+  .wfoot { display: flex; gap: 14px; align-items: center; min-height: 30px; padding: 4px 12px 6px; border-top: 1px solid var(--line); font-size: 13px; color: var(--mu); }
+  .wfoot .doing { color: #ffb4b4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wfoot .meter { width: 90px; height: 6px; border-radius: 3px; background: rgba(92, 242, 255, .1); overflow: hidden; flex: none; }
+  .wfoot .meter i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .4s ease; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .ring { animation: pulse 1s ease-in-out infinite; }
+  /* ---------- 流程 ---------- */
+  .pipe { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 12px 10px 8px; }
+  .st { border: 1px solid var(--line); border-radius: 8px; padding: 8px 4px 6px; text-align: center; background: rgba(4, 12, 22, .6); position: relative; }
+  .st .nm { font-size: 15px; font-weight: 600; color: #a9c4dc; }
+  .st .ms { font: 12px var(--mono); color: var(--mu); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .st:not(:last-child)::after { content: "›"; position: absolute; right: -9px; top: 50%; transform: translateY(-55%); color: var(--line2); font-size: 18px; }
+  .st.on { border-color: var(--cy); background: rgba(92, 242, 255, .12); box-shadow: 0 0 18px rgba(92, 242, 255, .35), inset 0 0 12px rgba(92, 242, 255, .15); }
+  .st.on .nm { color: #fff; text-shadow: 0 0 10px var(--cy); }
+  .now { margin: 0 10px 8px; padding: 8px 10px; border-radius: 8px; border: 1px dashed var(--line2); font-size: 13px; min-height: 38px; color: #ffd0d0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 0 10px 8px; }
+  .sum div { font: 12px var(--mono); color: var(--mu); text-align: center; }
+  .sum b { display: block; font-size: 16px; color: #eaf6ff; font-weight: 600; }
+  .log { flex: 1; min-height: 0; overflow: hidden; padding: 0 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .ev { border-left: 2px solid var(--line2); padding: 3px 0 3px 8px; font-size: 13px; }
+  .ev .t { color: #dcecff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ev .t em { font-style: normal; color: var(--mu); }
+  .ev .bars { display: flex; height: 5px; margin-top: 4px; border-radius: 3px; overflow: hidden; background: rgba(92, 242, 255, .07); }
+  .ev .bars i { display: block; height: 100%; }
+  .ev .d { font: 11px var(--mono); color: var(--mu); margin-top: 2px; }
+  .ev.ag { border-left-color: var(--vi); } .ev.ag .t { color: #d8d0ff; }
+  .ev.ok { border-left-color: var(--ok); } .ev.bad { border-left-color: var(--bad); } .ev.lend { border-left-color: var(--warn); }
+  .key { display: flex; gap: 10px; padding: 0 10px 8px; font-size: 11px; color: var(--mu); }
+  .key i { display: inline-block; width: 10px; height: 6px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+  /* ---------- 你的小窗 ---------- */
+  .mtools { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .mtools input { flex: 1; min-width: 0; height: 28px; border-radius: 6px; border: 1px solid var(--line2); background: rgba(2, 8, 16, .8); color: var(--tx); padding: 0 8px; font: 12px var(--sans); }
+  button { height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line2); background: rgba(92, 242, 255, .1); color: #dff7ff; font: 12px var(--sans); cursor: pointer; white-space: nowrap; }
+  button:hover { background: rgba(92, 242, 255, .22); }
+  button.pri { background: linear-gradient(180deg, #31d3ff, #1a8fd6); border-color: #6fe6ff; color: #02121f; font-weight: 700; }
+  button.warn { border-color: rgba(255, 90, 106, .7); background: rgba(255, 90, 106, .14); color: #ffd6da; }
+  .mbox { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #000; border-radius: 0 0 10px 10px; overflow: hidden; position: relative; }
+  .mbox video, .mbox audio, .mbox webview { width: 100%; height: 100%; display: block; background: #000; border: 0; }
+  .mbox audio { height: 54px; width: 92%; }
+  .mbox .mnote { position: absolute; left: 8px; top: 8px; right: 8px; padding: 4px 8px; border-radius: 6px; background: rgba(255, 195, 77, .16); border: 1px solid rgba(255, 195, 77, .5); color: #ffe2a6; font-size: 12px; }
+  /* 点不到的时候（AI 在做），你的小窗、按钮看着也是「看得见、点不到」 */
+  body.through button, body.through input { opacity: .55; }
+  /* ---------- 借鼠标、做完了 ---------- */
+  .banner { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); display: none; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 12px; z-index: 5;
+    background: rgba(28, 20, 4, .92); border: 1px solid rgba(255, 195, 77, .7); box-shadow: 0 0 40px rgba(255, 195, 77, .25); font-size: 15px; color: #ffe8b8; }
+  .banner.done { background: rgba(4, 26, 18, .92); border-color: rgba(62, 230, 160, .7); box-shadow: 0 0 40px rgba(62, 230, 160, .22); color: #c9ffe8; }
+  .banner.idle { background: rgba(6, 18, 32, .92); border-color: var(--line2); box-shadow: 0 0 40px rgba(92, 242, 255, .18); color: #cfeeff; }
+  body.lent .banner.lend, body.hold .banner.done, body.idle .banner.idle { display: flex; }
+  .bot { display: flex; align-items: center; gap: 18px; padding: 0 6px; font-size: 12px; color: var(--mu); white-space: nowrap; overflow: hidden; }
+  .bot b { color: #bfe9ff; font-weight: 600; }
+  /* ---------- 收起：右下角一小块 ---------- */
+  .mini { display: none; height: 100%; flex-direction: column; gap: 8px; padding: 12px 14px; }
+  body.small .app { display: none; } body.small .mini { display: flex; } body.small .banner { display: none !important; }
+  body.small { background: rgba(6, 16, 28, .98); border: 1px solid var(--line2); }
+  .mini .mt { display: flex; align-items: center; gap: 8px; font-weight: 700; color: #eaf6ff; }
+  .mini .mg { font-size: 13px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini .mb { display: flex; gap: 8px; margin-top: auto; }
+  .mini .mb button { flex: 1; height: 34px; font-size: 13px; }
+  @media (max-width: 1500px) { .main { grid-template-columns: 280px minmax(0, 1fr) 320px; } }
+  @media (prefers-reduced-motion: reduce) { .top::after, .logo::after, .ring { animation: none; } .wfoot .meter i { transition: none; } }
+</style></head>
+<body class="through">
+<div class="app">
+  <header class="top panel">
+    <span class="logo" aria-hidden="true"></span>
+    <span class="brand">捞小智<small>控制大屏</small></span>
+    <span class="goal" id="goal">等着派活…</span>
+    <span class="clock" id="clock">00:00</span>
+    <span class="pill" id="pill">在做</span>
+  </header>
+  <div class="main">
+    <section id="meters" class="panel" aria-label="这台电脑">
+      <div class="ph"><b>这台电脑</b><span class="grow"></span><span id="gpuName"></span></div>
+      <div class="gauges">
+        <div class="g" id="gCpu"><div class="k">CPU</div><div class="v"><span>--</span><small>%</small></div><svg viewBox="0 0 60 30" preserveAspectRatio="none"><polyline fill="none" stroke="#5cf2ff" stroke-width="1.5" vector-effect="non-scaling-stroke" points=""/></svg><div class="s"></div></div>
+        <div class="g" id="gGpu"><div class="k">显卡</div><div class="v"><span>--</span><small>%</small></div><svg viewBox="0 0 60 30" preserveAspectRatio="none"><polyline fill="none" stroke="#a99bff" stroke-width="1.5" vector-effect="non-scaling-stroke" points=""/></svg><div class="s"></div></div>
+        <div class="g" id="gVram"><div class="k">显存</div><div class="v"><span>--</span><small>G</small></div><svg viewBox="0 0 60 30" preserveAspectRatio="none"><polyline fill="none" stroke="#3ee6a0" stroke-width="1.5" vector-effect="non-scaling-stroke" points=""/></svg><div class="s"></div></div>
+        <div class="g" id="gRam"><div class="k">内存</div><div class="v"><span>--</span><small>G</small></div><svg viewBox="0 0 60 30" preserveAspectRatio="none"><polyline fill="none" stroke="#ffc34d" stroke-width="1.5" vector-effect="non-scaling-stroke" points=""/></svg><div class="s"></div></div>
+      </div>
+      <div class="ph"><b>谁占了内存</b><span class="grow"></span><span id="ledSum"></span></div>
+      <div class="ledger" id="ledger"><div class="muted">看一下就有…</div></div>
+    </section>
+    <section id="world" class="panel big" aria-label="世界引擎眼里的画面">
+      <div class="ph"><b id="wTitle">世界引擎眼里的画面</b><span class="grow"></span><span id="wState"></span><button id="swap" title="中间换成你的小窗看大的">换着看</button></div>
+      <div class="stage" id="stage"><div class="empty">还没看屏幕<br><span class="muted">AI 一开始做，这里画出它眼里的软件：红圈是正要点的地方，青色的线是它的鼠标走过的路</span></div></div>
+      <div class="wfoot"><span class="meter" title="看懂了多少"><i id="wBar"></i></span><span id="wPct">--</span><span class="doing" id="wDoing"></span></div>
+    </section>
+    <section id="flow" class="panel" aria-label="分析流程">
+      <div class="ph"><b>分析流程</b><span class="grow"></span><span id="fSteps">0 下</span></div>
+      <div class="pipe">
+        <div class="st" data-s="look"><div class="nm">看</div><div class="ms" id="msLook">--</div></div>
+        <div class="st" data-s="think"><div class="nm">想</div><div class="ms" id="msThink">--</div></div>
+        <div class="st" data-s="act"><div class="nm">做</div><div class="ms" id="msAct">--</div></div>
+        <div class="st" data-s="settle"><div class="nm">等画面</div><div class="ms" id="msSettle">--</div></div>
+      </div>
+      <div class="now" id="now">等着…</div>
+      <div class="sum"><div><b id="sThink">--</b>想</div><div><b id="sAct">--</b>手</div><div><b id="sWait">--</b>等画面</div><div><b id="sOther">--</b>其他</div></div>
+      <div class="key"><span><i style="background:#ffc34d"></i>认字</span><span><i style="background:#a99bff"></i>想</span><span><i style="background:#5cf2ff"></i>手</span><span><i style="background:#3ee6a0"></i>等画面</span></div>
+      <div class="log" id="log"></div>
+    </section>
+    <section id="media" class="panel dock" aria-label="你的小窗">
+      <div class="mtools"><button id="mFile" title="放这台电脑上的视频或音乐">放本机视频 / 音乐</button><input id="mUrl" placeholder="或者输入网址，回车打开" spellcheck="false"><button id="mClose" title="关掉小窗里的东西">关掉</button></div>
+      <div class="mbox" id="mbox"><div class="empty">你的小窗<br><span class="muted">动一下鼠标借过来，放个视频、听首歌；AI 在下面接着干活，互不影响</span></div></div>
+    </section>
+  </div>
+  <footer class="bot"><span><b>动一下鼠标</b> = 借走鼠标（AI 停在原地，不记你做了什么）</span><span><b>连按两下 Esc</b> = 整个停下</span><span>这一屏 AI 自己看不见</span><span class="grow"></span><span id="botR"></span></footer>
+</div>
+<div class="banner lend" role="alert"><span>鼠标借给你了：AI 停在原地等你</span><button class="pri" data-op="giveBack">还给它，接着做</button><button data-op="smallOn" title="缩到右下角，去用别的软件">收起</button><button class="warn" data-op="stop">不用做了</button></div>
+<div class="banner idle" role="status"><span>AI 没在动鼠标（在想下一件，或者刚做完）：大屏一会儿自己关</span><button data-op="close">现在就关</button></div>
+<div class="banner done" role="status"><span id="doneTx">AI 做完了</span><button class="pri" data-op="close">关掉大屏</button></div>
+<div class="mini">
+  <div class="mt"><span class="logo" style="width:20px;height:20px" aria-hidden="true"></span><span id="miniT">鼠标借给你了</span></div>
+  <div class="mg" id="miniG"></div>
+  <div class="mg" id="miniS">AI 停在原地，等你还给它</div>
+  <div class="mb"><button class="pri" data-op="giveBack">还给它</button><button data-op="smallOff">展开大屏</button></div>
+</div>
+<script src="mindsvg.js"></script>
+<script>
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const esc = window.lgMindSvg.esc;
+  const D = window.lgDash || { call: async () => null, on: () => {} };
+  const S = { open: false, lent: false, small: false, hold: false, task: null, t0: 0, steps: 0, sum: { think: 0, act: 0, wait: 0, settle: 0, read: 0 }, phase: "", trail: [], trailKey: "", mind: null, media: null, mediaMuted: false, swapped: false, lastStep: null };
+  const fmtS = (ms) => (ms == null ? "--" : ms < 1000 ? Math.round(ms) + "ms" : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + "s");
+  // ---------- 曲线 ----------
+  const hist = { cpu: [], gpu: [], vram: [], ram: [] };
+  function spark(id, key, v, max) {
+    const a = hist[key]; a.push(v == null ? null : Math.max(0, Math.min(1, v / (max || 100)))); if (a.length > 60) a.shift();
+    const pts = a.map((y, i) => (y == null ? null : `${(i * 60) / 59},${(30 - y * 28 - 1).toFixed(1)}`)).filter(Boolean).join(" ");
+    $(`#${id} polyline`).setAttribute("points", pts);
+  }
+  function gauge(id, val, sub, hot) { const g = $("#" + id); g.querySelector(".v span").textContent = val; g.querySelector(".s").textContent = sub || ""; g.classList.toggle("hot", !!hot); }
+  // ---------- 状态 ----------
+  function paintState() {
+    document.body.classList.toggle("lent", S.lent);
+    document.body.classList.toggle("small", S.small);
+    document.body.classList.toggle("hold", S.hold);
+    document.body.classList.toggle("through", !S.lent && !S.hold && !!S.task);
+    document.body.classList.toggle("idle", !S.lent && !S.hold && !S.task && S.steps > 0);
+    const p = $("#pill");
+    p.className = "pill" + (S.lent ? " lent" : S.hold || (!S.task && S.steps) ? " done" : "");
+    p.textContent = S.lent ? "鼠标借给你了" : S.hold ? "做完了" : S.task ? "在做" : S.steps ? "等下一件" : "等着";
+    if (S.task) $("#goal").innerHTML = `正在做：<b>${esc(S.task.goal)}</b>${S.task.scope ? `<span>· ${esc(S.task.scope)}</span>` : ""}`;
+    $("#miniT").textContent = S.lent ? "鼠标借给你了" : "AI 在做";
+    $("#miniG").textContent = S.task ? S.task.goal : "";
+    muteForAi();
+  }
+  // ---------- 它眼里的样子 ----------
+  let mindQ = null;
+  // 鼠标走过的路：每一份都记（画是一帧画一次，来得快的几份并成一次画）
+  function track(m) {
+    const key = (m.app || "") + "|" + (m.title || "") + "|" + m.w + "x" + m.h;
+    if (key !== S.trailKey) { S.trailKey = key; S.trail = []; }
+    if (m.cursor && Number.isFinite(+m.cursor.x)) { const l = S.trail[S.trail.length - 1]; if (!l || Math.hypot(l.x - m.cursor.x, l.y - m.cursor.y) > 3) { S.trail.push({ x: +m.cursor.x, y: +m.cursor.y }); if (S.trail.length > 28) S.trail.shift(); } }
+  }
+  function drawMind() {
+    mindQ = null;
+    const m = S.mind; if (!m) return;
+    $("#stage").innerHTML = window.lgMindSvg.svg(m, { trail: S.trail });
+    const pct = Math.max(0, Math.min(100, Math.round(+m.score || 0)));
+    $("#wBar").style.width = pct + "%"; $("#wPct").textContent = "看懂了 " + pct + "%";
+    $("#wTitle").textContent = `世界引擎眼里的「${m.title || m.app || "这个窗口"}」`;
+    $("#wState").textContent = m.state || "";
+    $("#wDoing").textContent = m.doing && m.doing.label ? "正要：" + m.doing.label : m.say || m.memory || "";
+  }
+  // ---------- 流程 ----------
+  const STAGE = { start: "look", decide: "look", pause: "look", opening: "look", think: "think", act: "act", settle: "settle" };
+  function phase(e) {
+    S.phase = e.phase;
+    const s = e.phase === "paused" ? "" : STAGE[e.phase] || "";
+    document.querySelectorAll(".st").forEach((el) => el.classList.toggle("on", el.dataset.s === s));
+    const tx = e.phase === "paused" ? "鼠标借给你了：停在原地" : e.phase === "think" ? "本机看图模型在想下一下…" : e.phase === "act" ? "动手…" : e.phase === "settle" ? (e.listen ? "听：放出来没有…" : "等画面停稳…") : e.phase === "start" ? "看屏幕，找到要用的软件…" : e.modal ? "先关弹窗…" : e.watch ? "看一眼视频在示范什么…" : "看这一帧…";
+    if (!S.intentAt || Date.now() - S.intentAt > 1200 || e.phase !== "act") $("#now").textContent = tx;
+  }
+  function addEv(cls, html) {
+    const el = document.createElement("div"); el.className = "ev " + cls; el.innerHTML = html;
+    const L = $("#log"); L.insertBefore(el, L.firstChild);
+    while (L.children.length > 40) L.removeChild(L.lastChild);
+  }
+  function step(e) {
+    S.steps = Math.max(S.steps, e.n || S.steps + 1); S.lastStep = e;
+    $("#fSteps").textContent = S.steps + " 下";
+    $("#msLook").textContent = fmtS(e.wait); $("#msThink").textContent = fmtS(e.think); $("#msAct").textContent = fmtS(e.act); $("#msSettle").textContent = fmtS(e.settle);
+    S.sum.think += e.think || 0; S.sum.act += e.act || 0; S.sum.settle += e.settle || 0; S.sum.read += e.wait || 0;
+    $("#sThink").textContent = fmtS(S.sum.think); $("#sAct").textContent = fmtS(S.sum.act); $("#sWait").textContent = fmtS(S.sum.settle + S.sum.read);
+    const tot = Math.max(1, (e.wait || 0) + (e.think || 0) + (e.act || 0) + (e.settle || 0));
+    const bar = (v, c) => `<i style="width:${((100 * (v || 0)) / tot).toFixed(1)}%;background:${c}"></i>`;
+    const where = e.model && e.model.where ? ` · 模型在${esc(e.model.where)}${e.model.slow ? "（" + esc(e.model.slow) + "）" : ""}` : "";
+    addEv(/没反应|没做成/.test(e.effect || "") ? "bad" : "", `<div class="t">#${e.n || S.steps} ${esc(e.said || "")} <em>→ ${esc(e.effect || "")}</em></div><div class="bars">${bar(e.wait, "#ffc34d")}${bar(e.think, "#a99bff")}${bar(e.act, "#5cf2ff")}${bar(e.settle, "#3ee6a0")}</div><div class="d">认字 ${fmtS(e.wait)} · 想 ${fmtS(e.think)} · 手 ${fmtS(e.act)} · 等画面 ${fmtS(e.settle)}${e.why ? "（" + esc(e.why) + "）" : ""}${where}</div>`);
+  }
+  function task(e) {
+    if (e.on) {
+      S.task = { goal: e.goal || "", scope: e.scope || "", media: !!e.media }; S.t0 = e.t || Date.now(); S.sum = { think: 0, act: 0, wait: 0, settle: 0, read: 0 }; S.steps = 0;
+      addEv("ag", `<div class="t">派下来：${esc(e.goal || "")}${e.scope ? ` <em>· 在「${esc(e.scope)}」里</em>` : ""}</div>${e.prep ? `<div class="d">准备 ${fmtS(e.prep)}（开世界引擎、看图模型）</div>` : ""}`);
+    } else {
+      const T = e.timing || {};
+      $("#sOther").textContent = fmtS(T.otherMs);
+      addEv(e.ok ? "ok" : "bad", `<div class="t">${e.ok ? "做到了" : "没做成：" + esc(e.why || e.code || "")}</div><div class="d">一共 ${fmtS(e.ms)} · ${e.acts || 0} 下${T.pausedMs ? ` · 借走鼠标 ${fmtS(T.pausedMs)}` : ""}</div>`);
+      $("#doneTx").textContent = e.ok ? `AI 做完了：${S.task ? S.task.goal : ""}` : `AI 没做成：${e.why || e.code || ""}`;
+      S.task = null; $("#now").textContent = e.ok ? "做到了" : "停下了";
+      document.querySelectorAll(".st").forEach((el) => el.classList.remove("on"));
+    }
+    paintState();
+  }
+  function agent(e) {
+    if (e.type === "think" && e.ms != null) addEv("ag", `<div class="t">大模型想了 ${fmtS(e.ms)}${e.round ? ` <em>· 第 ${e.round} 轮</em>` : ""}${e.tools ? ` <em>· 要用 ${+e.tools || 0} 个工具</em>` : ""}</div>`);
+    else if (e.type === "tool" && e.say) addEv("ag", `<div class="t">${esc(e.say)}${e.ms != null ? ` <em>· ${fmtS(e.ms)}</em>` : ""}</div>`);
+  }
+  // ---------- 你的小窗 ----------
+  function mediaClear() { const b = $("#mbox"); b.innerHTML = '<div class="empty">你的小窗<br><span class="muted">动一下鼠标借过来，放个视频、听首歌；AI 在下面接着干活，互不影响</span></div>'; S.media = null; D.call("media", { on: false }).catch(() => {}); }
+  function mediaEl() { return S.media && S.media.el; }
+  // AI 在听电脑的声音（放歌这类事）：你的小窗先静音，免得它把你的视频当成它放出来的
+  function muteForAi() {
+    const el = mediaEl(); if (!el) return;
+    const need = !!(S.task && S.task.media);
+    if ("muted" in el) el.muted = need ? true : !!S.media.userMuted;
+    else if (el.setAudioMuted) { try { el.setAudioMuted(need); } catch (e) {} }
+    let n = $("#mbox .mnote");
+    if (need && !n) { n = document.createElement("div"); n.className = "mnote"; n.textContent = "AI 在听电脑的声音（放歌这类事）：你的小窗先静音，做完自己恢复"; $("#mbox").appendChild(n); }
+    if (!need && n) n.remove();
+  }
+  async function openFile() {
+    let r = null; try { r = await D.call("pickMedia"); } catch (e) { return; }
+    if (!r || !r.url) return;
+    const b = $("#mbox"); b.innerHTML = "";
+    const el = document.createElement(r.audio ? "audio" : "video"); el.controls = true; el.autoplay = true; el.src = r.url; el.title = r.name || "";
+    el.addEventListener("play", () => D.call("media", { on: true }).catch(() => {}));
+    el.addEventListener("pause", () => D.call("media", { on: false }).catch(() => {}));
+    el.addEventListener("ended", () => D.call("media", { on: false }).catch(() => {}));
+    el.addEventListener("volumechange", () => { if (!(S.task && S.task.media)) S.media.userMuted = el.muted; });
+    b.appendChild(el); S.media = { el, kind: "file", userMuted: false }; muteForAi();
+  }
+  function openUrl(u) {
+    u = String(u || "").trim(); if (!u) return;
+    if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+    const b = $("#mbox"); b.innerHTML = "";
+    const wv = document.createElement("webview"); wv.setAttribute("src", u); wv.setAttribute("partition", "persist:lg-dash-media");   // 不给 allowpopups：网页弹不出新窗口
+    b.appendChild(wv); S.media = { el: wv, kind: "web" }; D.call("media", { on: true }).catch(() => {}); muteForAi();
+  }
+  $("#mFile").onclick = openFile;
+  $("#mUrl").addEventListener("keydown", (e) => { if (e.key === "Enter") openUrl(e.target.value); });
+  $("#mClose").onclick = mediaClear;
+  $("#swap").onclick = () => { S.swapped = !S.swapped; $("#world").className = "panel " + (S.swapped ? "dock" : "big"); $("#media").className = "panel " + (S.swapped ? "big" : "dock"); if (S.mind) drawMind(); };
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-op]"); if (!b) return;
+    const op = b.dataset.op;
+    if (op === "giveBack") D.call("giveBack").catch(() => {});
+    else if (op === "stop") D.call("stop").catch(() => {});
+    else if (op === "close") D.call("close").catch(() => {});
+    else if (op === "smallOn") D.call("small", { on: true }).catch(() => {});
+    else if (op === "smallOff") D.call("small", { on: false }).catch(() => {});
+  });
+  // ---------- 计时 ----------
+  setInterval(() => { if (!S.task) return; const s = Math.floor((Date.now() - S.t0) / 1000); $("#clock").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }, 500);
+  // ---------- 收消息 ----------
+  D.on((m) => {
+    if (!m || typeof m !== "object") return;
+    if (m.k === "state") { S.open = m.open; S.lent = !!m.lent; S.small = !!m.small; S.hold = !!m.hold; quietTask(m.task); paintState(); }
+    else if (m.k === "meters") {
+      if (m.cpu != null) { gauge("gCpu", m.cpu, os(), m.cpu >= 90); spark("gCpu", "cpu", m.cpu, 100); }
+      if (m.ram) { gauge("gRam", m.ram.used.toFixed(1), `共 ${m.ram.total}G · ${m.ram.pct}%`, m.ram.pct >= 90); spark("gRam", "ram", m.ram.pct, 100); }
+    }
+    else if (m.k === "gpu") {
+      const g = (m.list || [])[0];
+      if (!g) { gauge("gGpu", "--", "看不到（不是 NVIDIA 显卡）"); gauge("gVram", "--", ""); return; }
+      $("#gpuName").textContent = String(g.name || "").replace(/NVIDIA |GeForce /g, "");
+      gauge("gGpu", g.util == null ? "--" : Math.round(g.util), `${g.temp != null ? g.temp + "℃" : ""}${g.power != null ? " · " + Math.round(g.power) + "W" : ""}`, g.util >= 95); spark("gGpu", "gpu", g.util, 100);
+      gauge("gVram", g.used != null ? (+g.used).toFixed(1) : "--", `共 ${g.vram}G`, g.vram && g.used / g.vram >= 0.92); spark("gVram", "vram", g.used, g.vram || 1);
+    }
+    else if (m.k === "procs") {
+      const L = m.list || [], max = Math.max(1, ...L.map((x) => x.mb)), tot = L.reduce((n, x) => n + x.mb, 0);
+      $("#ledSum").textContent = tot ? "共 " + (tot >= 1024 ? (tot / 1024).toFixed(1) + "G" : tot + "M") : "";
+      $("#ledger").innerHTML = L.length ? L.map((x) => `<div class="lr"><span class="n">${esc(x.label)}${x.n > 1 ? `<i>×${x.n}</i>` : ""}</span><span class="m">${x.mb >= 1024 ? (x.mb / 1024).toFixed(1) + " G" : x.mb + " M"}</span><span class="b"><i style="width:${((100 * x.mb) / max).toFixed(1)}%"></i></span></div>`).join("") : '<div class="muted">看不到（不是 Windows）</div>';
+    }
+    else if (m.k === "mind") { if (!m.d) return; S.mind = m.d; track(m.d); if (!mindQ) mindQ = requestAnimationFrame(drawMind); }
+    else if (m.k === "intent") { const ev = m.d || {}; if (ev.op === "show" && ev.text) { S.intentAt = Date.now(); $("#now").textContent = "正要：" + ev.text; } }
+    else if (m.k === "bar") { $("#botR").textContent = m.d ? String(m.d).slice(0, 60) : ""; }
+    else if (m.k === "lend") { S.lent = !!m.on; addEv("lend", `<div class="t">${m.on ? "你借走了鼠标：AI 停在原地" : `鼠标还回来了（借了 ${fmtS(m.ms)}），接着做`}</div>`); paintState(); }
+    else if (m.k === "flow") {
+      const e = m.e || {};
+      if (e.k === "phase") phase(e);
+      else if (e.k === "step") step(e);
+      else if (e.k === "task") task(e);
+    }
+    else if (m.k === "agent") agent(m.e || {});
+  });
+  function os() { return navigator.hardwareConcurrency ? navigator.hardwareConcurrency + " 个核心" : ""; }
+  // 大屏开着时又派了活（或者页面晚一步才开好）：只把「正在做什么」对上，日志里那一条由 flow 的 task 事件写
+  function quietTask(t) { if (t && !S.task) { S.task = { goal: t.goal || "", scope: t.scope || "", media: !!t.media }; S.t0 = t.at || Date.now(); } }
+  D.call("hello").then((st) => { if (st) { S.lent = !!st.lent; S.small = !!st.small; S.hold = !!st.hold; quietTask(st.task); paintState(); } }).catch(() => {});
+</script>
+</body></html>

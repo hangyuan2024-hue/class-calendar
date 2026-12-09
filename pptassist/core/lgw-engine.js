@@ -1,4 +1,4 @@
-// 世界引擎 lg-world 1.1.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 世界引擎 lg-world 1.2.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 "use strict";
 // 世界引擎：画面（视频流的每一帧）、声音、旁路信息（窗口列表、无障碍树）、自己的操作进来，
 // 维护一个持续存在的「世界」——屏幕上每样东西是一个实体，有稳定的编号、外观、几何、状态、运动、动画、物理特性、声音。
@@ -12,7 +12,7 @@ const { Ear } = require("./lgw-audio");
 const { inferRoles, nameOf } = require("./lgw-roles");
 const Rd = require("./lgw-render");
 
-const SCHEMA = "lg.world/1", VERSION = "1.1.0";
+const SCHEMA = "lg.world/1", VERSION = "1.2.0";
 const LEAF = new Set(["text", "icon", "image", "line", "unknown"]);
 const PUBLIC = ["id", "kind", "role", "name", "parent", "z", "box", "style", "text", "look", "value", "state", "motion", "anim", "flow", "physics", "sound", "src", "conf", "born", "seen", "changed", "ext"];
 // 动静分流（每个实体各管各的）：一块大东西在 onMs 里换了 onN 次以上样子、而且几乎每次都是新样子 → 流（stream：在播放的视频、直播）；
@@ -116,7 +116,9 @@ function createEngine(opt = {}) {
     // 被区域切开的（只看到一部分）不算数：它们整个在区域外还有，下次它们自己变了再看
     // 流（在播放的画面）里面切出来的不算东西（是视频里的画面，掩掉）；流自己按框认
     const streams = [...ents.values()].filter((e) => e.flow && e.flow.kind === "stream");
-    const masked = (b) => streams.some((s) => U.iarea(s.box, b) >= 0.6 * U.area(b) && U.area(s.box) > U.area(b) * 1.2);
+    // 不看的地方（调用方画的轨迹、红圈、小窗）：里面切出来的不算东西，原来认出来的留着（盖着的时候看不到它变没变）
+    const ext = (cv && cv.mask) || [];
+    const masked = (b) => streams.some((s) => U.iarea(s.box, b) >= 0.6 * U.area(b) && U.area(s.box) > U.area(b) * 1.2) || ext.some((m) => U.iarea(m, b) >= 0.5 * U.area(b));
     const props = seg.items.filter((i) => !i.touch && !masked(i.box)).map((i) => propose(i, whole));
     // 原有的哪些归这次重看管：小东西大半在区域里；大的（面板、控件）整个在区域里、而且没贴着区域的边（贴边的会被当成切开的丢掉）
     const cut = (b) => (b.x <= R.x && R.x > 0) || (b.y <= R.y && R.y > 0) || (b.x + b.w >= R.x + R.w && R.x + R.w < W) || (b.y + b.h >= R.y + R.h && R.y + R.h < H);
@@ -128,11 +130,11 @@ function createEngine(opt = {}) {
     // 已经有东西的地方（边上差一两像素的抗锯齿）不算漏
     const leaves = [...ents.values()].filter((e) => e.kind !== "unknown" && e.kind !== "cursor" && e.id !== 1 && e.kind !== "panel" && e.kind !== "window" && U.inter(e.box, R)).map((e) => U.grow(e.box, 2, W, H));
     //   只有一格宽的长条是两块东西交界处格子对不齐，不算
-    const unk = fid.gaps.filter((g) => g.box.w >= 2 * fid.cell && g.box.h >= 2 * fid.cell && g.cells >= 3 && !leaves.some((b) => U.iarea(b, g.box) >= 0.6 * U.area(g.box))).map((g) => {
+    const unk = fid.gaps.filter((g) => g.box.w >= 2 * fid.cell && g.box.h >= 2 * fid.cell && g.cells >= 3 && !masked(g.box) && !leaves.some((b) => U.iarea(b, g.box) >= 0.6 * U.area(g.box))).map((g) => {
       const b = g.box;
       return { kind: "unknown", box: b, style: { ink: meanColor(b), fill: surfaceAt(b), density: 1 }, look: { hash: U.dhash(cv.px, W, b), thumb: U.thumb(cv.px, W, b) }, conf: 0.3 };
     });
-    const oldU = [...ents.values()].filter((e) => e.kind === "unknown" && (whole || U.iarea(e.box, R) >= 0.6 * U.area(e.box)));
+    const oldU = [...ents.values()].filter((e) => e.kind === "unknown" && !masked(e.box) && (whole || U.iarea(e.box, R) >= 0.6 * U.area(e.box)));
     reconcile(tick, oldU, unk, t);
     if (whole) stats.fidelity = fid.score;
   }

@@ -36,7 +36,7 @@ const MIND = require("./mind");             // 右下角「它眼里的样子」
 const EYE = require("./world-eye");          // 世界之眼：视频流 → 世界引擎（lg-world，接口 lg.world/1）
 const LGD = require("./lgd-index");          // 通话字典（lg.dict/2，整套系统的底层交互语言）：大模型只派任务 {goal, scope, done_condition}，本机 30 毫秒一拍看着做
 const MODELEYE = require("./model-eye");    // 世界引擎的识字插件（PP-OCRv5 手机版识别模型，装了就用；没装用 Windows 自带的 OCR）
-const VLMB = require("./vlm-brain");         // 决策大脑：本地视觉语言模型（UI-TARS-2B / Qwen-VL），认出「描述的是哪一个」、自己挑下一下
+const VLMB = require("./vlm-brain");         // 决策大脑：本机看图模型（Qwen3-VL-4B）看截图 + 世界引擎这一帧（#编号），认出「描述的是哪一个」、自己挑下一下
 
 const STR = { type: "string" }, INT = { type: "integer" }, NUM = { type: "number" };
 
@@ -116,7 +116,7 @@ function create(o = {}) {
   const workdir = () => { const d = typeof o.workdir === "function" ? o.workdir() : o.workdir || path.join(os.homedir(), "Documents", "捞小智工作区"); fs.mkdirSync(d, { recursive: true }); return d; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const GRANT_MS = o.grantMs || 10 * 60e3;
-  let grantUntil = 0, stopped = false, lastUi = null, lastShot = null, lastTarget = null, steps = 0, idleT = null;
+  let grantUntil = 0, stopped = false, stopWhy = "", lastUi = null, lastShot = null, lastTarget = null, steps = 0, idleT = null;
   let visionBad = false, probes = 0, failFinds = 0, lookRef = null, toolsRef = null, lastWant = "", lastDebug = "";
   let lastOpen = null;   // 上一次点开的东西（点了谁、点之前那一眼、冒出来什么）：pc_back 一下关掉；之后找到了要的，记「点它能找到」
   const available = () => !!(drv && (!drv.available || drv.available()));
@@ -146,7 +146,8 @@ function create(o = {}) {
   let realCur = null, lastPt = null;   // lastPt：最后一次把鼠标送去的地方（点、移上去看），鼠标多半还停在那儿   // 驱动报回来的真实光标位置（hm 生成动作时会先把自己的位置挪到目标上，手滑过去要从真实位置起步）
   // 右下角「它眼里的样子」：看过屏幕就排一次更新（另一个线程算），动手时标出要点哪；o.mind === false 不开
   let toolDepth = 0;   // 正在做的工具（> 0 时小窗先不算，等做完）
-  const mind = MIND.create({ driver: drv, sight: () => (sightState ? sight : null), log, now, enabled: o.mind !== false, busy: () => toolDepth > 0, cursor: () => lastPt || realCur });
+  // 它眼里的样子：世界引擎开着（看着做的时候）就按世界引擎画，不然按慧眼画
+  const mind = MIND.create({ driver: drv, sight: () => (sightState ? sight : null), world: () => eye, log, now, enabled: o.mind !== false, busy: () => toolDepth > 0, cursor: () => lastPt || realCur });
   let mindHideT = null;
   // 最近是不是卡住了（找不到、点了没反应、不敢点）：老师这时候接手，多半是来帮忙的
   const trouble = { n: 0, why: "", at: 0 };
@@ -158,6 +159,15 @@ function create(o = {}) {
   }
   const hand = HAND.create({ driver: drv || {}, now, sleep, log,
     stuck: () => (trouble.n && now() - trouble.at < 120000 ? { n: trouble.n, why: trouble.why } : null),
+    // 借鼠标（宿主开着控制大屏）：老师一动不算接手，是借走鼠标——停在原地、世界之眼先不认老师屏幕上的东西；还回来接着做
+    borrowable: () => { try { return !!(o.borrowable && o.borrowable()); } catch (e) { return false; } },
+    onLend: (on, ms) => {
+      try { if (eye && eye.hold) eye.hold(on); } catch (e) {}
+      note("lend", { on: !!on, ...(ms ? { ms: Math.round(ms) } : {}) });
+      try { mind.say(on ? "鼠标借给你了：用完点「还给它」，我接着做" : "鼠标还回来了，接着做"); } catch (e) {}
+      try { o.onLend && o.onLend(!!on, ms || 0); } catch (e) {}
+      flow({ k: "lend", on: !!on, ms: Math.round(ms || 0) });
+    },
     // 老师做完了、看懂了：马上说出来（聊天里一句、小窗里一行），不等下一句话
     onUnderstood: (rep) => { const t = String(rep.understood || "").slice(0, 80); if (!t) return; try { mind.say("我明白了：" + t); } catch (e) {} if (rep.purpose && rep.purpose.kind === "help") { try { o.notify && o.notify("看你做完了，" + t); } catch (e) {} } }, sight: () => (sightState ? sight : null), cursor: () => realCur || hm.current(), lead: o.handLead, fast: o.handFast, memFile: () => path.join(sightDir(), "纠正.json") });
 
@@ -184,6 +194,8 @@ function create(o = {}) {
     if (diagBuf.length >= 30) diagFlush();
     else if (!diagT) { diagT = setTimeout(diagFlush, 3000); if (diagT.unref) diagT.unref(); }
   }
+  // 控制大屏（宿主画）：本机在做什么——派下来的活、现在在哪一段（看 → 想 → 做 → 等画面）、每一下花了多久、鼠标借没借走。只有种类和耗时，不带打的字
+  const flow = (e) => { if (!o.onFlow) return; try { o.onFlow({ t: now(), ...e }); } catch (x) {} };
   // 软件没响应：先等它缓过来，不往卡住的软件上再压鼠标键盘（压上去的输入会排队，等它一缓过来全涌进去）
   let aliveAt = 0;
   async function waitAlive() {
@@ -382,11 +394,11 @@ function create(o = {}) {
     return Promise.resolve().then(() => o.expShare.push(list)).then(() => { for (const x of list) pushedAt.set(x.app, t); log(`经验共享：交了 ${list.length} 个软件的经验`); note("exp-push", { apps: list.map((x) => x.app).join(",") }); return list.length; }).catch((e) => { log("经验共享：没交上（" + e.message + "）"); return 0; });
   }
   function idle() { clearTimeout(idleT); busyOn = false; try { mind.doing(null); } catch (e) {} clearTimeout(mindHideT); mindHideT = setTimeout(() => { try { mind.hide(); } catch (e) {} }, o.mindLinger || 60000); if (mindHideT.unref) mindHideT.unref(); earDown(); diagFlush(); try { expPull(); expPush(); } catch (e) {} hand.stop().catch(() => {}); if (sight) try { sight.flush(); } catch (e) {} if (drv && drv.idle) try { drv.idle(); } catch (e) {} }
-  function stop() { try { mind.hide(); mind.stop(); } catch (e) {} stopped = true; grantUntil = 0; stopWatch(); idle(); for (const p of running) try { kill(p); } catch (e) {} if (sight) try { sight.close(); } catch (e) {} }   // 停下：视频流也马上关（再动手时自己打开）
+  function stop(why) { try { mind.hide(); mind.stop(); } catch (e) {} stopped = true; stopWhy = String(why || "老师让停下（点了停下、连按两下 Esc，或者又说了一句话）"); note("stop", { why: stopWhy }); grantUntil = 0; stopWatch(); idle(); for (const p of running) try { kill(p); } catch (e) {} if (sight) try { sight.close(); } catch (e) {} }   // 停下：视频流也马上关（再动手时自己打开）
   // 新的一句话：「停下」只管上一件事
   // 黑板：字典程序里读出来的 $名字（跨软件、跨几次 pc_task 传参）。只在内存里，老师说下一句话时清掉
   const board = {};
-  function reset() { stopped = false; for (const k of Object.keys(board)) delete board[k]; }
+  function reset() { stopped = false; stopWhy = ""; for (const k of Object.keys(board)) delete board[k]; }
 
   // 像人一样动鼠标键盘(core/humanize.js):可整个关掉退回瞬移点按
   //   默认关：不要求像人，只要点得到、点得准、快（移过去 → 停一下让软件反应 → 按下松开）。o.humanize=true 才走曲线轨迹
@@ -476,6 +488,13 @@ function create(o = {}) {
       }
       // 手还在路上，注入器顺带报回：前台窗口收不到我们发的东西（管理员身份，Windows 拦着）。落点下面真是它（一个窗口只问一次）就不按了——
       //   按下去也会被悄悄扔掉，白点一下、白等画面变。只管鼠标：键盘上的播放、音量这类系统按键由 Windows 自己处理，照样管用
+      // 打字、按键：前面的软件是管理员身份运行的，Windows 把我们发的字悄悄扔掉——SendInput 照样回「送出去了」（返回值、错误码都看不出来）。
+      //   不能当成功接着打：照实停下，说清楚。音量、播放这类系统媒体键由 Windows 自己处理，照样管用
+      const kb = ev.some((e) => e.t === "text" || (e.t === "key" && e.down && !(e.vk >= 173 && e.vk <= 183)));
+      if (kb && r.fgUipi === 1 && r.selfElev !== 1) {
+        note("uipi", { kb: true, elev: r.fgElev });
+        throw Object.assign(new Error("前面这个软件是以管理员身份运行的：Windows 会把普通程序打的字、按的键悄悄扔掉（看起来打了，其实没进去）。可以关掉它、用普通方式重新打开；或者右键捞捞「以管理员身份运行」"), { code: "UIPI", halt: true });
+      }
       const mouse = ev.filter((e) => e.t === "move" || e.t === "moveq" || e.t === "down").pop();
       if (r.fgUipi === 1 && r.selfElev !== 1 && mouse && drv.hit) {
         let h = null; try { h = await drv.hit({ x: mouse.x, y: mouse.y }); } catch (e) { h = null; }
@@ -1794,7 +1813,7 @@ function create(o = {}) {
     if (!eye) {
       const vdir = () => { try { return o.visionDir || path.join(require("./modelstore").create({ app: "捞小智" }).dir(), "vision"); } catch (e) { return ""; } };
       const model = o.visionModel === false ? null : o.visionModel || MODELEYE.create({ dir: vdir, log });
-      eye = EYE.create({ driver: drv, retina: () => (sight ? sight.stream : null), sight: () => sight, now, log, fps: o.eyeFps || 30, model });
+      eye = EYE.create({ driver: drv, retina: () => (sight ? sight.stream : null), sight: () => sight, now, log, fps: o.eyeFps || 30, model, ...(o.eyeIdleMs != null ? { idleMs: o.eyeIdleMs } : {}) });
     }
     if (!eye.live()) { let okE = false; try { okE = await eye.start(); } catch (e) { log("世界之眼：开不了：" + e.message); } if (!okE) return null; }
     return eye;
@@ -1952,14 +1971,15 @@ function create(o = {}) {
       `开着的窗口：${wins.length ? wins.slice(0, 12).map(winLine).join("、") : "（没有）"}`,
       ...(front ? [`${winLine(front)}里看得到：`, pageText(v, front, o2.max || 1600) || "（还没认出东西）"] : [])].join("\n");
   }
-  function dictEnv(E, said) {
+  function dictEnv(E, said, tk) {
     let pend = null;
     // 现在是哪个软件：世界引擎里最前面那个窗口（系统给的窗口列表）；没有再问慧眼
     const appNow = () => { try { const v = E.view(); return (v.win && v.win.ext && v.win.ext.app) || (sight && sight.app()) || ""; } catch (e) { return ""; } };
     const scr = () => { const q = E.screen ? E.screen() : null; if (q) return q; const v = E.view(); return v.screen || { w: 1920, h: 1080 }; };
     const nrm = (p) => { const sc = scr(); return { x: Math.max(0, Math.min(1, p.x / sc.w)), y: Math.max(0, Math.min(1, p.y / sc.h)) }; };
     const lab = (a) => String((a && a.el && ((a.el.text && a.el.text.value) || a.el.name)) || "").slice(0, 16);
-    const mapErr = (e) => (e && e.code === "CANCELLED" ? { code: "DECLINED", why: "老师拦下了这一步" } : e && e.code === "INTERRUPTED" ? { code: "INTERRUPTED", why: e.message } : e && e.code === "GONE" ? { code: "NOT_FOUND", why: e.message } : null);
+    // 系统拦着（管理员身份的软件、锁屏、确认框）：再试也没用，这件事直接停（fatal），把原因原样交回去
+    const mapErr = (e) => (e && (e.code === "UIPI" || e.code === "INPUT_BLOCKED") ? { code: e.code, why: e.message, fatal: true } : e && e.code === "CANCELLED" ? { code: "DECLINED", why: "老师拦下了这一步" } : e && e.code === "PAUSED" ? { code: "PAUSED", why: e.message } : e && e.code === "INTERRUPTED" ? (() => { const w = hand.intrWhy() || hand.lastWhy(); return { code: "INTERRUPTED", why: e.message, ...(w ? { reason: w, brake: w.trigger === "brake" } : {}) }; })() : e && e.code === "GONE" ? { code: "NOT_FOUND", why: e.message } : null);
     // 边走边看：按世界引擎的编号盯着它（两条边往同一个方向挪才算挪；变大变小——亮起一圈、下面弹出历史——不算）
     const trackOf = (a) => {
       const id = a && a.el ? a.el.id : null; if (id == null) return null;
@@ -1984,27 +2004,37 @@ function create(o = {}) {
       };
     };
     return {
-      now, log, stopped: () => stopped,
+      // 停：老师让停的（点了停下、连按两下 Esc、又说了一句话），或者手认出来老师接手了（开头缓冲期过了以后）——这一拍就停，不等下一下动手才发现
+      now, log, stopped: () => stopped || !!hand.interrupted(),
+      stopWhy: () => { if (stopped) return stopWhy; const w = hand.intrWhy(); return w && w.trigger === "brake" ? "老师连按了两下 Esc" : "老师接手了"; },
+      // 老师借走了鼠标（控制大屏开着时老师一动）：执行器停在原地，不看、不想、不动手、不算时间
+      paused: () => !!hand.lent(),
+      onPause: (on, ms) => note("pause", { on: !!on, ...(ms ? { ms: Math.round(ms) } : {}) }),
+      onPhase: (ph, info) => flow({ k: "phase", phase: ph, media: !!info.media, listen: !!info.listen, modal: !!info.modal, watch: !!info.watch, acts: info.acts | 0 }),
       // 听：耳朵（core/ear.js，只听电脑自己放出的声音）听到的也算进世界——「有声音 来自 酷狗音乐」靠它
       // 窗口列表隔 0.3 秒刷一次，不等它回来（以前每一拍都等驱动回话：驱动在认字时，这一拍就跟着卡住）
-      world: async () => { if (E.freshWindows) E.freshWindows(300).catch(() => {}); const v = E.view(); try { const ac = ear.on() ? ear.active() : null; if (ac) v.sounds = [...(v.sounds || []), { source: ac.app, active: true, since: ac.since, ...(ac.told ? { what: ac.told } : {}) }]; } catch (e) {} return v; },
+      world: async () => { if (E.freshWindows) E.freshWindows(300).catch(() => {}); try { mind.dirty(); } catch (e) {} const v = E.view(); try { const ac = ear.on() ? ear.active() : null; if (ac) v.sounds = [...(v.sounds || []), { source: ac.app, active: true, since: ac.since, ...(ac.told ? { what: ac.told } : {}) }]; } catch (e) {} return v; },
       // 耳朵判出来的是什么声音（音乐 / 说话 / 提示音）一起带上：「在放音乐」不会被弹窗的提示音骗过去
       changes: (t0) => { const c = E.since(t0); try { if (ear.on()) for (const ev of ear.events(t0)) if (ev.type === "start" || ev.type === "sound") c.push({ op: "sound", kind: "start", source: ev.app, t: ev.at, what: ev.kind || "", ...(ev.dur ? { dur: ev.dur * 1000 } : {}) }); } catch (e) {} return c; },
       // 一拍里没事就等到下一拍（世界一变就醒）。耳朵自己每 0.2 秒取一次声音，这里不再每拍都去要（以前每 30 毫秒问驱动一次，和认字、动鼠标挤在一条队里）
       wait: async (ms) => E.wait(ms),
-      // 只看图的模型（Qwen-VL、UI-TARS）不用等识别器认完字；照 lg.step/1 微调过的（看字典词的快照）才等
-      reads: () => profNow() === "lgstep" || drillOn,   // 练兵采集开着也等一会儿认字：存下来的样本，这一帧的字要齐
-      onStep: (st) => { note("step", { n: st.n, think: st.thinkMs, wait: st.waitMs, act: st.actMs, settle: st.settleMs, why: st.settleWhy, total: st.totalMs, disc: st.discards || 0, effect: st.effect, model: st.model && st.model.model ? { ms: st.model.callMs, prep: st.model.prepMs, ttft: st.model.model.ttftMs, pn: st.model.model.promptN, pms: st.model.model.promptMs, gn: st.model.model.genN, gms: st.model.model.genMs, where: st.model.model.where, slow: st.model.model.slow || "" } : null, hand: st.hand || null }); },
+      // 模型看的是截图 + 这一帧（字典词，带 #编号）：等识别器把这一帧的字认齐一点（最多 250 毫秒），编号旁边才有字
+      reads: () => true,
+      onStep: (st) => {
+        // 做完第一下（真动了手）、离开始过了 1.5 秒（切窗口的缓冲）：开接手监听
+        if (tk && !tk.armed && st.actMs != null) { tk.armed = true; const d = tk.t0 + 1500 - now(); if (d > 0) { tk.armT = setTimeout(() => { tk.armT = null; hand.arm(true); }, d); if (tk.armT.unref) tk.armT.unref(); } else hand.arm(true); }
+        flow({ k: "step", n: st.n, said: String(st.said || "").replace(/输入 "[^"]*"/, (m0) => "输入 " + (m0.length - 5) + " 个字").slice(0, 40), effect: st.effect, think: st.thinkMs | 0, wait: st.waitMs | 0, act: st.actMs | 0, settle: st.settleMs | 0, why: st.settleWhy || "", total: st.totalMs | 0, model: st.model && st.model.model ? { where: st.model.model.where || "", readTps: st.model.model.readTps || 0, slow: st.model.model.slow || "" } : null });
+        note("step", { n: st.n, think: st.thinkMs, wait: st.waitMs, act: st.actMs, settle: st.settleMs, why: st.settleWhy, total: st.totalMs, disc: st.discards || 0, effect: st.effect, model: st.model && st.model.model ? { ms: st.model.callMs, prep: st.model.prepMs, ttft: st.model.model.ttftMs, pn: st.model.model.promptN, pms: st.model.model.promptMs, gn: st.model.model.genN, gms: st.model.model.genMs, where: st.model.model.where, slow: st.model.model.slow || "" } : null, hand: st.hand || null }); },
       iconOf: E.iconOf, inAd: E.inAd, grayOf: E.grayOf,
       // 「描述的是哪一个」「想要的结果怎么做」：全交给本地视觉语言模型（看这一屏的画面），指出来的点对到世界的实体上
-      locate: async (q, view) => { if (!vlmCall) return { ok: false, code: "NO_MODEL", why: "本地视觉语言模型没装好（插件页装看图引擎：UI-TARS-2B 或 Qwen-VL）" }; const img = await frameNow(); if (!img) return { ok: false, code: "BLIND", why: "看不见屏幕" }; busy("认「" + String(q.desc || "").slice(0, 16) + "」");
+      locate: async (q, view) => { if (!vlmCall) return { ok: false, code: "NO_MODEL", why: "本机看图模型没准备好（设置 → 组件里装「看图引擎」：Qwen3-VL-4B，和本地大模型是同一个文件）" }; const img = await frameNow(); if (!img) return { ok: false, code: "BLIND", why: "看不见屏幕" }; busy("认「" + String(q.desc || "").slice(0, 16) + "」");
         // 只看锁定的那个窗口（按窗口句柄裁图）；指出来的点不在窗口里就当没找到
         const R = regionOf(q.within, view, img), r = await brainOf().locate(q, view, img, R);
         if (r && r.ok && R && !inBox(r, R)) return { ok: false, code: "NOT_FOUND", why: "模型指到了锁定的窗口外面" };
         return r; },
       // 单步状态转移函数：目标 + 这一帧（锁定的窗口，裁图；字典词的快照在 g.frame）+ 最近 3 下 → 1 个原子动作 / GOAL_DONE / DISMISS_MODAL
       decide: async (g, view) => {
-        if (!vlmCall) return { code: "NO_MODEL", why: "本地视觉语言模型没装好（插件页装看图引擎：UI-TARS-2B 或 Qwen-VL）" };
+        if (!vlmCall) return { code: "NO_MODEL", why: "本机看图模型没准备好（设置 → 组件里装「看图引擎」：Qwen3-VL-4B，和本地大模型是同一个文件）" };
         // 用世界引擎刚吃进去的那一帧（和这一帧的快照对得上、不用再问驱动要像素）；还没有才问视网膜要
         const fi = E.image ? E.image() : null, img = fi ? fi.img : await frameNow(); if (!img) return { code: "BLIND", why: "看不见屏幕" };
         busy(g.modal ? "先关弹窗" : "想下一下：" + String(g.goal || "").slice(0, 16));
@@ -2014,7 +2044,7 @@ function create(o = {}) {
       },
       // 跟着视频做：看这个流最近的 2×2 关键帧拼图（世界引擎的关键帧管道抽的，只在内存里），说出新示范的操作——只走本机
       watch: async (q) => {
-        if (!vlmCall) return { code: "NO_MODEL", why: "本地视觉语言模型没装好（插件页装看图引擎：UI-TARS-2B 或 Qwen-VL）" };
+        if (!vlmCall) return { code: "NO_MODEL", why: "本机看图模型没准备好（设置 → 组件里装「看图引擎」：Qwen3-VL-4B，和本地大模型是同一个文件）" };
         const g = E.streamGrid ? E.streamGrid(q.id) : null;
         if (!g) return { code: "NO_EFFECT", why: "这个视频还没有关键帧" };
         busy("看视频在示范什么");
@@ -2067,7 +2097,7 @@ function create(o = {}) {
         hover: async (p, a = {}) => { const q = nrm(p); await act({ kind: "look", label: "鼠标移到「" + lab(a) + "」上" }, hm.moveTo(q.x, q.y, { aspect: aspect() })); return { ok: true }; },
         drag: async (p0, p1, a = {}) => { if (a.within) { const w = winOf(a.within, E.view()); if (w && !(inBox(p0, w.box) && inBox(p1, w.box))) return { code: "OUT_OF_SCOPE", why: "要拖的地方不在锁定的窗口里，不拖" }; } const q0 = nrm(p0), q1 = nrm(p1); try { await dragChecked(q0.x, q0.y, q1, { label: "拖", confirmed: true }); } catch (e) { const m = mapErr(e); if (m) return m; throw e; } return { ok: true }; },
         // 打字、按键也不另外停下来预览（意图层已经亮过了）；要确认的照旧倒数
-        type: async (t) => { busy("打字"); const t0 = now(); await doType(String(t), String(t).length > 40 ? "paste" : "type", { lead: 0 }); return { ok: true, timing: { typeMs: now() - t0 } }; },
+        type: async (t) => { busy("打字"); const t0 = now(); try { await doType(String(t), String(t).length > 40 ? "paste" : "type", { lead: 0 }); } catch (e) { const m = mapErr(e); if (m) return m; throw e; } return { ok: true, timing: { typeMs: now() - t0 } }; },
         keys: async (k) => { busy("按 " + k); const risky = !!pend, cd = pend; pend = null; const t0 = now(); try { await keys(k, { risky, confirmed: !risky, cdText: cd || undefined, label: risky ? cd : "", lead: risky ? undefined : 0 }); } catch (e) { const m = mapErr(e); if (m) return m; throw e; } return { ok: true, timing: { keysMs: now() - t0 } }; },
         scroll: async (dir, n, p) => {
           busy("滚动");
@@ -2910,14 +2940,35 @@ function create(o = {}) {
             const prepMs = now() - tw0;
             const said = [];
             let r;
+            // 每件事开始前把手的状态清干净（上一件留下的「老师接手」会让这一件第一下就被打断）；
+            //   开始到做完第一下、过 1.5 秒以前不认老师接手（切窗口、置顶软件那一下不是老师动了手）；世界之眼从这件事起算「动手以后冒出来的」
+            const tk = { t0: now(), armed: false, armT: null };
+            const was = hand.fresh("新的一件：" + t.goal.slice(0, 20)); if (was.intr) note("fresh", { intr: true });
+            hand.arm(false);
+            try { if (E.taskStart) E.taskStart(); if (E.use) E.use(true); } catch (e) {}
+            flow({ k: "task", on: true, goal: t.goal.slice(0, 80), scope: t.scope || "", media: t.intent === "MEDIA_PLAY" || /"c":"(sound|silent|music)"/.test(JSON.stringify(t.done || {})), prep: prepMs });
             // 黑板（内存里，跨软件传参）：上一个任务读到的 $名字换进 goal；这一次读到的放回去。经验（字典词）带进去、学到的存回来
-            try { r = await LGD.run(c.task, dictEnv(E, said), { board: { ...board }, facts: factsNow(), ...(x.lane ? { maxMs: 30000 } : {}) }); }
+            try { r = await LGD.run(c.task, dictEnv(E, said, tk), { board: { ...board }, facts: factsNow(), ...(x.lane ? { maxMs: 30000 } : {}) }); }
             catch (e) { r = { ok: false, code: e.code || "NO_EFFECT", why: e.message, acts: [] }; }
+            finally { if (tk.armT) clearTimeout(tk.armT); hand.arm(true); try { if (E.use) E.use(false); } catch (e) {} }
+            // 停下的原因写进诊断日志的同一行：是老师让停的（谁让的），还是手认出来的接手（鼠标挪了多远 / 按了哪个键 / 点了），前台窗口换没换
+            const iw = r.failed && r.failed.code === "INTERRUPTED" ? (stopped ? { trigger: "stop", why: stopWhy } : r.failed.reason || hand.intrWhy() || null) : null;
+            let fgDiff = null; try { const wv = E.view(); fgDiff = r.scope && r.scope.win != null && wv && wv.win ? wv.win.id !== r.scope.win : null; } catch (e) {}
             if (r && r.vars) { for (const [k, v] of Object.entries(r.vars)) if (v != null && String(v).length <= 400) board[k] = String(v); const ks = Object.keys(board); for (const k of ks.slice(0, Math.max(0, ks.length - 30))) delete board[k]; }
             if (r && r.facts) factsSave(r.facts);
             if (r.failed && r.failed.code === "ASK") r.failed.why = String(r.failed.why || "").replace(/^要先问老师：/, "");
-            note("task", { ok: !!r.ok, acts: (r.acts || []).length, ticks: r.ticks || 0, code: r.failed ? r.failed.code : r.code || "", ms: r.ms || 0, prep: prepMs, warm: warmMs, timing: r.timing || null, discarded: r.discarded || 0, hangs: r.hangs || 0, modals: r.modals || 0, eye: E.stats(), brain: vbrain ? vbrain.stats() : null });
+            flow({ k: "task", on: false, ok: !!r.ok, code: r.failed ? r.failed.code : r.code || "", why: r.failed ? String(r.failed.why || "").slice(0, 80) : "", ms: r.ms || 0, acts: (r.acts || []).length, timing: r.timing || null });
+            note("task", { ok: !!r.ok, acts: (r.acts || []).length, ticks: r.ticks || 0, code: r.failed ? r.failed.code : r.code || "", ...(iw ? { reason: { ...iw, fg_hwnd_diff: fgDiff } } : {}), ...(r.fakeModals ? { fakeModals: r.fakeModals } : {}), ...(r.earlyIntr ? { earlyIntr: r.earlyIntr } : {}), ...(r.typeChecks ? { typeChecks: r.typeChecks } : {}), ...(r.preClicks ? { preClicks: r.preClicks } : {}), ms: r.ms || 0, prep: prepMs, warm: warmMs, timing: r.timing || null, discarded: r.discarded || 0, hangs: r.hangs || 0, modals: r.modals || 0, eye: E.stats(), brain: vbrain ? vbrain.stats() : null });
             const out = taskReport(r, { prepMs, warmMs, eye: E.stats() });
+            if (iw) { out.reason = { ...iw, fg_hwnd_diff: fgDiff }; }
+            // 手认出来的老师接手（不是老师让停）：等老师做完，看懂了什么一起回给大模型——这一下处理完，标记就清掉了，不留到下一件
+            //   （做完最后一下、在等画面时老师接手的也一样：这次就处理，不留到下一件）
+            if (hand.interrupted() && !((iw && iw.trigger === "brake") || (hand.intrWhy() && hand.intrWhy().trigger === "brake"))) {
+              const ir = await interrupted({ message: "老师接手了" });
+              Object.assign(out, { interrupted: true, ...(ir.understood ? { understood: ir.understood } : {}), ...(ir.next ? { next: ir.next } : {}), ...(ir.purpose ? { purpose: ir.purpose } : {}) });
+              if (ir.understood) out.forModel += "\n老师接手做了：" + ir.understood;
+            }
+            hand.fresh("这一件做完了");
             if (said.length) out.said = said.slice(0, 5);
             if (Object.keys(board).length) { out.board = Object.fromEntries(Object.entries(board).map(([k, v]) => [k, String(v).slice(0, 60)])); out.forModel += "\n黑板（后面的任务在 goal 里直接写 $名字）：" + Object.entries(out.board).map(([k, v]) => `$${k}=${v}`).join("，"); }
             return out;
@@ -3110,7 +3161,7 @@ function create(o = {}) {
 
   const RULES = `操作电脑（老师要你用电脑上的软件、放音乐、装环境、写代码时）：
 · 先想清楚要不要动电脑：只是问问题、要一段文字，直接回答，不动电脑。
-· 软件里的事只用 pc_task：派任务（goal / scope / done_condition），条件用字典语写；不写步骤、不写坐标、不写编号。本机每 30 毫秒看一眼（世界引擎的视频流），本机的视觉语言模型（UI-TARS-2B / Qwen-VL，或照 lg.step/1 微调过的 2B）一下一下做，到了终态就停，做完回报。
+· 软件里的事只用 pc_task：派任务（goal / scope / done_condition），条件用字典语写；不写步骤、不写坐标、不写编号。本机每 30 毫秒看一眼（世界引擎的视频流），本机的看图模型（Qwen3-VL-4B，看截图和世界引擎这一帧；以后换成照 lg.step/1 微调过的小模型）一下一下做，到了终态就停，做完回报。
 · 派之前先看【电脑上现在的样子】（下面「现在的情况」里，本机给的纯文本：最前面的窗口、开着的窗口、看得到的东西）：照它写 goal，别猜——事情已经做到了就直接告诉老师。
 ${LGD.prompt()}
 · 本机只在 scope 那个软件的窗口里看、点（别的窗口跳出来会先切回去；突然弹出来的框先关掉再回来）；每一拍先看 done_condition，到了就停（goalMet）。
@@ -3128,7 +3179,9 @@ ${LGD.prompt()}
 
   return { tools, available, stop, reset, idle, drill, RULES, mind: () => mind, exec, workdir, fatal, strict, parseKeys, find: (look, what) => find(look, what), steps: () => steps, live: () => available(), sight: () => sight, sightOn,
     // 经验库（经验地图、经验共享用）
-    experience: async () => ((await sightOn()) ? sight.exp : null), expPush: () => expPush(true), expPull, expMap, laneKit, ear: () => ear, screenText };
+    experience: async () => ((await sightOn()) ? sight.exp : null), expPush: () => expPush(true), expPull, expMap, laneKit, ear: () => ear, screenText, eye: () => eye,
+    // 借鼠标（控制大屏）：lend 自己借走（大屏上点「我用一下」）、giveBack 还回去、lent 现在借着没有
+    lend: () => hand.lend(), giveBack: () => hand.giveBack(), lent: () => !!hand.lent(), hand: () => hand };
 }
 
 const RE_PC = /放(一?首|点|个)?.{0,10}(歌|音乐|曲)|听(歌|音乐)|播放|暂停|继续放|下一首|上一首|切歌|音量|静音|声音(大|小)|打开.{0,12}(软件|程序|应用|微信|qq|网易云|酷狗|酷我|记事本|计算器|设置|文件夹|浏览器|钉钉|腾讯会议|vs ?code|word|excel|steam|spotify|播放器)|帮我(点|按|操作|切换|关掉|最小化)|操作(一下)?电脑|电脑上的|截个?屏|窗口|桌面上/i;

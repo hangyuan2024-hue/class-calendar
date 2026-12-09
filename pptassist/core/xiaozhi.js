@@ -464,7 +464,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const scheduleTools = o.schedule ? o.schedule.tools() : [];
   // 操作电脑（core/pc.js）：模拟鼠标键盘用电脑上的软件（pc_*，要有 driver：电脑版 Windows 上才有）、执行命令写代码（cmd_run、file_*）
   const PC = require("./pc");
-  // 决策大脑是本地视觉语言模型（宿主的看图引擎，本机 llama-server：UI-TARS-2B / Qwen-VL）：交给 pc 的字典执行器认「描述的是哪一个」、自己挑下一下。
+  // 决策大脑是本地视觉语言模型（宿主的看图引擎，本机 llama-server：Qwen3-VL-4B）：交给 pc 的字典执行器认「描述的是哪一个」、自己挑下一下。
   //   o.pcBrain = { call(imgs, prompt, opt), profile() } 可以单独指定一个 GUI 模型；没给就用宿主本机的看图引擎（o.llm.lookLocal）——
   //   只走本机：截图不出这台电脑，也不让云端模型决定点哪（look 会按调度走云端，这里不用它）。
   //   本机看图模型还没下好：不在这一步干等下载，后台开始准备，这次照实回「没装好」（NO_MODEL）
@@ -598,7 +598,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
       try { return await agent.send(pre && pre.hint ? t + "\n\n" + pre.hint : text, images); }
       finally { if (o.pc && o.pc.idle) try { o.pc.idle(); } catch (e) {} }
     },
-    stop: () => { team.stop(); if (conductor) conductor.stopAll(); if (o.pc) o.pc.stop(); if (rbusy) { rbusy.stopped = true; return true; } return agent.stop(); },
+    stop: (why) => { team.stop(); if (conductor) conductor.stopAll(); if (o.pc) o.pc.stop(why); if (rbusy) { rbusy.stopped = true; return true; } return agent.stop(); },
     // 回答下面的「这个来源不对」：这个网站信誉 -1，用过它的知识卡片作废
     sourceBad: (url) => { reputation.mark(url, false); reputation.flush(); let n = 0; for (const c of cards.list()) if ((c.mats || []).some((m) => m.src === url)) { cards.remove(c.q); n++; } return { ok: true, cards: n, score: reputation.score(url) }; },
     research, reputation, cards, reset: () => agent.reset(), load: (ms) => { lastKind = ""; return agent.load(ms); }, busy: () => !!rbusy || agent.busy(), history: () => agent.history(),

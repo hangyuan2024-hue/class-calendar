@@ -707,6 +707,8 @@ function create(opt) {
     if (dk) return { ok: false, why: dk.sysOnly ? `${dk.name}快写满了（只剩 ${dk.gb.toFixed(1)}G）：捞捞的数据已经不在这个盘上，是别的东西占的。清一下${dk.name}（回收站、下载、微信文件），不然 Windows 自己会出问题` : `${dk.name}只剩 ${dk.gb.toFixed(1)}G：先不领新任务。打开「设置 → 硬盘」清理一下，或者把数据文件夹换到空间大的盘`, disk: true, diskCritical: dk.gb < 3 };
     if (draining) return { ok: false, why: "有新版本：手上的算完就自动更新" };
     if (manual === "off") return { ok: false, why: "你点了停止" };
+    // 捞小智在用（同一时间只开一边）：不自动开始；点「开始」就是要算，捞小智那边先关
+    if (manual !== "on" && opt.blocked) { let b = null; try { b = opt.blocked(); } catch (e) {} if (b) return { ok: false, why: String(b), blocked: true }; }
     if (hold.until > Date.now()) return { ok: false, why: `这台电脑现在算不了：${hold.why}（${Math.ceil((hold.until - Date.now()) / 60e3)} 分钟后自动再试）`, hold: true };
     // 训练环境根本没装上（Python 不在了、数据文件夹搬过）：不去领任务。以前是领来 → 装包失败 → 还回去 → 歇一会儿再领，白折腾调度中心
     if (opt.envReady) { let w = null; try { w = await opt.envReady(); } catch (e) {} if (w) return { ok: false, why: String(w), env: true }; }
@@ -773,7 +775,9 @@ function create(opt) {
         lastHb = Date.now();
         const hb = await api("/api/hb", { state: cur ? "busy" : g.ok ? "idle" : "waiting", why: g.ok ? "" : g.why, info: { ...(caps || {}), gpuNow, avoid: avoidNow(), quiet: !!quietNow(), version: opt.version || "", ...(lanPort ? { lan: (opt.lanAddrs || lanAddrs)(), lanPort, rpc: !!rpcExe(), rpcPort: opt.rpcPort || 50052 } : {}), ...(opt.extraInfo ? opt.extraInfo() : {}) }, policy, live: cur ? liveOf() : null });
         if (hb && hb.lanKey) lanKey = hb.lanKey;
-        if (hb && hb.rpc && hb.rpc.port) rpcStart(hb.rpc); else if (hb && rpcProc) rpcStop();
+        // 帮别的电脑跑大模型：捞小智在用的时候也不帮（显卡让给捞小智）
+        let blk = null; if (opt.blocked && manual !== "on") { try { blk = opt.blocked(); } catch (e) {} }
+        if (hb && hb.rpc && hb.rpc.port && !blk) rpcStart(hb.rpc); else if (rpcProc && (blk || hb)) rpcStop();
         if (hb && Array.isArray(hb.lantest) && hb.lantest.length && !lanTesting) {
           lanTesting = true;
           Promise.all(hb.lantest.slice(0, 4).map((pe) => lanProbe(pe, { bytes: opt.lanBytes })))

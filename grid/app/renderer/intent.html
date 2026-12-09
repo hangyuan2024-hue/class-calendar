@@ -243,6 +243,15 @@
     grabEl.appendChild(document.createTextNode(" 马上拿回"));
   }
   function clearAll() { clearShow(); endCount(); ghostEnd(); if (planEl) { planEl.remove(); planEl = null; } if (toastEl) { toastEl.remove(); toastEl = null; } last = null; }
+  // 现在画了哪些地方（0～1，对着整个屏幕）：捞小智的世界引擎不看这些地方（不然轨迹、红圈、说明条会被认成界面）。
+  //   每个画出来的东西取外框、四周多留 16 像素（脉冲圈会放大）；轨迹沿着曲线每 28 像素取一小块
+  window.lgRects = () => {
+    const out = [], vw = W() || 1, vh = H() || 1, P = 16;
+    const add = (l, t, w, h) => { if (w > 0 && h > 0) out.push({ x: (l - P) / vw, y: (t - P) / vh, w: (w + 2 * P) / vw, h: (h + 2 * P) / vh }); };
+    for (const root of [L, FX]) for (const el of root.children) { const r = el.getBoundingClientRect(); if (r.width && r.height && getComputedStyle(el).display !== "none") add(r.left, r.top, r.width, r.height); }
+    for (const p of TR.children) { try { const n = p.getTotalLength(); for (let d = 0; d <= n; d += 28) { const q = p.getPointAtLength(d); add(q.x - 10, q.y - 10, 20, 20); } } catch (e) { const r = p.getBoundingClientRect(); add(r.left, r.top, r.width, r.height); } }
+    return out.length > 120 ? [{ x: 0, y: 0, w: 1, h: 1 }] : out;
+  };
   window.lgIntent = (ev) => {
     try {
       if (!ev || typeof ev !== "object") return;

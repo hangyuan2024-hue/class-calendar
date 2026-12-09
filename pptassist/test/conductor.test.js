@@ -252,20 +252,19 @@ const T = (app, lane) => [["pc_type", { app, lane }]];
     const d = FD.create({});
     let stage = null;
     const pc = PC.create({ driver: d.drv, workdir: fs.mkdtempSync(path.join(os.tmpdir(), "cd-")), rng: () => 0.5, sight: true, debugFind: false, stage: () => stage });
-    // 认「是哪一个」的本地视觉语言模型：测试里用一个假的（照着假桌面找输入框，按 UI-TARS 的格式回答）
-    // 本机小模型（单步状态转移函数）：测试里用一个假的，照着假桌面的样子挑下一下（按 UI-TARS 的格式回答）
+    // 本机看图模型（单步状态转移函数）：测试里用一个假的，照着假桌面的样子挑下一下（按我们的一行 JSON 回答，坐标 0～1000）
     const vlm = async (imgs, prompt, opt = {}) => {
       const R = opt.region || { x: 0, y: 0, w: d.W, h: d.H }, b = d.layout().find((w) => w.kind === "input");
-      const at = (w) => `(${Math.round(((w.x + w.w * 0.35 - R.x) / R.w) * 1000)},${Math.round(((w.y + w.h / 2 - R.y) / R.h) * 1000)})`;
+      const at = (w) => [Math.round(((w.x + w.w * 0.35 - R.x) / R.w) * 1000), Math.round(((w.y + w.h / 2 - R.y) / R.h) * 1000)];
       if (/搜「周杰伦」/.test(prompt)) {
-        if (d.st.page === "results") return "Action: finished(content='')";
-        if (!d.st.focused) return b ? `Action: click(start_box='${at(b)}')` : "Action: wait()";
-        if (d.st.search !== "周杰伦") return "Action: type(content='周杰伦')";
-        return "Action: hotkey(key='enter')";
+        if (d.st.page === "results") return '{"action":"finished"}';
+        if (!d.st.focused) return b ? JSON.stringify({ action: "click", point_2d: at(b) }) : '{"action":"wait"}';
+        if (d.st.search !== "周杰伦") return '{"action":"type","text":"周杰伦"}';
+        return '{"action":"keys","key":"enter"}';
       }
-      return b ? `Action: click(start_box='${at(b)}')` : "Action: call_user()";
+      return b ? JSON.stringify({ point_2d: at(b) }) : '{"none":true}';
     };
-    const kit = pc.laneKit({ vlm, vlmProfile: "uitars" });
+    const kit = pc.laneKit({ vlm });
     const names = kit.tools("gui").map((t) => t.name);
     assert.deepEqual(names.sort(), ["pc_task"], "gui 线也只派任务（pc_task）：" + names.join(","));
     const gd = kit.tools("gui").find((t) => t.name === "pc_task");

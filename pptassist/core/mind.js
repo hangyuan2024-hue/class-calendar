@@ -9,6 +9,9 @@
 //   刚切到一个软件、还没看清：先按记忆画个大概；看得越清楚、记得越多，画得越像真的
 //   实时：每看一眼、每动一下手就重新生成（最快 0.09 秒一次），在主线程上一次 1 毫秒左右；分块那一步在别的线程、电脑闲着的时候算
 //   它自己看不见这个小窗：截屏时被排除（Windows 10 2004 以后），或者慧眼不看那一块（pcwin.js 的 mask）；点不到、不抢焦点
+//   世界引擎（world-eye）开着的时候（pc_task 本机看着做）：直接按世界引擎这一帧的实体画——
+//     几大块（panel 的底色）、按钮输入框（control）、字（认出来的写字，还在认的画灰条）、图标（认得名字的绿点，认不出的黄框）、
+//     在播的流（视频）蓝紫虚线框标「在播」、弹窗、正要点的红圈；世界一变就重画（最快 0.09 秒一次）
 "use strict";
 const SH = require("./sight-shape");
 
@@ -18,6 +21,8 @@ try { ({ Worker } = require("worker_threads")); } catch (e) { Worker = null; }
 function create(o = {}) {
   const drv = o.driver, log = o.log || (() => {}), now = o.now || Date.now;
   const sightOf = () => (typeof o.sight === "function" ? o.sight() : o.sight) || null;
+  // 世界引擎开着（看着做的时候）就按它画；没开按慧眼（老的那条）画
+  const worldOf = () => { try { const E = typeof o.world === "function" ? o.world() : o.world; return E && E.live && E.live() ? E : null; } catch (e) { return null; } };
   const on = () => !!(drv && typeof drv.mind === "function" && o.enabled !== false && (!drv.mindOn || drv.mindOn()));
   const SLOW_GAP = o.minGap || 700, FAST_GAP = o.fastGap || 90;
   let worker = null, workerBad = false, slowBusy = false, slowDirty = false, slowT = null, lastSlowAt = 0, jobId = 0;
@@ -45,6 +50,7 @@ function create(o = {}) {
   function dirty() {
     if (!on()) return;
     fastSoon();
+    if (worldOf()) return;   // 按世界引擎画：几大块直接用它的 panel，不用另外分块
     slowDirty = true;
     if (o.busy && o.busy() && now() - lastSlowAt < 2000) return;   // 工具正做着：分块先不算（最多 2 秒算一次，小窗不停住）
     slowSoon();
@@ -68,12 +74,15 @@ function create(o = {}) {
     if (!it) doingNow = null;
     else {
       lastDoingAt = now();
-      const S = sightOf(), xw = S && S.world && S.world.win ? S.world.win() : null, F = S && S.frame ? S.frame() : null;
+      const E = worldOf(), S = sightOf();
+      let xw = S && S.world && S.world.win ? S.world.win() : null, F = S && S.frame ? S.frame() : null;
+      // 按世界引擎画的时候：位置按世界引擎的屏幕大小、锁定窗口的框算（猜会冒出什么要慧眼的记忆，这时不画）
+      if (E) { const v = E.view(), sc = (E.screen && E.screen()) || v.screen || { w: 1920, h: 1080 }; F = { w: sc.w, h: sc.h }; xw = v.win && v.win.box ? v.win.box : { x: 0, y: 0, w: sc.w, h: sc.h }; }
       let d = { kind: it.kind, label: String(it.label || it.text || (it.kind === "keys" ? "按 " + (it.combo || "") : it.kind === "type" ? "打字" : it.kind === "drag" ? "拖动" : it.kind === "scroll" ? "滚动" : "")).slice(0, 30) };
       if (F && xw && it.x != null && it.y != null) {
         d = { ...d, x: Math.round(it.x * F.w - xw.x), y: Math.round(it.y * F.h - xw.y), w: it.box ? Math.round(it.box.w * F.w) : 24, h: it.box ? Math.round(it.box.h * F.h) : 24 };
         // 按记忆，点了它以后会冒出什么：先用虚线画出来（点完就知道猜得对不对）；点的是那一点上最小的那个东西
-        if (it.kind === "click") { try { const px = it.x * F.w, py = it.y * F.h, el = S.world.list().filter((e) => e.box && px >= e.box.x - 2 && px <= e.box.x + e.box.w + 2 && py >= e.box.y - 2 && py <= e.box.y + e.box.h + 2).sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h)[0]; const app = S.app && S.app(); if (el && app) { const ex = S.exp.expectShows({ app, win: xw, el }); if (ex.length) d.expect = ex; } } catch (e) {} }
+        if (it.kind === "click" && !E) { try { const px = it.x * F.w, py = it.y * F.h, el = S.world.list().filter((e) => e.box && px >= e.box.x - 2 && px <= e.box.x + e.box.w + 2 && py >= e.box.y - 2 && py <= e.box.y + e.box.h + 2).sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h)[0]; const app = S.app && S.app(); if (el && app) { const ex = S.exp.expectShows({ app, win: xw, el }); if (ex.length) d.expect = ex; } } catch (e) {} }
       } else if (it.kind === "type" && it.box && F && xw) d = { ...d, x: Math.round((it.box.x + it.box.w / 2) * F.w - xw.x), y: Math.round((it.box.y + it.box.h / 2) * F.h - xw.y), w: Math.round(it.box.w * F.w), h: Math.round(it.box.h * F.h) };
       doingNow = d;
     }
@@ -98,7 +107,56 @@ function create(o = {}) {
     return Math.round(100 * (0.4 * ic + 0.2 * Math.min(1, (c.texts || 0) / 8) + 0.2 * Math.min(1, (regions || 0) / 2) + 0.2 * Math.min(1, logicN / 4)));
   }
   function lookOf(S, app) { try { return app ? S.exp.lookOf(app) : null; } catch (e) { return null; } }
+  // ---------- 按世界引擎这一帧画（看着做的时候）----------
+  const PAN_MIN = 2400;   // 太小的 panel 不当「一大块」画
+  function buildWorld(E) {
+    const v = E.view(), fi = E.image ? E.image() : null, F = fi ? fi.img : null;
+    const sc = v.screen || (F ? { w: F.w, h: F.h } : { w: 1920, h: 1080 });
+    const win = v.win || null, wb = win && win.box ? win.box : { x: 0, y: 0, w: sc.w, h: sc.h };
+    const X0 = Math.max(0, Math.round(wb.x)), Y0 = Math.max(0, Math.round(wb.y)), W0 = Math.max(1, Math.round(Math.min(wb.w, sc.w - X0))), H0 = Math.max(1, Math.round(Math.min(wb.h, sc.h - Y0)));
+    const inWin = (b) => { const cx = b.x + b.w / 2, cy = b.y + b.h / 2; return cx >= X0 && cy >= Y0 && cx <= X0 + W0 && cy <= Y0 + H0; };
+    const sh = (b) => ({ x: r1(b.x - X0), y: r1(b.y - Y0), w: r1(b.w), h: r1(b.h) });
+    const blocks = [], boxes = [], texts = [], glyphs = [], marks = [];
+    let nText = 0, okText = 0, icons = 0, named = 0, streams = 0, newStyles = 0, n = 0;
+    const ents = (v.entities || []).filter((e) => e.box && e.kind !== "window" && e.kind !== "screen" && e.kind !== "cursor" && inWin(e.box));
+    // 大块先画（大的在下面）
+    for (const e of ents.filter((x) => x.kind === "panel" && x.box.w * x.box.h >= PAN_MIN).sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)) if (e.style && e.style.fill) blocks.push({ ...sh(e.box), c: e.style.fill });
+    for (const e of ents) {
+      n++;
+      if (e.flow && e.flow.kind === "stream") { streams++; marks.push({ t: "video", ...sh(e.box) }); continue; }   // 在播的流：里面是内容，不画
+      if (e.kind === "text") {
+        nText++;
+        const s0 = e.text && e.text.value != null ? String(e.text.value) : "";
+        if (!s0) { boxes.push({ ...sh(e.box), r: 2, fill: [214, 218, 224] }); continue; }   // 还在认：灰条
+        okText++;
+        const k = e.id + "|" + Math.round(e.box.x) + "," + Math.round(e.box.y) + "|" + s0;
+        let st = styleMemo.get(k);
+        if (st === undefined && F && newStyles < 60) { newStyles++; try { st = SH.textStyle(F, e.box) || null; } catch (x) { st = null; } if (styleMemo.size > 2000) styleMemo.clear(); styleMemo.set(k, st); }
+        texts.push({ ...sh(e.box), s: s0.slice(0, 40), c: st ? st.color : [70, 70, 70], b: st && st.bold ? 1 : 0 });
+        continue;
+      }
+      if (e.kind === "control") {
+        const f = e.style && e.style.fill, isIn = e.role === "input";
+        boxes.push({ ...sh(e.box), r: r1(Math.min((e.style && e.style.radius) || 4, Math.min(e.box.w, e.box.h) / 2)), fill: f || null, stroke: isIn || !f ? [190, 196, 204] : null });
+        if (isIn) marks.push({ t: "type", ...sh(e.box) });
+        continue;
+      }
+      if (e.kind === "icon") { icons++; const nm = !!e.name; if (nm) named++; glyphs.push({ ...sh(e.box), named: nm ? 1 : 0, label: nm ? String(e.name).slice(0, 12) : "", src: "learned" }); continue; }
+      if (e.kind === "image") { boxes.push({ ...sh(e.box), r: 4, fill: (e.style && e.style.fill) || [176, 186, 198], stroke: null }); continue; }
+    }
+    if (v.overlay) marks.push({ t: "overlay", ...sh(v.overlay) });
+    // 锁定窗口外面在播的（比如右边另开的教程视频）：画不进这个小窗，下面一句话说出来
+    const away = (v.entities || []).filter((e) => e.box && e.flow && e.flow.kind === "stream" && !inWin(e.box)).length;
+    let cursor = null; try { const c = o.cursor ? o.cursor() : null; if (c && c.x != null) { const cx = c.x * sc.w - X0, cy = c.y * sc.h - Y0; if (cx >= 0 && cy >= 0 && cx <= W0 && cy <= H0) cursor = { x: Math.round(cx), y: Math.round(cy) }; } } catch (e) {}
+    const S = sightOf(), app = win && win.ext && win.ext.app ? String(win.ext.app) : "", logic = S && app ? logicLines(S, app) : [];
+    const textOk = nText ? okText / nText : 1;
+    return { app, title: win ? String(win.name || "").slice(0, 16) : "", state: "世界引擎", w: W0, h: H0, aspect: W0 / H0, bg: (blocks[0] && blocks[0].c) || [246, 247, 249], blocks, boxes, texts, glyphs, marks, cursor, doing: doingNow,
+      score: Math.round(100 * (0.6 * textOk + 0.2 * Math.min(1, n / 40) + 0.2 * (icons ? named / icons : 1))), logic, counts: { texts: okText, icons, named, streams },
+      say: sayNow && now() < sayUntil ? sayNow : null,
+      memory: `世界引擎：${n} 个东西 · ${okText} 段字` + (nText > okText ? `（还有 ${nText - okText} 段在认）` : "") + (streams ? ` · ${streams} 个在播` : "") + (away ? ` · 别的窗口里 ${away} 个在播` : "") };
+  }
   function build() {
+    const E = worldOf(); if (E) return buildWorld(E);
     const S = sightOf(); if (!S || !S.frame) return null;
     const F = S.frame(), app = S.app ? S.app() : null;
     if (!F) {   // 还没看过屏幕：按记忆画个大概

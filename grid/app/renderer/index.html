@@ -54,12 +54,11 @@
       <a id="navAdmin" data-p="admin" hidden><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/></svg></i><span>控制中心</span></a>
     </div>
     <!-- 左下角：设置（大脑、本地模型和存储、安全、身份和通用）；和「插件」分开 -->
-    <div class="side-bottom"><a data-p="xset" id="navSettings"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg></i><span>设置</span></a></div>
+    <div class="side-bottom"><a data-p="xset" id="navSettings"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg></i><span>设置</span><em id="navUpdDot" class="dot" hidden title="有新版本"></em></a></div>
     <div class="ver" id="verLabel"></div>
     <div class="side-foot">
       <button class="btn small ghost nav-join" id="navJoin" title="捞捞算力：几台电脑一起训练捞捞的模型。拿到管理员给的密钥才需要登录"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2.5 2.5M14 9l2 2"/></svg>用密钥登录捞捞算力</button>
       <div class="grid-foot" id="gridFoot" hidden>
-        <div id="updPill" class="upd" hidden></div>
         <div id="statePill" class="pill">连接中…</div>
         <div class="runctl" data-ctl></div>
       </div>
@@ -153,7 +152,7 @@
                 <label class="chip" title="用哪个模型回答：捞小智v1（本机）免费、不联网；加入了捞捞可以用捞捞内置 DeepSeek；别家的云端模型在「设置 → 大脑」里填自己的 Key"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 4.3v9.4L12 21l-7.5-4.3V7.3z"/><path d="M12 12l7.5-4.7M12 12v9M12 12L4.5 7.3"/></svg><select id="shModelPick" aria-label="模型"></select></label>
                 <label class="sw" title="大任务（对比、整理、一整套……）拆给几个助手同时做，更快、更省；助手用便宜的模型"><input type="checkbox" id="shTeam"><i></i><span>多个助手</span></label>
                 <label class="sw" title="回答念出来，形象的嘴跟着动"><input type="checkbox" id="shSpeak" checked><i></i><span>念出来</span></label>
-                <label class="sw" title="打开以后，每次发话（包括打电话时说的每一句）都会截一张屏幕给捞小智看：问「这道题怎么做」「这个报错什么意思」不用再复制。截图只给模型看、不保存"><input type="checkbox" id="shScreen"><i></i><span>看屏幕</span></label>
+                
                 <label class="chip" id="shSpeakerWrap" title="演说人：用谁的声音说话（捞捞、赵老师……）。第一次选某个人要先下载这个声音，下好之前先用捞捞的" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg><select id="shSpeaker" aria-label="演说人"></select></label>
                 <label class="chip" title="用哪种声音：Kokoro 女声不用装别的；真人感、老师的声音要先装好声音组件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><select id="shVoicePick" aria-label="声音"><option value="kokoro">Kokoro 女声</option><option value="real">真人感</option><option value="teacher">老师的声音</option></select></label>
               </div>
@@ -229,6 +228,11 @@
             <div class="muted small" id="stExpInfo"></div>
             <label class="sw st-sw"><input type="checkbox" id="stExpShare"><i></i><span>和调度中心里的其他电脑分享<small>只分享软件的结构（按钮的位置、名字），不分享屏幕上的内容、打过的字和截图；加入调度中心才能分享</small></span></label>
           </div>
+          <div class="glass sh-card wide" id="stDash">
+            <div class="sh-card-h"><b>控制大屏</b></div>
+            <div class="muted small">捞小智操作电脑的时候，整个屏幕换成一块大屏：CPU、显卡、内存和谁占了内存，它眼里的画面（要点哪里、鼠标走过的路），每一下在看、在想、在做还是在等画面、各花了多久；你还能在上面看视频、听歌。它自己看不见这块大屏，鼠标点穿过去，你的视频不打扰它。动一下鼠标就是借走鼠标：它停在原地等你，不记你做了什么，点「还给它」接着做；连按两下 Esc 整个停下。想手把手教它的时候先把这里关掉。</div>
+            <label class="sw st-sw"><input type="checkbox" id="stDashOn"><i></i><span>操作电脑时打开控制大屏<small id="stDashNote"></small></span></label>
+          </div>
           <div class="glass sh-card wide" id="stDrillCard">
             <div class="sh-card-h"><b>练兵采集（给本机小模型攒微调数据）</b><span class="grow"></span><button class="btn small ghost" id="stDrillOpen">打开文件夹</button><button class="btn small" id="stDrillPurge">一键销毁原始截图</button></div>
             <div class="muted small">平时截图一张都不存。打开练兵采集以后，捞小智每做一下，就把那个软件窗口的画面和这一下（目标、这一帧、最近 3 下、做了什么）一起存进本机的练兵缓存，给微调本机小模型用，不上传。截图里看得到的都会存下来（包括框里打的字、聊天内容）；画面里有「密码、验证码、银行卡」这类字的那一下不存画面。练完了点「一键销毁原始截图」（尽力覆写再删，样本的文字部分留着）。</div>
@@ -239,6 +243,12 @@
           <div class="glass sh-card" id="stWho">
             <div class="sh-card-h"><b>身份</b></div>
             <div class="st-row"><span>现在是谁在用<small class="muted">学生、教师（辅导员）、教务员能办的事不一样</small></span><select id="shRole"></select></div>
+          </div>
+          <div class="glass sh-card" id="stUpd" hidden>
+            <div class="sh-card-h"><b>软件更新</b></div>
+            <div class="st-row"><span>现在的版本<small class="muted" id="stUpdNow">…</small></span><button class="btn small ghost" id="stUpdCheck">检查更新</button><button class="btn small primary" id="stUpdGo" hidden>现在就更新</button></div>
+            <div class="st-upd-bar" id="stUpdBar" hidden><i></i></div>
+            <label class="sw st-sw"><input type="checkbox" id="stUpdAuto"><i></i><span>自动更新<small>后台下载新版，等你不用电脑时再装（手上的任务先做完）</small></span></label>
           </div>
           <div class="glass sh-card" id="stGen">
             <div class="sh-card-h"><b>通用</b></div>

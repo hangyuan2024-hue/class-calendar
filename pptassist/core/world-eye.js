@@ -22,9 +22,24 @@ function create(o = {}) {
   const fps = Math.max(5, Math.min(60, o.fps || 30)), gap = 1000 / fps;
   const model = o.model || null;   // 本机小模型（model-eye.js）：{ read(img) → 字 | null }，没有就用驱动的 OCR
   let eng = null, unsub = null, on = false, pumping = false, again = false, lastPump = 0, tiles = null, moves = [], cur = null, winT = 0, winBusy = false, lastF = null, lastFT = 0;
+  // 老师借走了鼠标（控制大屏）：先不看——帧来了也不认（老师在回微信、看视频，不认他屏幕上的字）；还回来接着认
+  let held = false;
+  function hold(v) { const was = held; held = !!v; if (was && !held) { tiles = null; touch(); pump(); } return held; }
   const changes = [], waiters = new Set();
   // 现在的世界（view）记一份：世界引擎没出新的一拍、窗口列表没变、没动手，就一直是这一份——一拍里问几十次也只算一次（以前每问一次都重新拷一遍实体、算一遍指纹）
   let vMemo = null, lastList = null;
+  // 没人用就关（以前开了就一直开着：看完一次以后，世界引擎和视频流一直在算，你看视频它也跟着算）：
+  //   idleMs（默认 2 分钟）没人问世界、没动手，就停下、放开视频流（视频流自己再过 20 秒关掉）；要用时 eyeOn 再开
+  const IDLE = o.idleMs == null ? 120000 : o.idleMs;
+  let lastUse = 0, idleT = null, inUse = 0;
+  const touch = () => { lastUse = now(); };
+  // 正在做一件事（pc_task 开着）：再久没人问也不关——执行器一拍里等耳朵、等窗口列表时可能好一会儿不问世界，关了就看不见了
+  function use(on) { inUse = Math.max(0, inUse + (on ? 1 : -1)); touch(); return inUse; }
+  function armIdle() {
+    if (!IDLE || idleT) return;
+    idleT = setTimeout(() => { idleT = null; if (!on) return; if (held || inUse > 0 || now() - lastUse < IDLE) { armIdle(); return; } log("世界之眼：" + Math.round(IDLE / 1000) + " 秒没人用，先关上"); stop(); }, Math.min(IDLE, 10000));
+    if (idleT.unref) idleT.unref();
+  }
   const dirtyV = () => { vMemo = null; };
   const stat = { frames: 0, ms: 0, maxMs: 0, ocrCalls: 0, ocrItems: 0, ocrMs: 0, ocrMaxMs: 0, model: 0, modelMs: 0, icons: 0, lastTier: "", winCalls: 0, winMs: 0, winMaxMs: 0 };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -99,21 +114,34 @@ function create(o = {}) {
     for (const [r, cs] of rows) { cs.sort((a, b) => a - b); let s = cs[0], p = cs[0]; for (let k = 1; k <= cs.length; k++) { if (k < cs.length && cs[k] === p + 1) { p = cs[k]; continue; } out.push({ x: s * T, y: r * T, w: (p - s + 1) * T, h: T }); if (k < cs.length) { s = p = cs[k]; } } }
     return out;
   }
+  // 不看的地方：捞小智自己画在屏幕上的东西（AI 的鼠标轨迹、要点的红圈、说明条、「它眼里的样子」、大屏、提示条）——
+  //   驱动报（0～1 的框），换成像素交给世界引擎：引擎不把它们认成界面，盖着的地方原来认出来的留着。
+  //   截屏本来就看不见它们的（Windows 10 2004 以后设了「截屏看不见」）驱动不报
+  let maskP = null, maskAt = 0, maskN = [];
+  function maskRefresh() {
+    if (!drv.mask || maskP || now() - maskAt <= 80) return maskP;
+    maskAt = now();
+    maskP = Promise.resolve().then(() => drv.mask()).then((m) => { maskN = Array.isArray(m) ? m : []; }, () => { maskN = []; }).finally(() => { maskP = null; });
+    return maskP;
+  }
+  const masks = (W, H) => maskN.map((m) => ({ x: Math.floor(m.x * W) - 4, y: Math.floor(m.y * H) - 4, w: Math.ceil(m.w * W) + 8, h: Math.ceil(m.h * H) + 8 })).filter((r) => r.w > 0 && r.h > 0);
   async function pump() {
-    if (!on) return;
+    if (!on || held) return;
     if (pumping) { again = true; return; }
     pumping = true;
     try {
       do {
         again = false;
         const w = lastPump + gap - now(); if (w > 0) await sleep(w);
-        const R = retina(); if (!R || !on) break;
+        const R = retina(); if (!R || !on || held) break;
         const f = await R.frame();
         lastPump = now(); lastF = f; lastFT = lastPump;
         const dirty = tiles ? rects(tiles, f.F) : undefined; tiles = new Set();
         const mv = moves.splice(0).map((m) => ({ from: { x: m.x, y: m.y, w: m.w, h: m.h }, to: { x: m.x + m.dx, y: m.y + m.dy } }));
         const t0 = now();
-        const tick = eng.frame({ t: now(), w: f.img.w, h: f.img.h, data: f.img.data, format: "rgba", ...(dirty ? { dirty } : {}), ...(mv.length ? { moves: mv } : {}), ...(cur ? { cursor: { x: cur.x, y: cur.y } } : {}) });
+        { const mp = maskRefresh(); if (mp) await mp; }   // 问驱动「哪些地方不看」（隔 80 毫秒问一次，本机几乎不花时间）：等它回来再喂这一帧，别让刚画上去的那一下漏进来
+        const mk = masks(f.img.w, f.img.h); stat.masked = mk.length;
+        const tick = eng.frame({ t: now(), w: f.img.w, h: f.img.h, data: f.img.data, format: "rgba", ...(dirty ? { dirty } : {}), ...(mv.length ? { moves: mv } : {}), ...(cur ? { cursor: { x: cur.x, y: cur.y } } : {}), ...(mk.length ? { mask: mk } : {}) });
         const d = now() - t0; stat.frames++; stat.ms += d; if (d > stat.maxMs) stat.maxMs = d; stat.lastTier = tick && tick.tier;
         if (now() - winT > 1000) windows();
       } while (again && on);
@@ -138,7 +166,7 @@ function create(o = {}) {
     eng = LGW.createEngine({ now, providers: [ocrP], concurrency: 4, onError: (e) => log("世界之眼：识别器出错：" + String(e && e.message || e).slice(0, 80)) });
     eng.on("change", (c) => { dirtyV(); changes.push({ ...c, t: c.t != null ? c.t : now() }); if (changes.length > MAXLOG) changes.splice(0, changes.length - MAXLOG); wake(); });
     eng.on("tick", () => { dirtyV(); wake(); });
-    on = true; tiles = null; R.keep(true);
+    on = true; tiles = null; R.keep(true); touch(); armIdle();
     unsub = R.on((info) => { if (!info) return; if (info.cur) cur = info.cur; if (info.tiles == null) tiles = null; else if (tiles) for (const i of info.tiles) tiles.add(i); if (info.moves && info.moves.length) moves.push(...info.moves); pump(); });
     await windows();
     // 只等第一帧喂进去：视频在播时画面一直在来，「喂到追上」永远等不到（pump 自己接着喂）
@@ -147,10 +175,11 @@ function create(o = {}) {
     for (let k = 0; k < 150 && on && stat.frames === fr0; k++) await sleep(20);
     return true;
   }
-  async function stop() { if (!on) return; on = false; if (unsub) { unsub(); unsub = null; } const R = retina(); if (R) R.keep(false); if (eng) eng.close(); eng = null; wake(); }
+  async function stop() { if (!on) return; on = false; if (idleT) { clearTimeout(idleT); idleT = null; } if (unsub) { unsub(); unsub = null; } const R = retina(); if (R) R.keep(false); if (eng) eng.close(); eng = null; vMemo = null; lastF = null; wake(); }
   // 现在的世界（给字典的执行器）：快照 + 现在的窗口 + 盖在最上面的那一块 + 声音
   function view() {
     if (!eng) return { entities: [] };
+    touch();
     if (vMemo) return { ...vMemo };
     const W = eng.world();
     const win = W.entities.find((e) => e.kind === "window" && e.state && e.state.focused) || null;
@@ -170,10 +199,23 @@ function create(o = {}) {
   }
   // 盖在最上面的那一块：动手以后冒出来、比旁边都高一层、不太大也不太小的一块底（弹窗、菜单）；慧眼认出的罩子优先
   let actAt = 0;
+  // 贴着窗口上边或下边、横着几乎占满整个窗口的一条（酷狗底下的播放栏、顶上的标题栏 / 搜索栏），或者贴着三条边的一大块：
+  //   是软件本来的样子，不是弹窗——实测酷狗被认成「有弹窗」，执行器一上来就死磕关弹窗
+  const barLike = (b, sc) => {
+    if (!b || !sc) return false;
+    const L = b.x - sc.x <= 16, R = sc.x + sc.w - (b.x + b.w) <= 16, T = b.y - sc.y <= 16, B = sc.y + sc.h - (b.y + b.h) <= 16;
+    const wide = b.w >= sc.w * 0.85;
+    return (wide && (T || B)) || [L, R, T, B].filter(Boolean).length >= 3;
+  };
   function overlay(W, win) {
-    try { const s = o.sight && o.sight(); const ov2 = s && s.overlay ? s.overlay() : null; const r = ov2 && (ov2.rect || ov2.box); if (r && r.w > 0) return r; } catch (e) {}
     const scope = win ? win.box : { x: 0, y: 0, w: W.screen.w, h: W.screen.h };
-    const cands = W.entities.filter((e) => (e.kind === "panel" || e.kind === "window") && e !== win && e.born != null && e.born >= actAt - 50 && actAt > 0 && e.box.w * e.box.h >= scope.w * scope.h * 0.03 && e.box.w * e.box.h <= scope.w * scope.h * 0.7);
+    // 慧眼（老的那条）认出的罩子：只认这一眼真看到变暗的（按经验「以前见过」还原的不认——记错了就每次都当有弹窗）；那块弹出来的框优先
+    try {
+      const s = o.sight && o.sight(); const ov2 = s && s.overlay ? s.overlay() : null;
+      const r = ov2 && !ov2.learned ? ov2.panel || ov2.rect || ov2.box : null;
+      if (r && r.w > 0 && !barLike(r, scope)) return r;
+    } catch (e) {}
+    const cands = W.entities.filter((e) => (e.kind === "panel" || e.kind === "window") && e !== win && e.born != null && e.born >= actAt - 50 && actAt > 0 && e.box.w * e.box.h >= scope.w * scope.h * 0.03 && e.box.w * e.box.h <= scope.w * scope.h * 0.7 && !barLike(e.box, scope));
     if (!cands.length) return null;
     // 真的弹窗、菜单是「盖在」原来就有的东西上面的：底下压着动手之前就在的东西、层级比它们高。整页换掉（搜索结果出来）不算弹窗
     const byId = new Map(W.entities.map((e) => [e.id, e]));
@@ -190,7 +232,9 @@ function create(o = {}) {
     pops.sort((a, b) => (b.z || 0) - (a.z || 0) || b.born - a.born);
     return pops[0].box;
   }
-  function act(a) { actAt = now(); dirtyV(); try { return eng ? eng.act({ ...a, t: now() }) : null; } catch (e) { return null; } }
+  function act(a) { actAt = now(); touch(); dirtyV(); try { return eng ? eng.act({ ...a, t: now() }) : null; } catch (e) { return null; } }
+  // 一件新的事开始：「动手以后冒出来的」从这件事自己的第一下算（上一件最后一下之后冒出来的——切到酷狗、重画一遍——不算弹窗）
+  function taskStart() { actAt = 0; dirtyV(); }
   function since(t0) { return changes.filter((c) => c.t >= t0); }
   function wait(ms) { return new Promise((res) => { const t = setTimeout(done, Math.max(1, ms)); function done() { clearTimeout(t); waiters.delete(done); res(); } waiters.add(done); }); }
   // 认识的东西：字比同一行、同一列的淡很多 = 灰的；带「广告」角标的那一块里 = 广告
@@ -245,7 +289,7 @@ function create(o = {}) {
     return { img: g, n: ks.length, t: ks.map((k) => k.t), cuts: ks.map((k) => !!k.cut) };
   }
   return {
-    start, stop, view, act, since, wait, grayOf, inAd, iconOf, live: () => on, freshWindows, focused, streams, streamGrid, image, screen,
+    start, stop, view, act, since, wait, grayOf, inAd, iconOf, live: () => on, freshWindows, focused, streams, streamGrid, image, screen, hold, held: () => held, taskStart, use, _barLike: barLike,
     engine: () => eng, get: (id) => (eng ? eng.get(id) : null), settle: (o2) => (eng ? eng.settle(o2) : Promise.resolve({ changed: false })),
     stats: () => ({ ...stat, avgMs: stat.frames ? Math.round((stat.ms / stat.frames) * 10) / 10 : 0, ocrAvgMs: stat.ocrCalls ? Math.round(stat.ocrMs / stat.ocrCalls) : 0, modelAvgMs: stat.model ? Math.round(stat.modelMs / stat.model) : 0, winAvgMs: stat.winCalls ? Math.round(stat.winMs / stat.winCalls) : 0, fps, entities: eng ? eng.stats().entities : 0, pending: eng ? eng.stats().pending : 0 }),
   };

@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.3.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.5.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // 给云端大模型的那一页：怎么派活（lg.dict/2）。只有通用的东西——任务的三个字段、条件、状态词。没有任何软件的说明，也没有步骤
 "use strict";
 const V = require("./lgd-vocab");

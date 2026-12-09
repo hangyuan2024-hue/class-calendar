@@ -29,9 +29,13 @@
     $("#navGrid").hidden = !joined || !grid;
     $("#gridFoot").hidden = !joined || !grid;
   }
+  // 同一时间只开一边：切到「对话」= 打开捞小智（算力马上停下、清掉它的进程）；切到算力那边只是记一下（点「开始」才算）
+  let modeNow = null;
+  const tellMode = (m) => { if (m === modeNow) return; modeNow = m; Promise.resolve(call("uiMode", m)).catch(() => {}); };
   function go(p) {
     page = p;
     paintMode(p);
+    tellMode(CHAT_PAGES.includes(p) ? "chat" : "grid");
     window.dispatchEvent(new CustomEvent("lg-page", { detail: p }));   // 成品展示（show.js）靠它知道进来 / 离开了
     document.querySelector("main").scrollTop = 0;
     if (p !== "record") Promise.resolve(call("recording", false)).catch(() => {});
@@ -46,6 +50,13 @@
     if (p === "settings") loadSettings();
   }
   $$(".side a").forEach((a) => (a.onclick = () => go(a.dataset.p)));
+  // 窗口又露出来、停在捞小智这边：也算打开捞小智
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && CHAT_PAGES.includes(page)) { modeNow = null; tellMode("chat"); } });
+  window.lg.on("side", (v) => {
+    if (!v) return;
+    if (v.side === "grid") toast("捞捞算力开始算了：捞小智先关着（显卡和内存都给算力）。回到「对话」就会停下算力");
+    else if (v.why && /切到|说了|打开/.test(v.why)) toast("捞捞算力停下了：显卡和内存让给捞小智（正在算的交给别的电脑接着算）");
+  });
   $$("#modeSw [data-m]").forEach((b) => (b.onclick = () => go(b.dataset.m === "grid" ? lastGrid : "show")));
   window.addEventListener("lg-go", (e) => go(e.detail));   // 对话框下面「接自己的模型…」→ 插件页
   // 捞捞算力要用密钥（管理员发的邀请链接）登录才出现；没登录时一打开就是捞小智
@@ -343,18 +354,7 @@
     $("#boardTbl").innerHTML = `<tr><th>#</th><th>名字</th><th>积分</th><th>算力</th><th>录表情</th><th>审核</th><th>电脑</th></tr>` + b.map((m, i) => `<tr class="${S && S.me && S.me.id === m.id ? "me" : ""}"><td>${i + 1}</td><td>${esc(m.name)}</td><td class="num">${pts(m.points)}</td><td>${dur(m.secs)}</td><td>${m.records} 段</td><td>${m.reviews} 票</td><td>${m.devices} 台</td></tr>`).join("");
   }
 
-  // ---------- 自动更新 ----------
-  function paintUpdate(u) {
-    const el = $("#updPill");
-    if (!u || !["downloading", "ready", "installing", "held"].includes(u.state)) { el.hidden = true; return; }
-    el.hidden = false;
-    if (u.state === "downloading") el.innerHTML = `<b>正在下载新版 ${esc(u.latest)}</b>后台下载，不影响干活<div class="bar"><i style="width:${(u.progress || 0) * 100}%"></i></div>`;
-    if (u.state === "ready") el.innerHTML = `<b>新版 ${esc(u.latest)} 已下载</b>${esc(u.waiting || "等你不用电脑时自动更新（手上的任务先算完）")}<button class="btn ghost small" id="updNow">现在就更新</button>`;
-    if (u.state === "held") el.innerHTML = `<b>有新版 ${esc(u.latest)}</b>${esc(u.waiting || "新版先在别的电脑上试，没问题再推给你")}<button class="btn ghost small" id="updNow">现在就更新</button>`;
-    if (u.state === "installing") el.innerHTML = `<b>正在更新到 ${esc(u.latest)}…</b>一会儿自己重新打开`;
-    const b = $("#updNow"); if (b) b.onclick = guard(async () => { b.disabled = true; b.textContent = "正在更新…"; const ok = await call("updateNow"); if (!ok) { b.disabled = false; b.textContent = "现在就更新"; toast("这个版本不能自动更新：去官网下载新版安装包", true); } });
-  }
-  window.lg.on("update", paintUpdate);
+  // 自动更新：挪到设置里了（renderer/xset.js 的「软件更新」）
 
   // ---------- 日志 ----------
   const lgFmt = (l, q) => { const cls = / 错误 /.test(l) ? "e" : / 注意 /.test(l) ? "w" : ""; let h = esc(l); if (q) h = h.split(esc(q)).join(`<mark>${esc(q)}</mark>`); return `<div class="${cls}">${h}</div>`; };

@@ -159,7 +159,7 @@ function createService(o) {
     agent = Agent.create({
       server: cfg.server, token: cfg.token, pubkey: cfg.pubkey, workDir: work(), cacheDir: path.join(work(), "cache", "shared"), python: () => env.python(), envReady, minFreeGB: o.minFreeGB != null ? o.minFreeGB : 10, beforeTask,
       caps: lastProbe ? capsNow() : null, comfy, llm, gsv, policy: { mode: "off", idleMin: 5, ...(cfg.policy || {}), pauseOnBattery: set().pauseOnBattery, maxPower: set().maxPower, quiet: quietPolicy() },   // 默认：自己点「开始」才算
-      idleSecs: o.idleSecs, onBattery: o.onBattery, stallMin: set().stallMin, region: regionNow, ensure: (pkgs) => env.ensure(pkgs), version: o.version, gpuInfo: async () => (await probe.gpus())[0] || null, gpuApps: (ours) => probe.gpuApps(undefined, ours),
+      idleSecs: o.idleSecs, onBattery: o.onBattery, stallMin: set().stallMin, region: regionNow, ensure: (pkgs) => env.ensure(pkgs), version: o.version, gpuInfo: async () => (await probe.gpus())[0] || null, gpuApps: (ours) => probe.gpuApps(undefined, ours), blocked: () => sideBlocked(),
       // 我们自己能腾出来的显存：本地大模型（成品展示 / 造数据开着的）训练开始前会关掉
       vramOwn: async () => { if (!llm.running || !llm.running()) return 0; try { const pid = llm.pid && llm.pid(), a = (await probe.gpuApps(undefined, [])).find((x) => x.pid === pid); if (a && a.mem) return a.mem / 1024; } catch (e) {} return llm.loadedGB ? llm.loadedGB() : 0; },
       env: lanes.length ? { CUDA_VISIBLE_DEVICES: "0" } : {},
@@ -171,7 +171,7 @@ function createService(o) {
     agent.on("any", ({ k, v }) => {
       if (k === "log") L(v.msg, v.level, "算力");
       if (k === "state") { L(`状态：${STATE_NAMES[v.state] || v.state}${v.why ? "（" + v.why + "）" : ""}`, "info", "算力"); onState(v); }
-      if (k === "task") { taskStart[v.id] = Date.now(); }
+      if (k === "task") { taskStart[v.id] = Date.now(); toGrid("开始算任务了").catch(() => {}); }
       if (k === "done") onDone(v);
       if (k === "command") onCommand(v).catch((e) => L("远程命令出错：" + e.message, "error", "遥控"));
       if (k === "quiet") boostCheck().catch(() => {});
@@ -207,10 +207,10 @@ function createService(o) {
       const a = Agent.create({ server: cfg.server, token: ln.token, pubkey: cfg.pubkey, workDir: path.join(work(), "gpu" + i), cacheDir: path.join(work(), "cache", "shared"), python: () => env.python(), envReady, minFreeGB: o.minFreeGB != null ? o.minFreeGB : 10, beforeTask,
         caps: { ...capsNow(), gpu: g.name, vram: cfg.set && cfg.set.vramCap ? Math.min(g.vram, cfg.set.vramCap) : g.vram, comfy: false, llm: false, gsv: false, lane: i },
         policy: { mode: "off", idleMin: 5, ...(cfg.policy || {}), pauseOnBattery: set().pauseOnBattery, maxPower: set().maxPower, quiet: quietPolicy() },
-        idleSecs: o.idleSecs, onBattery: o.onBattery, stallMin: set().stallMin, region: regionNow, ensure: (pkgs) => env.ensure(pkgs), version: o.version,
+        idleSecs: o.idleSecs, onBattery: o.onBattery, stallMin: set().stallMin, region: regionNow, ensure: (pkgs) => env.ensure(pkgs), version: o.version, blocked: () => sideBlocked(),
         env: { CUDA_VISIBLE_DEVICES: String(i) }, gpuInfo: async () => (o.gpuList ? await o.gpuList() : await probe.gpus())[i] || null, gpuApps: async () => [],
         extraInfo: () => ({ lane: i, main: cfg.device, region: region.current() }), ...(o.agentOpt || {}) });
-      a.on("any", ({ k, v }) => { if (k === "log") L(v.msg, v.level, "第 " + (i + 1) + " 块显卡"); if (k === "state" && agent) onState(agent.status()); if (k === "done") onDone(v); if (k === "command") onCommand(v, a).catch(() => {}); });
+      a.on("any", ({ k, v }) => { if (k === "task") toGrid("第 " + (i + 1) + " 块显卡开始算了").catch(() => {}); if (k === "log") L(v.msg, v.level, "第 " + (i + 1) + " 块显卡"); if (k === "state" && agent) onState(agent.status()); if (k === "done") onDone(v); if (k === "command") onCommand(v, a).catch(() => {}); });
       a.setManual(cfg.manual || "auto");
       a.start();
       a.laneKind = "gpu";
@@ -244,10 +244,10 @@ function createService(o) {
     const a = Agent.create({ server: cfg.server, token: ln.token, pubkey: cfg.pubkey, workDir: path.join(work(), "cpu"), cacheDir: path.join(work(), "cache", "shared"), python: () => env.python(), envReady, minFreeGB: o.minFreeGB != null ? o.minFreeGB : 10,
       caps: { ...c0, gpu: "", vram: 0, comfy: false, gsv: false, llm: true, cpuOnly: true, cores: cpuThreads(), lane: "cpu" }, llm: cpuLlm,
       policy: { mode: "off", idleMin: 5, ...(cfg.policy || {}), pauseOnBattery: set().pauseOnBattery, maxPower: set().maxPower, quiet: quietPolicy() },
-      idleSecs: o.idleSecs, onBattery: o.onBattery, stallMin: set().stallMin, region: regionNow, ensure: (pkgs) => env.ensure(pkgs), version: o.version,
+      idleSecs: o.idleSecs, onBattery: o.onBattery, stallMin: set().stallMin, region: regionNow, ensure: (pkgs) => env.ensure(pkgs), version: o.version, blocked: () => sideBlocked(),
       env: { CUDA_VISIBLE_DEVICES: "", OMP_NUM_THREADS: String(cpuThreads()) }, gpuInfo: async () => null, gpuApps: async () => [],
       extraInfo: () => ({ lane: "cpu", main: cfg.device, region: region.current() }), ...(o.agentOpt || {}) });
-    a.on("any", ({ k, v }) => { if (k === "log") L(v.msg, v.level, "CPU"); if (k === "state" && agent) onState(agent.status()); if (k === "done") onDone(v); if (k === "command") onCommand(v, a).catch(() => {}); });
+    a.on("any", ({ k, v }) => { if (k === "task") toGrid("CPU 开始算了").catch(() => {}); if (k === "log") L(v.msg, v.level, "CPU"); if (k === "state" && agent) onState(agent.status()); if (k === "done") onDone(v); if (k === "command") onCommand(v, a).catch(() => {}); });
     a.setManual(cfg.manual || "auto");
     a.start();
     a.laneKind = "cpu";
@@ -447,7 +447,7 @@ function createService(o) {
     async skipRecord(v = true) { cfg.recordSkipped = !!v; save(); return H.status(); },
     async pause(v) { return (await H.setManual(v ? "off" : "auto")) === "off"; },
     // 手动开始（on）/ 停止（off）/ 按挂机设置自动（auto）
-    async setManual(m) { cfg.manual = ["on", "off"].includes(m) ? m : "auto"; delete cfg.paused; save(); if (agent) agent.setManual(cfg.manual); for (const a of lanes) a.setManual(cfg.manual); o.onManual && o.onManual(cfg.manual); return cfg.manual; },
+    async setManual(m) { cfg.manual = ["on", "off"].includes(m) ? m : "auto"; delete cfg.paused; save(); if (cfg.manual === "on") await toGrid("你点了开始"); if (agent) agent.setManual(cfg.manual); for (const a of lanes) a.setManual(cfg.manual); o.onManual && o.onManual(cfg.manual); return cfg.manual; },
     // ---- 看 ----
     overview: () => api("/api/overview"),
     me: () => api("/api/me"),
@@ -498,10 +498,13 @@ function createService(o) {
     gate: async (v, cur) => (agent && agent.api ? agent.api("/api/update-gate", { version: v, current: cur }) : { ok: true }), idleSecs: o.idleSecs, windowHidden: o.windowHidden, recording: () => recording,
     install: o.install || (async () => { throw new Error("这个版本不能自动更新"); }), onEvent: (e) => { send("update", e); if (e.state === "ready" && !e.waiting) L(`新版 ${e.latest} 下载好了`, "info", "更新"); },
     notify: (t, b) => notify(t, b, "update"), ...(o.updaterOpt || {}) });
-  if (o.install && o.autoUpdate !== false) updater.start();
-  H.updateStatus = async () => updater.status();
-  H.updateCheck = async () => updater.check();
+  // 软件更新（设置里）：自动更新默认开；老师在设置里关掉就不自动查、不自动下（手动「检查更新」照常能用）
+  const autoUpd = () => o.autoUpdate !== false && cfg.autoUpdate !== false;
+  if (o.install && autoUpd()) updater.start();
+  H.updateStatus = async () => ({ ...updater.status(), auto: autoUpd(), canInstall: !!o.install });
+  H.updateCheck = async () => ({ ...(await updater.check(true)), auto: autoUpd(), canInstall: !!o.install });
   H.updateNow = async () => updater.now();
+  H.updateAuto = async (on) => { cfg.autoUpdate = !!on; save(); if (o.install && autoUpd()) updater.start(); else updater.stop(); return { ...updater.status(), auto: autoUpd(), canInstall: !!o.install }; };
   H.recording = async (v) => { recording = !!v; return recording; };
 
   // ---------- 设置 ----------
@@ -675,12 +678,48 @@ function createService(o) {
   // ---------- 专业模式：任务控制台、诊断 ----------
   // ---------- 成品展示「捞小智」（app/show.js）：就在算力客户端里试训练出来的成品；新版一发布自动换上 ----------
   let avRef = null;   // 形象卡片（avatar.js）：Blender 导入的人物交给它换上
+  // ---------- 捞小智和捞捞算力：同一时间只开一边 ----------
+  //   打开捞小智（切到「对话」、在捞小智里说话）：算力马上停下，显卡、内存里算力的进程清掉（正在算的交给别的电脑从存档接着算）；
+  //     捞小智开着（窗口在「对话」那边、5 分钟内用过，或者它手上有活）的时候，算力不自动开始，也不帮别的电脑跑大模型。
+  //   算力开始（点「开始」，或者没在用捞小智时空闲了自动开始）：捞小智的服务全关（本地大模型、看图、声音、听写、操作电脑……），
+  //     定时任务先不做；再打开捞小智就是上一条
+  let side = "xiaozhi", sideWhy = "", xzSeen = 0, uiMode = null;   // 界面报上来之前不知道在哪一边：不拦算力
+  const computing = () => !!((agent && agent.current()) || lanes.some((a) => a.current && a.current()));
+  const showAct = () => { try { return !!(show && show.activity && show.activity()); } catch (e) { return false; } };   // show 在下面才建好
+  const xzActive = () => (uiMode === "chat" && Date.now() - xzSeen < (o.xzHoldMs || 5 * 60e3)) || showAct();
+  const sideBlocked = () => (side === "xiaozhi" && xzActive() ? "捞小智在用：要算的时候点「开始」（会先把捞小智关上）" : null);
+  const sideInfo = () => ({ side, why: sideWhy, computing: computing() });
+  async function toXiaozhi(why) {
+    xzSeen = Date.now();
+    const was = side; side = "xiaozhi"; sideWhy = why || "";
+    if (was === "xiaozhi" && !computing()) return sideInfo();
+    L(`打开了捞小智（${why}）：算力停下，显卡和内存里算力的进程清掉`, "info", "互斥");
+    await Promise.all([agent && agent.kill && agent.kill("你打开了捞小智"), ...lanes.map((a) => a.kill && a.kill("你打开了捞小智"))].map((p) => Promise.resolve(p).catch(() => {})));
+    try { await ai.stop(); } catch (e) {}   // 画图引擎（算力开的）
+    try { cpuLlm && cpuLlm.stop(); } catch (e) {}
+    try { await mem.sweep("打开了捞小智"); } catch (e) {}   // 算力留下的后台程序（上级已经没了的 Python、llama-server……）
+    send("side", sideInfo());
+    if (was === "grid") notify("捞捞算力停下了", "显卡和内存让给捞小智；正在算的交给别的电脑从存档接着算", "side");
+    return sideInfo();
+  }
+  async function toGrid(why) {
+    if (side === "grid") return sideInfo();
+    side = "grid"; sideWhy = why || "";
+    L(`捞捞算力开始（${why}）：捞小智的服务先关上`, "info", "互斥");
+    try { if (show.suspend) show.suspend(why); } catch (e) {}
+    send("side", sideInfo());
+    return sideInfo();
+  }
+  H.side = async () => sideInfo();
+  H.useXiaozhi = async (why) => toXiaozhi(why || "你打开了捞小智");
+  H.uiMode = async (m) => { uiMode = m === "grid" ? "grid" : "chat"; return uiMode === "chat" ? toXiaozhi("你切到了捞小智") : sideInfo(); };
   const show = (o.showFactory || require("./show").create)({
     dir: () => path.join(work(), "show"), server: () => cfg.server, token: () => cfg.token,
       // 捞捞内置 DeepSeek 先走 HTTPS 域名（443 端口哪儿都通、口令加密）；不通再走调度中心的地址（http://IP:8787，有的网络连不上这个端口）
       llmHttps: () => "https://dl.laolaokechengbiao.cn", llm, eyesLlm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
-    captureScreen: o.captureScreen,
     pcDriver: o.pcDriver, documents: o.documents,
+    // 控制大屏：设置里关掉了就当没有
+    dash: o.dash ? { flow: (e) => { if (cfg.dash !== false) o.dash.flow(e); }, lend: (on, ms) => o.dash.lend(on, ms), agent: (e) => o.dash.agent(e), isOpen: () => o.dash.isOpen() } : null,
     notify: o.notify, attention: o.attention,
     // 几条线同时做的事件：交给操控台（app/console.js），第一次拆好时自动打开
     onMulti: (e) => { try { o.onMulti && o.onMulti(e); } catch (x) {} },
@@ -689,6 +728,8 @@ function createService(o) {
     avatarImport: (f, r) => { if (!avRef) throw new Error("形象卡片还没准备好"); return avRef.importFile(f, r); },
     // 正在算的任务名（c.job 是整个任务信息，要取 name；以前直接拿来显示成了 [object Object]）；已经在停的不算
     busy: () => { const c = agent && agent.current(); return c && !c.stopping ? (c.job && c.job.name) || "任务" : null; },
+    // 同一时间只开一边：现在是哪一边；在捞小智里说话 = 打开捞小智（算力先停下）
+    side: () => side, toXiaozhi: (why) => toXiaozhi(why),
     gsvDir: () => { const r = gsv.inspect((cfg.gsv || {}).dir) || gsv.find(path.join(base(), "ai", "LaolaoAI-GPT-SoVITS")) || (store && store.pack("gsv") ? gsv.inspect(store.pack("gsv")) : null); return r ? r.dir : null; },
     // 没打开过展示的电脑不去下模型（不白占同事的硬盘和流量）；打开过一次以后，新版在后台先下好
     used: () => !!cfg.showUsed,
@@ -713,7 +754,12 @@ function createService(o) {
     showFileOpen: async (name, how) => { const f = show.outFile(name); if (how === "reveal") o.reveal && o.reveal(f); else if (how === "save") return o.saveCopy ? o.saveCopy(f) : (o.reveal && o.reveal(f), null); else o.openPath && o.openPath(f); return true; },
     // 回答下面「这个来源不对」：网站信誉 -1、用过它的知识卡片作废（core/research.js）
     showSourceBad: async (u) => show.sourceBad(String(u || "")),
-    showStop: async () => show.stop(),
+    showStop: async (why) => show.stop(typeof why === "string" ? why : undefined),
+    // 控制大屏（app/dash.js）：上面点的「还给它 / 借走」；开不开大屏（设置里的开关，默认开；Windows 10 2004 以前的电脑开不了）
+    showDashAct: async (op) => show.dashAct(op),
+    showActivity: () => !!(show.activity && show.activity()),
+    dashInfo: async () => ({ on: cfg.dash !== false, supported: !!(o.dash && o.dash.supported && o.dash.supported()) }),
+    async setDash(on) { cfg.dash = !!on; save(); if (!cfg.dash && o.dash && o.dash.isOpen()) { try { o.dash.close("设置里关掉了"); } catch (e) {} } return { on: cfg.dash, supported: !!(o.dash && o.dash.supported && o.dash.supported()) }; },
     showReset: async () => show.reset(),
     showChats: async () => show.chatList(),
     showChatOpen: async (id) => show.chatOpen(id),
