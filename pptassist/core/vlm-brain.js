@@ -13,7 +13,10 @@ const PROFILES = {
   uitars: { fmt: "uitars", coord: "rel1000" },
   qwen3vl: { fmt: "json", coord: "rel1000" },
   qwen25vl: { fmt: "json", coord: "abs", align: 28, maxPx: 1024 * 28 * 28 },
+  // 照 lg.step/1 微调过的本机 2B 模型（我们自己的格式）：输入 = 目标 + 世界引擎这一帧（字典词）+ 最近 3 下，输出一行字典语（点 #编号、GOAL_DONE、DISMISS_MODAL……）
+  lgstep: { fmt: "lgstep", coord: "rel1000" },
 };
+const LGD = require("./lgd-index");
 function sizeFor(img, prof, maxW) {
   let k = Math.min(1, maxW / img.w);
   if (prof.maxPx) k = Math.min(k, Math.sqrt(prof.maxPx / (img.w * img.h)));
@@ -88,7 +91,8 @@ function parse(text, prof, W, H, sentW, sentH) {
     if (Array.isArray(j)) j = j[0];
     if (j && typeof j === "object") {
       if (j.none || j.found === false) return { none: true };
-      if (j.done || j.action === "finished") return { done: true };
+      if (j.done || j.action === "finished" || j.action === "goal_done") return { done: true, text: j.text != null ? String(j.text) : j.content != null ? String(j.content) : "" };
+      if (j.action === "dismiss_modal" || j.dismiss) return { dismiss: true };
       const a = { prim: FROM_UITARS[j.action] || j.action || "click" };
       const p0 = j.point_2d || j.coordinate || j.point || j.bbox_2d || j.box || j.start;
       const pp = Array.isArray(p0) ? (p0.length >= 4 ? toPx((p0[0] + p0[2]) / 2, (p0[1] + p0[3]) / 2) : toPx(p0[0], p0[1])) : null;
@@ -104,11 +108,14 @@ function parse(text, prof, W, H, sentW, sentH) {
 }
 
 // 指出来的点对到世界的实体上：点在里面的、最小的那一个能动的东西（框、图标、字、图片）——拿到编号，手按编号跟着它
-function snap(view, x, y) {
+//   region（锁定的窗口）：只对这个窗口里的东西（别的窗口压在上面的不算）
+function snap(view, x, y, region, prim) {
   const ok = new Set(["control", "icon", "text", "image", "line", "unknown"]);
-  const hit = (view.entities || []).filter((e) => e.box && ok.has(e.kind) && x >= e.box.x - 2 && x <= e.box.x + e.box.w + 2 && y >= e.box.y - 2 && y <= e.box.y + e.box.h + 2);
+  const inR = (e) => !region || (e.box.x + e.box.w / 2 >= region.x && e.box.y + e.box.h / 2 >= region.y && e.box.x + e.box.w / 2 <= region.x + region.w && e.box.y + e.box.h / 2 <= region.y + region.h);
+  const hit = (view.entities || []).filter((e) => e.box && ok.has(e.kind) && inR(e) && x >= e.box.x - 2 && x <= e.box.x + e.box.w + 2 && y >= e.box.y - 2 && y <= e.box.y + e.box.h + 2);
   if (!hit.length) return null;
   hit.sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h);
+  if (prim === "read") return hit.find((e) => e.kind === "text") || hit[0];   // 读字：就要那一块字本身
   // 点在一个框里的字或光标上：算这个框（点框就是点进去打字）——输入框，或者扁长的一块（没有边线的框看着像按钮）
   const box = hit.find((e) => e.role === "input") || hit.find((e) => e.kind === "control" && e.box.w >= e.box.h * 3 && e.box.h <= 80);
   return box && hit[0].kind !== "icon" && hit[0] !== box && (hit[0].kind === "text" || hit[0].kind === "line") ? box : hit[0];
@@ -120,45 +127,69 @@ function create(o = {}) {
   const maxW = o.maxW || 1280;
   const cache = new Map(), stat = { asks: 0, cached: 0, ms: 0, maxMs: 0, fails: 0 };
   const now = o.now || Date.now;
-  async function ask(img, prompt, key, sz) {
+  async function ask(img, prompt, key, sz, region) {
     if (!o.call) return { code: "NO_MODEL", why: "本地视觉语言模型没装好（看图引擎没开）" };
     if (key && cache.has(key)) { stat.cached++; return cache.get(key); }
     const sent = sz.w !== img.w || sz.h !== img.h ? RASTER.scale(img, sz.w, sz.h) : img;
     const t0 = now(); let text = "";
-    try { stat.asks++; text = String((await o.call([RASTER.toDataUrl(sent)], prompt, { temperature: 0, maxTokens: 300, gui: true })) || ""); }
+    // region：这张图是从整屏的哪一块裁下来的（模型用不着，调试、测试用）
+    try { stat.asks++; text = String((await o.call([RASTER.toDataUrl(sent)], prompt, { temperature: 0, maxTokens: 300, gui: true, ...(region ? { region } : {}) })) || ""); }
     catch (e) { stat.fails++; return { code: "NO_MODEL", why: "本地视觉语言模型没答上来：" + String(e.message || e).slice(0, 80) }; }
     const d = now() - t0; stat.ms += d; if (d > stat.maxMs) stat.maxMs = d;
     const r = { text, sentW: sent.w, sentH: sent.h };
     if (key) { cache.set(key, r); if (cache.size > 200) cache.delete(cache.keys().next().value); }
     return r;
   }
+  // 锁定的窗口：只把这一块裁下来给模型看（小图更快，也看不到别的窗口），指出来的坐标再加回窗口的左上角
+  const cut = (img, region) => (region ? { img: RASTER.crop(img, region.x, region.y, region.w, region.h), dx: region.x, dy: region.y, key: `@${region.x},${region.y},${region.w}x${region.h}` } : { img, dx: 0, dy: 0, key: "" });
   // 指出 [描述] 是哪里
-  async function locate(q, view, img) {
+  async function locate(q, view, img0, region) {
+    const cu = cut(img0, region), img = cu.img;
     const pn = profName(), prof = PROFILES[pn] || PROFILES.qwen3vl, what = describe(q), verb = CN[q.prim] || "点击", sz = sizeFor(img, prof, maxW);
     const prompt = prof.fmt === "uitars"
       ? UITARS(q.prim === "find" || q.prim === "read" ? `在屏幕上找到这个：${what}。找到了就 click 它的位置；屏幕上没有就 call_user()。` : `${verb}：${what}`)
       : `这是电脑屏幕的截图。找到：${what}。只回一行 JSON：{"point_2d":[x,y]}（它的中心，${COORD(prof, sz)}）。屏幕上没有就回 {"none":true}。不要解释。`;
-    const r = await ask(img, prompt, pn + "|" + prompt + "|" + (view.sig || ""), sz);
+    const r = await ask(img, prompt, pn + "|" + prompt + "|" + (view.sig || "") + cu.key, sz, region);
     if (r.code) return { ok: false, code: r.code, why: r.why };
     const a = parse(r.text, prof, img.w, img.h, r.sentW, r.sentH);
-    if (a.none || a.x == null) return { ok: false, code: a.ask ? "AMBIGUOUS" : "NOT_FOUND", why: a.ask ? "模型说看不准，要问人" : `模型在屏幕上没认出「${what.slice(0, 30)}」` };
-    const e = snap(view, a.x, a.y);
+    // 模型说找不到（UI-TARS 回 call_user()、Qwen 回 none）：当没找到——执行器等画面变了再问，还没有就先试「返回」、再请大模型重新拆
+    if (a.none || a.x == null) return { ok: false, code: "NOT_FOUND", why: `模型在${region ? "这个窗口里" : "屏幕上"}没认出「${what.slice(0, 30)}」${a.ask ? "（它说要问人）" : ""}` };
+    a.x += cu.dx; a.y += cu.dy;
+    const e = snap(view, a.x, a.y, region, q.prim);
     // 输入框：点框里打字的那一侧（模型指在框上就行，不必正好指在字上）
     return { ok: true, x: Math.round(a.x), y: Math.round(a.y), id: e ? e.id : null, box: e ? e.box : null, why: `模型指出：${what.slice(0, 40)}`, kind: e ? e.kind : "" };
   }
-  // 只给想要的结果：模型挑下一下做什么
-  async function decide(g, view, img) {
+  // 单步状态转移函数：目标 + 这一帧 + 最近 3 下 → 1 个原子动作，或 GOAL_DONE / DISMISS_MODAL（执行器 30 毫秒一拍，每一下都来问）
+  //   g = { goal, history: ["点 #12「搜索框」 → 变了", …], frame: 世界引擎这一帧压成的字典词, modal }
+  async function decide(g, view, img0, region) {
+    const cu = cut(img0, region), img = cu.img;
     const pn = profName(), prof = PROFILES[pn] || PROFILES.qwen3vl, sz = sizeFor(img, prof, maxW);
-    const hist = (g.history || []).map((h) => `${h.prim}${h.label ? " " + h.label : ""}`);
-    const prompt = prof.fmt === "uitars"
-      ? UITARS(`${g.goal}${g.expect ? `（做到：${g.expect}）` : ""}`, hist)
-      : `你在操作这台电脑，屏幕截图见图。要做到：${g.goal}${g.expect ? `（做到：${g.expect}）` : ""}。${hist.length ? `已经做了：${hist.join("；")}。` : ""}下一步只能是这些之一：click、left_double、right_single、drag、hotkey、type、scroll、wait；已经做到了就是 finished。只回一行 JSON，比如 {"action":"click","point_2d":[x,y]}、{"action":"hotkey","key":"esc"}、{"action":"type","text":"…"}、{"action":"finished"}（${COORD(prof, sz)}）。不要解释。`;
-    const r = await ask(img, prompt, pn + "|" + prompt + "|" + (view.sig || ""), sz);
+    const hist = (g.history || []).slice(-3).map((h) => (typeof h === "string" ? h : `${h.prim}${h.label ? " " + h.label : ""}`));
+    const prompt = prof.fmt === "lgstep" ? LGD.step.input({ goal: g.goal, frame: g.frame, history: hist })
+      : prof.fmt === "uitars" ? UITARS(`${g.goal}${g.expect ? `（做到：${g.expect}）` : ""}`, hist)
+      : `你在操作这台电脑，屏幕截图见图（只是锁定的那个软件窗口）。要做到：${g.goal}。${hist.length ? `最近做了：${hist.join("；")}。` : ""}下一步只能是这些之一：click、left_double、right_single、drag、hotkey、type、scroll、wait；已经做到了是 finished（要读东西的把读到的字写进 text）；有弹窗挡着先要关掉它是 dismiss_modal。只回一行 JSON，比如 {"action":"click","point_2d":[x,y]}、{"action":"hotkey","key":"esc"}、{"action":"type","text":"…"}、{"action":"finished","text":"…"}、{"action":"dismiss_modal"}（${COORD(prof, sz)}）。不要解释。`;
+    const r = await ask(img, prompt, pn + "|" + prompt + "|" + (view.sig || "") + cu.key, sz, region);
     if (r.code) return { code: r.code, why: r.why };
-    const a = parse(r.text, prof, img.w, img.h, r.sentW, r.sentH);
-    if (a.done) return { done: true };
-    if (a.none || !a.prim) return { code: a.ask ? "ASK" : "NO_EFFECT", why: a.ask ? "模型说要问人" : "模型没给出能做的一下" };
-    if (a.x != null) { const e = snap(view, a.x, a.y); if (e) { a.id = e.id; a.box = e.box; a.label = String((e.text && e.text.value) || e.name || "").slice(0, 16); } a.x = Math.round(a.x); a.y = Math.round(a.y); }
+    let a;
+    if (prof.fmt === "lgstep") {
+      // 我们自己的格式：#编号直接是世界引擎的实体（执行器按编号找位置）；(x,y) 是这张图上的 0～1000
+      const x = LGD.parseAction(r.text);
+      if (!x) return { code: "NO_EFFECT", why: "模型的回答不是一行字典语：" + String(r.text).slice(0, 40) };
+      if (x.done) return { done: true, text: x.text || "" };
+      if (x.dismiss) return { dismiss: true };
+      a = { ...x };
+      if (a.x != null && a.id == null) { a.x = (a.x * img.w) / 1000 + cu.dx; a.y = (a.y * img.h) / 1000 + cu.dy; }
+      if (a.x2 != null && a.id2 == null) { a.x2 = (a.x2 * img.w) / 1000 + cu.dx; a.y2 = (a.y2 * img.h) / 1000 + cu.dy; }
+      if (a.id != null) return { action: a };
+    } else {
+      a = parse(r.text, prof, img.w, img.h, r.sentW, r.sentH);
+      if (a.done) return { done: true, text: a.text || "" };
+      if (a.dismiss) return { dismiss: true };
+      if (a.x != null) { a.x += cu.dx; a.y += cu.dy; } if (a.x2 != null) { a.x2 += cu.dx; a.y2 += cu.dy; }
+      if (a.none || !a.prim) return { code: a.ask ? "ASK" : "NO_EFFECT", why: a.ask ? "模型说要问人" : "模型没给出能做的一下" };
+    }
+    // 指出来的点对到世界的实体上：拿到编号，手按编号跟着它
+    if (a.x != null) { const e = snap(view, a.x, a.y, region); if (e) { a.id = e.id; a.box = e.box; a.label = String((e.text && e.text.value) || e.name || "").slice(0, 16); } a.x = Math.round(a.x); a.y = Math.round(a.y); }
     return { action: a };
   }
   return { locate, decide, stats: () => ({ ...stat, avgMs: stat.asks ? Math.round(stat.ms / stat.asks) : 0, profile: profName() }), clear: () => cache.clear() };

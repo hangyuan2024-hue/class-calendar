@@ -564,7 +564,9 @@ function create(opt = {}) {
       const APP = opt.appName || (WECHAT ? "Weixin" : "KuGou"), pops = (opt.popouts || []).map((t, i) => ({ id: 20 + i, title: t, app: APP, active: st.activeWin === 20 + i, min: false, max: false, z: i + 1, fx: 0.62 + i * 0.03, fy: 0.2, fw: 0.3, fh: 0.55 }));
       if (opt.running === false && !st.launched) return [];
       const main = { id: 7, title: TITLE, app: APP, active: !st.tray && (st.activeWin == null || st.activeWin === 7), min: !!st.wmin, max: st.wmax, z: 0, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH, ...(st.tray ? { hidden: true } : {}) };
-      return [...(st.tray && !(o2 && o2.all) ? [] : [main]), ...pops];
+      // opt.other：旁边还开着别的软件的一个窗口（只有窗口、不画内容）；opt.thiefAfter = N：点完第 N 下它跳到最前面（抢走焦点）
+      const other = opt.other ? [{ id: 30, title: opt.other.title || "微信", app: opt.other.app || "Weixin", active: st.activeWin === 30, min: false, max: false, z: 5, fx: 0.72, fy: 0.08, fw: 0.26, fh: 0.5 }] : [];
+      return [...(st.tray && !(o2 && o2.all) ? [] : [main]), ...pops, ...other];
     },
     show: async (id) => { st.shown = (st.shown || []).concat(Number(id)); if (Number(id) === 7) st.tray = false; st.activeWin = Number(id); return true; },
     workArea: async () => ({ fx: 0, fy: 0, fw: 1, fh: WA.h / SH }),
@@ -647,6 +649,7 @@ function create(opt = {}) {
       }
       if (downs.length) {
         const d = downs[0]; st.clicks.push({ ...d, double: downs.length > 1 });
+        if (opt.thiefAfter && st.clicks.length === opt.thiefAfter) later(() => { st.activeWin = 30; st.thief = (st.thief || 0) + 1; }, 20);
         const w = hit(d.px, d.py, downs.length > 1) || (downs.length > 1 ? hit(d.px, d.py, false) : null);
         if (st.focused && !(w && w.kind === "input")) st.focused = false;
         if (st.menu && !(w && (w.menuItem || w.menuBtn))) st.menu = null;

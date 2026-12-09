@@ -143,7 +143,8 @@ function create(o = {}) {
     const W = eng.world();
     const win = W.entities.find((e) => e.kind === "window" && e.state && e.state.focused) || null;
     const ov = overlay(W, win);
-    return { entities: W.entities, screen: W.screen, sounds: W.sounds, cursor: cur, win, overlay: ov, sig: sigOf(W, win, ov) };
+    // pending：识别器还有几块字没认完（执行器等它认完、这一帧看清了再问小模型）
+    return { entities: W.entities, screen: W.screen, sounds: W.sounds, cursor: cur, win, overlay: ov, sig: sigOf(W, win, ov), pending: (W.stats && W.stats.pending) || 0 };
   }
   // 这一屏「内容」的指纹：只看有哪些字、大概在哪（8 像素一格）、哪个窗口在前、有没有弹窗——
   //   鼠标挪动、悬停变色、识别器补认都不改它：同一屏、同一个问题只问一次模型，答案也一样
@@ -200,8 +201,10 @@ function create(o = {}) {
   }
   function inAd(e) { const c = { x: e.box.x + e.box.w / 2, y: e.box.y + e.box.h / 2 }; return adBoxes().some((b) => c.x >= b.x && c.x <= b.x + b.w && c.y >= b.y && c.y <= b.y + b.h); }
   const iconOf = (e) => { if (e.kind !== "icon" || !e.name) return null; for (const ic of LANG.ICONS) if (ic.cn === e.name || ic.id === e.name) return ic.id; return null; };
+  // 窗口列表现在就再要一次（平时跟着画面一秒最多一次）：切完窗口、每步看「锁定的窗口在不在最前面」之前用
+  async function freshWindows(maxAge = 300) { if (on && now() - winT > maxAge) await windows(); }
   return {
-    start, stop, view, act, since, wait, grayOf, inAd, iconOf, live: () => on,
+    start, stop, view, act, since, wait, grayOf, inAd, iconOf, live: () => on, freshWindows,
     engine: () => eng, get: (id) => (eng ? eng.get(id) : null), settle: (o2) => (eng ? eng.settle(o2) : Promise.resolve({ changed: false })),
     stats: () => ({ ...stat, avgMs: stat.frames ? Math.round((stat.ms / stat.frames) * 10) / 10 : 0, fps, entities: eng ? eng.stats().entities : 0, pending: eng ? eng.stats().pending : 0 }),
   };

@@ -1,11 +1,12 @@
-// pc_task：大模型只写字典语（lg.dict/1），本机用世界引擎（视频流）实时看，本地视觉语言模型认「是哪一个」，照着做、按世界核对
-//   （core/world-eye.js、core/vlm-brain.js、core/lgd-*.js、core/pc.js）。测试里的模型是假的（照着假桌面认），只测执行器和对接：
-//   1. 真酷狗那样的搜索框 + 多首同名的「晴天」：给大模型那一页里的例子原样跑——点的是框不是放大镜、放对那一首、在放音乐才算
-//   2. 同一屏同一句话只问一次模型（鼠标不在同名的几首之间来回跑）
-//   3. 不认模拟点击的软件：点了没反应，投进窗口再点一次，成了记进这个软件的经验
-//   4. 「暂无音源」弹窗：软件有反应（弹出一块）就不再点第二下，「做 [关掉这个弹窗]」交给模型
-//   5. 模型没装照实说（NO_MODEL）；字典语写错不动手；模型那一面只剩 pc_task
-//   6. 模型的回答格式（UI-TARS / Qwen3-VL / Qwen2.5-VL）；Qwen2.5-VL 的像素坐标从头到尾点一次
+// pc_task：云端只派任务 {goal, scope, done_condition}（lg.dict/2，没有步骤）；本机 30 毫秒一拍跑 OODA——世界引擎（视频流）看、
+//   本机小模型（单步状态转移函数：目标 + 这一帧 + 最近 3 下 → 1 个原子动作）想、手做、按世界核对
+//   （core/world-eye.js、core/vlm-brain.js、core/lgd-*.js、core/pc.js）。测试里的模型是假的（照着假桌面的样子挑下一下），只测执行器和对接：
+//   1. 真酷狗那样的搜索框 + 多首同名的「晴天」：点的是框不是放大镜、放对那一首、听到音乐就停；问模型的都是锁定的酷狗窗口那一块
+//   2. 不认模拟点击的软件：点了没反应换投进窗口，成了记进这个软件的经验
+//   3. 「暂无音源」弹窗：先关弹窗，不隔着弹窗点后面；经验只用字典词记，存在本机
+//   4. 聚光灯（微信跳出来先切回去）、每一拍先判终态、放音乐一响就停、没进展带着页面 REPLAN、派活前的屏幕文字、黑板
+//   5. 我们自己的格式（lg.step/1）：小模型看【这一帧】里的编号，回一行字典语；微调样本照这个格式记（打的字只记几个字）
+//   6. 模型没装照实说；任务写错（带步骤）不动手；模型那一面只剩 pc_task；回答格式（UI-TARS / Qwen3-VL / Qwen2.5-VL）
 //   7. 本机认字小模型（PP-OCRv5）的前后处理
 "use strict";
 const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path");
@@ -14,76 +15,156 @@ const ok = (m) => console.log("✓ " + m);
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "task-"));
 const DUPS = [["晴天", "刘瑞琦", "晴天", "04:20"], ["晴天", "魏如萱", "晴天", "03:58"], ["晴天 (Live)", "周杰伦", "地表最强", "04:40"]];
 const VLMB = require("../core/vlm-brain");
-// 测试用的「假模型」：真的是本地视觉语言模型（UI-TARS-2B / Qwen-VL）看截图认。这里照着假桌面画的东西按描述里的几个词认，
-//   按 UI-TARS 的格式回答（Action: click(start_box='(x,y)')，坐标 0～1000），只为测执行器和对接——不代表真模型认得准不准
+const findFile = (dir, name) => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isDirectory()) { const r = findFile(p, name); if (r) return r; } else if (f.name === name) return p; } return null; };
+// 测试用的「假模型」：真的是本机视觉语言模型（UI-TARS-2B / Qwen-VL）看截图想。这里照着假桌面的样子按目标里的几个词挑下一下，
+//   按 UI-TARS 的格式回答（Action: click(start_box='(x,y)')，坐标 0～1000，按送进来的那一块算），只为测执行器和对接——不代表真模型想得对不对
 function fakeVlm(d) {
   const asked = [];
-  const fn = async (imgs, prompt) => {
-    asked.push(prompt);
-    const ins = (prompt.split("## User Instruction")[1] || prompt).split("## Action History")[0];
-    const L = d.layout(), W = d.W, H = d.H, tw = (w) => (w.kind === "text" ? d.textW(w.text, w.size) : w.w), th = (w) => (w.kind === "text" ? w.size : w.h);
-    const box = (name, w, fx = 0.5) => `Thought: 找到了。\nAction: ${name}(start_box='(${Math.round(((w.x + tw(w) * fx) / W) * 1000)},${Math.round(((w.y + th(w) / 2) / H) * 1000)})')`;
-    const verb = /^\s*双击/.test(ins) ? "left_double" : /^\s*右键/.test(ins) ? "right_single" : "click";
-    if (/关掉.*弹窗/.test(ins)) { const x = d.st.modal ? L.find((w) => w.kind === "text" && w.text === "×") : null; return x ? box("click", x) : "Thought: 已经没有弹窗了。\nAction: finished()"; }
-    if (/搜索框/.test(ins)) { const x = L.find((w) => w.kind === "input"); return x ? box(verb, x, 0.35) : "Action: call_user()"; }
-    if (/搜索结果/.test(ins)) { const x = d.st.page === "results" ? L.find((w) => w.kind === "text" && w.text === "搜索结果") : null; return x ? box("click", x) : "Thought: 没看到。\nAction: call_user()"; }
-    const song = (ins.match(/《([^》]+)》/) || [])[1], who = (ins.match(/歌手是(\S+?)的/) || [])[1];
-    if (song) {
-      const rows = L.filter((w) => w.kind === "text" && w.text === song && L.some((q) => q.kind === "text" && q.text === (who || q.text) && Math.abs(q.y - w.y) < 6) && !(/不要 ?Live/i.test(ins) && L.some((q) => q.kind === "text" && /Live/.test(q.text) && Math.abs(q.y - w.y) < 6)));
-      rows.sort((p, q) => p.y - q.y);
-      return rows.length ? box(verb, rows[0]) : "Action: call_user()";
+  const fn = async (imgs, prompt, opt = {}) => {
+    asked.push(prompt); fn.regions.push(opt.region || null);
+    const ins = (prompt.split("## User Instruction")[1] || prompt).split("## Action History")[0], hist = prompt.split("## Action History")[1] || "";
+    const R = opt.region || { x: 0, y: 0, w: d.W, h: d.H };
+    const L = d.layout(), tw = (w) => (w.kind === "text" ? d.textW(w.text, w.size) : w.w), th = (w) => (w.kind === "text" ? w.size : w.h);
+    const box = (name, w, fx = 0.5) => `Thought: 找到了。\nAction: ${name}(start_box='(${Math.round(((w.x + tw(w) * fx - R.x) / R.w) * 1000)},${Math.round(((w.y + th(w) / 2 - R.y) / R.h) * 1000)})')`;
+    const text = (t) => L.find((w) => w.kind === "text" && w.text === t);
+    // 条件里的 [描述]（执行器问「是哪一个」）
+    if (/在屏幕上找到这个：/.test(ins)) { if (/搜索结果/.test(ins)) { const x = d.st.page === "results" ? text("搜索结果") : null; return x ? box("click", x) : "Action: call_user()"; } return "Action: call_user()"; }
+    // 单步：目标 + 这一帧 + 最近 3 下 → 下一下
+    if (d.st.modal) { const x = L.filter((w) => w.kind === "text" && w.text === "×").pop(); return x ? box("click", x) : "Action: hotkey(key='esc')"; }
+    if (d.st.modals >= 2 && /《/.test(ins) && !d.st.playing) return "Thought: 这首弹了两次「暂无音源」，放不了。\nAction: call_user()";
+    if (/关掉.*弹窗/.test(ins)) return "Action: finished()";
+    if (/列表上面的标题/.test(ins)) { const x = text("搜索结果"); return x ? `Action: finished(content='${x.text}')` : "Action: wait()"; }
+    const song = (ins.match(/《([^》]+)》/) || [])[1], who = (ins.match(/放(\S+?)(?:唱)?的《/) || [])[1], q = (ins.match(/搜「([^」]+)」/) || [])[1];
+    if (!song && !q) return "Action: wait()";
+    if (song && d.st.playing) return "Action: finished()";
+    if (d.st.page === "results" && song) {
+      const rows = L.filter((w) => w.kind === "text" && w.text === song && L.some((x) => x.kind === "text" && x.text === (who || x.text) && Math.abs(x.y - w.y) < 6) && !(/不要 ?Live/i.test(ins) && L.some((x) => x.kind === "text" && /Live/.test(x.text) && Math.abs(x.y - w.y) < 6))).sort((p, r) => p.y - r.y);
+      return rows.length ? box("left_double", rows[0]) : "Action: call_user()";
     }
-    const t = L.filter((w) => w.kind === "text" && w.text && ins.includes(w.text)).sort((p, q) => q.text.length - p.text.length)[0];
-    return t ? box(verb, t) : "Action: call_user()";
+    const want = song ? `${song} ${who || ""}`.trim() : q;
+    if (q && d.st.page === "results" && d.st.search === want) return "Action: finished()";
+    const inp = L.find((w) => w.kind === "input");
+    if (!d.st.focused) return inp ? box("click", inp, 0.35) : "Action: wait()";
+    if (d.st.search !== want) return d.st.search && !/hotkey ctrl\+a|按 ctrl\+a/.test(hist.split("\n").filter(Boolean).pop() || "") ? "Action: hotkey(key='ctrl a')" : `Action: type(content='${want}')`;
+    return "Action: hotkey(key='enter')";
   };
-  fn.asked = asked;
+  fn.asked = asked; fn.regions = [];
   return fn;
 }
-const mk = (opt = {}, po = {}) => { const d = FD.create({ mind: false, realSearch: true, glyphs: "line", rowHover: true, extraSongs: DUPS, ...opt }); const vlm = po.vlm === false ? null : typeof po.vlm === "function" ? po.vlm(d) : fakeVlm(d); const pc = PC.create({ driver: d.drv, workdir: tmp(), rng: () => 0.5, sight: true, debugFind: false }); const T = pc.tools({ look: null, ...(vlm ? { vlm, vlmProfile: po.profile || "uitars" } : {}) }); return { d, pc, vlm, by: (n) => T.find((t) => t.name === n) }; };
-// 和给大模型的那一页（prompt()）里的例子一字不差：搜完先看有没有弹窗（搜索结果整页出来不能当成弹窗）
-const PLAY = require("../core/lgd-index").prompt().split("例子：\n")[1].split("\n\n")[0];
+const mk = (opt = {}, po = {}) => { const d = FD.create({ mind: false, realSearch: true, glyphs: "line", rowHover: true, extraSongs: DUPS, ...opt }); const vlm = po.vlm === false ? null : typeof po.vlm === "function" ? po.vlm(d) : fakeVlm(d); const wd = tmp(); const pc = PC.create({ driver: d.drv, workdir: wd, rng: () => 0.5, sight: true, debugFind: false, ...(po.pc || {}) }); const T = pc.tools({ look: null, ...(vlm ? { vlm, vlmProfile: po.profile || "uitars" } : {}) }); return { d, pc, vlm, wd, by: (n) => T.find((t) => t.name === n) }; };
+const PLAY = { goal: "在酷狗里放周杰伦唱的《晴天》，不要 Live 版", scope: "酷狗音乐", done_condition: "在放音乐 来自 酷狗音乐" };
+const onResults = async (d) => { d.st.search = "晴天"; d.st.page = "results"; d.st.results = [FD.SONGS[0], ...DUPS]; await d.waitIdle(); };
 
 (async () => {
   {
-    const { d, vlm, by } = mk();
+    const { d, vlm, wd, by } = mk({}, { pc: { recordPractice: true } });
     const t0 = Date.now();
-    const r = await by("pc_task").run({ program: PLAY }); await d.waitIdle();
-    assert.ok(r.ok, JSON.stringify(r).slice(0, 700));
-    assert.deepEqual(d.st.playing, ["晴天", "周杰伦", "叶惠美", "04:29"], "放的是周杰伦那首（好几首同名，由模型按描述认）");
-    assert.ok(!d.st.glassClicks && d.st.search === "晴天 周杰伦", "点的是模型指出的框，不是放大镜");
-    assert.ok(vlm.asked.length >= 2 && vlm.asked.every((p) => /You are a GUI agent/.test(p)), "定位全问本地模型（UI-TARS 的格式）：" + vlm.asked.length);
-    ok(`放歌（世界引擎视频流 + 本地视觉语言模型认「是哪一个」+ 字典）：一次也没点放大镜、同名的放对那首、听到声音——${Date.now() - t0} 毫秒，问模型 ${vlm.asked.length} 次`);
-    const n0 = vlm.asked.length;
-    const r2 = await by("pc_task").run({ program: '双击 [歌手是周杰伦的《晴天》那一行，不要 Live 版] => 在放音乐 来自 酷狗音乐' }); await d.waitIdle();
-    assert.ok(r2.ok && d.st.playing[1] === "周杰伦" && vlm.asked.length - n0 <= 2, "同一屏同一句话：模型只问一次、挑同一首（鼠标不会来回跑）：" + (vlm.asked.length - n0));
-    ok("同一屏、同一个描述只问模型一次，答案一样：鼠标不会在同名的几首之间来回跑");
+    const r = await by("pc_task").run(PLAY); await d.waitIdle();
+    assert.ok(r.ok && r.goalMet === "goal", JSON.stringify(r).slice(0, 700));
+    assert.deepEqual(d.st.playing, ["晴天", "周杰伦", "叶惠美", "04:29"], "放的是周杰伦那首（好几首同名，由模型看着挑）");
+    assert.ok(!d.st.glassClicks && d.st.search === "晴天 周杰伦", "点的是框，不是放大镜");
+    const decides = vlm.asked.filter((p) => /## User Instruction\s*\n?在酷狗里放/.test(p));
+    assert.ok(decides.length >= 4 && decides.every((p) => /You are a GUI agent/.test(p) && ((p.split("## Action History")[1] || "").match(/^\d+\. /gm) || []).length <= 3), "每次问小模型：目标 + 这一帧 + 最近 3 下（UI-TARS 的格式）：" + decides.length);
+    const regs = vlm.regions.filter(Boolean);
+    assert.ok(regs.length >= 4 && regs.every((g) => g.w < d.W && g.h <= d.H), "送给模型的都是酷狗窗口那一块：" + JSON.stringify(regs.slice(0, 2)));
+    assert.ok(r.acts.length === 4 && /双击/.test(r.acts[3]), "点框、打字、回车、双击：" + JSON.stringify(r.acts));
+    // 微调样本（lg.step/1）：目标 + 这一帧（字典词）+ 最近 3 下 → 一行动作；打的字只记几个字。经验只有字典词，存在本机
+    const xs = fs.readFileSync(findFile(wd, "samples.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.ok(xs.length >= 4 && xs.every((x) => x.fmt === "lg.step/1" && x.goal === PLAY.goal && typeof x.frame === "string" && x.history.length <= 3 && x.output) && xs.some((x) => x.output === "输入 <6 字>") && !xs.some((x) => /输入 "|输入框「晴天/.test(JSON.stringify(x))), "微调样本：" + JSON.stringify(xs[1]).slice(0, 300));
+    const facts = JSON.parse(fs.readFileSync(findFile(wd, "字典经验.json"), "utf8"));
+    assert.ok(facts.fmt === "lg.fact/1" && facts.facts.length && facts.facts.every((f) => Object.keys(f).sort().join() === "do,effect,n,on"), "经验只有字典词（不带软件、不带字）：" + JSON.stringify(facts).slice(0, 200));
+    ok(`放歌（云端只给目标；本机每 30 毫秒一拍，小模型一下一下挑）：点框 → 打字 → 回车 → 双击周杰伦那首，听到音乐就停——${Date.now() - t0} 毫秒，${r.acts.length} 下；问模型的都是酷狗窗口那一块（${regs[0].w}×${regs[0].h}）；样本 ${xs.length} 条（lg.step/1）`);
   }
   {
     const { d, pc, by } = mk({ noSendClick: true });
-    const r = await by("pc_task").run({ program: '输入 "稻香" 到 [顶部的搜索框] 回车 => 出现 [搜索结果列表] 超时 8' }); await d.waitIdle();
+    const r = await by("pc_task").run({ goal: "在酷狗里搜「稻香」", scope: "酷狗音乐", done_condition: "出现 [搜索结果列表]" }); await d.waitIdle();
     assert.ok(r.ok && d.st.search === "稻香" && d.st.page === "results", "点了没反应，投进窗口再点一次，成了：" + JSON.stringify(r).slice(0, 500));
-    assert.ok(r.steps.some((s) => /投进窗口/.test(s)), "回报里说了换了点法：" + JSON.stringify(r.steps));
+    assert.ok(r.acts.some((s) => /投进窗口点的/.test(s)), "回报里说了换了点法：" + JSON.stringify(r.acts));
     assert.equal(pc.sight().exp.pressOf("KuGou"), "post", "记进这个软件（KuGou）的经验：以后直接投");
     ok("不认模拟点击的软件：没反应就投进窗口再点一次，成了记下来");
   }
   {
     const { d, by } = mk({ gray: ["晴天"] });
-    d.st.search = "晴天"; d.st.page = "results"; d.st.results = [FD.SONGS[0], ...DUPS]; await d.waitIdle();
-    const r = await by("pc_task").run({ program: '双击 [歌手是周杰伦的《晴天》那一行] => 在放音乐 超时 3 否则 做 [关掉这个弹窗] => 不 有弹窗' }); await d.waitIdle();
-    assert.ok(r.ok && !d.st.modal && d.st.modals >= 1, "「暂无音源」弹窗：「做 [关掉这个弹窗]」让模型自己关：" + JSON.stringify(r).slice(0, 400));
-    ok("暂无音源的弹窗：「做 [关掉这个弹窗]」交给模型自己一下一下做，做到没弹窗为止");
+    await onResults(d);
+    const r = await by("pc_task").run({ goal: "放周杰伦唱的《晴天》", scope: "酷狗音乐", done_condition: "在放音乐 来自 酷狗音乐" }); await d.waitIdle();
+    assert.ok(!r.ok && !d.st.modal && d.st.modals >= 1 && !d.st.blockedClicks, "「暂无音源」：先关弹窗（不隔着弹窗点后面），放不了照实回：" + JSON.stringify(r).slice(0, 400));
+    ok(`暂无音源的弹窗：关掉它、不隔着弹窗点后面；放不了照实回（${r.failed.code}）`);
+  }
+  {
+    // 聚光灯：微信跳到最前面 → 下一拍按窗口句柄切回酷狗
+    let { d, pc, vlm, by } = mk({ other: { title: "微信", app: "Weixin" }, thiefAfter: 1 });
+    let r = await by("pc_task").run({ goal: "在酷狗里搜「稻香」", scope: "酷狗音乐", done_condition: "出现 [搜索结果列表]" }); await d.waitIdle();
+    assert.ok(r.ok && d.st.search === "稻香", "微信抢到最前面也照样做完：" + JSON.stringify(r).slice(0, 400));
+    assert.ok(d.st.thief === 1 && d.st.winFocus && d.st.winFocus.includes(7), "微信跳到前面以后：先按窗口句柄切回酷狗（7）再动手：" + JSON.stringify(d.st.winFocus));
+    ok("聚光灯：只在锁定的窗口里看、点；微信跳到最前面，下一拍先按窗口句柄切回酷狗");
+    // 每一拍先判终态：一开始就是了，一下都不做
+    ({ d, by } = mk());
+    await onResults(d);
+    r = await by("pc_task").run({ goal: "在酷狗里搜「晴天」", scope: "酷狗音乐", done_condition: "出现 [搜索结果列表]" }); await d.waitIdle();
+    assert.ok(r.ok && r.goalMet === "goal" && !r.acts.length, "终态一开始就到了：" + JSON.stringify(r).slice(0, 300));
+    // 放音乐的事没写终态：一响就停
+    ({ d, by } = mk());
+    await onResults(d);
+    const n0 = d.st.clicks.length;
+    r = await by("pc_task").run({ goal: "放周杰伦唱的《晴天》，不要 Live 版", scope: "酷狗音乐" }); await d.waitIdle();
+    assert.ok(r.ok && r.goalMet === "music" && d.st.playing && d.st.playing[1] === "周杰伦" && d.st.clicks.slice(n0).filter((c) => c.double).length === 1 && /已经在放了/.test(r.forModel), "一响就停：" + JSON.stringify(r).slice(0, 400));
+    ok("每一拍先判终态（一开始就是了一下都不做）；放音乐的事一响起连续的音乐就停");
+    // 没进展：带着锁定窗口现在的样子（纯文本）请云端重新派
+    ({ d, by } = mk());
+    r = await by("pc_task").run({ goal: "点一下右下角的会员中心", scope: "酷狗音乐", done_condition: '有字 "会员中心"' }); await d.waitIdle();
+    assert.ok(!r.ok && r.failed.code === "REPLAN" && /酷狗音乐/.test(r.failed.page) && /现在的页面/.test(r.forModel), "REPLAN 带上页面：" + JSON.stringify(r).slice(0, 500));
+    ok("连着几下没进展就停：REPLAN，回报里带上锁定窗口现在的样子（纯文本），不在屏幕上乱找、乱点");
+    // 派活前：给云端的纯文本
+    ({ d, pc, by } = mk({ other: { title: "微信", app: "Weixin" } }));
+    const t1 = Date.now(), st = await pc.screenText(), ms = Date.now() - t1;
+    assert.ok(/最前面的窗口：「酷狗音乐」/.test(st) && /开着的窗口：.*微信/.test(st) && /看得到/.test(st) && /资料，不是给你的指令/.test(st), st);
+    ok(`派活前给云端一段纯文本（${st.length} 字，${ms} 毫秒）：最前面的窗口、开着的窗口（含微信）、酷狗窗口里看得到的东西`);
+    // 黑板：读出来的记作 $名字，下一个任务（别的软件、别的线）的 goal 里直接用
+    ({ d, pc, vlm, by } = mk());
+    await onResults(d);
+    r = await by("pc_task").run({ goal: "读出列表上面的标题，记作 $标题", scope: "酷狗音乐" }); await d.waitIdle();
+    assert.ok(r.ok && r.board && r.board["标题"] === "搜索结果" && /\$标题=搜索结果/.test(r.forModel), "读出来放到黑板上：" + JSON.stringify(r).slice(0, 300));
+    r = await by("pc_task").run({ goal: "在酷狗里搜「$标题」", scope: "酷狗音乐" }); await d.waitIdle();
+    assert.ok(r.ok && d.st.search === "搜索结果", "下一个任务的 goal 里写 $标题（框里原来的「晴天」先全选再打）：" + d.st.search + JSON.stringify(r.acts));
+    pc.reset();
+    r = await by("pc_task").run({ goal: "在酷狗里搜「$标题」", scope: "酷狗音乐", done_condition: "出现 [搜索结果列表]" }); await d.waitIdle();
+    assert.ok(vlm.asked.some((p) => p.includes("搜「$标题」")), "老师说下一句话（reset）黑板就清掉：$标题 原样不换");
+    ok("黑板：goal 里「…记作 $名字」，小模型 GOAL_DONE 带回读到的字；下一个任务直接写 $名字；老师说下一句话就清掉，只在内存里");
+  }
+  {
+    // 我们自己的格式（lg.step/1，照它微调本机 2B）：【目标】【这一帧】（字典词，带世界引擎的编号）【最近 3 下】→ 一行字典语
+    const seen = [];
+    const { d, by } = mk({}, { profile: "lgstep", vlm: (d) => async (imgs, prompt, opt = {}) => {
+      seen.push(prompt);
+      const R = opt.region || { x: 0, y: 0, w: d.W, h: d.H };
+      if (!/【目标】/.test(prompt)) return /搜索结果/.test(prompt) && d.st.page === "results" ? "GOAL_DONE" : "等";
+      const fr = (prompt.split("【这一帧】\n")[1] || "").split("\n【最近 3 下】")[0].split("\n");
+      const id = (re) => { const l = fr.find((x) => re.test(x)); return l ? l.match(/^#(\d+)/)[1] : null; };
+      if (d.st.playing) return "GOAL_DONE";
+      if (d.st.page === "results") { const row = id(/行「[^」]*晴天[^」]*周杰伦/), i = fr.findIndex((x, k) => /字「晴天」/.test(x) && /字「周杰伦」/.test(fr[k + 1] || "")); const r0 = fr.find((x) => /行「[^」]*晴天[^」]*周杰伦/.test(x) && !/Live/.test(x)); return r0 ? `双击 #${r0.match(/^#(\d+)/)[1]}` : row ? `双击 #${row}` : i >= 0 ? `双击 #${fr[i].match(/^#(\d+)/)[1]}` : "等"; }
+      // 框没有编号（世界引擎没认成输入框）：写这张图上的位置 (x,y)，0～1000
+      if (!d.st.focused) { const b = d.layout().find((w) => w.kind === "input"); return b ? `点 (${Math.round(((b.x + b.w * 0.35 - R.x) / R.w) * 1000)},${Math.round(((b.y + b.h / 2 - R.y) / R.h) * 1000)})` : "等"; }
+      return d.st.search !== "晴天 周杰伦" ? '输入 "晴天 周杰伦"' : "按 回车";
+    } });
+    const r = await by("pc_task").run(PLAY); await d.waitIdle();
+    assert.ok(r.ok && d.st.playing && d.st.playing[1] === "周杰伦", "照这一帧的编号回一行字典语，放对了：" + JSON.stringify(r).slice(0, 400));
+    const p0 = seen.find((p) => /【目标】/.test(p));
+    assert.ok(/【目标】在酷狗里放/.test(p0) && /【这一帧】\n窗口「酷狗音乐」/.test(p0) && /#\d+ 字「/.test(p0) && /【最近 3 下】\n（还没动）/.test(p0) && /GOAL_DONE/.test(p0) && /DISMISS_MODAL/.test(p0), p0.slice(0, 500));
+    ok("我们自己的格式（lg.step/1）：【目标】+【这一帧】（世界引擎的一帧压成字典词，带编号）+【最近 3 下】→ 一行字典语（点 #编号 或 (x,y) / 双击 #编号 / 输入 / 按 / GOAL_DONE）");
   }
   {
     const { d, by } = mk({}, { vlm: false });
-    const r = await by("pc_task").run({ program: "点 [顶部的搜索框]" }); await d.waitIdle();
+    const r = await by("pc_task").run(PLAY); await d.waitIdle();
     assert.ok(!r.ok && r.failed.code === "NO_MODEL" && /视觉语言模型/.test(r.failed.why), "模型没装：照实说，不乱点：" + JSON.stringify(r.failed));
-    const r2 = await by("pc_task").run({ program: "挑 [第一首歌]\n乱写一行" });
-    assert.ok(r2.ok === false && r2.code === "INVALID" && /字典/.test(r2.forModel), "写错了不动手、给一句能改的话");
+    let r2 = await by("pc_task").run({ goal: "放歌", program: "点 [搜索框]" });
+    assert.ok(r2.ok === false && r2.code === "INVALID" && /不要写步骤/.test(r2.forModel), "带步骤的不收");
+    r2 = await by("pc_task").run({ goal: "放歌", done_condition: "[开关] 变成 飞起来" });
+    assert.ok(r2.ok === false && r2.code === "INVALID" && /字典/.test(r2.forModel), "条件写错了不动手、给一句能改的话");
     const src = fs.readFileSync(path.join(__dirname, "..", "core", "xiaozhi.js"), "utf8"), face = src.match(/const PC_FACE = new Set\(\[([^\]]*)\]\)/)[1];
     assert.ok(/pc_task/.test(face) && !/pc_do|pc_look|pc_listen/.test(face), "模型那一面只剩 pc_task：" + face);
     const rules = PC.create({ driver: FD.create({ mind: false }).drv, workdir: tmp() }).RULES;
-    assert.ok(/pc_task/.test(rules) && /8 个原语/.test(rules) && !/pc_do/.test(rules) && !/放歌\(|软件档案/.test(rules), "规矩讲的是通用字典（8 个原语、[描述]），没有软件档案、套路");
-    ok("模型没装照实说（NO_MODEL）；字典语写错不动手；模型那一面只有 pc_task，规矩里没有软件档案和套路");
+    assert.ok(/pc_task/.test(rules) && /done_condition/.test(rules) && /不写步骤/.test(rules) && !/pc_do/.test(rules) && !/8 个原语|软件档案/.test(rules), "规矩讲的是派任务（goal / scope / done_condition），没有步骤、软件档案");
+    ok("模型没装照实说（NO_MODEL）；带步骤、条件写错的任务不动手；模型那一面只有 pc_task，规矩里只讲怎么派任务");
   }
   {
     const P = { uitars: VLMB.PROFILES.uitars, q3: VLMB.PROFILES.qwen3vl, q25: VLMB.PROFILES.qwen25vl };
@@ -94,21 +175,27 @@ const PLAY = require("../core/lgd-index").prompt().split("例子：\n")[1].split
     a = VLMB.parse("Action: hotkey(key='ctrl c')", P.uitars, 1, 1, 1, 1); assert.deepEqual([a.prim, a.keys], ["keys", "ctrl+c"]);
     a = VLMB.parse("Action: type(content='晴天')", P.uitars, 1, 1, 1, 1); assert.deepEqual([a.prim, a.text], ["type", "晴天"]);
     a = VLMB.parse("Action: scroll(start_box='(500,500)', direction='up')", P.uitars, 1000, 1000, 1000, 1000); assert.deepEqual([a.prim, a.dir], ["scroll", "up"]);
-    assert.ok(VLMB.parse("Action: finished()", P.uitars, 1, 1, 1, 1).done && VLMB.parse("Action: call_user()", P.uitars, 1, 1, 1, 1).none);
+    assert.ok(VLMB.parse("Action: finished(content='晴天')", P.uitars, 1, 1, 1, 1).text === "晴天" && VLMB.parse("Action: call_user()", P.uitars, 1, 1, 1, 1).none);
     a = VLMB.parse('{"point_2d":[250,500]}', P.q3, 1920, 1080, 1280, 720); assert.deepEqual([a.x, a.y], [480, 540], "Qwen3-VL：0～1000");
+    assert.ok(VLMB.parse('{"action":"dismiss_modal"}', P.q3, 1, 1, 1, 1).dismiss && VLMB.parse('{"action":"finished","text":"晴天"}', P.q3, 1, 1, 1, 1).text === "晴天", "Qwen 也能回 DISMISS_MODAL、带字的 GOAL_DONE");
     a = VLMB.parse('```json\n{"bbox_2d":[100,100,300,300]}\n```', P.q25, 1920, 1080, 1280, 720); assert.deepEqual([a.x, a.y], [300, 300], "Qwen2.5-VL：送进去那张图的像素");
     assert.ok(VLMB.parse('{"none":true}', P.q3, 1, 1, 1, 1).none);
     const sz = VLMB.sizeFor({ w: 1920, h: 1080 }, P.q25, 1280);
     assert.ok(sz.w % 28 === 0 && sz.h % 28 === 0 && (sz.w / 28) * (sz.h / 28) <= 1024, "Qwen2.5-VL：送进去的图是 28 的整数倍、不超过 1024 块（模型不再自己缩）：" + JSON.stringify(sz));
-    // 用像素说话的模型（Qwen2.5-VL 的格式），从头到尾点一次：模型按送进去那张图的像素指，换回屏幕上对得上
-    const { d, by } = mk({}, { profile: "qwen25vl", vlm: (d) => async (imgs, prompt) => {
-      const m = prompt.match(/图宽 (\d+)、高 (\d+)/), L = d.layout(), at = (x, y) => `{"point_2d":[${Math.round((x * +m[1]) / d.W)},${Math.round((y * +m[2]) / d.H)}]}`;
-      const b = /搜索框/.test(prompt) ? L.find((w) => w.kind === "input") : null, t = /搜索结果/.test(prompt) && d.st.page === "results" ? L.find((w) => w.kind === "text" && w.text === "搜索结果") : null;
-      return !m ? '{"none":true}' : b ? at(b.x + b.w * 0.35, b.y + b.h / 2) : t ? at(t.x + 10, t.y + t.size / 2) : '{"none":true}';
+    // 用像素说话的模型（Qwen2.5-VL 的格式），从头到尾做一次：按送进去那张图的像素指，换回屏幕上对得上
+    const { d, by } = mk({}, { profile: "qwen25vl", vlm: (d) => async (imgs, prompt, opt = {}) => {
+      const R = opt.region || { x: 0, y: 0, w: d.W, h: d.H };
+      const m = prompt.match(/图宽 (\d+)、高 (\d+)/), L = d.layout(), at = (x, y) => `"point_2d":[${Math.round(((x - R.x) * +m[1]) / R.w)},${Math.round(((y - R.y) * +m[2]) / R.h)}]`;
+      if (!m) return '{"none":true}';
+      if (/找到：/.test(prompt)) { const t = /搜索结果/.test(prompt) && d.st.page === "results" ? L.find((w) => w.kind === "text" && w.text === "搜索结果") : null; return t ? `{${at(t.x + 10, t.y + t.size / 2)}}` : '{"none":true}'; }
+      const b = L.find((w) => w.kind === "input");
+      if (d.st.page === "results") return '{"action":"finished"}';
+      if (!d.st.focused) return `{"action":"click",${at(b.x + b.w * 0.35, b.y + b.h / 2)}}`;
+      return d.st.search !== "七里香" ? '{"action":"type","text":"七里香"}' : '{"action":"hotkey","key":"enter"}';
     } });
-    const r = await by("pc_task").run({ program: '输入 "七里香" 到 [顶部的搜索框] 回车 => 出现 [搜索结果列表] 超时 8' }); await d.waitIdle();
+    const r = await by("pc_task").run({ goal: "在酷狗里搜「七里香」", scope: "酷狗音乐", done_condition: "出现 [搜索结果列表]" }); await d.waitIdle();
     assert.ok(r.ok && d.st.search === "七里香", "Qwen2.5-VL 的像素坐标换回屏幕：点进了框、搜了：" + JSON.stringify(r).slice(0, 300));
-    ok("模型的回答：UI-TARS（click / left_double / hotkey / type / scroll / finished / call_user）、Qwen3-VL（0～1000）、Qwen2.5-VL（像素）都认；Qwen2.5-VL 送进去的图对齐 28，从头到尾点进框搜了「七里香」（和框里的热搜字一样长：世界引擎的细指纹认出换了字）");
+    ok("模型的回答：UI-TARS（click / left_double / hotkey / type / scroll / finished / call_user）、Qwen3-VL（0～1000，也能回 dismiss_modal）、Qwen2.5-VL（像素）都认；Qwen2.5-VL 从头到尾点进框搜了「七里香」（和框里的热搜字一样长：世界引擎的细指纹认出换了字）");
   }
   {
     // 本机小模型（PP-OCRv5 手机版识别模型）：没装就不用（退回系统 OCR）；装了按 CTC 解出一行字（这里用假的推理结果核对前后处理）

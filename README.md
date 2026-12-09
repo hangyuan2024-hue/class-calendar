@@ -57,7 +57,7 @@
 | 想看什么 | 怎么打开 |
 |---|---|
 | 网页版（课程表、工作台） | <https://www.laolaokechengbiao.cn>，点「进入工作台」，不登录也能用；本地：`python3 -m http.server 8080` 后打开 `http://localhost:8080/index.html?guest=1` |
-| 捞小智、捞捞PPT助手、捞捞编程、捞捞算力 | 官网「下载」栏目下载 Windows 安装包；捞捞算力的介绍页在 `/suanli/`，捞小智在 `/xiaozhi/` |
+| 捞小智（含 PPT 讲课、捞捞算力）、捞捞编程 | 官网「下载」栏目下载 Windows 安装包；捞小智的介绍页在 `/xiaozhi/`（捞捞算力已经并进捞小智，`/suanli/` 跳到这里） |
 | 跑测试 | `grid/`、`pptassist/` 下 `npm test`；网页的测试 `node test/xxx.test.js` |
 
 ## 第三方资源

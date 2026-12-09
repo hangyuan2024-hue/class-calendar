@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 1.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // 指代落地之后的通用部分：硬条件（写着什么字、什么状态、在谁里面）、第几个、唯一、点哪一点。
 //   「描述的是哪一个」不在这里判断——那是执行一方的本地视觉模型的事（env.ground）；这里只做任何软件都一样的事
 "use strict";
@@ -25,7 +25,9 @@ function index(view) {
     for (const c of (kids.get(e.id) || []).slice().sort(reading)) if (c.kind !== "window") { const t = deep(c); if (t) s += (s ? " " : "") + t; }
     memo.set(e.id, s); return s;
   };
-  return { ents, byId, kids, own, deep };
+  // 还没认出来的字：text.value 是 null（lg.world/1：识别器是异步的，还在认）——自己，或者装在里面的
+  const unread = (e) => (e.kind === "text" && !!e.text && e.text.value == null) || (kids.get(e.id) || []).some((c) => c.kind !== "window" && unread(c));
+  return { ents, byId, kids, own, deep, unread };
 }
 function textScore(s, t) {
   const a = N(s); if (!a) return 0;

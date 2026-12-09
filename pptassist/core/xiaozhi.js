@@ -299,6 +299,7 @@ function create(o) {
     return namesFor(kind, text, imgs);
   }
   let officeNow = "";   // 电脑上开着哪些 Word / Excel / PPT 文件（每句话前问一下，写进提示词）
+  let pcNow = "";       // 要操作电脑时：最前面的窗口、开着的窗口、看得到的东西（世界引擎给的纯文本，几十毫秒）——让大模型睁着眼拆任务
   const SYS = (names) => {
     const w = campus.who(actor());
     const t = now(), tm = new Date(t); tm.setDate(tm.getDate() + 1);
@@ -355,7 +356,7 @@ ${names && names.has("multi_task") ? "要在好几个软件里分别做事、做
 
 【现在的情况】
 现在和你说话的是：${w.role} ${w.name}（${w.role === "学生" ? `学号 ${w.id}，${w.class}` : w.role === "教师" ? `工号 ${w.id}，${w.dept}${w.counselor_of && w.counselor_of.length ? "，" + w.counselor_of.join("、") + "辅导员" : ""}` : "教务处"}）。
-今天是 ${w.today} ${w.weekday}，${w.term}第 ${w.week} 周；明天是 ${ymd(tm)}。
+今天是 ${w.today} ${w.weekday}，${w.term}第 ${w.week} 周；明天是 ${ymd(tm)}。${pcNow && names && names.has("pc_task") ? "\n" + pcNow : ""}
 这两周每一天的日期（一周从周一开始；说「下周五」就是下面写着「下周五」的那天，直接照抄，不要自己算）：${days2w(t)}
 ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（界面上能看到每一页）。对方说「这一页」「改一下」「换个颜色」指的就是它。` : "现在手上还没有 PPT。"}${folder && folder.root() ? `\n对方连着本机文件夹「${require("path").basename(folder.root())}」：说到自己的资料、文件、作业、课件时，先用 folder_find 在里面找、folder_read 读，不要让对方再上传；读到的内容照原文用，标上是哪个文件。` : ""}${voiceMode ? `\n\n${SPOKEN}\n（上面讲题、PPT、教务的规则照旧；只是说的话要按语音通话来：不写 LaTeX、不列条目。讲知识时一次讲完一个完整的点，四到六句，比上面「两三句」可以多一点，讲完再问要不要接着讲；不要每次都反问对方从哪开始。）` : ""}`;
   };
@@ -478,9 +479,9 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const brainCall = o.pcBrain && o.pcBrain.call ? o.pcBrain.call : lookLocalOnly || look, brainProfile = o.pcBrain && o.pcBrain.profile ? o.pcBrain.profile : o.llm && o.llm.visionProfile ? () => o.llm.visionProfile() : "qwen3vl";
   const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look: o.pcVision === true ? look : null, vlm: brainCall, vlmProfile: brainProfile }) : [];   // 老的找东西不再问看图模型（o.pcVision 才给）
   const pcTools = pcAll.filter((t) => t.name.startsWith("pc_")), cmdTools = pcAll.filter((t) => !t.name.startsWith("pc_"));
-  // 和模型打交道的只有 pc_task：模型写字典语，本机（世界引擎 + 本机小模型 + 手）照着做；pc_click、pc_find 这些是本机自己的手眼，模型不直接用
+  // 和模型打交道的只有 pc_task：模型派任务（goal / scope / done_condition），本机（世界引擎 + 本机小模型 + 手）30 毫秒一拍看着做；pc_click、pc_find 这些是本机自己的手眼，模型不直接用
   //   另外几个是老师直接交代的事（不是一步一步点）：盯着微信发文件、快慢、看学会了什么、电脑卡了查一查
-  // 模型只拆任务：pc_task 交一段字典语（lg.dict/1），本机用视频流实时看、照着做。以前的 pc_do（模型读一屏、挑编号）、pc_look（看图模型）、pc_listen 不再给模型
+  // 模型只派任务：pc_task 交 goal / scope / done_condition（lg.dict/2，没有步骤），本机用视频流实时看、自己一下一下做。以前的 pc_do（模型读一屏、挑编号）、pc_look（看图模型）、pc_listen 不再给模型
   const PC_FACE = new Set(["pc_task", "pc_watch", "pc_speed", "pc_learned", "pc_health"]);
   // 宏观并行（core/conductor.js）：长任务拆成几条线，在几个软件里同时做（gui 线用的还是上面这些 pc 工具，确认框照旧）
   //   gui / cmd 线用现在的大脑（要会用工具、看得懂屏幕）；查资料、动脑的线用干活模型（便宜）
@@ -522,7 +523,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   ];
   const isPpt = new Set(PPT_NAMES);
   let tap = null;       // 考试的时候看它调了哪些工具
-  const agent = AGENT.create({ llm: o.llm, deck: () => (cur ? cur.d : null), tools, system: async (names) => { if (names && names.has("office_edit") && o.office && o.office.summary) officeNow = await o.office.summary(4000); return SYS(names); }, pick: pickSmart, onEvent: (e) => { if (tap) try { tap(e); } catch (x) {} if (o.onEvent) o.onEvent(e); }, maxRounds: (names) => (names && names.has("blender_run") ? o.blenderRounds || 60 : names && ([...names].some((n) => /^pc_/.test(n)) || names.has("cmd_run")) ? o.pcRounds || 40 : o.maxRounds || 10), maxResult: o.maxResult || 3500,
+  const agent = AGENT.create({ llm: o.llm, deck: () => (cur ? cur.d : null), tools, system: async (names) => { if (names && names.has("office_edit") && o.office && o.office.summary) officeNow = await o.office.summary(4000); pcNow = names && names.has("pc_task") && o.pc && o.pc.screenText ? await Promise.race([o.pc.screenText().catch(() => ""), new Promise((r) => setTimeout(() => r(""), 4000))]) : ""; return SYS(names); }, pick: pickSmart, onEvent: (e) => { if (tap) try { tap(e); } catch (x) {} if (o.onEvent) o.onEvent(e); }, maxRounds: (names) => (names && names.has("blender_run") ? o.blenderRounds || 60 : names && ([...names].some((n) => /^pc_/.test(n)) || names.has("cmd_run")) ? o.pcRounds || 40 : o.maxRounds || 10), maxResult: o.maxResult || 3500,
     // 改了手上这份 PPT：马上存盘（界面上的预览跟着变）
     onChanged: async (name) => (isPpt.has(name) && cur ? saveCur() : null) });
 

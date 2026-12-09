@@ -1,10 +1,8 @@
-// 通话字典 lg-dict 1.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
-// 字典语 → 程序（JSON）。一行一步：
-//   打开 酷狗音乐
-//   输入 "晴天 周杰伦" 到 [顶部的搜索框] 回车 => 出现 [搜索结果列表] 超时 10
-//   双击 [周杰伦唱的《晴天》那一行] => 在放音乐 来自 酷狗音乐
-//   做 [关掉这个弹窗] => 不 有弹窗
-//   [方括号] 里是给本地视觉语言模型看的描述（是哪一个），"引号" 里是它上面写着的字。字典不管东西在哪
+// 通话字典 lg-dict 2.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 字典语里还要「读」的两样（lg.dict/2 没有步骤了）：
+//   条件（任务的 done_condition）：在放音乐 来自 酷狗音乐｜出现 [搜索结果列表]｜[「开机启动」那一行的开关] 变成 关着的｜不 有弹窗 ……
+//   动作（单步状态转移函数的输出，lg.step/1）：点 #12｜双击 #41｜按 回车｜输入 "晴天 周杰伦"｜滚 下 3｜等｜GOAL_DONE "晴天"｜DISMISS_MODAL
+//   [方括号] 里是给本地视觉语言模型看的描述（是哪一个），"引号" 里是上面写着的字，#编号 是世界引擎这一帧里的实体
 "use strict";
 const V = require("./lgd-vocab");
 
@@ -57,11 +55,14 @@ const numOf = (w) => { const m = String(w).match(/^(\d+(?:\.\d+)?)/); return m ?
 
 // 指代：[描述] "写着的字" 状态词 第N个；没加方括号的词也算进描述
 const STOP_T = new Set(["timeout", "else", "as", "enter", "risky", "from", "until", "then", "and", "or", "becomes", "choices", "max", "times", "units", "to"]);
-function parseTarget(c) {
+// 输入的「替换」：只在「输入」这一步里算词（别的地方「替换」还是描述，比如 Word 里 [替换] 按钮）
+const REPL = ["替换", "覆盖"];
+function parseTarget(c, stop) {
   const t = {}, desc = [];
   while (!c.done()) {
     const tok = c.peek(), k = c.kw();
     if (tok.w === "=>") break;
+    if (stop && tok.w != null && stop.includes(tok.w)) break;
     if (k && STOP_T.has(k)) break;
     if (/^\d+(\.\d+)?(秒|s)$/.test(tok.w || "")) break;
     if (tok.d != null) { c.next(); if (tok.d) desc.push(tok.d); continue; }
@@ -107,120 +108,39 @@ function parseCond1(c) {
   if (!emptyT(tg)) return { c: "appear", target: tg };
   throw err("看不懂这个条件");
 }
-function parseTail(c, step, lineNo) {
-  while (!c.done()) {
-    const tok = c.peek(), k = c.kw();
-    if (tok.w === "=>") { c.next(); step.expect = parseCond(c); continue; }
-    if (k === "timeout") { c.next(); const n = c.next(); step.timeout = n ? numOf(n.w || n.q) : null; if (c.isW(0, "秒", "s")) c.next(); continue; }
-    if (/^\d+(\.\d+)?(秒|s)$/.test(tok.w || "")) { c.next(); step.timeout = numOf(tok.w); continue; }
-    if (k === "risky") { c.next(); step.risk = "high"; continue; }
-    if (k === "max") { c.next(); const n = c.next(); step.max = n ? numOf(n.w) : null; if (c.kw() === "times") c.next(); continue; }
-    if (k === "as") { c.next(); const v = c.next(); if (!v || !v.v) throw err("「记作」后面写 $名字", lineNo); step.as = v.v; continue; }
-    if (k === "else") { c.next(); const sub = parseStep(cursor(c.rest()), lineNo); while (!c.done()) c.next(); step.else = [sub]; continue; }
-    throw err("这一步后面多了看不懂的「" + (tok.q != null ? tok.q : tok.d != null ? "[" + tok.d + "]" : tok.w || tok.v) + "」", lineNo);
-  }
-  return step;
+// ---------- 条件：一段字典语 → 条件（任务的 done_condition） ----------
+function parseCondText(src) {
+  const c = cursor(tokens(String(src == null ? "" : src).trim()));
+  if (c.done()) throw err("条件是空的");
+  const r = parseCond(c);
+  if (!c.done()) throw err("条件后面多了：" + c.rest().map((t) => (t.q != null ? `"${t.q}"` : t.d != null ? `[${t.d}]` : t.w || t.v)).join(" "));
+  return r;
 }
-// 动作在行首；粘着写（「点搜索框」）也认：取能对上的最长动作说法
-function verbAt(c) {
-  const t = c.peek(); if (!t || t.w == null) return null;
-  const v = V.verbOf(t.w); if (v) { c.next(); return v; }
-  for (let n = Math.min(4, t.w.length - 1); n >= 1; n--) { const v2 = V.verbOf(t.w.slice(0, n)); if (v2) { c.next(); const rest = t.w.slice(n); const toks = splitWord(rest).map((w) => ({ w })); c.rest(); return Object.assign({}, v2, { _rest: toks }); } }
+// ---------- 动作：单步状态转移函数回的一行 → 一个原子动作（lg.step/1） ----------
+//   #编号：世界引擎这一帧的实体（「这一帧」里给了）；(x,y)：模型看到的那张图上的位置，0～1000
+function refOf(s) {
+  let m = String(s || "").match(/#\s*(\d+)/); if (m) return { id: +m[1] };
+  m = String(s || "").match(/[(\[（]\s*(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)\s*[)\]）]/); if (m) return { x: +m[1], y: +m[2] };
   return null;
 }
-function parseStep(c0, lineNo) {
-  let c = c0;
-  const v = verbAt(c);
-  if (!v) { const t = c.peek(); throw err("这一行开头不是字典里的动作：「" + (t ? t.q || t.d || t.w || t.v : "") + "」", lineNo); }
-  if (v._rest) c = cursor([...v._rest, ...c.rest()]);
-  const step = { do: v.id };
+function parseAction(src) {
+  const lines = String(src == null ? "" : src).replace(/<think>[\s\S]*?<\/think>/g, "").split("\n").map((x) => x.trim()).filter(Boolean);
+  let t = (lines[lines.length - 1] || "").replace(/^(动作|下一下|输出|action)\s*[:：]\s*/i, "").trim();
+  let m;
+  if ((m = t.match(/^(GOAL_DONE|做完了|finished|done)\b\s*[(（]?\s*(?:["“「'](.*?)["”」'])?/i))) return { done: true, ...(m[2] != null && m[2] !== "" ? { text: m[2] } : {}) };
+  if (/^(DISMISS_MODAL|关弹窗)/i.test(t)) return { dismiss: true };
+  const w0 = t.split(/\s+/)[0]; let v = V.verbOf(w0), rest = t.slice(w0.length).trim();
+  if (!v) for (let n = Math.min(4, w0.length); n >= 1; n--) { const v2 = V.verbOf(w0.slice(0, n)); if (v2) { v = v2; rest = (w0.slice(n) + " " + t.slice(w0.length)).trim(); break; } }
+  if (!v) return null;
+  const a = { prim: v.id };
   switch (v.id) {
-    case "open": case "focus": { const a = c.next(); if (!a) throw err(`「${v.cn[0]}」后面要写软件名`, lineNo); step.app = a.q != null ? a.q : a.d != null ? a.d : a.v || a.w; break; }
-    case "click": case "double": case "right": case "read": { step.target = parseTarget(c); if (emptyT(step.target)) throw err(`「${v.cn[0]}」后面要写 [描述]`, lineNo); break; }
-    case "drag": { step.target = parseTarget(c); if (c.kw() !== "to") throw err("「拖」要写「拖 [描述] 到 [描述]」", lineNo); c.next(); step.to = parseTarget(c); break; }
-    case "type": {
-      const q = c.next(); if (!q || (q.q == null && q.v == null)) throw err("「输入」后面先写要打的字（加引号）", lineNo);
-      step.text = q.q != null ? q.q : q.v;
-      while (!c.done()) { const k = c.kw(); if (k === "to") { c.next(); step.into = parseTarget(c); continue; } if (k === "enter") { c.next(); step.enter = true; continue; } break; }
-      break;
-    }
-    case "keys": {
-      const parts = [];
-      while (!c.done() && c.peek().w !== "=>" && !["timeout", "risky", "else", "times"].includes(c.kw()) && !/^\d+(次)?$/.test(c.peek().w || "")) { const t = c.next(); parts.push(t.q != null ? t.q : t.d != null ? t.d : t.w); }
-      if (!parts.length) throw err("「按」后面写键名（回车、Esc、ctrl+a、播放暂停……）", lineNo);
-      step.keys = parts.map((p) => V.keyOf(p) || p).join(" ");
-      if (!c.done() && /^\d+(次)?$/.test(c.peek().w || "")) { step.times = numOf(c.next().w); if (c.kw() === "times") c.next(); }
-      break;
-    }
-    case "scroll": {
-      const d = c.peek(); if (d && d.w && DIRS[d.w]) { c.next(); step.dir = DIRS[d.w]; } else step.dir = "down";
-      if (!c.done() && /^\d+(格)?$/.test(c.peek().w || "")) { step.amount = numOf(c.next().w); if (c.kw() === "units") c.next(); }
-      if (c.kw() === "at") { c.next(); step.target = parseTarget(c); }
-      if (c.kw() === "until") { c.next(); step.until = parseCond(c); }
-      break;
-    }
-    case "wait": {
-      const t = c.peek();
-      if (t && /^\d+(\.\d+)?(秒|s)?$/.test(t.w || "")) { c.next(); step.seconds = numOf(t.w); if (c.isW(0, "秒", "s")) c.next(); }
-      else { if (c.kw() === "until") c.next(); step.until = parseCond(c); }
-      break;
-    }
-    case "do": { const tg = parseTarget(c); if (!tg.desc && !tg.text) throw err("「做」后面写 [想要的结果]", lineNo); step.goal = tg.desc || tg.text.is || tg.text.has; break; }
-    case "check": step.cond = parseCond(c); break;
-    case "say": case "stop": { const q = c.next(); if (q) step.text = q.q != null ? q.q : q.d != null ? q.d : q.w; break; }
-    case "ask": { const q = c.next(); step.text = q ? (q.q != null ? q.q : q.d != null ? q.d : q.w) : ""; if (c.kw() === "choices") { c.next(); step.choices = []; while (!c.done() && c.peek().q != null) step.choices.push(c.next().q); } break; }
-    default: break;
+    case "click": case "double": case "right": { const r = refOf(rest); return r ? Object.assign(a, r) : null; }
+    case "drag": { const ps = rest.split(/\s*(?:到|->|→|\bto\b)\s*/), r0 = refOf(ps[0]), r1 = refOf(ps[1]); if (!r0 || !r1) return null; Object.assign(a, r0); if (r1.id != null) a.id2 = r1.id; else { a.x2 = r1.x; a.y2 = r1.y; } return a; }
+    case "keys": { const k = rest.replace(/^["“「']|["”」']$/g, "").trim(); if (!k) return null; a.keys = V.keyOf(k) || k.toLowerCase().replace(/\s*\+\s*/g, "+"); return a; }
+    case "type": { const q = rest.match(/^["“「']([\s\S]*)["”」']$/); a.text = q ? q[1] : rest; return a.text ? a : null; }
+    case "scroll": { const d = rest.match(/上|下|左|右|up|down|left|right/i); a.dir = d ? DIRS[d[0].toLowerCase()] || "down" : "down"; const n = rest.match(/(\d+)/); if (n) a.n = Math.max(1, Math.min(30, +n[1])); return a; }
+    case "wait": { const n = rest.match(/(\d+(?:\.\d+)?)/); a.sec = n ? Math.max(0.1, Math.min(10, +n[1])) : 1; return a; }
+    default: return null;
   }
-  return parseTail(c, step, lineNo);
 }
-
-function blockHead(c) { const t = c.peek(); return t && t.w != null ? BLOCK[t.w] || null : null; }
-function parseText(src) {
-  const prog = { dict: V.SPEC, steps: [] }, vars = {};
-  const stack = [{ kind: "root", steps: prog.steps }], top = () => stack[stack.length - 1];
-  const push = (st) => { const b = top(); (b.cur || b.steps).push(st); };
-  String(src || "").split(/\r?\n|；(?=(?:[^"“”]*["“”][^"“”]*["“”])*[^"“”]*$)/).forEach((raw, idx) => {
-    const lineNo = idx + 1;
-    const line = raw.replace(/^\s*\d+[.、)）]\s*/, "").replace(/\s*(#|\/\/).*$/, (m0) => (/["“「\]】]/.test(m0) ? m0 : "")).trim();
-    if (!line) return;
-    const g = line.match(/^(目标|goal)\s*[:：]\s*(.+)$/i); if (g) { prog.goal = g[2].trim(); return; }
-    const c = cursor(tokens(line)), h = blockHead(c);
-    if (h === "if") { c.next(); const cond = parseCond(c); if (c.kw() === "then") c.next(); const st = { if: cond, then: [] }; push(st); stack.push({ kind: "if", st, cur: st.then }); return; }
-    if (h === "else" && c.rest().length === 1) { const b = top(); if (b.kind !== "if") throw err("「否则」要在「如果」里面", lineNo); b.st.else = []; b.cur = b.st.else; return; }
-    if (h === "end" && c.rest().length === 1) { if (stack.length === 1) throw err("多了一个「结束」", lineNo); stack.pop(); return; }
-    if (h === "repeat") { c.next(); const st = { repeat: [], max: 10 }; while (!c.done()) { const k = c.kw(); if (k === "max") { c.next(); const n = c.next(); st.max = numOf(n && n.w) || 10; if (c.kw() === "times") c.next(); } else if (k === "until") { c.next(); st.until = parseCond(c); } else c.next(); } push(st); stack.push({ kind: "repeat", st, cur: st.repeat }); return; }
-    if (h === "try" && c.rest().length === 1) { const st = { try: [[]] }; push(st); stack.push({ kind: "try", st, cur: st.try[0] }); return; }
-    if (h === "or" && c.rest().length === 1) { const b = top(); if (b.kind !== "try") throw err("「或者」要在「试」里面", lineNo); const alt = []; b.st.try.push(alt); b.cur = alt; return; }
-    if (h === "par" && c.rest().length === 1) { const st = { par: [] }; push(st); stack.push({ kind: "par", st, cur: null }); return; }
-    if (h === "lane") { const b = top(); if (b.kind !== "par") throw err("「线」要在「同时」里面", lineNo); c.next(); const nm = c.next(); const lane = { lane: nm ? nm.q || nm.d || nm.w : "线" + (b.st.par.length + 1), steps: [] }; if (c.kw() === "at") { c.next(); const a = c.next(); if (a) lane.app = a.q || a.d || a.w; } b.st.par.push(lane); b.cur = lane.steps; return; }
-    if (h === "set") { c.next(); const v = c.next(); if (!v || !v.v) throw err("「设」后面写 $名字 = 值", lineNo); if (c.isW(0, "=")) c.next(); const val = c.next(); vars[v.v.slice(1)] = val ? (val.q != null ? val.q : val.w) : ""; return; }
-    push(parseStep(c, lineNo));
-  });
-  if (stack.length > 1) throw err("少了「结束」：「" + { if: "如果", repeat: "重复", try: "试", par: "同时" }[top().kind] + "」没有收尾");
-  if (Object.keys(vars).length) prog.vars = vars;
-  return prog;
-}
-// JSON：动作可以写中文，目标、条件可以写字典语字符串
-function normSteps(steps) {
-  return (steps || []).map((s) => {
-    if (typeof s === "string") return parseText(s).steps[0];
-    if (!s || typeof s !== "object") throw err("步骤要是对象或者字典语字符串");
-    const o = { ...s };
-    if (o.do) { const v = V.verbOf(o.do); if (v) o.do = v.id; }
-    for (const k of ["target", "into", "to"]) if (typeof o[k] === "string") o[k] = parseTarget(cursor(tokens(o[k].includes("[") || /^["“「]/.test(o[k]) ? o[k] : "[" + o[k] + "]")));
-    for (const k of ["expect", "until", "cond", "if"]) if (typeof o[k] === "string") o[k] = parseCond(cursor(tokens(o[k])));
-    for (const k of ["then", "else", "repeat"]) if (Array.isArray(o[k])) o[k] = normSteps(o[k]);
-    if (Array.isArray(o.try)) o.try = o.try.map((a) => normSteps(a));
-    if (Array.isArray(o.par)) o.par = o.par.map((l) => ({ ...l, steps: normSteps(l.steps) }));
-    return o;
-  });
-}
-function parse(src) {
-  if (src && typeof src === "object" && !Array.isArray(src)) {
-    if (typeof src.program === "string" || typeof src.text === "string") { const p = parseText(src.program || src.text); return { ...p, ...(src.goal ? { goal: src.goal } : {}), ...(src.vars ? { vars: { ...(p.vars || {}), ...src.vars } } : {}) }; }
-    return { dict: V.SPEC, ...src, steps: normSteps(src.steps) };
-  }
-  if (Array.isArray(src)) return { dict: V.SPEC, steps: normSteps(src) };
-  return parseText(src);
-}
-module.exports = { parse, parseText, parseTarget: (s) => parseTarget(cursor(tokens(s))), parseCond: (s) => parseCond(cursor(tokens(s))), tokens, splitWord };
+module.exports = { parseCondText, parseAction, parseTarget: (s) => parseTarget(cursor(tokens(s))), parseCond: (s) => parseCondText(s), tokens, splitWord, refOf };
