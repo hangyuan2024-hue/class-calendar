@@ -260,6 +260,58 @@ const ok = (m) => console.log("✓ " + m);
   }
   ok("多模型协同：自动分配（研究员便宜、写手是大脑、审稿人最强）或自己定角色和模型；加入了捞捞默认用捞捞内置 DeepSeek；本机模型叫捞小智v1");
 
+  // ---------- 云端优先（捞小智电脑版「动静分离、专模专用」）：默认云端、没有混合、纯离线要自己选；不是纯离线一律不开本机对话大模型 ----------
+  {
+    const d3 = path.join(dir, "first");
+    // 旧版存的「本机」+ 混合（多半是以前的默认）、又加入了捞捞：直接用捞捞内置，不算选了离线
+    fs.mkdirSync(path.join(d3, "a"), { recursive: true });
+    fs.writeFileSync(path.join(d3, "a", "cloud.json"), JSON.stringify({ current: "local", hybrid: true, providers: {} }));
+    const cf = CLOUD.create({ file: path.join(d3, "a", "cloud.json"), env: {}, cloudFirst: true, laolao: () => ({ server: "http://127.0.0.1:1", token: "tok-abc" }) });
+    let I = cf.info();
+    assert.equal(I.current, "laolao/deepseek-flash"); assert.equal(I.brain, "cloud"); assert.equal(I.hybrid, false); assert.equal(I.offline, false); assert.equal(I.nobrain, false);
+    assert.equal(cf.hybrid(), false); assert.equal(cf.offline(), false); assert.equal(cf.active(), true);
+    assert.ok(!I.choices.some((x) => x.value === "auto"), "没有混合模式");
+    assert.equal(I.choices[0].value, "laolao/deepseek-flash", "下拉里先是云端"); assert.equal(I.choices.at(-1).value, "local"); assert.match(I.choices.at(-1).name, /纯离线模式/);
+    I = cf.setConfig({ current: "local" }); assert.equal(I.current, "local"); assert.equal(I.offline, true); assert.equal(I.brain, "local"); assert.equal(cf.offline(), true); assert.equal(cf.active(), false);
+    assert.match(I.currentName, /纯离线模式/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(d3, "a", "cloud.json"), "utf8")).offline, true, "纯离线记在文件里（老师自己选的）");
+    I = cf.setConfig({ offline: false }); assert.equal(I.current, "laolao/deepseek-flash"); assert.equal(I.offline, false);
+    cf.setConfig({ current: "laolao/deepseek-v4-pro" }); cf.setConfig({ offline: true }); I = cf.setConfig({ offline: false });
+    assert.equal(I.current, "laolao/deepseek-v4-pro", "关掉纯离线：回到上次用的那个云端");
+    I = cf.setConfig({ current: "auto" }); assert.equal(I.hybrid, false); assert.equal(I.brain, "cloud", "旧的「auto」= 云端");
+    assert.equal(cf.workerModel(), "laolao/deepseek-flash", "干活模型：云端最便宜的");
+    cf.setConfig({ worker: "local" }); assert.equal(cf.workerModel(), "laolao/deepseek-flash", "不是纯离线：干活模型选了本机也不开本机");
+    assert.throws(() => cf.setConfig({ crew: { mode: "custom", roles: [{ name: "甲", model: "local" }] } }), /用不了/, "不是纯离线：角色不能用本机");
+    // 一家云端都接不上、又没选离线：没有大脑（说清楚怎么接）
+    const nb = CLOUD.create({ file: path.join(d3, "b", "cloud.json"), env: {}, cloudFirst: true });
+    I = nb.info(); assert.equal(I.brain, "none"); assert.equal(I.nobrain, true); assert.equal(I.current, ""); assert.equal(I.choices[0].value, ""); assert.equal(nb.nobrain(), true);
+    assert.match(I.nobrainWhy, /邀请码加入捞捞/); assert.match(I.nobrainWhy, /纯离线模式/);
+    assert.throws(() => nb.setConfig({ offline: false }), /还没接上云端大脑/);
+    assert.throws(() => nb.setConfig({ current: "auto" }), /还没接上云端大脑/);
+    // Key 从环境变量来：默认就用它
+    const ev = CLOUD.create({ file: path.join(d3, "c", "cloud.json"), env: { LAOLAO_DEEPSEEK_KEY: "sk-env123456789" }, cloudFirst: true });
+    assert.equal(ev.active(), true); assert.equal(ev.info().current, "deepseek/deepseek-flash");
+
+    // wrap：不是纯离线，本机对话大模型一下都不碰
+    const loc = { started: [], chats: [], start: async (x) => { loc.started.push(x || {}); return { status: "ready" }; }, chat: (m, opt) => { loc.chats.push(opt || {}); const p = Promise.resolve({ content: "本机答", tool_calls: [] }); p.abort = () => {}; return p; } };
+    const w0 = CLOUD.wrap(loc, nb, {});
+    assert.equal((await w0.start()).status, "nobrain", "没接云端：start 不开本机大模型");
+    await assert.rejects(w0.chat([{ role: "user", content: "你好" }]), /还没接上云端大脑/);
+    await assert.rejects(w0.chat([{ role: "user", content: "你好" }], { model: "local" }), /还没接上云端大脑/, "指定本机的那句也不开本机");
+    await assert.rejects(w0.chat([{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,A" } }, { type: "text", text: "看看" }] }]), /还没接上云端大脑/);
+    assert.equal(loc.started.length + loc.chats.length, 0, "一下都没碰本机对话大模型");
+    // 云端开着：指定本机的那句也交给云端；带图又没有看图引擎：说清楚，不开本机大模型
+    const on = CLOUD.create({ file: path.join(d3, "d", "cloud.json"), base, env: { LAOLAO_DEEPSEEK_KEY: "sk-test1234567890abcd" }, cloudFirst: true });
+    const w1 = CLOUD.wrap(loc, on, {}), n1 = reqs.length;
+    const r1 = await w1.chat([{ role: "user", content: "x" }], { model: "local", think: false }); assert.equal(reqs.length, n1 + 1); assert.match(r1.content, /12 只兔/);
+    await assert.rejects(w1.chat([{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,A" } }, { type: "text", text: "看看" }] }]), /看图引擎/);
+    assert.equal(loc.started.length + loc.chats.length, 0);
+    // 纯离线：才走本机（用到才开）
+    nb.setConfig({ current: "local" });
+    assert.equal((await w0.start()).status, "ready"); const r0 = await w0.chat([{ role: "user", content: "你好" }]); assert.equal(r0.content, "本机答"); assert.equal(loc.chats.length, 1);
+  }
+  ok("云端优先：旧版的本机 / 混合都换成云端；下拉里没有混合、最后是纯离线模式；纯离线要自己选、关掉回到上次的云端；一家都接不上就说怎么接，不偷偷开本机对话大模型（指定本机、带图的也不开）；纯离线才走本机");
+
   srv.close();
   console.log("云端大脑：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

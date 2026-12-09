@@ -81,6 +81,18 @@ const { wrap } = require("../core/cloud");
     assert.ok(optSeen && optSeen.gui && optSeen.maxTokens === 300, "参数带过去了");
     assert.equal(w5.eyesReady(), false);
     console.log("✓ lookLocal（操作电脑的决策大脑用）：计划先走云端时也只走本机，截图不出这台电脑");
+
+    // 专用动作小模型（捞小智电脑版的 2B，eyes.dedicated）：看照片这类先给云端，2B 兜底；操作电脑（lookLocal）照旧只走 2B
+    const pD = VPLAN.plan({ tierKey: "2b", hasLocal: true, hasCloud: true, localReady: true, dedicated: true });
+    assert.deepEqual(pD.order, ["cloud", "local"]); assert.match(pD.why, /专管操作电脑/);
+    assert.deepEqual(VPLAN.plan({ tierKey: "2b", hasLocal: true, hasCloud: false, dedicated: true }).order, ["local"], "没接云端看图：2B 兜底");
+    assert.deepEqual(VPLAN.plan({ tierKey: "2b", hasLocal: true, hasCloud: true, dedicated: true, forced: "local" }).order, ["local"], "设置里钉死只用本机：听设置的");
+    calls.length = 0;
+    const eyes2b = { dedicated: true, pick: () => ({ key: "2b" }), ready: () => true, look: async () => { calls.push("local"); return "本机答"; } };
+    const w6 = wrap(local, cloudEyes, { eyes: eyes2b, onRoute: () => {} });
+    assert.equal(await w6.look(["data:,x"], "这张照片里是什么"), "云端答"); assert.deepEqual(calls, ["cloud"], "照片：云端看");
+    calls.length = 0; assert.equal(await w6.lookLocal(["data:,x"], "点哪个"), "本机答"); assert.deepEqual(calls, ["local"], "操作电脑：只走本机 2B");
+    console.log("✓ 专用动作小模型（2B）：看照片先给云端、2B 兜底；操作电脑只走 2B；设置里钉死只用本机就听设置的");
     console.log("看图混合调度：全部通过");
   })().catch((e) => { console.error(e); process.exit(1); });
 }

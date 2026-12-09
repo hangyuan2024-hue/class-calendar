@@ -106,7 +106,8 @@ function create(o) {
     const r = await o.llm.chat([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 700 });
     return r.content || "";
   });
-  const checkup = o.checkup || CHECKUP.create({ dir, now, look, log: o.log });
+  // 检测照片是很私人的照片（只存在这台电脑上，发给合作方要另外同意）：只用本机看图，不走云端看图模型
+  const checkup = o.checkup || CHECKUP.create({ dir, now, look: o.look || (o.llm.lookLocal ? (imgs, prompt) => o.llm.lookLocal(imgs, prompt) : look), log: o.log });
 
   // ---------- PPT：从头做一份、接着改、打开老师自己的 ----------
   // cur：现在手上的这一份 { d: 编辑器（core/pptedit.js）, file, title, pages, rev: 每存一次加一（界面看它变没变） }
@@ -402,6 +403,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
     if (!research || o.research === false || (images && images.length)) return null;
     if (/【附件：|（附：我现在电脑屏幕的截图/.test(text) || CAMPUS_Q.test(text) || text.length > 300) return null;
     const c = cloudOf0();
+    if (c && c.nobrain && c.nobrain()) return null;                            // 云端优先、还没接云端：没有大脑来答（对话那边会说怎么接），不白查
     if (c && c.active && c.active()) {
       if (!(c.hybrid && c.hybrid())) return null;                              // 整句交给云端：云端自己带工具答
       if (require("./cloud").route([{ role: "user", content: text }], {}, {}).where === "cloud") return null;
@@ -464,7 +466,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const scheduleTools = o.schedule ? o.schedule.tools() : [];
   // 操作电脑（core/pc.js）：模拟鼠标键盘用电脑上的软件（pc_*，要有 driver：电脑版 Windows 上才有）、执行命令写代码（cmd_run、file_*）
   const PC = require("./pc");
-  // 决策大脑是本地视觉语言模型（宿主的看图引擎，本机 llama-server：Qwen3-VL-4B）：交给 pc 的字典执行器认「描述的是哪一个」、自己挑下一下。
+  // 决策大脑是本地视觉语言模型（宿主的看图引擎，本机 llama-server：Qwen3-VL-2B）：交给 pc 的字典执行器认「描述的是哪一个」、自己挑下一下。
   //   o.pcBrain = { call(imgs, prompt, opt), profile() } 可以单独指定一个 GUI 模型；没给就用宿主本机的看图引擎（o.llm.lookLocal）——
   //   只走本机：截图不出这台电脑，也不让云端模型决定点哪（look 会按调度走云端，这里不用它）。
   //   本机看图模型还没下好：不在这一步干等下载，后台开始准备，这次照实回「没装好」（NO_MODEL）

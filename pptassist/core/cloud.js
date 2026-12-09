@@ -8,6 +8,10 @@
 //     别家不认 reasoning_content：发出去之前去掉
 //   · 用量：每一句记下 token 数；DeepSeek 按刊例价估个钱数（别家看它自己的账单）
 //   · 多个助手一起干活（team.js）用「干活模型」：默认是现在这家最便宜的那个，省 token
+//   · 云端优先（create({ cloudFirst: true })，捞小智电脑版的「动静分离、专模专用」）：
+//     对话、拆任务全交给云端大脑；本机对话大模型只在老师自己选了「纯离线模式」（offline: true）时才开，用到才加载；
+//     没有混合模式；旧版存的「本机」（current: local，多半是以前的默认）不算选了离线：哪家云端能用就用哪家；
+//     一家都接不上又没选离线：不偷偷开本机大模型，说清楚怎么接（加入捞捞 / 填 Key / 选纯离线模式）
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -17,6 +21,8 @@ const CHAT = require("./chat");
 
 // 价格：元 / 百万 tokens，[空闲, 高峰]；高峰 = 北京时间周一到周五 9:00–12:00、14:00–18:00（2026-11 DeepSeek 开放平台的刊例价，只用来估算）
 const LOCAL_NAME = "捞小智v1";   // 本机模型的名字
+const OFFLINE_NAME = "纯离线模式：" + LOCAL_NAME + "（本机大模型，没网时用；用到才加载，占显卡）";
+const NOBRAIN = "还没接上云端大脑：用邀请码加入捞捞（捞捞算力 → 加入，就能用捞捞内置的 DeepSeek），或者在「插件 → 模型」里填一家的 Key；没网的时候在对话框下面选「纯离线模式」用本机大模型";
 const PROVIDERS = {
   // 捞捞内置：用邀请码加入了捞捞的电脑，经调度中心转发用捞捞的 DeepSeek（密钥只在服务器上，见 grid/server/llmproxy.js）；不用填 Key
   laolao: {
@@ -63,6 +69,7 @@ function cost(model, u, isPeak) {
 const split = (v) => { const s = String(v || ""), i = s.indexOf("/"); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)]; };
 
 function create(o = {}) {
+  const cloudFirst = !!o.cloudFirst;
   const fileOf = () => (typeof o.file === "function" ? o.file() : o.file);
   const usageFile = () => { const f = fileOf(); return f ? path.join(path.dirname(f), "cloud-usage.json") : null; };
   const env = o.env || process.env;
@@ -82,7 +89,19 @@ function create(o = {}) {
   }
   // 没自己选过大脑、又加入了捞捞：默认用捞捞内置 DeepSeek
   const raw0 = raw;
-  raw = function () { const r = read(fileOf(), {}) || {}, c = raw0(); if (!r.current && !r.brain && ll().token && ll().server) c.current = "laolao/deepseek-flash"; return c; };
+  raw = function () { const r = read(fileOf(), {}) || {}, c = raw0(); if (!r.current && !r.brain && ll().token && ll().server) c.current = "laolao/deepseek-flash"; return cloudFirst ? firstCloud(r, c) : c; };
+  // 云端优先：纯离线只认老师自己选的（offline: true）；不是离线、现在这个又用不了（旧版的「本机」、Key 删了）→ 换一家能用的云端
+  function firstCloud(r, c) {
+    c.hybrid = false; c.offline = r.offline === true;
+    if (c.offline) { c.current = "local"; return c; }
+    if (!target(c)) { const d = pickCloud(c); if (d) c.current = d; }
+    return c;
+  }
+  function pickCloud(c) {
+    for (const v of [c.lastCloud, ll().token && ll().server ? "laolao/deepseek-flash" : null, "deepseek/" + (c.lastDeepseek || "deepseek-flash")]) if (v && target(c, v)) return v;
+    for (const id of Object.keys(PROVIDERS)) if (usable(c, id)) { const m = modelsOf(c, id).find((x) => !x.vision); if (m && target(c, `${id}/${m.id}`)) return `${id}/${m.id}`; }
+    return null;
+  }
   // 捞捞内置：o.laolao() → { server, token }（加入了捞捞才有 token）
   const ll = () => { try { return (typeof o.laolao === "function" ? o.laolao() : o.laolao) || {}; } catch (e) { return {}; } };
   const keyOf = (c, id) => { if (id === "laolao") return String(ll().token || ""); return keyOf0(c, id); };
@@ -103,7 +122,11 @@ function create(o = {}) {
     return { pid, mid, P: PROVIDERS[pid], model: PROVIDERS[pid].models.find((m) => m.id === mid) || { id: mid, name: mid } };
   }
   const active = () => !!target(raw());
-  const hybrid = () => { const c = raw(); return !!(c.hybrid && target(c)); };
+  const hybrid = () => { if (cloudFirst) return false; const c = raw(); return !!(c.hybrid && target(c)); };
+  // 现在能不能开本机对话大模型：云端优先时只有纯离线模式能；以前的样子（不是云端就是本机）
+  const offline = () => (cloudFirst ? raw().offline === true : !active());
+  // 云端优先、没选离线、一家云端都接不上：没有大脑
+  const nobrain = () => cloudFirst && !raw().offline && !active();
 
   function setConfig(patch = {}) {
     const c = raw(), prov = { ...c.providers };
@@ -113,7 +136,7 @@ function create(o = {}) {
     if (patch.key != null) prov.deepseek = { ...(prov.deepseek || {}), key: checkKey(patch.key) };
     if (patch.model != null) { need(PROVIDERS.deepseek.models.some((m) => m.id === patch.model), "没有这个模型：" + patch.model); c.lastDeepseek = patch.model; if (split(c.current)[0] === "deepseek") c.current = "deepseek/" + patch.model; }
     if (patch.brain != null) {
-      need(["local", "cloud"].includes(patch.brain), "大脑只能选本机或云端"); c.hybrid = false;
+      need(["local", "cloud"].includes(patch.brain), "大脑只能选本机或云端"); c.hybrid = false; c.offline = patch.brain === "local";
       c.current = patch.brain === "local" ? "local" : "deepseek/" + (patch.model || (split(c.current)[0] === "deepseek" ? split(c.current)[1] : c.lastDeepseek) || "deepseek-flash");
     }
     // 新的写法：填某一家的 Key / 地址 / 自己加的模型名
@@ -125,11 +148,16 @@ function create(o = {}) {
       if (q.base != null) { const b = String(q.base).trim().replace(/\/+$/, ""); need(!b || /^https?:\/\/[^\s]+$/.test(b), "接口地址要以 http:// 或 https:// 开头"); cur.base = b; }
       if (q.name != null) cur.name = String(q.name).slice(0, 30);
       if (q.models != null) { const ms = (Array.isArray(q.models) ? q.models : String(q.models).split(/[,，\s]+/)).map((x) => String(x).trim()).filter(Boolean); need(ms.every((m) => MODEL_RE.test(m)), "模型名看着不对：只能是英文字母、数字和 . - / _ :"); cur.models = [...new Set(ms)].slice(0, 30); }
-      if (q.remove) { delete prov[id]; if (split(c.current)[0] === id) c.current = "local"; } else prov[id] = cur;
+      if (q.remove) { delete prov[id]; if (c.lastCloud && split(c.lastCloud)[0] === id) delete c.lastCloud; if (split(c.current)[0] === id) c.current = (cloudFirst && !c.offline && pickCloud({ ...c, providers: prov })) || "local"; } else prov[id] = cur;
     }
     if (patch.current != null) {
       const v = String(patch.current);
-      if (v === "local") { c.current = "local"; c.hybrid = false; }
+      if (v === "local") { c.current = "local"; c.hybrid = false; c.offline = true; }
+      // 云端优先没有混合：「auto」= 云端，自动挑一家能用的
+      else if (v === "auto" && cloudFirst) {
+        const tv = pickCloud({ ...c, providers: prov }); need(tv, NOBRAIN);
+        c.current = tv; c.hybrid = false; c.offline = false;
+      }
       // 混合：本机优先，难题自动交给云端（云端用的是之前选的那个模型；还没选过就用第一家能用的）
       else if (v === "auto") {
         let tv = target({ ...c, providers: prov }) ? c.current : null;
@@ -138,11 +166,16 @@ function create(o = {}) {
         c.current = tv; c.hybrid = true;
       }
       else {
-        c.hybrid = false;
+        c.hybrid = false; c.offline = false;
         const [pid, mid] = split(v); need(PROVIDERS[pid], "还不支持这家：" + pid); need(mid && MODEL_RE.test(mid), "模型名看着不对");
         need(usable({ providers: prov }, pid) || (pid === "deepseek" && env.LAOLAO_DEEPSEEK_KEY), pid === "laolao" ? "要先用邀请码加入捞捞（捞捞算力 → 加入），才能用捞捞内置的 DeepSeek" : PROVIDERS[pid].custom && !(prov[pid] || {}).base ? "要先填接口地址和 Key" : `要先填 ${PROVIDERS[pid].name} 的 API Key（在 ${PROVIDERS[pid].site || "它的开放平台"} 申请）`);
         c.current = v;
       }
+    }
+    // 纯离线模式开关（云端优先时）：开 = 本机大模型；关 = 回到上次用的云端（没有就挑一家能用的）
+    if (patch.offline != null && cloudFirst) {
+      if (patch.offline) { c.current = "local"; c.offline = true; c.hybrid = false; }
+      else { const tv = (c.lastCloud && target({ ...c, providers: prov }, c.lastCloud) ? c.lastCloud : null) || pickCloud({ ...c, providers: prov }); need(tv, NOBRAIN); c.current = tv; c.offline = false; }
     }
     if (patch.think != null) { need(THINK.includes(patch.think), "思考只能选 自动 / 总是 / 不思考"); c.think = patch.think; }
     if (patch.worker != null) { const w = String(patch.worker); need(!w || w === "local" || (PROVIDERS[split(w)[0]] && split(w)[1]), "干活模型看着不对"); c.worker = w; }
@@ -150,7 +183,9 @@ function create(o = {}) {
     if (split(c.current)[0] !== "local") { const pid = split(c.current)[0]; need(usable({ providers: prov }, pid), pid === "laolao" ? "要先用邀请码加入捞捞，才能用捞捞内置的 DeepSeek" : `要先填 ${PROVIDERS[pid].name} 的 API Key（在 ${PROVIDERS[pid].site || "它的开放平台"} 申请）`); }
     if (patch.crew != null) c.crew = checkCrew(patch.crew, { ...c, providers: prov });
     if (patch.eyes != null) { const e = String(patch.eyes); const t = e && e !== "local" ? target({ ...c, providers: prov }, e) : null; need(!e || e === "local" || (t && t.model.vision), "这个模型看不了图，或者还没接好它的 Key"); c.eyes = e; badEyes.clear(); }
-    write(fileOf(), { current: c.current, hybrid: !!c.hybrid, think: c.think, worker: c.worker || "", lastDeepseek: c.lastDeepseek, providers: prov, ...(c.crew ? { crew: c.crew } : {}), ...(c.eyes ? { eyes: c.eyes } : {}) });
+    if (split(c.current)[0] !== "local") c.lastCloud = c.current;
+    write(fileOf(), { current: c.current, hybrid: !!c.hybrid, think: c.think, worker: c.worker || "", lastDeepseek: c.lastDeepseek, providers: prov, ...(c.crew ? { crew: c.crew } : {}), ...(c.eyes ? { eyes: c.eyes } : {}),
+      ...(cloudFirst ? { offline: !!c.offline, ...(c.lastCloud ? { lastCloud: c.lastCloud } : {}) } : {}) });
     return info();
   }
 
@@ -177,7 +212,7 @@ function create(o = {}) {
   // 多个助手一起干活时用哪个：设了就用设的；没设 = 现在这家最便宜的那个（DeepSeek Flash、qwen-flash、GLM-4.7-Flash）；本机就是本机
   function workerModel() {
     const c = raw();
-    if (c.worker && (c.worker === "local" || target(c, c.worker))) return c.worker;
+    if (c.worker && ((c.worker === "local" && (!cloudFirst || c.offline)) || target(c, c.worker))) return c.worker;
     const t = target(c); if (!t) return "local";
     return t.P.cheap && modelsOf(c, t.pid).some((m) => m.id === t.P.cheap) ? `${t.pid}/${t.P.cheap}` : c.current;
   }
@@ -213,7 +248,7 @@ function create(o = {}) {
     const t = target(c); if (!t) return "local";
     const sm = STRONG[t.pid]; return sm && modelsOf(c, t.pid).some((m) => m.id === sm) ? `${t.pid}/${sm}` : c.current;
   }
-  const okModel = (c, v) => v === "local" || !!target(c, v);
+  const okModel = (c, v) => (v === "local" ? !cloudFirst || !!c.offline : !!target(c, v));
   function checkCrew(q, c) {
     const need = (cond, m) => { if (!cond) throw new Error(m); };
     const mode = String(q.mode || "auto"); need(["auto", "custom", "off"].includes(mode), "协同方式只能是 自动分配 / 自己定 / 关");
@@ -253,8 +288,18 @@ function create(o = {}) {
     for (const p of providers) if (usable(c, p.id)) for (const m of p.models.filter((x) => !x.vision)) choices.push({ value: `${p.id}/${m.id}`, name: `${p.name} · ${m.name}` });
     if (c.current !== "local" && !choices.some((x) => x.value === c.current) && t) choices.push({ value: c.current, name: nameOf(c, c.current) });
     const wm = workerModel();
-    const hy = !!(t && c.hybrid);
-    return { on: !!t, hybrid: hy, current: hy ? "auto" : t ? c.current : "local", cloudModel: t ? c.current : "", currentName: hy ? `混合（难题用 ${nameOf(c, c.current)}）` : nameOf(c, t ? c.current : "local"), brain: t ? "cloud" : "local",
+    const hy = !!(t && c.hybrid) && !cloudFirst;
+    // 云端优先：下拉里先是能用的云端模型，最后是「纯离线模式」；一家都接不上又没选离线，最上面一行写着还没接
+    if (cloudFirst) {
+      choices.length = 0;
+      for (const p of providers) if (usable(c, p.id)) for (const m of p.models.filter((x) => !x.vision)) choices.push({ value: `${p.id}/${m.id}`, name: `${p.name} · ${m.name}` });
+      if (t && !choices.some((x) => x.value === c.current)) choices.push({ value: c.current, name: nameOf(c, c.current) });
+      if (!t && !c.offline) choices.unshift({ value: "", name: "还没接云端大脑（加入捞捞，或接自己的模型）" });
+      choices.push({ value: "local", name: OFFLINE_NAME });
+    }
+    const curV = cloudFirst ? (t ? c.current : c.offline ? "local" : "") : hy ? "auto" : t ? c.current : "local";
+    const curName = cloudFirst ? (t ? nameOf(c, c.current) : c.offline ? "纯离线模式（" + LOCAL_NAME + "，本机）" : "还没接云端大脑") : hy ? `混合（难题用 ${nameOf(c, c.current)}）` : nameOf(c, t ? c.current : "local");
+    return { on: !!t, hybrid: hy, ...(cloudFirst ? { cloudFirst: true, offline: !!c.offline, nobrain: !t && !c.offline, nobrainWhy: !t && !c.offline ? NOBRAIN : "" } : {}), current: curV, cloudModel: t ? c.current : "", currentName: curName, brain: t ? "cloud" : cloudFirst && !c.offline ? "none" : "local",
       provider: pid, providerName: P.name, site: P.site, keySet: !!key, keyTail: key ? key.slice(-4) : "", keyFromEnv: pid === "deepseek" && !((c.providers.deepseek || {}).key) && !!key,
       model: t ? t.mid : c.lastDeepseek || "deepseek-flash", models: modelsOf(c, "deepseek"), think: c.think, vision: false, peak: peak(now()), usage: usage(),
       providers, choices, worker: c.worker || "", workerNow: wm, workerName: nameOf(c, wm),
@@ -344,7 +389,7 @@ function create(o = {}) {
     });
   }
 
-  return { info, setConfig, active, hybrid, chat, test, usage, listModels, workerModel, crew, look, eyesList, start: async () => ({ status: "ready", msg: nameOf(raw(), raw().current) }) };
+  return { info, setConfig, active, hybrid, offline, nobrain, cloudFirst, chat, test, usage, listModels, workerModel, crew, look, eyesList, start: async () => ({ status: "ready", msg: nameOf(raw(), raw().current) }) };
 }
 
 // 包一层：云端开着就走云端；看图（start({ eyes: true })、这一句带图）走本机；其它方法照旧用本机的
@@ -376,7 +421,15 @@ function route(messages, opt = {}, env = {}) {
 
 function wrap(local, cloud, env = {}) {
   const w = Object.create(local);
-  w.start = async (opt) => (opt && opt.eyes && env.eyes ? env.eyes.warm() : cloud.active() && !(opt && opt.eyes) ? cloud.start() : local.start(opt));
+  // 云端优先（cloud.cloudFirst）、又没选纯离线模式：本机对话大模型一律不开（显卡留给看图引擎 2B）
+  const localBan = () => !!cloud.cloudFirst && !(cloud.offline && cloud.offline());
+  const fail = (m) => { const p = Promise.reject(Object.assign(new Error(m), { code: "NOBRAIN" })); p.catch(() => {}); p.abort = () => {}; return p; };
+  w.start = async (opt) => {
+    if (opt && opt.eyes && env.eyes) return env.eyes.warm();
+    if (cloud.active() && !(opt && opt.eyes)) return cloud.start();
+    if (localBan()) return cloud.active() ? cloud.start() : { status: "nobrain", msg: NOBRAIN };
+    return local.start(opt);
+  };
   const viaLocal = (messages, opt, eyes) => {
     let inner = null, stopped = false;
     const { model: _m, ...rest } = opt;
@@ -408,8 +461,8 @@ function wrap(local, cloud, env = {}) {
     return raw(messages, opt);
   };
   const raw = (messages, opt = {}) => {
-    if (opt.model === "local") return viaLocal(messages, opt, false);
-    if (!cloud.active() && !opt.model) return local.chat(messages, opt);
+    if (opt.model === "local") { if (!localBan()) return viaLocal(messages, opt, false); const { model: _m, ...rest } = opt; opt = rest; }   // 不是纯离线：指定本机的那句也交给云端
+    if (!cloud.active() && !opt.model) return localBan() ? fail(NOBRAIN) : local.chat(messages, opt);
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     if (!hasImg(lastUser) && !opt.model && cloud.hybrid && cloud.hybrid()) {
       const r = route(messages, opt, env); tell(r, lastUser);
@@ -417,6 +470,7 @@ function wrap(local, cloud, env = {}) {
     }
     if (hasImg(lastUser) && cloud.hybrid && cloud.hybrid()) tell({ where: "local", why: "带了图片，本机看图" }, lastUser);
     if (!hasImg(lastUser)) return cloud.chat(messages, opt);
+    if (localBan()) return fail("这一句带了图片：云端大脑只认字，这台电脑又没有看图引擎（不是纯离线模式不开本机对话大模型）——装上「看图引擎」，或者在「插件 → 模型」里接一个云端看图模型");
     // 这一句带图：本机模型（带视觉组件）来看；它的回答没有思考内容，下一句云端会先不开思考（见 thinkFor）
     return viaLocal(messages, opt, true);
   };
@@ -428,6 +482,7 @@ function wrap(local, cloud, env = {}) {
   const lookCloud = async (imgs, prompt) => { if (!(cloud.eyesList && cloud.eyesList().length)) throw Object.assign(new Error("云端没接好"), { code: "NOEYES" }); return cloud.look(imgs, prompt); };
   const lookLocal = async (imgs, prompt, opt) => {
     if (env.eyes) return env.eyes.look(imgs, prompt, opt || {});   // 本机看图引擎（grid/app/eyes.js）：没下载会自动下（带进度）
+    if (localBan()) throw new Error("这台电脑还没有看图引擎：在「设置 → 准备组件 → 看图引擎」里装上（不是纯离线模式不开本机对话大模型来看图）");
     // 没有独立看图引擎（老版本客户端）：让对话大模型自己带上视觉组件看
     const r = await viaLocal([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { temperature: 0.1, maxTokens: 900 }, true)
       .catch((e) => { throw new Error("这台电脑还看不了图：更新到带看图引擎的新版客户端，或在「设置 → 准备组件 → 看图引擎」里开通，或接一个云端看图模型的 Key"); });
@@ -439,7 +494,7 @@ function wrap(local, cloud, env = {}) {
     let tierKey = null; try { tierKey = env.eyes && env.eyes.pick ? env.eyes.pick().key : null; } catch (e) {}
     // 本机看图模型下好没有：没下好就别"本机为主"让老师干等下载/加载
     let localReady = true; try { if (env.eyes && env.eyes.ready) localReady = !!env.eyes.ready(); } catch (e) {}
-    const p = VPLAN.plan({ tierKey, hasLocal, hasCloud, localReady, online: env.online ? env.online() : true, forced: (cloud.info && cloud.info().eyes) || "" });
+    const p = VPLAN.plan({ tierKey, hasLocal, hasCloud, localReady, online: env.online ? env.online() : true, forced: (cloud.info && cloud.info().eyes) || "", dedicated: !!(env.eyes && env.eyes.dedicated) });
     lastVisionPlan = p;
     // 本机没准备好、这次先用云端：本机在后台准备（下载 + 开起来），下次就能本机看了
     if (!localReady && p.order[0] === "cloud" && env.eyes && env.eyes.warm && !warmingBg) {
@@ -466,4 +521,4 @@ function wrap(local, cloud, env = {}) {
   return w;
 }
 
-module.exports = { create, wrap, route, LOCAL_NAME, PROVIDERS, peak, cost, dayOf };
+module.exports = { create, wrap, route, LOCAL_NAME, OFFLINE_NAME, NOBRAIN, PROVIDERS, peak, cost, dayOf };

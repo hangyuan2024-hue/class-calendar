@@ -36,7 +36,7 @@ const MIND = require("./mind");             // 右下角「它眼里的样子」
 const EYE = require("./world-eye");          // 世界之眼：视频流 → 世界引擎（lg-world，接口 lg.world/1）
 const LGD = require("./lgd-index");          // 通话字典（lg.dict/2，整套系统的底层交互语言）：大模型只派任务 {goal, scope, done_condition}，本机 30 毫秒一拍看着做
 const MODELEYE = require("./model-eye");    // 世界引擎的识字插件（PP-OCRv5 手机版识别模型，装了就用；没装用 Windows 自带的 OCR）
-const VLMB = require("./vlm-brain");         // 决策大脑：本机看图模型（Qwen3-VL-4B）看截图 + 世界引擎这一帧（#编号），认出「描述的是哪一个」、自己挑下一下
+const VLMB = require("./vlm-brain");         // 决策大脑：本机看图模型（Qwen3-VL-2B）看截图 + 世界引擎这一帧（#编号），认出「描述的是哪一个」、自己挑下一下
 
 const STR = { type: "string" }, INT = { type: "integer" }, NUM = { type: "number" };
 
@@ -1914,7 +1914,9 @@ function create(o = {}) {
     throw new Error("不支持");
   }
   // 微调用的练习记录（默认不记：要老师在设置里打开 o.recordPractice；只存在本机，不上传）。练兵采集开着时另外连画面一起存进练兵缓存
-  function practice(sample, meta) {
+  function practice(sample0, meta) {
+    // 记下这一下是哪个模型出的（Qwen3-VL-2B 原版 / 挂了动作 LoRA）：以后蒸馏动作 LoRA 时分得清
+    const by = (() => { try { return o.brainName ? String(o.brainName() || "") : ""; } catch (e) { return ""; } })(), sample = by ? { ...sample0, by } : sample0;
     drillWrite(sample, meta);
     if (o.recordPractice !== true) return;
     try { const dir = path.join(sightDir(), "微调样本"); fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(path.join(dir, "samples.jsonl"), JSON.stringify({ t: now(), ...sample }) + "\n"); } catch (e) {}
@@ -2027,14 +2029,14 @@ function create(o = {}) {
         note("step", { n: st.n, think: st.thinkMs, wait: st.waitMs, act: st.actMs, settle: st.settleMs, why: st.settleWhy, total: st.totalMs, disc: st.discards || 0, effect: st.effect, model: st.model && st.model.model ? { ms: st.model.callMs, prep: st.model.prepMs, ttft: st.model.model.ttftMs, pn: st.model.model.promptN, pms: st.model.model.promptMs, gn: st.model.model.genN, gms: st.model.model.genMs, where: st.model.model.where, slow: st.model.model.slow || "" } : null, hand: st.hand || null }); },
       iconOf: E.iconOf, inAd: E.inAd, grayOf: E.grayOf,
       // 「描述的是哪一个」「想要的结果怎么做」：全交给本地视觉语言模型（看这一屏的画面），指出来的点对到世界的实体上
-      locate: async (q, view) => { if (!vlmCall) return { ok: false, code: "NO_MODEL", why: "本机看图模型没准备好（设置 → 组件里装「看图引擎」：Qwen3-VL-4B，和本地大模型是同一个文件）" }; const img = await frameNow(); if (!img) return { ok: false, code: "BLIND", why: "看不见屏幕" }; busy("认「" + String(q.desc || "").slice(0, 16) + "」");
+      locate: async (q, view) => { if (!vlmCall) return { ok: false, code: "NO_MODEL", why: "本机看图模型没准备好（设置 → 组件里装「看图引擎」：Qwen3-VL-2B，约 1.9G）" }; const img = await frameNow(); if (!img) return { ok: false, code: "BLIND", why: "看不见屏幕" }; busy("认「" + String(q.desc || "").slice(0, 16) + "」");
         // 只看锁定的那个窗口（按窗口句柄裁图）；指出来的点不在窗口里就当没找到
         const R = regionOf(q.within, view, img), r = await brainOf().locate(q, view, img, R);
         if (r && r.ok && R && !inBox(r, R)) return { ok: false, code: "NOT_FOUND", why: "模型指到了锁定的窗口外面" };
         return r; },
       // 单步状态转移函数：目标 + 这一帧（锁定的窗口，裁图；字典词的快照在 g.frame）+ 最近 3 下 → 1 个原子动作 / GOAL_DONE / DISMISS_MODAL
       decide: async (g, view) => {
-        if (!vlmCall) return { code: "NO_MODEL", why: "本机看图模型没准备好（设置 → 组件里装「看图引擎」：Qwen3-VL-4B，和本地大模型是同一个文件）" };
+        if (!vlmCall) return { code: "NO_MODEL", why: "本机看图模型没准备好（设置 → 组件里装「看图引擎」：Qwen3-VL-2B，约 1.9G）" };
         // 用世界引擎刚吃进去的那一帧（和这一帧的快照对得上、不用再问驱动要像素）；还没有才问视网膜要
         const fi = E.image ? E.image() : null, img = fi ? fi.img : await frameNow(); if (!img) return { code: "BLIND", why: "看不见屏幕" };
         busy(g.modal ? "先关弹窗" : "想下一下：" + String(g.goal || "").slice(0, 16));
@@ -2044,7 +2046,7 @@ function create(o = {}) {
       },
       // 跟着视频做：看这个流最近的 2×2 关键帧拼图（世界引擎的关键帧管道抽的，只在内存里），说出新示范的操作——只走本机
       watch: async (q) => {
-        if (!vlmCall) return { code: "NO_MODEL", why: "本机看图模型没准备好（设置 → 组件里装「看图引擎」：Qwen3-VL-4B，和本地大模型是同一个文件）" };
+        if (!vlmCall) return { code: "NO_MODEL", why: "本机看图模型没准备好（设置 → 组件里装「看图引擎」：Qwen3-VL-2B，约 1.9G）" };
         const g = E.streamGrid ? E.streamGrid(q.id) : null;
         if (!g) return { code: "NO_EFFECT", why: "这个视频还没有关键帧" };
         busy("看视频在示范什么");
@@ -3161,7 +3163,7 @@ function create(o = {}) {
 
   const RULES = `操作电脑（老师要你用电脑上的软件、放音乐、装环境、写代码时）：
 · 先想清楚要不要动电脑：只是问问题、要一段文字，直接回答，不动电脑。
-· 软件里的事只用 pc_task：派任务（goal / scope / done_condition），条件用字典语写；不写步骤、不写坐标、不写编号。本机每 30 毫秒看一眼（世界引擎的视频流），本机的看图模型（Qwen3-VL-4B，看截图和世界引擎这一帧；以后换成照 lg.step/1 微调过的小模型）一下一下做，到了终态就停，做完回报。
+· 软件里的事只用 pc_task：派任务（goal / scope / done_condition），条件用字典语写；不写步骤、不写坐标、不写编号。本机每 30 毫秒看一眼（世界引擎的视频流），本机的看图模型（Qwen3-VL-2B，看截图和世界引擎这一帧；以后换成照 lg.step/1 微调过的小模型）一下一下做，到了终态就停，做完回报。
 · 派之前先看【电脑上现在的样子】（下面「现在的情况」里，本机给的纯文本：最前面的窗口、开着的窗口、看得到的东西）：照它写 goal，别猜——事情已经做到了就直接告诉老师。
 ${LGD.prompt()}
 · 本机只在 scope 那个软件的窗口里看、点（别的窗口跳出来会先切回去；突然弹出来的框先关掉再回来）；每一拍先看 done_condition，到了就停（goalMet）。

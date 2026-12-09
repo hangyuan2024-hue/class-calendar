@@ -95,8 +95,10 @@ function create(o) {
   // 云端大脑（DeepSeek）：选了云端、填了 Key，讲题、做 PPT、办事就交给它（不占这台电脑的显卡）；看图照旧用本机模型。配置存在数据文件夹的 cloud.json
   // 捞捞内置 DeepSeek：加入了捞捞（有设备口令）就能经调度中心用，不用填 Key（密钥只在服务器上）
   const laolao = () => ({ server: o.server ? o.server() : "", https: o.llmHttps ? o.llmHttps() : "", token: o.token ? o.token() : "" });
-  const cloud = (o.cloudFactory || CLOUD.create)({ file: () => path.join(o.dir(), "cloud.json"), laolao, onThinking: () => emit({ type: "note", text: "正在想（DeepSeek 思考中）…" }), ...(o.cloudOpt || {}) });
+  // 「动静分离、专模专用」：对话、拆任务默认全走云端大脑（cloudFirst）；本机对话大模型只在老师自己选了「纯离线模式」时用到才加载
+  const cloud = (o.cloudFactory || CLOUD.create)({ file: () => path.join(o.dir(), "cloud.json"), laolao, cloudFirst: true, onThinking: () => emit({ type: "note", text: "正在想（DeepSeek 思考中）…" }), ...(o.cloudOpt || {}) });
   const cloudOn = () => { try { return cloud.active(); } catch (e) { return false; } };
+  const offlineOn = () => { try { return cloud.offline ? !!cloud.offline() : !cloudOn(); } catch (e) { return false; } };
   // Blender（core/blender.js）：捞小智当中转站——老师说的话、外面接进来的 AI（MCP）都经它变成 Blender 里的操作
   let blenderInst = null;
   // Word / Excel / PowerPoint（WPS）：Windows 上接到老师开着的文件（core/office.js），大模型直接改
@@ -137,6 +139,8 @@ function create(o) {
     onLend: (on, ms) => { try { o.dash && o.dash.lend(on, ms); } catch (x) {} },
     // 练兵采集的缓存（老师手动打开才存截图）：放在捞小智自己的数据文件夹里，不放「文档」（文档常被同步到网盘）
     drillDir: () => path.join(o.dir(), "练兵缓存"),
+    // 练习记录（lg.step/1）记下是哪个模型出的动作：以后蒸馏「动作 LoRA」时分得清（2B 原版 / 挂了哪版 LoRA）
+    brainName: () => { try { const i = eyesE ? eyesE.info() : null, t = i && (i.tier || i.plan); return t ? t.label + (t.lora ? " + 动作 LoRA" : "") : ""; } catch (e) { return ""; } },
     workdir: () => o.pcWorkdir ? o.pcWorkdir() : path.join(o.documents ? o.documents() : path.join(require("os").homedir(), "Documents"), "捞小智工作区") }));
   // 操作电脑之前先问老师（core/permit.js）：弹确认框，可以「始终允许」，设置 → 安全里能改
   let blPvView = "viewport";   // 实时预览看哪个角度（界面上选）
@@ -195,28 +199,41 @@ function create(o) {
   }
   let sysSt = { ok: false, why: "" };
   const sysCheck = () => sys.available().then((st) => { sysSt = st; return st; }).catch(() => sysSt);
-  // 本机看图引擎（app/eyes.js）：单独一个 llama-server，不和对话大模型抢着重启；「先看后想」
-  let mainMm = false;   // 对话大模型这次开着时带没带视觉组件（带了就借它看图，不另外开）
+  // 本机看图引擎（app/eyes.js）：单独一个 llama-server（Qwen3-VL-2B），不和对话大模型抢着重启；「先看后想」
+  let mainMm = false;   // 对话大模型这次开着时带没带视觉组件（带了，对话里的图片就直接给它看）
   const eyesE = o.eyesLlm ? (o.eyesFactory || require("./eyes").create)({ llm: o.eyesLlm, vram: () => (o.vram ? o.vram() : 0), log: (m) => log(m), onNote: (m) => emit({ type: "note", text: m }),
     mainGB: () => { try { return o.llm && o.llm.running && o.llm.running() ? +o.llm.loadedGB() || 0 : 0; } catch (e) { return 0; } },
-    big: { main: LLM_SPEC, mmproj: MMPROJ_SPEC },
-    visionLora: () => { try { const m = cur && cur.models.use("vision-lora"); return m && m.files && m.files.lora ? m.files.lora : null; } catch (e) { return null; } },
-    shared: () => (mainMm && url && !bigNow && o.llm && o.llm.running && o.llm.running() ? url : null),
     forceCpu: () => !!(o.busy && o.busy()),
-    canShare: () => !cloudOn() && (o.vram ? +o.vram() || 0 : 0) >= 6 && !!(o.llm && o.llm.running && o.llm.running()),
-    doShare: async () => { eyes = true; await S().local.start({}); },
+    // 动作 LoRA（只配 Qwen3-VL-2B）：捞捞发下来的（act-lora），或者放在数据文件夹「动作小脑/act-lora.gguf」的
+    actLora: () => {
+      try { const m = cur && cur.models.use && cur.models.use("act-lora"); if (m && m.files && m.files.lora) return m.files.lora; } catch (e) {}
+      try { const f = path.join(o.dir(), "动作小脑", "act-lora.gguf"); return fs.existsSync(f) ? f : null; } catch (e) { return null; }
+    },
     ...(o.eyesOpt || {}) }) : null;
+  const eyesGB = () => { try { return o.eyesLlm && o.eyesLlm.running && o.eyesLlm.running() ? +o.eyesLlm.loadedGB() || 0 : 0; } catch (e) { return 0; } };
   const ear = (o.hearFactory || require("./hear").create)({ log: (m) => log("听写：" + m), ...(o.hearOpt || {}) });
   // ffmpeg：用声音组件自带的那个（安装包里不另外带）
   const ffCmd = () => { const gd = o.gsvDir && o.gsvDir(); return o.ffmpeg || (gd && [path.join(gd, "ffmpeg.exe"), path.join(gd, "runtime", "ffmpeg.exe"), path.join(gd, "ffmpeg")].find((x) => fs.existsSync(x))) || (() => { try { return PPT("media.js").ffmpegPath(); } catch (e) { return "ffmpeg"; } })(); };
   // 老师的声音：上传一段录音，照着它说（零样本，不用训练）；和老师的 3D 小人配在一起，就是「老师的分身」
   const tv = (o.teacherVoiceFactory || require("./teachervoice").create)({ base: tbase, ffmpeg: ffCmd, ear, gsvDir: () => (o.gsvDir ? o.gsvDir() : null), media: PPT("media.js"), log: (m) => log(m) });
 
+  // 纯离线模式的对话大模型怎么放：显卡剩的（总显存 - 2B 占的 - 留给系统 0.8G）放得下就整个放；放不下按层放（4B / 8B 都是 36 层）
+  let mainFit = null;
+  function fitMain(spec, big) {
+    const ey = eyesGB(); if (!ey || !o.vram) return null;
+    const free = (+o.vram() || 0) - ey - 0.8, mm = spec.mmproj ? 0.85 : 0, need = (big ? 6.6 : 4.1) + mm;
+    if (free >= need) return null;
+    const L = 36, per = big ? 0.172 : 0.103, fixed = 0.5 + mm;
+    if (free - fixed < per * 4) return { cpu: true };
+    const n = Math.max(1, Math.min(L - 1, Math.floor((free - fixed) / per)));
+    log(`对话大模型（纯离线）：显卡上常驻着看图引擎 2B（${ey.toFixed(1)}G），对话大模型放 ${n}/${L} 层在显卡、其余放 CPU`);
+    return { ngl: n, layers: L };
+  }
   // 用不用 8B：显卡 8G 以上（o.vram 报的）、不看图、答题大脑 / 口语对话还没训练出来（训练出来的 LoRA 是配 4B 的）
   let bigNow = false;
   function useBig() {
     if (o.noBig || eyes) return false;
-    const v = o.vram ? +o.vram() || 0 : 0;
+    const v = (o.vram ? +o.vram() || 0 : 0) - eyesGB();   // 显卡上常驻着看图引擎（2B）：扣掉它占的再看放不放得下 8B
     if (v < 7.5) return false;
     try { const m = cur && cur.models; if (m && (m.use("qa-lora") || m.use("base-stack") || (calling && m.use("chat-lora")))) return false; } catch (e) {}
     return true;
@@ -269,12 +286,19 @@ function create(o) {
       start: async (opt) => {
         const say = (m) => emit({ type: "note", text: m });
         if (opt && opt.eyes && !eyesE) eyes = true;   // 有单独的看图引擎：看图不用把对话大模型重启成带视觉的
-        // 显卡 6G 以上：一开始就把看图组件（0.8G）一起带上，第一次发图片不用重启大模型（重启要十几二十秒）
-        if (!eyes && o.vram && (+o.vram() || 0) >= 6 && !useBig()) eyes = true;
+        // 一开始就把看图组件（0.8G）一起带上，第一次发图片不用重启大模型（重启要十几二十秒）——
+        //   有单独的看图引擎（2B）时只在 10G 以上的显卡带：6G、8G 上这 0.8G 留给 2B 实时看屏幕（不然两个一起挤爆显存、被挤到内存里跑），
+        //   对话里的图片由 2B 先看、写成文字再交给对话大模型
+        if (!eyes && o.vram && (+o.vram() || 0) >= (eyesE ? 10 : 6) && !useBig()) eyes = true;
         // 文件名用组件镜像里的那个（和训练答题大脑时考试用的是同一个文件，不重复下 2.5G）
         const big = useBig();
         const spec = big ? { ...BIG_SPEC } : { ...LLM_SPEC, ...(eyes ? { mmproj: MMPROJ_SPEC } : {}) };
         if (!big && o.llmName) { try { const n = await o.llmName(); if (n && /\.gguf$/i.test(n)) spec.name = n; } catch (e) {} }
+        // 显卡上常驻的是看图引擎（2B 动作小模型）：纯离线时对话大模型按剩下的显存放，放不下的层放 CPU，不把 2B 挤到内存里去跑。
+        //   开着的时候照上次的放法（不然 2B 一开一关，对话大模型就得跟着重启）
+        const running = !!(o.llm.running && o.llm.running());
+        if (!running) mainFit = fitMain(spec, big);
+        if (mainFit) Object.assign(spec, mainFit);
         bigNow = big;
         for (let i = 0; i < 3; i++) {
           // 底座的永久层（base-stack）：合进底座的几个 LoRA，各带比例，一直挂着；已经合进底座的那一版答题 / 口语 LoRA 不再单独挂（不然算了两遍）
@@ -323,9 +347,12 @@ function create(o) {
         describe: async (ms) => {
           if (!cloudOn() && mainMm && !bigNow && o.llm && o.llm.running && o.llm.running()) return null;
           const t0 = Date.now(), say = (m) => emit({ type: "note", text: m });
-          const r = await eyesE.describe(ms, say);
-          const i = eyesE.info();
-          emit({ type: "route", where: "local", why: `本机看图${i.tier ? "（" + i.tier.label + (i.tier.cpu ? "，CPU" : "") + "）" : ""} ${((Date.now() - t0) / 1000).toFixed(1)} 秒，看到的内容交给${cloudOn() ? "云端" : "本机"}大脑回答` });
+          // 本机的 2B 专管操作电脑：对话里的照片先交给云端看图模型写成文字（设置里钉死了「只用本机」就不走云端）；云端没接、没看成才让 2B 看
+          let via = null;
+          try { if (cloudOn() && (cloud.info().eyes || "") !== "local" && cloud.eyesList && cloud.eyesList().length) via = (imgs, p) => cloud.look(imgs, p); } catch (e) {}
+          const r = await eyesE.describe(ms, say, via ? { via } : {});
+          const i = eyesE.info(), byCloud = eyesE.lastVia && eyesE.lastVia() === "cloud";
+          emit({ type: "route", where: byCloud ? "cloud" : "local", why: `${byCloud ? "云端看图" : "本机看图" + (i.tier ? "（" + i.tier.label + (i.tier.cpu ? "，CPU" : "") + "）" : "")} ${((Date.now() - t0) / 1000).toFixed(1)} 秒，看到的内容交给${cloudOn() ? "云端" : "本机"}大脑回答` });
           return r;
         },
       } : {}),
@@ -366,11 +393,17 @@ function create(o) {
   const product = () => S().xz.product();
   // 开着展示的时候每 3 分钟看一次；没开着的时候半小时看一次（新版先下好，打开就能用）
   function schedule() { clearInterval(timer); if (!active && o.used && !o.used()) return; timer = setInterval(() => fuse("定时").catch(() => {}), active ? (o.activeMs || 3 * 60e3) : (o.idleMs || 30 * 60e3)); timer.unref && timer.unref(); }
-  // 预热：一打开对话页就在后台把本机大模型启动好（第一句不用等十几秒）；只用云端、电脑在算任务、模型还没下好时不预热
+  // 打开对话页：显卡上只常驻看图引擎（2B 动作小模型，下好了才开）；对话大模型不预热——平时走云端，纯离线模式也是用到才加载
   let warming = null;
+  function eyesResident() {
+    try {
+      if (!eyesE || (o.busy && o.busy()) || !eyesE.ready()) return;
+      eyesE.warm().catch((e) => log("看图引擎（2B）常驻没开成：" + e.message));
+    } catch (e) {}
+  }
   async function prewarm() {
     try {
-      if (warming || (cloudOn() && !(cloud.hybrid && cloud.hybrid()))) return;
+      if (warming || !offlineOn()) return;
       if (o.busy && o.busy()) return;
       if (o.llm && o.llm.running && o.llm.running()) return;
       if (!o.llm || !o.llm.ok || !o.llm.ok()) return;
@@ -378,7 +411,7 @@ function create(o) {
       warming = S().local.start().catch((e) => log("预热本机大模型没成：" + e.message)).finally(() => { warming = null; });
     } catch (e) {}
   }
-  function setActive(v) { active = !!v; schedule(); if (active) { fuse("打开展示").catch(() => {}); earPrefetch(); setTimeout(prewarm, o.warmDelayMs != null ? o.warmDelayMs : 1500); try { L(speakerNow()).warm(); } catch (e) {} } return active; }
+  function setActive(v) { active = !!v; schedule(); if (active) { fuse("打开展示").catch(() => {}); earPrefetch(); setTimeout(o.prewarmChat ? prewarm : eyesResident, o.warmDelayMs != null ? o.warmDelayMs : 1500); try { L(speakerNow()).warm(); } catch (e) {} } return active; }
   // 听写模型（几百 M）：打开展示时就在后台先下好（只在还没下过的时候；下好后 10 分钟没人用自己关），不用等到打电话说完第一句才开始下
   const earSay = (m, p) => emit({ type: "ear", text: m, pct: p && p.pct != null ? p.pct : null, done: !!(p && p.done) });
   function earPrefetch() {
@@ -555,10 +588,10 @@ function create(o) {
 
   // ---------- 准备组件：打开展示时先把要用的都下好，必需的下好了才开放使用 ----------
   const PREP = [
-    { key: "llm", name: "本地大模型", what: "讲题、做 PPT、办事、联网查资料", size: "约 2.5G（8G 以上显卡用更聪明的 8B，约 5G）", required: true },
+    { key: "llm", name: "本地大模型（纯离线模式用）", what: "没网时讲题、做 PPT、办事；平时对话走云端，用不到它", size: "约 2.5G（8G 以上显卡用更聪明的 8B，约 5G）", required: true },
     { key: "voice", name: "好听的声音", what: "Kokoro 中文女声，本机合成", size: "约 330M", required: true },
     { key: "gsv", name: "声音组件", what: "打电话的听写、真人感声音（GPT-SoVITS）", size: "约 8G", required: false },
-    { key: "eyes", name: "看图引擎", what: "看照片、认屏幕上没有字的图标（屏幕上的字和按钮由世界引擎认）", size: "不用另外下：和本地大模型同一个 4B 文件（对话走云端时才下，约 3.3G）", required: false },
+    { key: "eyes", name: "看图引擎（动作小模型）", what: "常驻显卡：操作电脑时看世界引擎这一帧（带编号的画面 + 状态），出一下一下的动作；对话里的照片先交给云端看", size: "约 1.9G（Qwen3-VL-2B，6G 显卡整个放得下）", required: false },
     { key: "ear", name: "听写模型", what: "打电话时把你说的话变成字", size: "约 1G", required: false, after: "gsv" },
     { key: "real", name: "真人感声音的参考录音", what: "公开录音 AISHELL-3 里的一位女声", size: "约 200M", required: false, after: "gsv" },
   ];
@@ -566,7 +599,8 @@ function create(o) {
   const llmSpec = async () => { if (useBig()) return { ...BIG_SPEC }; const spec = { ...LLM_SPEC }; if (o.llmName) { try { const n = await o.llmName(); if (n && /\.gguf$/i.test(n)) spec.name = n; } catch (e) {} } return spec; };
   async function isReady(key) {
     const dir = o.gsvDir ? o.gsvDir() : null;
-    if (key === "llm") return cloudOn() || (o.llm && o.llm.hasModel ? o.llm.hasModel(await llmSpec()) : true);   // 用云端大脑：不用下本地大模型
+    // 用云端大脑：不用下本地大模型；没接云端又不是纯离线：也不下（那一行写着怎么接云端，不挡着用）
+    if (key === "llm") return cloudOn() || (offlineOn() ? (o.llm && o.llm.hasModel ? o.llm.hasModel(await llmSpec()) : true) : false);
     if (key === "voice") return kok.ready();
     if (key === "gsv") return !!dir;
     if (key === "ear") return !!(dir && ear.ready(dir));
@@ -576,7 +610,8 @@ function create(o) {
   }
   async function prepStatus() {
     const items = [];
-    for (const p0 of PREP) { const p = p0.key === "llm" && cloudOn() ? { ...p0, name: "大脑：" + cloud.info().providerName + "（云端）", what: "讲题、做 PPT、办事都交给云端，不用下本地大模型（看图时才用本机的）", size: "不用下载" } : p0;
+    for (const p0 of PREP) { const p = p0.key === "llm" && cloudOn() ? { ...p0, name: "大脑：" + cloud.info().providerName + "（云端）", what: "对话、拆任务都交给云端，不用下本地大模型（显卡留给看图引擎 2B）", size: "不用下载" }
+        : p0.key === "llm" && !offlineOn() ? { ...p0, name: "大脑：还没接云端", what: CLOUD.NOBRAIN || "用邀请码加入捞捞，或者在「插件 → 模型」里填一家的 Key", size: "不用下载", required: false } : p0;
       const r = await isReady(p.key); const s = prep.st[p.key] || {}; items.push({ ...p, state: r ? "ready" : s.state || "missing", pct: r ? 100 : s.pct != null ? s.pct : null, text: s.text || "", err: s.err || "" }); }
     const open = items.filter((x) => x.required).every((x) => x.state === "ready");
     return { items, open, running: prep.running, optional: !!prep.optional };
@@ -591,6 +626,7 @@ function create(o) {
         for (const p of PREP) {
           if (!p.required && !prep.optional) continue;
           if (await isReady(p.key)) continue;
+          if (p.key === "llm" && !offlineOn()) continue;   // 不是纯离线模式：不下本地对话大模型
           if (p.after && !(await isReady(p.after))) { prep.st[p.key] = { state: "error", err: "要先装好声音组件" }; continue; }
           prep.st[p.key] = { state: "running", pct: 0, text: "" }; await tell();
           let lastT = 0;
@@ -846,7 +882,8 @@ function create(o) {
     // 外面的 AI（Cursor、Claude…）走 /mcp：拿到的是 Blender 那一套工具（看场景、跑代码、查接口、快照、渲染…）
     mcp: { tools: () => blender().mcpTools(), call: (n, a, who) => blender().mcpCall(n, a, { permit: permit(), who: who || "外面的 AI" }), instructions: "这是捞小智（捞捞课程表的校园智能体）转接的老师电脑上的 Blender。\n" + PPT("blender.js").RULES },
     touch: () => { try { o.llm.touch && o.llm.touch(); } catch (e) {} },
-    backend: async ({ eyes: e }) => { if (cloudOn() && !e) return { chat: (ms, opt) => S().llm.chat(ms, opt) };   // 用云端大脑：导图里的提问、生成也走云端
+    // 不是纯离线：导图里的提问、生成都交给云端大脑（带图的先看后想）；没接云端也不偷偷开本机大模型
+    backend: async ({ eyes: e }) => { if (!offlineOn() || (cloudOn() && !e)) return { chat: (ms, opt) => S().llm.chat(ms, opt) };
       const s = S(); await s.llm.start(e ? { eyes: true } : {}); return { url, extra: bigNow ? { chat_template_kwargs: { enable_thinking: false } } : null }; } });
   const mm = () => S().xz.mindmap;
   // 思维导图电脑版（app/mapdesk.js）：导图库和网站 / 课程表电脑版是同一个；上课实时导图问捞小智的大脑
@@ -958,6 +995,7 @@ function create(o) {
     webExam: async (mode) => {
       const t = o.busy ? o.busy() : null;
       if (t && !cloudOn()) throw new Error(`这台电脑正在算「${t}」，先暂停计算再考`);
+      if (!offlineOn()) throw new Error("联网考试考的是本地大模型：先在对话框下面切到「纯离线模式」再考（平时对话走云端，不开本地大模型）");
       const { llm } = S(), dir = path.join(o.dir(), "webexam");
       // 考的是「查实了再回答」（core/research.js）：本机模型写和核对，云端（这家最便宜的干活模型）只在录快照时出主意
       const m = mode === "record" || !fs.existsSync(path.join(dir, "record-research.json")) ? "record" : "replay";

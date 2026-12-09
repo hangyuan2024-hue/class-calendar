@@ -53,7 +53,7 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
     const d = D.create({ BrowserWindow: FakeWin, ipcMain: { handle: (ch, f) => (handlers[ch] = f) }, screen, supported: () => true, lingerMs: 60, betweenMs: 300, meterMs: 30, gpuMs: 40, procMs: 50,
       gpus: async () => [{ name: "NVIDIA GeForce RTX 4050 Laptop GPU", util: 63, used: 3.2, vram: 6, temp: 61, power: 42 }],
       appMetrics: () => [{ pid: 10, type: "Browser", memory: { workingSetSize: 180 * 1024 } }, { pid: 11, type: "Tab", memory: { workingSetSize: 240 * 1024 } }, { pid: 12, type: "GPU", memory: { workingSetSize: 120 * 1024 } }],
-      kids: async () => [{ pid: 11, name: "laolao.exe", ws: 1, cmd: "" }, { pid: 20, name: "llama-server.exe", ws: 2.9 * 2 ** 30, cmd: "llama-server -m Qwen3VL-4B.gguf --port 18200 -ngl 999" }, { pid: 21, name: "llama-server.exe", ws: 0.6 * 2 ** 30, cmd: "llama-server -m Qwen3VL-4B.gguf --port 18300" }, { pid: 22, name: "powershell.exe", ws: 90 * 2 ** 20, cmd: "powershell -File lgpc.ps1" }],
+      kids: async () => [{ pid: 11, name: "laolao.exe", ws: 1, cmd: "" }, { pid: 20, name: "llama-server.exe", ws: 2.9 * 2 ** 30, cmd: "llama-server -m Qwen3VL-4B.gguf --port 18200 -ngl 999" }, { pid: 21, name: "llama-server.exe", ws: 0.6 * 2 ** 30, cmd: "llama-server -m Qwen3VL-2B-Instruct-Q4_K_M.gguf --port 18300" }, { pid: 22, name: "powershell.exe", ws: 90 * 2 ** 20, cmd: "powershell -File lgpc.ps1" }],
       busy: () => busy, giveBack: async () => { gave++; return true; }, stop: async () => { stops++; } });
     d.flow({ k: "phase", phase: "think" });
     assert.equal(FakeWin.all.length, 0, "没派活不开");
@@ -72,7 +72,7 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
     const mt = w.msgs("meters").pop(), pr = w.msgs("procs").pop().list;
     assert.ok(mt.ram && mt.ram.total > 0 && mt.ram.pct >= 0 && (mt.cpu == null || (mt.cpu >= 0 && mt.cpu <= 100)), "CPU、内存：" + JSON.stringify(mt));
     assert.ok(w.msgs("gpu").pop().list[0].util === 63, "显卡、显存");
-    assert.deepEqual(pr.map((x) => x.label).slice(0, 3), ["本地大模型", "看图引擎（Qwen3-VL-4B）", "界面（窗口）"], "谁占了内存：大的在前、按名字认：" + JSON.stringify(pr));
+    assert.deepEqual(pr.map((x) => x.label).slice(0, 3), ["本地大模型", "看图引擎（Qwen3-VL-2B）", "界面（窗口）"], "谁占了内存：大的在前、按名字认：" + JSON.stringify(pr));
     assert.ok(pr.every((x) => !("cmd" in x)) && pr.find((x) => x.label === "电脑驱动（PowerShell）") && !pr.some((x) => x.label === "laolao"), "命令行不进界面；界面自己的进程按 Electron 报的算、不算两遍");
     // 借鼠标
     d.lend(true, 0);
@@ -154,7 +154,7 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
     F({ k: "agent", e: { type: "think", ms: 1830, round: 1, tools: 1 } });
     for (let i = 0; i < 20; i++) F({ k: "meters", cpu: 20 + ((i * 7) % 40), ram: { used: 9.6, total: 15.7, pct: 61 } });
     F({ k: "gpu", list: [{ name: "NVIDIA GeForce RTX 4050 Laptop GPU", util: 64, used: 3.3, vram: 6, temp: 62, power: 41 }] });
-    F({ k: "procs", list: [{ label: "本地大模型", mb: 2950, n: 1 }, { label: "看图引擎（Qwen3-VL-4B）", mb: 610, n: 1 }, { label: "界面（窗口）", mb: 480, n: 3 }, { label: "捞小智主程序", mb: 190, n: 1 }, { label: "电脑驱动（PowerShell）", mb: 95, n: 2 }] });
+    F({ k: "procs", list: [{ label: "本地大模型", mb: 2950, n: 1 }, { label: "看图引擎（Qwen3-VL-2B）", mb: 610, n: 1 }, { label: "界面（窗口）", mb: 480, n: 3 }, { label: "捞小智主程序", mb: 190, n: 1 }, { label: "电脑驱动（PowerShell）", mb: 95, n: 2 }] });
     const steps = [["点 #6「搜索框」", "变了", 40, 610, 120, 260], ['输入 4 个字', "变了", 0, 380, 90, 220], ["按 回车", "搜索结果出来了", 0, 350, 30, 640]];
     steps.forEach(([said, effect, wait, think, act, settle], i) => F({ k: "flow", e: { k: "step", n: i + 1, said, effect, wait, think, act, settle, why: "停稳了", total: wait + think + act + settle, model: { where: "显卡" } } }));
     F({ k: "flow", e: { k: "phase", phase: "think", media: true } });

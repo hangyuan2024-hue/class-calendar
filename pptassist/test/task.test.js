@@ -16,7 +16,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "task-"));
 const DUPS = [["晴天", "刘瑞琦", "晴天", "04:20"], ["晴天", "魏如萱", "晴天", "03:58"], ["晴天 (Live)", "周杰伦", "地表最强", "04:40"]];
 const VLMB = require("../core/vlm-brain");
 const findFile = (dir, name) => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isDirectory()) { const r = findFile(p, name); if (r) return r; } else if (f.name === name) return p; } return null; };
-// 测试用的「假模型」：真的是本机看图模型（Qwen3-VL-4B）看截图 + 世界引擎这一帧（#编号）想。这里照着假桌面的样子按目标里的几个词挑下一下，
+// 测试用的「假模型」：真的是本机看图模型（Qwen3-VL-2B）看截图 + 世界引擎这一帧（#编号）想。这里照着假桌面的样子按目标里的几个词挑下一下，
 //   按我们的格式回一行 JSON（{"action":"click","point_2d":[x,y]}，坐标 0～1000，按送进来的那一块算），只为测执行器和对接——不代表真模型想得对不对
 const sec = (p, k) => { const i = p.indexOf("【" + k + "】"); if (i < 0) return ""; const r = p.slice(i + k.length + 2); const j = r.indexOf("\n【"); return j < 0 ? r : r.slice(0, j); };
 function fakeVlm(d) {

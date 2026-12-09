@@ -37,6 +37,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let clock = new Date("2026-11-30T07:00:00"), busy = null;
   const ev = [], notes = [];
   const dir = path.join(tmp, "show");
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, "cloud.json"), JSON.stringify({ current: "local", offline: true }));   // 老师选了「纯离线模式」：对话走本机大模型（平时默认走云端）
   const show = Show.create({ dir: () => dir, server: () => `http://127.0.0.1:${srv.address().port}`, llm, send: (e) => ev.push(e), busy: () => busy, used: () => false,
     now: () => new Date(clock), noSchedule: true, notify: (t, b) => notes.push([t, b]) });
 

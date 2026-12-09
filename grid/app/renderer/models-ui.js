@@ -37,19 +37,21 @@
     const focus = document.activeElement && document.activeElement.closest && document.activeElement.closest(".md-p");
     if (!focus) $("#mdList").innerHTML = C.providers.map(row).join("");
     const w = $("#mdWorker");
-    w.innerHTML = `<option value="">自动（${esc(C.workerName)}）</option>` + C.choices.map((x) => `<option value="${esc(x.value)}">${esc(x.name)}</option>`).join("");
+    w.innerHTML = `<option value="">自动（${esc(C.workerName)}）</option>` + pickable().map((x) => `<option value="${esc(x.value)}">${esc(x.name)}</option>`).join("");
     w.value = C.worker || "";
     const ey = $("#mdEyes");
     if (ey) { ey.innerHTML = `<option value="">自动（现在用 ${esc(C.eyesNow || LOCAL)}）</option><option value="local">只用${esc(LOCAL)}（本机）</option>` + (C.eyesChoices || []).map((x) => `<option value="${esc(x.value)}">${esc(x.name)}</option>`).join(""); ey.value = C.eyes || ""; }
     $("#shThink").value = C.think;
   }
   const refresh = async () => { try { C = await call("showCloud"); paint(); paintCrew(); } catch (e) {} };
+  // 干活模型、角色能选的：云端优先时，没选纯离线就不能选本机（本机对话大模型不开）；「还没接云端」那一行不是选项
+  function pickable() { return (C && C.choices ? C.choices : []).filter((x) => x.value && (x.value !== "local" || !C.cloudFirst || C.offline)); }
 
   // ---------- 多模型协同：自动分配 / 自己定角色（名字、职责、用哪个模型、能不能查资料、是不是审稿人） ----------
   let crewDraft = null;   // 自己定角色时正在改的
   const DEF_ROLES = [{ name: "研究员", duty: "查资料、找事实和数据，写清出处", model: "", tools: "read" }, { name: "写手", duty: "按要求写出完整的内容", model: "", tools: "read" }, { name: "审稿人", duty: "", model: "", tools: "none", reviewer: true }];
   function modelOpts(v) {
-    const ch = (C.choices || []).filter((x) => x.value !== "auto");
+    const ch = pickable().filter((x) => x.value !== "auto");
     return `<option value=""${!v ? " selected" : ""}>跟大脑一样</option>` + ch.map((x) => `<option value="${esc(x.value)}"${x.value === v ? " selected" : ""}>${esc(x.name)}</option>`).join("");
   }
   function paintCrew() {

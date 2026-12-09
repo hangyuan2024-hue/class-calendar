@@ -49,6 +49,7 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
   const ffDir = path.join(tmp, "ff"); fs.mkdirSync(ffDir, { recursive: true });
   fs.writeFileSync(path.join(ffDir, "ff.js"), `const MEDIA = require(${JSON.stringify(path.join(__dirname, "..", "..", "pptassist", "core", "media.js"))}); require("fs").writeFileSync(process.argv[process.argv.length - 1], MEDIA.writeWav(new Float32Array(Math.round((+process.env.FAKE_FF_SECS || 1) * 16000)), 16000));`);   // FAKE_FF_SECS：假装录音有多长
 
+  { const sd = path.join(tmp, "work", "show"); fs.mkdirSync(sd, { recursive: true }); fs.writeFileSync(path.join(sd, "cloud.json"), JSON.stringify({ current: "local", offline: true })); }   // 老师选了「纯离线模式」：对话走本机大模型（平时默认走云端）
   const show = Show.create({ dir: () => path.join(tmp, "work", "show"), server: () => base, llm, send: (e) => ev.push(e),
     cloudOpt: { base: `http://127.0.0.1:${llama.address().port}`, env: {} },   // 「云端大脑」也指到上面那个假模型（OpenAI 兼容，一样认）
     ffmpeg: [process.execPath, path.join(ffDir, "ff.js")],   // 用 node 跑假的 ffmpeg（Windows 上不能直接跑 sh 脚本）
@@ -157,7 +158,7 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
   ok("这台电脑正在算任务：不抢显卡，提示先暂停计算");
 
   // 6b. 大脑换成云端（DeepSeek）：在算任务也能问（不占显卡）、不启动本机模型；准备组件里不用再下本地大模型；换回本机照旧
-  st = await show.state(); assert.equal(st.cloud.on, false); assert.equal(st.prep.items.find((x) => x.key === "llm").name, "本地大模型");
+  st = await show.state(); assert.equal(st.cloud.on, false); assert.equal(st.prep.items.find((x) => x.key === "llm").name, "本地大模型（纯离线模式用）"); assert.equal(st.cloud.offline, true);
   assert.throws(() => show.cloudSet({ brain: "cloud" }), /先填 DeepSeek 的 API Key/);
   show.cloudSet({ brain: "cloud", key: "sk-test1234567890" });
   st = await show.state(); assert.equal(st.cloud.on, true); assert.equal(st.cloud.keyTail, "7890"); assert.ok(!JSON.stringify(st).includes("sk-test"), "界面拿不到完整的 Key");
@@ -169,7 +170,8 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
   assert.equal(ensured.length, ne, "云端开着：不启动本机模型、不占显卡");
   assert.equal((await show.cloudTest()).ok, true);
   // 对话框下面：选模型（下拉里有本机 + 填了 Key 的那几家）、「多个助手一起做」
-  st = await show.state(); assert.ok(st.cloud.choices.some((x) => x.value === "deepseek/deepseek-flash") && st.cloud.choices[0].value === "local");
+  st = await show.state(); assert.ok(st.cloud.choices.some((x) => x.value === "deepseek/deepseek-flash") && st.cloud.choices.at(-1).value === "local" && /纯离线模式/.test(st.cloud.choices.at(-1).name), "下拉里先是云端、最后是纯离线模式");
+  assert.ok(!st.cloud.choices.some((x) => x.value === "auto"), "没有混合模式");
   assert.equal(st.team, false); show.setTeam(true); assert.equal((await show.state()).team, true); show.setTeam(false);
   // 操控台（几条线同时做）：没有在做的任务时说清楚；舞台的位置要像样（太小、不是数的都不算）
   assert.deepEqual(show.consoleState(), { runs: [] });
@@ -177,8 +179,8 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
   assert.deepEqual(show.consoleStage({ x: 300.4, y: 80, w: 1200, h: 800 }, { x: 0, y: 64, w: 1920, h: 900 }), { stage: { x: 300, y: 80, w: 1200, h: 800 }, big: { x: 0, y: 64, w: 1920, h: 900 } });
   assert.deepEqual(show.consoleStage({ x: 1, y: 1, w: 100, h: 50 }, { x: "a", y: 0, w: 1, h: 1 }), { stage: null, big: null });
   show.cloudSet({ current: "deepseek/deepseek-v4-pro" }); assert.equal((await show.state()).cloud.current, "deepseek/deepseek-v4-pro"); show.cloudSet({ current: "deepseek/deepseek-flash" });
-  task = null; show.cloudSet({ brain: "local" }); assert.equal((await show.state()).cloud.on, false);
-  ok("大脑换成云端（DeepSeek）：这台电脑在算任务也能问、不启动本机模型；准备组件不用下本地大模型；换回本机照旧");
+  task = null; show.cloudSet({ brain: "local" }); assert.equal((await show.state()).cloud.on, false); assert.equal((await show.state()).cloud.offline, true);
+  ok("大脑换成云端（DeepSeek）：这台电脑在算任务也能问、不启动本机模型；准备组件不用下本地大模型；下拉里先云端、最后纯离线模式（没有混合）；换回纯离线照旧");
 
   // 6a. 打电话：说的话照语音通话的规矩来（系统提示里加上），大模型换带「口语对话」LoRA（发布了才有，没有就还用答题 LoRA）；
   //     录到的一句话送到本机听写变成文字；挂了电话换回答题 LoRA
@@ -400,6 +402,36 @@ module.exports = { OfflineTts, GenerationConfig, writeWave };`);
     assert.notEqual(lv0.kind, "lite"); assert.equal(lv0.avatar, null, "捞捞没有照片做的 3D 形象");
     show3.setSpeaker("speaker-zhao");
     ok("赵老师的轻量版、3D 形象发布了：没选过演说人就默认用赵老师；没装声音组件也能说（本机 CPU 念，带口型）；3D 公仔下到本机能换着用；选回捞捞照旧");
+  }
+
+  // 7. 默认云端优先（动静分离）：没接云端、也没选纯离线 → 不开本机对话大模型、说清楚怎么接；打开对话页也不预热对话大模型
+  {
+    const dn = path.join(tmp, "work", "fresh"), ens0 = ensured.length;
+    const sh = Show.create({ dir: () => dn, server: () => "", llm, send() {}, busy: () => null, used: () => false, warmDelayMs: 0 });
+    const s0 = await sh.state();
+    assert.equal(s0.cloud.brain, "none"); assert.equal(s0.cloud.nobrain, true); assert.equal(s0.cloud.current, "");
+    const l0 = s0.prep.items.find((x) => x.key === "llm"); assert.match(l0.name, /还没接云端/); assert.equal(l0.required, false, "没接云端不挡着用（那一行写着怎么接）"); assert.match(l0.what, /邀请码加入捞捞/);
+    sh.setActive(true); await new Promise((r) => setTimeout(r, 60));
+    assert.equal(ensured.length, ens0, "打开对话页：不预热对话大模型");
+    await assert.rejects(() => sh.send("你好"), /还没接上云端大脑/);
+    assert.equal(ensured.length, ens0, "一句话也没让本机对话大模型开起来");
+    sh.setActive(false); try { sh.shutdown(); } catch (e) {}
+    ok("默认云端优先：没接云端也没选纯离线，不开本机对话大模型（打开页面不预热、发话也不开），说清楚怎么接");
+  }
+
+  // 8. 纯离线 + 显卡上常驻着看图引擎（2B）：对话大模型按剩下的显存放，不把 2B 挤到内存里（6G：2B 占 2.7G → 对话大模型 19/36 层在显卡）
+  {
+    const dn = path.join(tmp, "work", "fit"); fs.mkdirSync(dn, { recursive: true }); fs.writeFileSync(path.join(dn, "cloud.json"), JSON.stringify({ current: "local", offline: true }));
+    let up = false; const specs = [];
+    const llm2 = { ok: () => true, running: () => up, touch() {}, loadedGB: () => 3.3, ensure: async (spec) => { specs.push(spec); up = true; return `http://127.0.0.1:${llama.address().port}`; } };
+    const eyesLlm = { running: () => true, loadedGB: () => 2.7, ensure: async () => "http://127.0.0.1:1", hasModel: () => true, prefetch: async () => {}, stop() {} };
+    const sh = Show.create({ dir: () => dn, server: () => "", llm: llm2, eyesLlm, vram: () => 6, send() {}, busy: () => null, used: () => false, warmDelayMs: 100000 });
+    await sh.send("你好");
+    const sp = specs[0];
+    assert.deepEqual([sp.ngl, sp.layers, !!sp.mmproj, !!sp.cpu], [19, 36, false, false], "6G：对话大模型 19/36 层在显卡、不带视觉组件（0.8G 留给 2B）：" + JSON.stringify({ ngl: sp.ngl, mm: !!sp.mmproj }));
+    await sh.send("再说一句"); assert.ok(specs.every((x) => x.ngl === 19), "开着就照上次的放法（不跟着 2B 来回重启）");
+    try { sh.shutdown(); } catch (e) {}
+    ok("纯离线 + 常驻 2B：对话大模型按剩下的显存放（6G 上 19/36 层在显卡、不带视觉组件），开着就不改放法");
   }
 
   srv.close(); llama.close();

@@ -765,7 +765,7 @@
     const c = S && S.cloud; if (!c) return;
     const sel = $("#shModelPick"), want = (c.choices || []).map((x) => x.value + "|" + x.name).join(",");
     if (sel.dataset.v !== want) { sel.innerHTML = (c.choices || [{ value: "local", name: "捞小智v1（本机）" }]).map((x) => `<option value="${esc(x.value)}">${esc(x.name)}</option>`).join("") + `<option value="__add">＋ 接自己的模型…</option>`; sel.dataset.v = want; }
-    sel.value = c.current || "local";
+    sel.value = c.cloudFirst ? c.current || "" : c.current || "local";
     $("#shTeam").checked = !!S.team;
     const u = c.usage || { today: {} };
     $("#shTok").textContent = c.on || (u.today && u.today.calls) ? `今天 ${u.today.calls || 0} 次 · ${fmtTok(u.today.tokens || 0)}${u.today.cost ? ` · 约 ¥${u.today.cost}` : ""}` : "";
@@ -774,11 +774,12 @@
   const fmtTok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n)) + (n ? " tokens" : "");
   $("#shModelPick").onchange = guard(async () => {
     const v = $("#shModelPick").value;
-    if (v === "__add") { $("#shModelPick").value = (S && S.cloud && S.cloud.current) || "local"; window.dispatchEvent(new CustomEvent("lg-go", { detail: "plugins" })); return; }
+    if (v === "__add") { $("#shModelPick").value = (S && S.cloud && S.cloud.current) || (S && S.cloud && S.cloud.cloudFirst ? "" : "local"); window.dispatchEvent(new CustomEvent("lg-go", { detail: "plugins" })); return; }
+    if (!v) { paintBrain(); return; }   // 「还没接云端大脑」那一行不是一个选项
     const was = S && S.cloud && S.cloud.current;
     try { S = await call("showCloudSet", { current: v }); } catch (e) { paintBrain(); throw e; }
     paint();
-    if (was !== S.cloud.current) { clear(); hello(); toast("换成「" + S.cloud.currentName + "」：开了一段新对话"); }
+    if (was !== S.cloud.current) { clear(); hello(); toast("换成「" + S.cloud.currentName + "」：开了一段新对话" + (S.cloud.cloudFirst && S.cloud.offline ? "（本地大模型用到才加载，第一次要下载约 2.5G）" : "")); }
   });
   $("#shTeam").onchange = guard(async () => { S = await call("showTeam", $("#shTeam").checked); paint(); toast(S.team ? "大任务会拆给几个助手同时做（用「" + (S.cloud.workerName || "捞小智v1") + "」）" : "不拆了：捞小智自己做"); });
   window.addEventListener("lg-models", async () => { try { const was = S && S.cloud ? S.cloud.current + "|" + S.cloud.think : ""; S = await call("showState"); paint(); if (was && was !== S.cloud.current + "|" + S.cloud.think) { clear(); hello(); chatCur = null; paintChats(); } } catch (e) {} });

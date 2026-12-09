@@ -26,7 +26,7 @@ function labelOf(p, met) {
     return "界面的" + (t || "其他") + "进程";
   }
   const n = String(p.name || "").toLowerCase(), c = String(p.cmd || "").toLowerCase();
-  if (/llama-server/.test(n)) return /--port\s+18300\b/.test(c) ? "看图引擎（Qwen3-VL-4B）" : /--device\s+none|-ngl\s+0\b/.test(c) ? "本地大模型（放在 CPU 上）" : "本地大模型";
+  if (/llama-server/.test(n)) return /--port\s+18300\b|qwen3vl-2b/i.test(c) ? "看图引擎（Qwen3-VL-2B）" : /--device\s+none|-ngl\s+0\b/.test(c) ? "本地大模型（放在 CPU 上）" : "本地大模型";
   if (/python/.test(n)) {
     if (/comfyui/.test(c)) return "AI 画图引擎（ComfyUI）";
     if (/gpt-sovits|gpt_sovits|api_v2|gsv/.test(c)) return "真人感声音（GPT-SoVITS）";

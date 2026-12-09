@@ -9,6 +9,7 @@
 //   hasCloud  云端有没有能看图的模型（已接好 Key 且这阵子没被限流）
 //   online    能不能上网
 //   forced    用户在设置里钉死了："local" 只用本机 / "cloud" 只用云端 / ""（自动）
+//   dedicated 本机看图模型是「专用动作小模型」（捞小智电脑版的 2B：只看世界引擎的帧、出动作）：看照片、看快照这类先交给云端
 //
 // 返回：{ order:["local"|"cloud"...], ratio, tier, why }
 //   order 按先后试，前面的不成再换后面的；ratio 是"本机参与比例"的粗略刻度（含定位那一半），给界面显示用。
@@ -33,6 +34,8 @@ function plan(o = {}) {
   // 只有一边
   if (hasLocal && !hasCloud) return mk(["local"], 1, tier, tier && o.localReady === false ? "云端没接，看图用本机；第一次要先下载本机看图模型（只下一次，下完就快了）" : "云端没接，看图全部本机完成");
   if (!hasLocal && hasCloud) return mk(["cloud"], 0.1, tier, "本机没有看图引擎，这一步交给云端（定位仍是本机）");
+  // 本机 2B 专管操作电脑（高频看帧出动作）：别的看图先给云端，不跟它抢；云端不行再本机兜底
+  if (o.dedicated) return mk(["cloud", "local"], 0.3, tier, "本机看图模型（2B）专管操作电脑，看照片这类先交给云端；云端不行再本机兜底（定位仍是本机）");
 
   // 两边都有，但本机看图模型还没准备好（没下载完）：这次先用云端，别让老师干等下载；本机在后台准备，好了自动换回来
   if (tier && o.localReady === false) return mk(["cloud", "local"], 0.3, tier, "本机看图模型还没准备好（正在后台准备），这次先用云端；好了以后自动换回本机");

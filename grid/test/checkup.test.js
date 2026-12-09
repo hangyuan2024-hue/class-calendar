@@ -214,6 +214,7 @@ const IMG = "data:image/jpeg;base64," + Buffer.from("假的照片").toString("ba
     const llm = { ok: () => true, running: () => true, touch() {}, ensure: async (spec) => { ensured.push(spec); return `http://127.0.0.1:${llama.address().port}`; } };
     const ev = [];
     const sdir = path.join(tmp, "work", "show");
+    fs.mkdirSync(sdir, { recursive: true }); fs.writeFileSync(path.join(sdir, "cloud.json"), JSON.stringify({ current: "local", offline: true }));   // 老师选了「纯离线模式」：对话走本机大模型（平时默认走云端）
     const modelsFactory = () => ({ use: () => null, check: async () => {}, status: () => ({ current: {}, pending: {}, checked: 0 }), stop() {}, rollback() {} });
     const show = Show.create({ dir: () => sdir, server: () => "", llm, send: (e) => ev.push(e), busy: () => null, used: () => false, gsvDir: () => null, modelsFactory });
     show.checkupDemo();
