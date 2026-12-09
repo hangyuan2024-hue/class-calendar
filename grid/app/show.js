@@ -127,6 +127,8 @@ function create(o) {
     hear: async (wav) => { const gd = o.gsvDir && o.gsvDir(); if (!gd) throw new Error("没装声音组件（GPT-SoVITS 整合包），听写用不了"); return fixAsr(await ear.hear(gd, wav)); },
     onHeard: (h) => emit({ type: "heard-ask", text: String(h.text || "").slice(0, 300), app: h.app || "", at: h.at || Date.now() }),
     stage: () => stageRect, stageBig: () => bigRect,
+    // 练兵采集的缓存（老师手动打开才存截图）：放在捞小智自己的数据文件夹里，不放「文档」（文档常被同步到网盘）
+    drillDir: () => path.join(o.dir(), "练兵缓存"),
     workdir: () => o.pcWorkdir ? o.pcWorkdir() : path.join(o.documents ? o.documents() : path.join(require("os").homedir(), "Documents"), "捞小智工作区") }));
   // 操作电脑之前先问老师（core/permit.js）：弹确认框，可以「始终允许」，设置 → 安全里能改
   let blPvView = "viewport";   // 实时预览看哪个角度（界面上选）
@@ -907,6 +909,8 @@ function create(o) {
     permitAnswer: (id, choice) => permit().answer(id, choice),
     // 经验地图（shared/exp-map.html）：在各个软件里学到了什么、每条的证据、老师判对错、分享开关、在真窗口上对照
     expMap: async (op, a) => { if (!["list", "summary", "audit", "skills", "verdict", "share", "ghost", "lang", "icons", "redraw"].includes(op)) throw new Error("不支持"); return pc().expMap(op, a || {}); },
+    // 练兵采集（设置 → 安全）：开关（只这一次开着）、存了多少、一键销毁原始截图
+    drill: async (op, a) => { if (!["get", "set", "purge"].includes(op)) throw new Error("不支持"); return pc().drill(op, a || {}); },
     permitList: () => permit().list(),
     permitSet: (k, p) => permit().set(k, p),
     permitReset: () => permit().reset(),

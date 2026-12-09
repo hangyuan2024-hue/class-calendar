@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.3.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // 任务：云端交给本机的只有 { goal, scope, done_condition }（lg.dict/2 不再有步骤）
 //   也认几行字：目标：… / 软件：… / 做到：…
 "use strict";

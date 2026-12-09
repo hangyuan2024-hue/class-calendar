@@ -456,6 +456,17 @@
     if (r.research) return r.research.fromCard ? "查实资料：用了之前核实过的资料（没联网）" : `查实资料：看了 ${r.research.pages + r.research.rejected.length} 个网页，用了 ${r.research.pages} 个（${r.research.secs} 秒）`;
     return e.say + "：好了";
   }
+  function timingCard(r) {
+    const T = r.timing, sec = (v) => ((v || 0) / 1000).toFixed(2);
+    const rows = (r.trace || []).map((x) => {
+      const m = x.model && x.model.model, mm = x.model || {};
+      const mdl = m ? `${m.where}${m.warmMs ? ` · 先装进显卡 ${sec(m.warmMs)}` : ""}${m.ttftMs != null ? ` · 读图到第一个字 ${sec(m.ttftMs)}` : ""}${m.promptN ? `（读 ${m.promptN} token ${sec(m.promptMs)}）` : ""}${m.genN ? ` · 写 ${m.genN} token ${sec(m.genMs)}` : ""}${m.slow ? ` · ⚠ ${m.slow}` : ""}` : mm.cached ? "同一屏问过，直接用" : "";
+      const h = x.hand ? `走过去 ${sec(x.hand.toPressMs)} · 按 ${sec(x.hand.pressMs)}${x.hand.batches ? ` · 驱动 ${x.hand.batches} 批 ${sec(x.hand.driverMs)}（该睡 ${sec(x.hand.sleepMs)}）` : ""}` : "";
+      return `<tr><td>${x.n}</td><td>${esc(String(x.said || "").slice(0, 28))}<div class="muted">${esc(x.effect || "")}</div></td><td>${sec(x.thinkMs)}${x.discards ? `<div class="muted">作废 ${x.discards}</div>` : ""}${x.waitMs ? `<div class="muted">等认字 ${sec(x.waitMs)}</div>` : ""}</td><td>${x.actMs != null ? sec(x.actMs) : "—"}</td><td>${x.settleMs != null ? sec(x.settleMs) : "—"}<div class="muted">${esc(x.settleWhy || "")}</div></td><td class="muted">${esc(mdl)}${mdl && h ? "<br>" : ""}${esc(h)}</td></tr>`;
+    }).join("");
+    const d = add("sh-step timing", `<details><summary>${esc(T.text || "")}</summary><table><tr><th>#</th><th>这一下</th><th>想（秒）</th><th>手</th><th>等画面</th><th>细节</th></tr>${rows}</table><div class="muted">开头准备 ${sec(T.prepMs)} 秒${T.warmMs ? `（装看图模型 ${sec(T.warmMs)}）` : ""} · 认字平均 ${T.ocrAvgMs || 0} 毫秒、最慢 ${T.ocrMaxMs || 0} · 取窗口列表平均 ${T.winAvgMs || 0} 毫秒 · 世界引擎一拍平均 ${T.frameAvgMs || 0} 毫秒、最慢 ${T.frameMaxMs || 0}</div></details>`);
+    return d;
+  }
   // 多个助手一起做：一行一个助手，排队 → 在做 → 在查什么 → 做完（几秒）/ 没做成
   let teamBox = null;
   function teamStep(e) {
@@ -526,12 +537,16 @@
     if (e.type === "delta") { const n = steps.get("note"); if (n) { n.remove(); steps.delete("note"); } return botText(e.text); }
     if (e.type === "team") { teamStep(e); return; }
     if (e.type === "multi") { multiStep(e); return; }
+    // 大模型这一回合想了多久（两下之间等的是它，还是本机在做）：一行小字
+    if (e.type === "think") { endBot(); if (e.ms >= 300) add("sh-step think", esc(`大模型想了 ${(e.ms / 1000).toFixed(1)} 秒`)); return; }
     if (e.type === "tool") {
       endBot();
       const key = e.name + JSON.stringify(e.args);
       if (e.stage === "start") { steps.set(key, add("sh-step run", esc("正在" + e.say + "…"))); if (av) try { av.mood("think", 1.5); } catch (x) {} return; }
       const el = steps.get(key) || add("sh-step", ""); steps.delete(key);
       el.className = "sh-step " + (e.ok ? "ok" : "bad"); el.textContent = doneLine(e);
+      // 本机做的（pc_task）：时间花在哪——一句话 + 每一下一行（想 / 手 / 等画面，模型在显卡还是 CPU、读图写字各多久）
+      if (e.name === "pc_task" && e.result && e.result.timing) timingCard(e.result);
       if (e.changed) refresh();
       // 改了 PPT：预览马上跟着变，跳到改的那一页
       if (window.LaoCheckup && /^checkup_/.test(e.name)) window.LaoCheckup.onTool(e, add);

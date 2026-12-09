@@ -409,6 +409,56 @@ const ok = (m) => console.log("✓ " + m);
     }
     ok("摸一摸（鼠标形状、系统光标、这个点能不能滚 / 打字）和听（只录系统输出的回环、每个软件的音量表、总音量和静音）：各自单独编译，静态检查过、COM 接口顺序对过；声音解码、没数据的那段补安静");
   }
+  {
+    // 手单独一个小程序：动鼠标键盘、问前台窗口 / 光标走第二个进程，认字、截屏、窗口列表照旧走第一个——认字再慢，鼠标也不用排队
+    const procs = [], seen = [];
+    const fake2 = () => {
+      const k = procs.length, q = new EventEmitter(); q.stdin = new PassThrough(); q.stdout = new PassThrough(); q.stderr = new PassThrough(); q.kill = () => { q.emit("exit", 0); };
+      procs.push(q); let b = "";
+      q.stdin.on("data", (d) => { b += d; let i; while ((i = b.indexOf("\n")) >= 0) { const m = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); seen.push([k, m.op]);
+        const data = m.op === "windows" ? "[]" : m.op === "winrect" ? '{"x":1,"y":2,"w":3,"h":4,"id":77}' : m.op === "cursor" ? '{"cursor":{"x":0.5,"y":0.5}}' : m.op === "input" ? '{"failed":0,"moveMiss":0}' : m.op === "ocr" ? '{"lines":[]}' : "true";
+        // 认字慢：第一个进程 300 毫秒才回；手的进程马上回
+        setTimeout(() => q.stdout.write(`LGPC {"id":${m.id},"ok":true,"data":${data}}\n`), m.op === "ocr" ? 300 : 0); } });
+      setTimeout(() => q.stdout.write("LGPC_READY\n"), 5);
+      return q;
+    };
+    const d2 = P.create({ platform: "win32", spawn: fake2, bar: () => {}, hideSelf: () => {}, showSelf: () => {} });
+    await d2.windows();
+    const readyH = async () => { for (let k = 0; k < 100 && !d2.health().hand.ready; k++) await new Promise((res) => setTimeout(res, 10)); return d2.health().hand.ready; };
+    // 手的小程序还没开好：这一下不等它，照旧走第一个，顺手把它开起来
+    await d2.cursor();
+    assert.ok(seen[seen.length - 1][0] === 0 && procs.length === 2, "手的小程序还在开：这一下走第一个、不等：" + JSON.stringify(seen));
+    assert.ok(await readyH(), "手的小程序开好了");
+    seen.length = 0; await d2.windows();
+    const slow = d2.ocr({ x: 0, y: 0, w: 10, h: 10 });   // 第一个进程在认字（300 毫秒）
+    const t0 = Date.now();
+    await d2.input([{ t: "move", x: 0.5, y: 0.5 }]); await d2.winRect(0); await d2.cursor();
+    const handMs = Date.now() - t0;
+    await slow;
+    assert.ok(handMs < 200, "认字的时候动鼠标不用排队：" + handMs + " 毫秒");
+    const by = (op) => [...new Set(seen.filter(([, o]) => o === op).map(([k]) => k))];
+    assert.deepEqual([by("windows"), by("ocr"), by("input"), by("winrect"), by("cursor")], [[0], [0], [1], [1], [1]], "认字 / 窗口列表走第一个，手走第二个：" + JSON.stringify(seen));
+    assert.ok(d2.health().hand.on && d2.health().hand.reqs === 3);
+    // 手的小程序没了：这一下照旧走第一个，同时再开一个；开好了就又走它
+    procs[1].emit("exit", 1);
+    await d2.input([{ t: "move", x: 0.4, y: 0.4 }]);
+    assert.ok(procs.length === 3 && seen[seen.length - 1][0] === 0, "手的小程序退出了：这一下走第一个、再开一个：" + JSON.stringify(seen.slice(-2)));
+    assert.ok(await readyH()); await d2.input([{ t: "move", x: 0.3, y: 0.3 }]);
+    assert.ok(seen[seen.length - 1][0] === 2, "新开的手接着用：" + JSON.stringify(seen.slice(-2)));
+    // 开始操作电脑（busy）就先把手的小程序开起来
+    const d4 = P.create({ platform: "win32", spawn: fake2, bar: () => {}, hideSelf: () => {}, showSelf: () => {} });
+    const n4 = procs.length; d4.busy("操作中");
+    assert.ok(procs.length === n4 + 1, "busy 时先开手的小程序");
+    d4.close();
+    // 关掉 handWorker：全走一个（以前的样子）
+    const seen0 = seen.length, d3 = P.create({ platform: "win32", spawn: fake2, handWorker: false, bar: () => {}, hideSelf: () => {}, showSelf: () => {} });
+    await d3.input([{ t: "move", x: 0.4, y: 0.4 }]); await d3.windows();
+    assert.ok(new Set(seen.slice(seen0).map(([k]) => k)).size === 1, "handWorker: false 只开一个");
+    const hsrc = P.PS(1, {}, { hand: true }), msrc = P.PS(1, {});
+    assert.ok(/ThreadPriority\]::Normal/.test(hsrc) && /ThreadPriority\]::BelowNormal/.test(msrc) && !hsrc.includes("PS_EYE") && msrc.includes("$script:eyeOk = $true") && !hsrc.includes("$script:eyeOk = $true"), "手的脚本：不带视网膜 / 认字 / 听，线程优先级正常");
+    d2.close(); d3.close();
+    ok("手单独一个小程序（动鼠标键盘、前台窗口、光标、摸一摸）：认字再慢鼠标也不排队；开始操作就先开起来，还在开 / 它没了的时候这一下照旧走一个、不等；handWorker: false 退回只有一个");
+  }
   console.log("操作电脑（Windows 那层）：全部通过");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

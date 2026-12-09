@@ -67,7 +67,7 @@ const sleeps = (ev) => ev.filter((e) => e.t === "sleep");
   const c2 = off2.click(0.5, 0.5), mv2 = c2.filter((e) => e.t === "move"), i2 = c2.findIndex((e) => e.t === "down");
   assert.ok(mv2.length >= 4 && mv2.every((m) => Math.abs(m.x - m.y) < 1e-9), "不拟人也走过去:直线上的几步,不一下跳到");
   assert.deepEqual(mv2[mv2.length - 1], { t: "move", x: 0.5, y: 0.5 });
-  assert.ok(c2[i2 - 1].t === "sleep" && c2[i2 - 1].ms >= 90 && c2[i2 + 2].t === "up", "到了停一下再按,按住一下再松");
+  assert.ok(c2[i2 - 1].t === "sleep" && c2[i2 - 1].ms >= 50 && c2[i2 + 2].t === "up", "到了停一下再按,按住一下再松");
   assert.deepEqual(off2.click(0.5, 0.5), H.create({ humanize: false, start: { x: 0.5, y: 0.5 } }).click(0.5, 0.5), "不拟人:每次一样(不随机)");
   assert.deepEqual(off2.type("abc"), [{ t: "text", s: "abc" }]);
   assert.deepEqual(off2.keys([13]), [{ t: "key", vk: 13, down: true }, { t: "key", vk: 13, down: false }]);

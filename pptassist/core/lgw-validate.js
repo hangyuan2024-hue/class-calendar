@@ -1,4 +1,4 @@
-// 世界引擎 lg-world 1.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 世界引擎 lg-world 1.1.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 "use strict";
 // 核对一份快照、一条变化是不是合 lg.world/1 的约定。使用方拿它把关，引擎自己的测试也用它——
 // 接口说定了不改，就靠这个守住。回 [] 是合格；否则是一条条说哪里不对。
@@ -39,6 +39,7 @@ function validateEntity(e, where = "entity") {
   if (e.state !== undefined) need(e.state && typeof e.state === "object", "state 要是对象");
   if (e.motion !== undefined) need(e.motion && typeof e.motion.moving === "boolean" && typeof e.motion.vx === "number" && typeof e.motion.vy === "number", "motion 要有 moving、vx、vy");
   if (e.anim !== undefined) need(e.anim && typeof e.anim.kind === "string" && typeof e.anim.active === "boolean", "anim 要有 kind、active");
+  if (e.flow !== undefined) need(e.flow && typeof e.flow.kind === "string" && typeof e.flow.since === "number", "flow 要有 kind、since");
   if (e.physics !== undefined) need(e.physics && typeof e.physics === "object", "physics 要是对象");
   if (e.ext !== undefined) need(e.ext && typeof e.ext === "object", "ext 要是对象");
   return bad;

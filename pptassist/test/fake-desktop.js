@@ -33,6 +33,8 @@ const textW = (s, size) => [...s].reduce((a, c) => a + (CJK.test(c) ? size : Mat
 
 function create(opt = {}) {
   const WIN = { ...WIN0, ...(opt.win || {}) };
+  // 放教程视频的窗口（opt.video）：在酷狗窗口右边，画面在里面
+  const VWIN = { x: 1510, y: 600, w: 400, h: 260 }, VID = { x: 1520, y: 636, w: 376, h: 208 };
   const CAT = [...SONGS, ...(opt.extraSongs || [])];
   const GRAY = new Set(opt.gray || []);   // opt.win：窗口挪个地方（测经验能不能换个位置照样用）
   const lag = opt.lag == null ? 90 : opt.lag;
@@ -444,6 +446,8 @@ function create(opt = {}) {
     if (opt.photo && !WECHAT && st.page === "home") { let sd = 11; const rr = () => ((sd = (sd * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); const px0 = XF ? Math.round(mx(WIN.x + 210, true)) : WIN.x + 210, py0 = XF ? Math.round(my(WIN.y + 480, true)) : WIN.y + 80 + 400, PJ = Math.round(130 * SC), PI = Math.round(300 * SC); for (let j = 0; j < PJ; j++) for (let i = 0; i < PI; i++) { const b = Math.sin(i / 17) * 40 + Math.cos(j / 11) * 40; R.fill(img, px0 + i, py0 + j, 1, 1, [Math.max(0, Math.min(255, 120 + b + rr() * 90)), Math.max(0, Math.min(255, 90 + rr() * 110)), Math.max(0, Math.min(255, 140 - b + rr() * 80))]); } }
     // opt.anim：界面上一直在动的一块（滚动的歌词、频谱、轮播图），每 40 毫秒变一次
     if (opt.mindShown && st.mindNow) { const k = st.minds.length; R.fill(img, MB.x, MB.y, MB.w, MB.h, [16, 21, 28]); for (let i = 0; i < 6; i++) R.fill(img, MB.x + 10 + i * 50, MB.y + 40 + ((k * 13 + i * 29) % 120), 40, 30, [(k * 41 + i * 70) % 256, 120, (k * 17) % 256]); }
+    // opt.video：右边另开一个放教程视频的窗口（一直在播：每 66 毫秒一帧，画面主体不变、细节在动；省点力气，别的测试同时跑也不卡）
+    if (opt.video) { const k = Math.floor(Date.now() / 66), cl = (v) => Math.max(0, Math.min(255, Math.round(v))); R.fill(img, VWIN.x, VWIN.y, VWIN.w, VWIN.h, [20, 20, 22]); for (let j = 0; j < VID.h; j += 16) for (let i = 0; i < VID.w; i += 16) { const b = Math.sin(i / 90) * 30 + Math.cos(j / 60) * 30, n = ((i * 7 + j * 13 + k * 31) % 7) - 3; R.fill(img, VID.x + i, VID.y + j, 16, 16, [cl(130 + b + n), cl(110 - b / 2 + n), cl(150 + n)]); } }
     if (opt.anim) { const k = Math.floor(Date.now() / 40); for (let i = 0; i < 8; i++) R.fill(img, WIN.x + 900 + i * 24, WIN.y + 8, 20, 44, [(k * 37 + i * 50) % 256, (k * 91 + i * 20) % 256, 120]); }
     return img;
   }
@@ -475,7 +479,7 @@ function create(opt = {}) {
   const stream = (() => {
     const cbs = new Set(); let run = false, timer = null, img = null, F = null, seq = 0, key = "", rows = null, wp = null;
     const emit = (ev) => { for (const cb of cbs) { try { cb(ev); } catch (e) {} } };
-    const keyOf = () => JSON.stringify(layout()) + "|" + (opt.anim ? Math.floor(Date.now() / 40) : "") + "|" + (opt.mindShown && st.mindNow ? st.minds.length : "");
+    const keyOf = () => JSON.stringify(layout()) + "|" + (opt.anim ? Math.floor(Date.now() / 40) : "") + "|" + (opt.video ? Math.floor(Date.now() / 66) : "") + "|" + (opt.mindShown && st.mindNow ? st.minds.length : "");
     const state = () => ({ k: "r", seq, w: F.w, h: F.h, tile: 32, cols: F.cols, rows: F.rows, hash: F.hash.slice(), src: "dup" });
     function paint() {
       const im = render(), NF = FRAME.tileHashes(im, 32, 2); st.paints++;
@@ -565,8 +569,9 @@ function create(opt = {}) {
       if (opt.running === false && !st.launched) return [];
       const main = { id: 7, title: TITLE, app: APP, active: !st.tray && (st.activeWin == null || st.activeWin === 7), min: !!st.wmin, max: st.wmax, z: 0, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH, ...(st.tray ? { hidden: true } : {}) };
       // opt.other：旁边还开着别的软件的一个窗口（只有窗口、不画内容）；opt.thiefAfter = N：点完第 N 下它跳到最前面（抢走焦点）
+      const vid = opt.video ? [{ id: 31, title: "教程视频", app: "PotPlayer", active: st.activeWin === 31, min: false, max: false, z: 6, fx: VWIN.x / SW, fy: VWIN.y / SH, fw: VWIN.w / SW, fh: VWIN.h / SH }] : [];
       const other = opt.other ? [{ id: 30, title: opt.other.title || "微信", app: opt.other.app || "Weixin", active: st.activeWin === 30, min: false, max: false, z: 5, fx: 0.72, fy: 0.08, fw: 0.26, fh: 0.5 }] : [];
-      return [...(st.tray && !(o2 && o2.all) ? [] : [main]), ...pops, ...other];
+      return [...(st.tray && !(o2 && o2.all) ? [] : [main]), ...pops, ...other, ...vid];
     },
     show: async (id) => { st.shown = (st.shown || []).concat(Number(id)); if (Number(id) === 7) st.tray = false; st.activeWin = Number(id); return true; },
     workArea: async () => ({ fx: 0, fy: 0, fw: 1, fh: WA.h / SH }),

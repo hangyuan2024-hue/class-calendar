@@ -273,7 +273,7 @@ async function until(fn, ms = 8000, step = 50) { const end = Date.now() + ms; wh
     assert.ok(paths.length >= 1, "光标沿着一条路线走过去（不是一下瞬移到目标）：" + JSON.stringify(d.st.inputLog.map((l) => l.kinds.join(","))).slice(0, 600));
     //   停的那一下单独先发（眼睛趁这时再看一眼），按下那一批紧跟着：在整串里数按下前连着停了多久
     const flat = d.st.inputLog.flatMap((l) => l.ev);
-    flat.forEach((e, k) => { if (e.t !== "down") return; let dwell = 0; for (let i = k - 1; i >= 0 && flat[i].t === "sleep"; i--) dwell += flat[i].ms; assert.ok(dwell >= 90, "到了先停一下再按（软件和人都看得见「到了」）：" + dwell + "ms"); });
+    flat.forEach((e, k) => { if (e.t !== "down") return; let dwell = 0; for (let i = k - 1; i >= 0 && flat[i].t === "sleep"; i--) dwell += flat[i].ms; assert.ok(dwell >= 50, "到了先停一下再按（软件和人都看得见「到了」）：" + dwell + "ms"); });
     for (const c of clicks) { const i = c.kinds.indexOf("down"); assert.ok(c.kinds[i + 1] === "sleep" && c.kinds[i + 2] === "up", "按下以后按住几十毫秒再松（以前按下立刻松开）：" + c.kinds.join(",")); }
     const typed = d.st.inputLog.find((l) => l.kinds.filter((k) => k === "text").length === 2);
     assert.ok(typed && typed.kinds.join(",") === "text,sleep,text", "「晴天」一个字一个字打（以前一整段一瞬间涌进去）：" + (typed && typed.kinds.join(",")));

@@ -34,7 +34,27 @@
     $("#stExpMap").onclick = () => call("showExpMapOpen").then((r) => { if (!r || !r.ok) toast("这个版本打不开经验地图", true); }).catch((e) => toast(msg(e), true));
     $("#stExpShare").onchange = () => call("showExpMap", "share", { on: $("#stExpShare").checked }).then((r) => { paintExp({ ...r, apps: null }); call("showExpMap", "list").then(paintExp).catch(() => {}); toast(r.share ? "会把学到的结构经验分享给其他电脑" : "不再分享了"); }).catch((e) => toast(msg(e), true));
   }
-  const load = () => { call("settingsGet").then(paint).catch(() => {}); call("permitList").then(paintSafe).catch(() => {}); if ($("#stExp")) call("showExpMap", "list").then(paintExp).catch(() => paintExp(null)); };
+  // 练兵采集：手动打开才存截图（只这一次开着），存了多少，一键销毁原始截图
+  const mb = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round((b || 0) / 1024)) + " KB");
+  function paintDrill(v) {
+    if (!$("#stDrillCard")) return;
+    $("#stDrillOn").checked = !!(v && v.on);
+    $("#stDrillInfo").textContent = !v ? "这个版本没有练兵采集" : (v.on ? "正在采集。" : "没在采集（截图不存）。") + (v.frames || v.samples ? `练兵缓存里有 ${v.samples || 0} 条样本、${v.frames || 0} 张截图（${mb(v.bytes)}）` : "练兵缓存是空的");
+    $("#stDrillPurge").disabled = !(v && v.frames);
+  }
+  if ($("#stDrillCard")) {
+    $("#stDrillOn").onchange = () => call("showDrill", "set", { on: $("#stDrillOn").checked }).then((v) => { paintDrill(v); toast(v.on ? "练兵采集开了：每做一下都会存下那个软件窗口的画面（只在本机）" : "练兵采集关了：截图不再存"); }).catch((e) => { toast(msg(e), true); call("showDrill", "get").then(paintDrill).catch(() => paintDrill(null)); });
+    $("#stDrillPurge").onclick = async () => {
+      try {
+        const v = await call("showDrill", "get");
+        if (!v.frames) return toast("练兵缓存里没有截图");
+        if (!confirm(`把练兵缓存里的 ${v.frames} 张原始截图销毁？销毁了就找不回来（样本的文字部分留着）。`)) return;
+        const r = await call("showDrill", "purge"); paintDrill(r); toast(`销毁了 ${r.removed} 张原始截图`);
+      } catch (e) { toast(msg(e), true); }
+    };
+    $("#stDrillOpen").onclick = () => call("showDrillOpen").catch((e) => toast(msg(e), true));
+  }
+  const load = () => { call("settingsGet").then(paint).catch(() => {}); call("permitList").then(paintSafe).catch(() => {}); if ($("#stExp")) call("showExpMap", "list").then(paintExp).catch(() => paintExp(null)); if ($("#stDrillCard")) call("showDrill", "get").then(paintDrill).catch(() => paintDrill(null)); };
   window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
   $("#stAuto").onchange = () => call("settingsSet", { autostart: $("#stAuto").checked }).then((v) => { paint(v); toast(v.autostart ? "开机会自动启动（缩在托盘里）" : "开机不自动启动了"); }).catch((e) => toast(msg(e), true));
   $("#stTray").onchange = () => call("settingsSet", { tray: $("#stTray").checked }).then((v) => { paint(v); toast(v.tray ? "关掉窗口时会留在后台，定时任务照常做" : "关掉窗口就退出（定时任务也停）"); }).catch((e) => toast(msg(e), true));

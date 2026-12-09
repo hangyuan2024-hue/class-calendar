@@ -203,6 +203,11 @@ const snap = (els, extra = {}) => ({ app: "KuGou", cat: "music", v: 1, els: Obje
     for (const f of ["app/main.js"]) { const t = R(f); assert.ok(/require\("(\.\/|\.\.\/app\/)expmap"\)\.create\(/.test(t) && t.includes("openExpMap: (a) => expMap.open(a)"), f + " 建了经验地图窗口"); }
     for (const f of ["app/renderer/index.html"]) { const t = R(f); assert.ok(t.includes('id="stExpMap"') && t.includes('id="stExpShare"'), f + " 设置页有经验地图的按钮和分享开关"); }
     assert.ok(R("app/renderer/xset.js").includes('call("showExpMapOpen")'), "设置页的按钮打开经验地图");
+    // 练兵采集（设置 → 安全）：只放行 get / set / purge；缓存在捞小智自己的数据文件夹（不放「文档」）；销毁前先问一句
+    assert.ok(/drill: async \(op, a\) => \{ if \(!\["get", "set", "purge"\]\.includes\(op\)\)/.test(show) && /drillDir: \(\) => path\.join\(o\.dir\(\), "练兵缓存"\)/.test(show), "show.js 接了练兵采集，缓存在数据文件夹里");
+    { const t = R("app/service.js"); assert.ok(t.includes("showDrill: async (op, a) => show.drill(op, a)") && t.includes("showDrillOpen"), "service.js 接了练兵采集"); }
+    { const t = R("app/renderer/index.html"); assert.ok(["stDrillCard", "stDrillOn", "stDrillPurge", "stDrillOpen"].every((id) => t.includes(`id="${id}"`)) && /平时截图一张都不存/.test(t), "设置页有练兵采集的开关、销毁、打开文件夹"); }
+    { const t = R("app/renderer/xset.js"); assert.ok(t.includes('call("showDrill", "set"') && t.includes('call("showDrill", "purge")') && /confirm\(`把练兵缓存里的/.test(t), "开关、销毁（先问一句）接上了"); }
     const pre = R("app/exp-preload.js");
     for (const fn of ["list", "summary", "audit", "verdict", "skills", "share", "ghost", "lang", "icons", "redraw"]) assert.ok(new RegExp("\\b" + fn + ": ").test(pre), "桥里有 " + fn);
     assert.ok(!/require\("(fs|child_process|path)"\)/.test(pre) && /contextBridge\.exposeInMainWorld\("lgExp"/.test(pre), "桥只给经验地图用的几样");

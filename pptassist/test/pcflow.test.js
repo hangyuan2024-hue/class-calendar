@@ -235,8 +235,8 @@ const by = (T, n) => T.find((t) => t.name === n);
     const r = await by(T, "pc_find").run({ what: "搜索框" });
     assert.ok(r.clicked && world.st.focused, "不写 click 也直接点：" + JSON.stringify(r));
     const kinds = world.st.events.map((e) => e.t + (e.t === "sleep" ? e.ms : ""));
-    assert.ok(kinds.filter((k) => k === "move").length >= 2 && kinds.slice(0, kinds.indexOf("sleep120")).every((k) => k === "move" || /^sleep\d+$/.test(k)), "光标走过去（几步，不一下跳到）：" + kinds.join(","));
-    assert.deepEqual(kinds.slice(-4), ["sleep120", "down", "sleep40", "up"], "到了停 0.12 秒、按下、按住一下再松开：" + kinds.join(","));
+    assert.ok(kinds.filter((k) => k === "move").length >= 2 && kinds.slice(0, kinds.indexOf("sleep60")).every((k) => k === "move" || /^sleep\d+$/.test(k)), "光标走过去（几步，不一下跳到）：" + kinds.join(","));
+    assert.deepEqual(kinds.slice(-4), ["sleep60", "down", "sleep40", "up"], "到了停 0.06 秒、按下、按住一下再松开：" + kinds.join(","));
     // into 找不到：不打字（以前会打到不知道哪去）
     const w2 = makeWorld(); const pc2 = PC.create({ driver: w2.drv, workdir: require("os").tmpdir(), rng: () => 0.5, debugFind: false });
     const r2 = await by(pc2.tools({ look: async (i, q) => (/bbox_2d/.test(q) ? '{"found":false}' : /编号/.test(q) ? "0" : "无") }), "pc_type").run({ text: "你好", into: "评论框" });

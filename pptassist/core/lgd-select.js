@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.3.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // 指代落地之后的通用部分：硬条件（写着什么字、什么状态、在谁里面）、第几个、唯一、点哪一点。
 //   「描述的是哪一个」不在这里判断——那是执行一方的本地视觉模型的事（env.ground）；这里只做任何软件都一样的事
 "use strict";
@@ -59,7 +59,7 @@ function stateOk(e, id, I, ctx = {}) {
     case "hover": return st.hover === true;
     case "empty": return st.empty === true || (I.kids.get(e.id) || []).every((c) => c.role === "placeholder");
     case "busy": return !!(e.anim && e.anim.active && e.anim.kind === "spin");
-    case "playing": return !!((e.anim && e.anim.active && (e.anim.kind === "video" || e.anim.kind === "progress")) || (e.motion && e.motion.moving));
+    case "playing": return !!((e.flow && e.flow.kind === "stream") || (e.anim && e.anim.active && (e.anim.kind === "video" || e.anim.kind === "progress")) || (e.motion && e.motion.moving));
     case "new": return ctx.since != null && e.born != null && e.born >= ctx.since;
     case "ad": return ctx.inAd ? !!ctx.inAd(e) : false;
     default: return false;

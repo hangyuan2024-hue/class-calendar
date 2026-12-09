@@ -1,19 +1,24 @@
-// 世界引擎 lg-world 1.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 世界引擎 lg-world 1.1.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 "use strict";
 // 世界引擎：画面（视频流的每一帧）、声音、旁路信息（窗口列表、无障碍树）、自己的操作进来，
 // 维护一个持续存在的「世界」——屏幕上每样东西是一个实体，有稳定的编号、外观、几何、状态、运动、动画、物理特性、声音。
 // 接口见 SPEC.md（lg.world/1），这里是参考实现。
 const U = require("./lgw-util");
-const { Canvas } = require("./lgw-canvas");
+const { Canvas, TILE } = require("./lgw-canvas");
+const TR = require("./lgw-track");
 const { segment } = require("./lgw-segment");
 const M = require("./lgw-motion");
 const { Ear } = require("./lgw-audio");
 const { inferRoles, nameOf } = require("./lgw-roles");
 const Rd = require("./lgw-render");
 
-const SCHEMA = "lg.world/1", VERSION = "1.0.0";
+const SCHEMA = "lg.world/1", VERSION = "1.1.0";
 const LEAF = new Set(["text", "icon", "image", "line", "unknown"]);
-const PUBLIC = ["id", "kind", "role", "name", "parent", "z", "box", "style", "text", "look", "value", "state", "motion", "anim", "physics", "sound", "src", "conf", "born", "seen", "changed", "ext"];
+const PUBLIC = ["id", "kind", "role", "name", "parent", "z", "box", "style", "text", "look", "value", "state", "motion", "anim", "flow", "physics", "sound", "src", "conf", "born", "seen", "changed", "ext"];
+// 动静分流（每个实体各管各的）：一块大东西在 onMs 里换了 onN 次以上样子、而且几乎每次都是新样子 → 流（stream：在播放的视频、直播）；
+//   offMs 没再动 → 回到静的界面（static）。流里面不再切块、不认字，只走关键帧管道：镜头一切（和上一张关键帧低频的余弦低于 cut）马上抓一张，
+//   同一个镜头里每 keyMs 抓一张，留最近 keep 张。认同一个流（挪了、缩了）：低频余弦不低于 same、宽高比差不到 15%
+const FLOW = { minW: 96, minH: 54, onN: 3, onMs: 300, offMs: 500, keyMs: 1500, cut: 0.8, same: 0.9, keep: 4, minUniq: 0.75, cover: 0.5 };
 const GHOST_MS = 3000, ACT_MS = 1000;
 
 function createEngine(opt = {}) {
@@ -28,6 +33,8 @@ function createEngine(opt = {}) {
   const stats = { frames: 0, idle: 0, incremental: 0, full: 0, ms: 0, lastMs: 0, maxMs: 0, analyzedPx: 0, fidelity: null };
   const settleWait = new Set();
   let recorder = null;
+  const F = { ...FLOW, ...(opt.flow || {}) };
+  const vacated = [];   // 流挪走以后空出来的地方：这一拍里补看一次（原来被流盖着、没切块）
 
   const root = { id: 1, kind: "screen", role: "screen", parent: 0, z: 0, box: { x: 0, y: 0, w: 0, h: 0 }, style: { fill: [255, 255, 255] }, src: ["pixels"], conf: 1, born: 0, seen: 0, changed: 0 };
   ents.set(1, root);
@@ -48,12 +55,24 @@ function createEngine(opt = {}) {
     const rects = cv.ingest(f);
     let tier = "idle";
     if (rects.length) {
-      const dirty = rects.reduce((s, r) => s + r.w * r.h, 0);
-      if (dirty >= fullAt * W * H || !root.seen) { tier = "full"; analyze(tick, { x: 0, y: 0, w: W, h: H }, true, t); }
-      else {
-        tier = "incremental";
-        for (const r of regions(rects)) analyze(tick, r, false, t);
-      }
+      flowStats(tick, rects, t);
+      // 落在流（在播放的画面）里的变化走关键帧管道，不切块；剩下的照常重看
+      const { rest, hit } = route(rects);
+      const dirty = rest.reduce((s, r) => s + r.w * r.h, 0);
+      if (rest.length) {
+        if (dirty >= fullAt * W * H || !root.seen) { tier = "full"; analyze(tick, { x: 0, y: 0, w: W, h: H }, true, t); }
+        else {
+          tier = "incremental";
+          for (const r of regions(rest)) analyze(tick, r, false, t);
+        }
+      } else tier = "incremental";
+      for (const s of hit) if (ents.has(s.id) && s.flow && s.flow.kind === "stream") streamTick(tick, s, t);
+      if (rest.length) structure(tick, t);
+    }
+    // 补看：流挪走以后空出来的地方、「可能是流」没认定的那一块（暂时没切块，现在照常看一遍）
+    if (vacated.length && cv) {
+      for (let k = 0; vacated.length && k < 8; k++) { const b = U.clip(U.grow(vacated.shift(), 8, W, H), W, H); if (b.w > 0 && b.h > 0) for (const r of regions([b])) analyze(tick, r, false, t); }
+      if (tier === "idle") tier = "incremental";
       structure(tick, t);
     }
     root.seen = t;
@@ -95,11 +114,14 @@ function createEngine(opt = {}) {
     if (whole) root.style = { fill: seg.bg };
     // 增量时被区域切开的大形状（只看到一部分的面板）不算数
     // 被区域切开的（只看到一部分）不算数：它们整个在区域外还有，下次它们自己变了再看
-    const props = seg.items.filter((i) => !i.touch).map((i) => propose(i, whole));
+    // 流（在播放的画面）里面切出来的不算东西（是视频里的画面，掩掉）；流自己按框认
+    const streams = [...ents.values()].filter((e) => e.flow && e.flow.kind === "stream");
+    const masked = (b) => streams.some((s) => U.iarea(s.box, b) >= 0.6 * U.area(b) && U.area(s.box) > U.area(b) * 1.2);
+    const props = seg.items.filter((i) => !i.touch && !masked(i.box)).map((i) => propose(i, whole));
     // 原有的哪些归这次重看管：小东西大半在区域里；大的（面板、控件）整个在区域里、而且没贴着区域的边（贴边的会被当成切开的丢掉）
     const cut = (b) => (b.x <= R.x && R.x > 0) || (b.y <= R.y && R.y > 0) || (b.x + b.w >= R.x + R.w && R.x + R.w < W) || (b.y + b.h >= R.y + R.h && R.y + R.h < H);
     const inR = (e) => whole || (LEAF.has(e.kind) ? U.iarea(e.box, R) >= 0.6 * U.area(e.box) : U.contains(R, e.box, 0) && !cut(e.box));
-    const old = [...ents.values()].filter((e) => e.id !== 1 && e.kind !== "unknown" && e.src.includes("pixels") && e.kind !== "cursor" && e.kind !== "window" && inR(e));
+    const old = [...ents.values()].filter((e) => e.id !== 1 && e.kind !== "unknown" && e.src.includes("pixels") && e.kind !== "cursor" && e.kind !== "window" && inR(e) && !(masked(e.box) && !(e.flow && e.flow.kind === "stream")));
     reconcile(tick, old, props, t);
     // 复原一下这块：差得多、又没有东西能解释的地方记成「认不出的东西」——不漏信息
     const fid = fidelity(R, 4, true);
@@ -185,6 +207,31 @@ function createEngine(opt = {}) {
         if (bi >= 0) { usedO.add(o); usedN.add(bi); match.push([o, bi]); }
       }
     }
+    // 流（在播放的画面）每一拍都换样子，按样子对不上：拿卡尔曼预测的框比重合（拖着走），或者用感知哈希（和大小无关）+ 宽高比认（缩成悬浮窗、挪到别处）
+    const streams = [...ents.values()].filter((e) => e.flow && (e.flow.kind === "stream" || t - e.flow.since <= 1500) && !usedO.has(e));
+    if (streams.length) {
+      const cand = [];
+      props.forEach((n, i) => {
+        if (usedN.has(i) || n.box.w < F.minW || n.box.h < F.minH || !["image", "panel", "control", "unknown"].includes(n.kind)) return;
+        let ph = null;
+        for (const s of streams) {
+          const pv = U.iou(s._tk ? TR.boxPredict(s._tk, t) : s.box, n.box);
+          let sc = pv >= 0.3 ? 1 + pv : 0;
+          if (!sc && s._pv) {
+            ph = ph || TR.pdct(cv.px, W, n.box);
+            const sim = TR.pcos(s._pv, ph.v), ar = s.box.w / s.box.h / (n.box.w / n.box.h), asp = Math.min(ar, 1 / ar);
+            if (sim >= F.same && asp >= 0.85) sc = 0.5 + sim;
+          }
+          if (sc) cand.push([sc, s, i]);
+        }
+      });
+      cand.sort((a, b) => b[0] - a[0]);
+      for (const [, s, i] of cand) {
+        if (usedO.has(s) || usedN.has(i)) continue;
+        usedO.add(s); usedN.add(i); match.push([s, i]);
+        if (U.iou(s.box, props[i].box) < 0.9) vacated.push({ ...s.box });   // 原来盖着的地方空出来了：补看一次
+      }
+    }
     for (const [o, i] of match) update(tick, o, props[i], t);
     for (const o of old) if (!usedO.has(o)) removeEnt(tick, o, "gone");
     props.forEach((n, i) => { if (!usedN.has(i)) addEnt(tick, n, t); });
@@ -234,6 +281,9 @@ function createEngine(opt = {}) {
     const sized = e.box.w !== p.box.w || e.box.h !== p.box.h, dc = Math.hypot(e.box.x + e.box.w / 2 - p.box.x - p.box.w / 2, e.box.y + e.box.h / 2 - p.box.y - p.box.h / 2);
     const moved = sized ? dc > 3 : e.box.x !== p.box.x || e.box.y !== p.box.y;
     if (moved || sized) { e.box = p.box; fields.push("box"); if (moved) { M.moveSample(e, t, from); fields.push("motion"); } }
+    if (e.flow) e._tk = e._tk ? TR.boxUpdate(e._tk, e.box, t) : TR.boxTrack(e.box, t);
+    // 流：样子一直在变，不报「样子变了」（报了，门禁永远等不到画面稳）；只认框
+    if (e.flow && e.flow.kind === "stream") { e.look = p.look; if (fields.length) { e.changed = t; emit(tick, { op: fields.length === 2 && fields[1] === "motion" && !sized ? "move" : "update", id: e.id, fields }); } return; }
     if (JSON.stringify(e.style) !== JSON.stringify(p.style)) { e.style = p.style; fields.push("style"); }
     if (e.kind !== p.kind) { e.kind = p.kind; fields.push("kind"); }
     if (p.value != null && e.value !== p.value) { if (e.value != null && p.value > e.value) e.anim = { kind: "progress", active: true, since: e.anim && e.anim.kind === "progress" ? e.anim.since : t }; e.value = p.value; fields.push("value"); }
@@ -264,6 +314,7 @@ function createEngine(opt = {}) {
       const from = { t: e.seen, box: e.box };
       e.box = { ...e.box, x: e.box.x + dx, y: e.box.y + dy };
       M.moveSample(e, t, from); e.changed = t; e.seen = t;
+      if (e.flow) e._tk = e._tk ? TR.boxUpdate(e._tk, e.box, t) : TR.boxTrack(e.box, t);
       emit(tick, { op: "move", id: e.id, fields: ["box", "motion"] });
     }
   }
@@ -410,6 +461,8 @@ function createEngine(opt = {}) {
   // 停下的运动拟合、停了的动画、过期的影子
   function settleTimers(tick, t) {
     for (const e of ents.values()) {
+      if (e.flow && e.flow.kind === "stream" && e._fl && t - e._fl.last >= F.offMs) toStatic(tick, e, t);
+      if (e._pre && t - e._pre > 200) { delete e._pre; if (!(e.flow && e.flow.kind === "stream")) vacated.push({ ...e.box }); }
       if (e.motion && e.motion.moving && M.moveSettle(e, t)) { emit(tick, { op: "update", id: e.id, fields: e.physics ? ["motion", "physics"] : ["motion"] }); scrollOf(tick, e, t); }
       if (e.anim && e.anim.active && (e.anim.kind === "progress" ? t - e.changed > 1500 && ((e.anim = { ...e.anim, active: false }), true) : M.lookSettle(e, t))) emit(tick, { op: "update", id: e.id, fields: ["anim"] });
     }
@@ -424,6 +477,100 @@ function createEngine(opt = {}) {
     const axis = Math.abs(e.box.y - (e._m.s[0] || e.box).y) >= Math.abs(e.box.x - (e._m.s[0] || e.box).x) ? "y" : "x";
     const ph = { ...(p.physics || {}), scroll: axis, ...(e.physics && e.physics.decay ? { decay: e.physics.decay } : {}) };
     if (JSON.stringify(ph) !== JSON.stringify(p.physics || {})) { p.physics = ph; p.changed = t; emit(tick, { op: "update", id: p.id, fields: ["physics"] }); }
+  }
+
+  // ---------------- 动静分流：每个实体各算各的「局部时间变化」 ----------------
+  //   每一拍：变化盖住了一块大东西的大半 → 记一次「它变了」和它这一拍的粗签名。最近 onMs 里变了 onN 次以上、签名几乎每次都不一样（变化熵高）→ 流
+  function flowStats(tick, rects, t) {
+    for (const e of ents.values()) {
+      if (e.id === 1 || e.kind === "window" || e.kind === "cursor" || e.kind === "text" || e.kind === "line" || e.box.w < F.minW || e.box.h < F.minH) continue;
+      const a = U.area(e.box); let hit = 0;
+      for (const r of rects) { hit += U.iarea(r, e.box); if (hit >= F.cover * a) break; }
+      if (hit < F.cover * a) continue;
+      const fl = e._fl || (e._fl = { ts: [], sg: [], last: 0 });
+      const sg = TR.sig(cv.px, W, e.box);
+      if (fl.sg.length && fl.sg[fl.sg.length - 1] === sg) continue;   // 盖住了但这一块其实没变（隔壁变了、格子对不齐）
+      const fresh = !fl.sg.includes(sg);   // 换成了没见过的样子（翻页翻回来是见过的）
+      fl.ts.push(t); while (fl.ts.length && t - fl.ts[0] > 1200) fl.ts.shift();
+      fl.sg.push(sg); while (fl.sg.length > 8) fl.sg.shift();
+      fl.last = t;
+      if (e.flow && e.flow.kind === "stream") continue;
+      // 连着两拍都换了新样子：先当它「可能是流」，里面暂时不切块（视频画面切出来几百块、还要认字，很费），第三拍认定或者放掉
+      //   只给像照片的一块（image、视频）：整页的底翻页时也会连着变两拍，不能先不看
+      if (fresh && (e.kind === "image" || e.role === "video") && fl.ts.length >= 2 && t - fl.ts[fl.ts.length - 2] <= 120) e._pre = t;
+      const recent = fl.ts.filter((x) => t - x <= F.onMs).length, tail = fl.sg.slice(-Math.max(F.onN, Math.min(8, recent)));
+      if (recent >= F.onN && new Set(tail).size / tail.length >= F.minUniq && !e._noStream) toStream(tick, e, t);
+    }
+  }
+  const entropyOf = (sg) => (sg.length > 1 ? Math.round((Math.log2(new Set(sg).size) / Math.log2(sg.length)) * 100) / 100 : 0);
+  function toStream(tick, e, t) {
+    // 装着别的流的大块（整个网页、整个窗口的底）不算：流要是变化的那一块本身
+    if ([...ents.values()].some((x) => x !== e && x.flow && x.flow.kind === "stream" && U.contains(e.box, x.box, 0))) return;
+    const fl = e._fl, prev = e.flow;
+    e.flow = { kind: "stream", since: t, rate: Math.round((fl.ts.filter((x) => t - x <= 1000).length * 1000) / Math.max(1, Math.min(1000, t - fl.ts[0] + 33))), entropy: entropyOf(fl.sg), keys: (prev && prev.keys) || 0 };
+    e.anim = { kind: "video", active: true, since: t };
+    e._tk = TR.boxTrack(e.box, t);
+    // 掩码：流里面原来切出来的东西（视频画面里的字、块）是画面内容，不是界面
+    for (const x of [...ents.values()]) if (x !== e && x.src.includes("pixels") && x.kind !== "window" && x.kind !== "cursor" && U.contains(e.box, x.box, 1) && U.area(x.box) < U.area(e.box)) removeEnt(tick, x, "masked");
+    emit(tick, { op: "update", id: e.id, fields: ["flow", "anim"] });
+    streamTick(tick, e, t, true);
+  }
+  function toStatic(tick, e, t) {
+    e.flow = { ...e.flow, kind: "static", since: t };
+    e.anim = { ...(e.anim || { kind: "video" }), active: false, until: e._fl.last };
+    e.changed = t;
+    vacated.push({ ...e.box });   // 播的时候里面没切块：停下了照常看一遍（暂停键、进度条这些冒出来的界面）
+    emit(tick, { op: "update", id: e.id, fields: ["flow", "anim"] });
+  }
+  // 关键帧管道：镜头一切马上抓一张，同一个镜头里每 keyMs 一张；只在内存里留最近 keep 张（缩小的）
+  function streamTick(tick, e, t, first) {
+    const P = TR.pdct(cv.px, W, e.box), kf = e._kf || (e._kf = []), last = kf[kf.length - 1];
+    const cut = !!last && TR.pcos(last.pv, P.v) < F.cut;
+    e._ph = P.h; e._pv = P.v; e.seen = t;
+    if (!first && last && !cut && t - last.t < F.keyMs) return;
+    kf.push({ t, ph: P.h, pv: P.v, cut, img: TR.shrink(cv.px, W, e.box) });
+    while (kf.length > F.keep) kf.shift();
+    const fl = e._fl || { ts: [], sg: [] };
+    e.flow = { ...e.flow, keys: (e.flow.keys || 0) + 1, key: t, rate: Math.round((fl.ts.filter((x) => t - x <= 1000).length * 1000) / Math.max(1, Math.min(1000, t - (fl.ts[0] || t) + 33))), entropy: entropyOf(fl.sg), ...(cut ? { cut: t } : {}) };
+    if (!first) emit(tick, { op: "update", id: e.id, fields: ["flow"], stream: true, ...(cut ? { cut: true } : {}) });
+  }
+  // 变化分成两份：落在流的框里的（加上框外一个格子宽的边，格子对不齐）归流；剩下的照常重看。
+  //   流框外面贴着还有变化（拖着走、在变大变小）：这一块连同流一起照常重看，流按框认（见 reconcile）
+  function route(rects) {
+    const t = lastT;
+    const S = [...ents.values()].filter((e) => (e.flow && e.flow.kind === "stream") || (e._pre && t - e._pre <= 200 && e.kind !== "window"));
+    if (!S.length) return { rest: rects, hit: [] };
+    const hit = new Set(), rest = [];
+    for (const r of rects) {
+      let pieces = [r];
+      for (const s of S) {
+        const g = U.grow(s.box, TILE, W, H), next = [];
+        for (const p of pieces) { if (!U.inter(p, g)) { next.push(p); continue; } hit.add(s); next.push(...subtract(p, g)); }
+        pieces = next;
+      }
+      rest.push(...pieces);
+    }
+    for (const s of S) {
+      const near = rest.filter((p) => U.inter(p, U.grow(s.box, TILE + 24, W, H)));
+      if (!near.length) continue;
+      hit.delete(s);
+      rest.push(U.clip(U.grow(s.box, 8, W, H), W, H));
+    }
+    return { rest, hit: [...hit] };
+  }
+  function subtract(a, b) {
+    if (!U.inter(a, b)) return [a];
+    const out = [], ax = a.x + a.w, ay = a.y + a.h, bx = b.x + b.w, by = b.y + b.h, y0 = Math.max(a.y, b.y), y1 = Math.min(ay, by);
+    if (b.y > a.y) out.push({ x: a.x, y: a.y, w: a.w, h: b.y - a.y });
+    if (by < ay) out.push({ x: a.x, y: by, w: a.w, h: ay - by });
+    if (b.x > a.x) out.push({ x: a.x, y: y0, w: b.x - a.x, h: y1 - y0 });
+    if (bx < ax) out.push({ x: bx, y: y0, w: ax - bx, h: y1 - y0 });
+    return out.filter((q) => q.w > 0 && q.h > 0);
+  }
+  // 一个流最近的关键帧（时间从早到晚）：缩小的 RGBA，只在内存里
+  function keyframes(id) {
+    const e = ents.get(id);
+    return e && e._kf ? e._kf.map((k) => ({ t: k.t, cut: k.cut, w: k.img.w, h: k.img.h, data: k.img.data, format: "rgba" })) : [];
   }
 
   // 谁装着谁、画的先后、作用、名字
@@ -601,11 +748,11 @@ function createEngine(opt = {}) {
     schema: SCHEMA, version: VERSION,
     frame, audio, hint, act,
     world, get, at: (x, y) => { const e = atPoint(x, y); return e ? pub(e) : null; }, query, describe, render, paint: () => Rd.paint([...ents.values()].map(pub)), fidelity: (R) => { const f = fidelity(R); return { score: f.score, gaps: f.gaps, cell: f.cell, cols: f.cols, rows: f.rows, err: f.err }; },
-    settle, on, record, close, stats: statsOut,
+    settle, on, record, close, stats: statsOut, keyframes,
   };
 }
 
 function clone(v) { return v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v; }
 const perf = typeof performance !== "undefined" ? () => performance.now() : () => Date.now();
 
-module.exports = { createEngine, SCHEMA, VERSION };
+module.exports = { createEngine, SCHEMA, VERSION, FLOW };

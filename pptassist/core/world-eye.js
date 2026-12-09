@@ -8,6 +8,7 @@
 "use strict";
 const crypto = require("crypto");
 const LGW = require("./lgw-index");
+const RASTER = require("./raster");
 const ICONS = require("./sight-icons");
 const SH = require("./sight-shape");
 const LANG = require("./ui-lang");
@@ -20,9 +21,12 @@ function create(o = {}) {
   const retina = () => (typeof o.retina === "function" ? o.retina() : o.retina);
   const fps = Math.max(5, Math.min(60, o.fps || 30)), gap = 1000 / fps;
   const model = o.model || null;   // 本机小模型（model-eye.js）：{ read(img) → 字 | null }，没有就用驱动的 OCR
-  let eng = null, unsub = null, on = false, pumping = false, again = false, lastPump = 0, tiles = null, moves = [], cur = null, winT = 0, winBusy = false;
+  let eng = null, unsub = null, on = false, pumping = false, again = false, lastPump = 0, tiles = null, moves = [], cur = null, winT = 0, winBusy = false, lastF = null, lastFT = 0;
   const changes = [], waiters = new Set();
-  const stat = { frames: 0, ms: 0, maxMs: 0, ocrCalls: 0, ocrItems: 0, model: 0, icons: 0, lastTier: "" };
+  // 现在的世界（view）记一份：世界引擎没出新的一拍、窗口列表没变、没动手，就一直是这一份——一拍里问几十次也只算一次（以前每问一次都重新拷一遍实体、算一遍指纹）
+  let vMemo = null, lastList = null;
+  const dirtyV = () => { vMemo = null; };
+  const stat = { frames: 0, ms: 0, maxMs: 0, ocrCalls: 0, ocrItems: 0, ocrMs: 0, ocrMaxMs: 0, model: 0, modelMs: 0, icons: 0, lastTier: "", winCalls: 0, winMs: 0, winMaxMs: 0 };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const wake = () => { for (const w of [...waiters]) w(); };
 
@@ -51,7 +55,9 @@ function create(o = {}) {
         const U = { x: Math.max(0, Math.floor(g.x0) - 3), y: Math.max(0, Math.floor(g.y0) - 3), w: Math.ceil(g.x1 - g.x0) + 6, h: Math.ceil(g.y1 - g.y0) + 6 };
         try {
           stat.ocrCalls++; stat.ocrItems += g.items.length;
+          const tO = now();
           const r = await drv.ocr(U, 1);
+          const dO = now() - tO; stat.ocrMs += dO; if (dO > stat.ocrMaxMs) stat.ocrMaxMs = dO;
           for (const l of (r && r.lines) || []) {
             const ws = l.ws && l.ws.length ? l.ws.map((w) => ({ t: w[0], x: U.x + w[1], y: U.y + (w[2] != null ? w[2] : l.y), w: w[3] != null ? w[3] : l.w, h: w[4] != null ? w[4] : l.h })) : [{ t: l.t, x: U.x + l.x, y: U.y + l.y, w: l.w, h: l.h }];
             words.push(...ws);
@@ -61,7 +67,7 @@ function create(o = {}) {
       for (const it of g.items) {
         const b = it.e.box;
         let text = null;
-        if (useModel) { try { stat.model++; text = await model.read(it.img, it.e); } catch (e) { text = null; } }
+        if (useModel) { const tM = now(); try { stat.model++; text = await model.read(it.img, it.e); } catch (e) { text = null; } stat.modelMs += now() - tM; }
         else {
           const pad = { x: b.x - 2, y: b.y - 3, w: b.w + 4, h: b.h + 6 };
           const hit = words.filter((w) => { const c = { x: w.x + w.w / 2, y: w.y + w.h / 2 }; return (c.x >= pad.x && c.x <= pad.x + pad.w && c.y >= pad.y && c.y <= pad.y + pad.h) || ov(w, b) >= 0.5 * Math.min(area(w), area(b)); });
@@ -103,7 +109,7 @@ function create(o = {}) {
         const w = lastPump + gap - now(); if (w > 0) await sleep(w);
         const R = retina(); if (!R || !on) break;
         const f = await R.frame();
-        lastPump = now();
+        lastPump = now(); lastF = f; lastFT = lastPump;
         const dirty = tiles ? rects(tiles, f.F) : undefined; tiles = new Set();
         const mv = moves.splice(0).map((m) => ({ from: { x: m.x, y: m.y, w: m.w, h: m.h }, to: { x: m.x + m.dx, y: m.y + m.dy } }));
         const t0 = now();
@@ -119,8 +125,10 @@ function create(o = {}) {
     if (winBusy || !drv.windows || !eng) return; winBusy = true; winT = now();
     try {
       const R = retina(), F = R && R.snap ? R.snap() : null, W = F ? F.w : 1920, H = F ? F.h : 1080;
-      const list = ((await drv.windows()) || []).filter((w) => !w.hidden).map((w, i) => ({ id: w.id, title: String(w.title || ""), app: String(w.app || ""), box: { x: Math.round((w.fx || 0) * W), y: Math.round((w.fy || 0) * H), w: Math.max(1, Math.round((w.fw || 0) * W)), h: Math.max(1, Math.round((w.fh || 0) * H)) }, z: w.z != null ? w.z : i, focused: !!w.active, minimized: !!w.min }));
-      eng.hint({ kind: "windows", list, t: now() });
+      const tW = now(), raw = (await drv.windows()) || [], dW = now() - tW;
+      stat.winCalls++; stat.winMs += dW; if (dW > stat.winMaxMs) stat.winMaxMs = dW;
+      const list = raw.filter((w) => !w.hidden).map((w, i) => ({ id: w.id, title: String(w.title || ""), app: String(w.app || ""), box: { x: Math.round((w.fx || 0) * W), y: Math.round((w.fy || 0) * H), w: Math.max(1, Math.round((w.fw || 0) * W)), h: Math.max(1, Math.round((w.fh || 0) * H)) }, z: w.z != null ? w.z : i, focused: !!w.active, minimized: !!w.min }));
+      lastList = list; eng.hint({ kind: "windows", list, t: now() }); dirtyV();
     } catch (e) {} finally { winBusy = false; }
   }
   async function start() {
@@ -128,23 +136,28 @@ function create(o = {}) {
     const R = retina(); if (!R) return false;
     if (!(await R.ensure())) return false;
     eng = LGW.createEngine({ now, providers: [ocrP], concurrency: 4, onError: (e) => log("世界之眼：识别器出错：" + String(e && e.message || e).slice(0, 80)) });
-    eng.on("change", (c) => { changes.push({ ...c, t: c.t != null ? c.t : now() }); if (changes.length > MAXLOG) changes.splice(0, changes.length - MAXLOG); wake(); });
-    eng.on("tick", () => wake());
+    eng.on("change", (c) => { dirtyV(); changes.push({ ...c, t: c.t != null ? c.t : now() }); if (changes.length > MAXLOG) changes.splice(0, changes.length - MAXLOG); wake(); });
+    eng.on("tick", () => { dirtyV(); wake(); });
     on = true; tiles = null; R.keep(true);
     unsub = R.on((info) => { if (!info) return; if (info.cur) cur = info.cur; if (info.tiles == null) tiles = null; else if (tiles) for (const i of info.tiles) tiles.add(i); if (info.moves && info.moves.length) moves.push(...info.moves); pump(); });
     await windows();
-    await pump();
+    // 只等第一帧喂进去：视频在播时画面一直在来，「喂到追上」永远等不到（pump 自己接着喂）
+    const fr0 = stat.frames;
+    pump();
+    for (let k = 0; k < 150 && on && stat.frames === fr0; k++) await sleep(20);
     return true;
   }
   async function stop() { if (!on) return; on = false; if (unsub) { unsub(); unsub = null; } const R = retina(); if (R) R.keep(false); if (eng) eng.close(); eng = null; wake(); }
   // 现在的世界（给字典的执行器）：快照 + 现在的窗口 + 盖在最上面的那一块 + 声音
   function view() {
     if (!eng) return { entities: [] };
+    if (vMemo) return { ...vMemo };
     const W = eng.world();
     const win = W.entities.find((e) => e.kind === "window" && e.state && e.state.focused) || null;
     const ov = overlay(W, win);
     // pending：识别器还有几块字没认完（执行器等它认完、这一帧看清了再问小模型）
-    return { entities: W.entities, screen: W.screen, sounds: W.sounds, cursor: cur, win, overlay: ov, sig: sigOf(W, win, ov), pending: (W.stats && W.stats.pending) || 0 };
+    vMemo = { entities: W.entities, screen: W.screen, sounds: W.sounds, cursor: cur, win, overlay: ov, sig: sigOf(W, win, ov), pending: (W.stats && W.stats.pending) || 0 };
+    return { ...vMemo };
   }
   // 这一屏「内容」的指纹：只看有哪些字、大概在哪（8 像素一格）、哪个窗口在前、有没有弹窗——
   //   鼠标挪动、悬停变色、识别器补认都不改它：同一屏、同一个问题只问一次模型，答案也一样
@@ -177,7 +190,7 @@ function create(o = {}) {
     pops.sort((a, b) => (b.z || 0) - (a.z || 0) || b.born - a.born);
     return pops[0].box;
   }
-  function act(a) { actAt = now(); try { return eng ? eng.act({ ...a, t: now() }) : null; } catch (e) { return null; } }
+  function act(a) { actAt = now(); dirtyV(); try { return eng ? eng.act({ ...a, t: now() }) : null; } catch (e) { return null; } }
   function since(t0) { return changes.filter((c) => c.t >= t0); }
   function wait(ms) { return new Promise((res) => { const t = setTimeout(done, Math.max(1, ms)); function done() { clearTimeout(t); waiters.delete(done); res(); } waiters.add(done); }); }
   // 认识的东西：字比同一行、同一列的淡很多 = 灰的；带「广告」角标的那一块里 = 广告
@@ -203,10 +216,38 @@ function create(o = {}) {
   const iconOf = (e) => { if (e.kind !== "icon" || !e.name) return null; for (const ic of LANG.ICONS) if (ic.cn === e.name || ic.id === e.name) return ic.id; return null; };
   // 窗口列表现在就再要一次（平时跟着画面一秒最多一次）：切完窗口、每步看「锁定的窗口在不在最前面」之前用
   async function freshWindows(maxAge = 300) { if (on && now() - winT > maxAge) await windows(); }
+  // 世界引擎刚吃进去的那一帧（整屏像素，和 view() 的快照是同一帧）：小模型看图直接用它，不用再问驱动要一次像素
+  const image = () => (lastF && lastF.img ? { img: lastF.img, t: lastFT } : null);
+  const screen = () => (lastF && lastF.img ? { w: lastF.img.w, h: lastF.img.h } : null);   // 屏幕多大（不用为了这个拷一遍世界）
+  // 刚按句柄切了窗口 / 手那边看到前台换了：照上一份窗口列表把它标成最前面（马上生效），完整的列表在后面慢慢刷——不用等驱动排队回话
+  function focused(os) {
+    if (!eng || !lastList || os == null) return false;
+    const hit = lastList.find((w) => String(w.id) === String(os)); if (!hit) return false;
+    const top = Math.min(...lastList.map((w) => w.z || 0)) - 1;   // 驱动给的 z：0 是最上面（越小越靠前）
+    lastList = lastList.map((w) => (w === hit ? { ...w, focused: true, minimized: false, z: top } : { ...w, focused: false }));
+    eng.hint({ kind: "windows", list: lastList, t: now() }); dirtyV();
+    return true;
+  }
+  // 动静分流：在播放的画面（流）——世界引擎按每个实体自己的局部变化分出来（flow.kind === "stream"）
+  const streams = () => (eng ? eng.world().entities.filter((e) => e.flow && e.flow.kind === "stream") : []);
+  // 一个流最近的 4 张关键帧拼成 2×2 的时序网格（左上 T1 最早 → 右下 T4 最新），给本机小模型看连续的动作。只在内存里，不存盘
+  function streamGrid(id) {
+    if (!eng) return null;
+    const ks = eng.keyframes(id).slice(-4);
+    if (!ks.length) return null;
+    const cw = Math.max(...ks.map((k) => k.w)), ch = Math.max(...ks.map((k) => k.h)), pad = 6;
+    const g = RASTER.make(cw * 2 + pad * 3, ch * 2 + pad * 3, [24, 24, 27]);
+    ks.forEach((k, i) => {
+      const ox = pad + (i % 2) * (cw + pad), oy = pad + Math.floor(i / 2) * (ch + pad);
+      for (let y = 0; y < k.h; y++) for (let x = 0; x < k.w; x++) { const s = (y * k.w + x) * 4, d = ((oy + y) * g.w + ox + x) * 4; g.data[d] = k.data[s + 2]; g.data[d + 1] = k.data[s + 1]; g.data[d + 2] = k.data[s]; g.data[d + 3] = 255; }
+      RASTER.text(g, ox + 6, oy + 6, "T" + (i + 1), 3, [255, 255, 255], [220, 38, 38]);
+    });
+    return { img: g, n: ks.length, t: ks.map((k) => k.t), cuts: ks.map((k) => !!k.cut) };
+  }
   return {
-    start, stop, view, act, since, wait, grayOf, inAd, iconOf, live: () => on, freshWindows,
+    start, stop, view, act, since, wait, grayOf, inAd, iconOf, live: () => on, freshWindows, focused, streams, streamGrid, image, screen,
     engine: () => eng, get: (id) => (eng ? eng.get(id) : null), settle: (o2) => (eng ? eng.settle(o2) : Promise.resolve({ changed: false })),
-    stats: () => ({ ...stat, avgMs: stat.frames ? Math.round((stat.ms / stat.frames) * 10) / 10 : 0, fps, entities: eng ? eng.stats().entities : 0, pending: eng ? eng.stats().pending : 0 }),
+    stats: () => ({ ...stat, avgMs: stat.frames ? Math.round((stat.ms / stat.frames) * 10) / 10 : 0, ocrAvgMs: stat.ocrCalls ? Math.round(stat.ocrMs / stat.ocrCalls) : 0, modelAvgMs: stat.model ? Math.round(stat.modelMs / stat.model) : 0, winAvgMs: stat.winCalls ? Math.round(stat.winMs / stat.winCalls) : 0, fps, entities: eng ? eng.stats().entities : 0, pending: eng ? eng.stats().pending : 0 }),
   };
 }
 

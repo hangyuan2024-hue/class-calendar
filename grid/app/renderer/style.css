@@ -277,6 +277,10 @@ body.show-full .sh-grid.deck { grid-template-columns: minmax(520px, 1.5fr) minma
 .sh-step { align-self: flex-start; font-size: 12.5px; color: var(--mut); border: 1px solid var(--line); border-radius: 99px; padding: 4px 11px; }
 .sh-step.run::before { content: "◌ "; color: var(--cy); } .sh-step.ok::before { content: "✓ "; color: var(--gr); } .sh-step.bad::before { content: "✕ "; color: var(--rd); } .sh-step.bad { color: #ffb3c1; }
 .sh-step.fuse { border-color: rgba(62, 240, 161, .5); color: var(--gr); align-self: center; }
+.sh-step.think { border-style: dashed; opacity: .8; } .sh-step.think::before { content: "☁ "; }
+.sh-step.timing { border-radius: 12px; align-self: stretch; } .sh-step.timing summary { cursor: pointer; }
+.sh-step.timing table { border-collapse: collapse; margin-top: 6px; width: 100%; font-size: 12px; } .sh-step.timing th, .sh-step.timing td { border-top: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+.sh-step.timing .muted { opacity: .75; font-size: 11.5px; }
 .sh-hello { border: 1px dashed var(--line2); border-radius: 14px; padding: 14px; display: grid; gap: 10px; color: var(--mut); }
 .sh-hello b { color: #fff; font-size: 15px; }
 .sh-hello .grp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

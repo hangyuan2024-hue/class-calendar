@@ -26,9 +26,9 @@ function create(opt = {}) {
     const dx = x - cur.x, dy = (y - cur.y) * ar, d = Math.hypot(dx, dy);
     if (d < 1e-4) { ev.push({ t: "move", x, y }); cur = { x, y }; return ev; }
     // 不拟人也要「走过去」：光标一下跳到目标，人眼跟不上、像没等光标到就点了，软件也收不到中途的移动。
-    //   不拟人 = 直线、缓入缓出、不抖不绕、用时只看距离（120 毫秒 + 每一屏宽 420 毫秒）
+    //   不拟人 = 直线、缓入缓出、不抖不绕、用时只看距离（60 毫秒 + 每一屏宽 220 毫秒；以前 120 + 420，走半屏要三分之一秒）
     if (!on) {
-      const n = Math.max(4, Math.min(24, Math.round(d * 30) + 3)) * (o.slow ? 2 : 1), total = (120 + d * 420) * (o.slow ? 2 : 1), sx = cur.x, sy = cur.y;
+      const n = Math.max(3, Math.min(12, Math.round(d * 20) + 3)) * (o.slow ? 2 : 1), total = (60 + d * 220) * (o.slow ? 2 : 1), sx = cur.x, sy = cur.y;
       for (let i = 1; i <= n; i++) { const t = ease(i / n); ev.push({ t: "move", x: i === n ? x : clamp01(sx + (x - sx) * t), y: i === n ? y : clamp01(sy + (y - sy) * t) }); if (i < n) ev.push({ t: "sleep", ms: Math.round(total / n) }); }
       cur = { x, y }; return ev;
     }
@@ -60,7 +60,7 @@ function create(opt = {}) {
   function click(x, y, o = {}) {
     const b = o.b || 0, ev = pathTo(x, y, o);
     // 到了先停一下再按：软件要先收到「鼠标在我上面了」，人眼也要看得见「到了」
-    ev.push({ t: "sleep", ms: on ? Math.round(R(90, 170)) : 120 });
+    ev.push({ t: "sleep", ms: on ? Math.round(R(90, 170)) : 60 });   // 不拟人：60 毫秒（软件按「鼠标移上来」「按下」的先后处理，停太久只是白等）
     if (!on) { for (let i = 0; i < (o.double ? 2 : 1); i++) { if (i) ev.push({ t: "sleep", ms: 90 }); ev.push({ t: "down", b, x, y }, { t: "sleep", ms: 40 }, { t: "up", b, x, y }); } return ev; }
     // 落点像人一样差一两个像素；但双击的两下按在同一点——Windows 要第二下落在第一下周围 ±2 像素（SM_CXDOUBLECLK）里才认双击，
     //   以前每一下各抖一次，两下能差到将近 4 像素，酷狗这类认系统双击的软件就只收到两次单击

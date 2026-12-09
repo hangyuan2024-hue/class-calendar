@@ -29,11 +29,27 @@ function fakeVlm(d) {
     const text = (t) => L.find((w) => w.kind === "text" && w.text === t);
     // 条件里的 [描述]（执行器问「是哪一个」）
     if (/在屏幕上找到这个：/.test(ins)) { if (/搜索结果/.test(ins)) { const x = d.st.page === "results" ? text("搜索结果") : null; return x ? box("click", x) : "Action: call_user()"; } return "Action: call_user()"; }
+    // 看视频（跟着教程做的那一层）：按第几次看回示范了什么；记过的就回「没有新的」
+    if (/教程视频按时间排的/.test(prompt)) {
+      fn.watches = (fn.watches || 0) + 1; const u = String(imgs[0] || ""); if (u.startsWith("data:image/png;base64,")) { const b = Buffer.from(u.slice(22, 22 + 64), "base64"); fn.watchImgs.push([b.readUInt32BE(16), b.readUInt32BE(20)]); }
+      const said = fn.watches <= 1 ? "老师点了顶部的搜索框" : fn.watches === 2 ? "在搜索框里打了「稻香」" : "按回车搜出来了";
+      return prompt.split("已经记下的：")[1] && prompt.split("已经记下的：")[1].includes(said) ? "没有新的" : said;
+    }
     // 单步：目标 + 这一帧 + 最近 3 下 → 下一下
     if (d.st.modal) { const x = L.filter((w) => w.kind === "text" && w.text === "×").pop(); return x ? box("click", x) : "Action: hotkey(key='esc')"; }
     if (d.st.modals >= 2 && /《/.test(ins) && !d.st.playing) return "Thought: 这首弹了两次「暂无音源」，放不了。\nAction: call_user()";
     if (/关掉.*弹窗/.test(ins)) return "Action: finished()";
     if (/列表上面的标题/.test(ins)) { const x = text("搜索结果"); return x ? `Action: finished(content='${x.text}')` : "Action: wait()"; }
+    // 跟着视频做：照「视频里刚示范的」做
+    if (/跟着视频/.test(ins)) {
+      const demo = (ins.match(/视频里示范过的：([^）]*)）/) || [])[1] || "", inp0 = L.find((w) => w.kind === "input"), q2 = (demo.match(/「([^」]+)」/) || [])[1], enter = /回车|搜出来/.test(demo);
+      if (!demo) return "Action: wait()";
+      if (d.st.page === "results" && enter) return "Action: finished()";
+      if (!d.st.focused && d.st.page !== "results") return inp0 ? box("click", inp0, 0.35) : "Action: wait()";
+      if (q2 && d.st.search !== q2) return `Action: type(content='${q2}')`;
+      if (enter && q2 && d.st.search === q2) return "Action: hotkey(key='enter')";
+      return "Action: wait()";
+    }
     const song = (ins.match(/《([^》]+)》/) || [])[1], who = (ins.match(/放(\S+?)(?:唱)?的《/) || [])[1], q = (ins.match(/搜「([^」]+)」/) || [])[1];
     if (!song && !q) return "Action: wait()";
     if (song && d.st.playing) return "Action: finished()";
@@ -48,7 +64,7 @@ function fakeVlm(d) {
     if (d.st.search !== want) return d.st.search && !/hotkey ctrl\+a|按 ctrl\+a/.test(hist.split("\n").filter(Boolean).pop() || "") ? "Action: hotkey(key='ctrl a')" : `Action: type(content='${want}')`;
     return "Action: hotkey(key='enter')";
   };
-  fn.asked = asked; fn.regions = [];
+  fn.asked = asked; fn.regions = []; fn.watchImgs = [];
   return fn;
 }
 const mk = (opt = {}, po = {}) => { const d = FD.create({ mind: false, realSearch: true, glyphs: "line", rowHover: true, extraSongs: DUPS, ...opt }); const vlm = po.vlm === false ? null : typeof po.vlm === "function" ? po.vlm(d) : fakeVlm(d); const wd = tmp(); const pc = PC.create({ driver: d.drv, workdir: wd, rng: () => 0.5, sight: true, debugFind: false, ...(po.pc || {}) }); const T = pc.tools({ look: null, ...(vlm ? { vlm, vlmProfile: po.profile || "uitars" } : {}) }); return { d, pc, vlm, wd, by: (n) => T.find((t) => t.name === n) }; };
@@ -74,6 +90,23 @@ const onResults = async (d) => { d.st.search = "晴天"; d.st.page = "results"; 
     const facts = JSON.parse(fs.readFileSync(findFile(wd, "字典经验.json"), "utf8"));
     assert.ok(facts.fmt === "lg.fact/1" && facts.facts.length && facts.facts.every((f) => Object.keys(f).sort().join() === "do,effect,n,on"), "经验只有字典词（不带软件、不带字）：" + JSON.stringify(facts).slice(0, 200));
     ok(`放歌（云端只给目标；本机每 30 毫秒一拍，小模型一下一下挑）：点框 → 打字 → 回车 → 双击周杰伦那首，听到音乐就停——${Date.now() - t0} 毫秒，${r.acts.length} 下；问模型的都是酷狗窗口那一块（${regs[0].w}×${regs[0].h}）；样本 ${xs.length} 条（lg.step/1）`);
+  }
+  {
+    // 时间花在哪：回报里有每一下的耗时（想 / 手 / 等画面和为什么停）和一句话的总账；
+    //   驱动取窗口列表很慢（0.3 秒）也不拖慢拍子（以前每一拍都等它）；耳朵不每拍都去要声音（以前 30 毫秒一次）
+    const { d, by } = mk();
+    const win0 = d.drv.windows, au0 = d.drv.audio; let winN = 0, auN = 0;
+    d.drv.windows = async (...a) => { winN++; await new Promise((res) => setTimeout(res, 300)); return win0(...a); };
+    d.drv.audio = async (...a) => { auN++; return au0(...a); };
+    const t0 = Date.now(), r = await by("pc_task").run(PLAY); await d.waitIdle(); const ms = Date.now() - t0;
+    const T = r.timing;
+    assert.ok(r.ok && T && typeof T.text === "string" && /^共 [\d.]+ 秒：小模型想 [\d.]+ 秒/.test(T.text) && /手 [\d.]+ 秒/.test(T.text) && /等画面 [\d.]+ 秒/.test(T.text), "一句话的总账：" + (T && T.text));
+    assert.ok(r.trace.length === 4 && r.trace.every((e) => e.thinkMs != null && e.actMs != null && e.settleMs != null && e.settleWhy && e.model && e.model.callMs != null && e.hand && (e.hand.toPressMs != null || e.hand.typeMs != null || e.hand.keysMs != null)), "每一下的耗时（带模型和手的细节）：" + JSON.stringify(r.trace));
+    assert.ok(T.thinkMs + T.actMs + T.settleMs + T.waitMs + T.otherMs === T.totalMs, "加起来对得上：" + JSON.stringify(T));
+    const perTick = T.totalMs / Math.max(1, T.ticks);
+    assert.ok(perTick < 120, `驱动取窗口列表要 0.3 秒，拍子照样不被它拖住（以前每拍等它，平均要 0.2～0.3 秒一拍）：平均 ${perTick.toFixed(0)} 毫秒（${T.ticks} 拍）`);
+    assert.ok(auN < ms / 100, `耳朵不每拍都去要声音：${ms} 毫秒里要了 ${auN} 次`);
+    ok(`时间花在哪：${T.text}；驱动取窗口列表慢（0.3 秒，取了 ${winN} 次）也不拖拍子（平均 ${perTick.toFixed(0)} 毫秒一拍）；耳朵 ${ms} 毫秒里只要了 ${auN} 次声音`);
   }
   {
     const { d, pc, by } = mk({ noSendClick: true });
@@ -151,6 +184,54 @@ const onResults = async (d) => { d.st.search = "晴天"; d.st.page = "results"; 
     const p0 = seen.find((p) => /【目标】/.test(p));
     assert.ok(/【目标】在酷狗里放/.test(p0) && /【这一帧】\n窗口「酷狗音乐」/.test(p0) && /#\d+ 字「/.test(p0) && /【最近 3 下】\n（还没动）/.test(p0) && /GOAL_DONE/.test(p0) && /DISMISS_MODAL/.test(p0), p0.slice(0, 500));
     ok("我们自己的格式（lg.step/1）：【目标】+【这一帧】（世界引擎的一帧压成字典词，带编号）+【最近 3 下】→ 一行字典语（点 #编号 或 (x,y) / 双击 #编号 / 输入 / 按 / GOAL_DONE）");
+  }
+  {
+    // 一边放教程视频、一边在酷狗里照着做（视觉双轨注意力）：世界引擎把右边窗口里在播的视频认成流（走关键帧管道），
+    //   本机先看一眼 2×2 的关键帧拼图记下示范了什么，再锁死酷狗窗口照着做，两边交替
+    const { d, vlm, by } = mk({ video: true });
+    const t0 = Date.now();
+    const r = await by("pc_task").run({ goal: "跟着视频教程在酷狗里搜歌", scope: "酷狗音乐" }); await d.waitIdle();
+    assert.ok(r.ok && d.st.search === "稻香" && d.st.page === "results", "照着视频示范的搜了：" + JSON.stringify(r).slice(0, 600));
+    const wp = vlm.asked.filter((p) => /教程视频按时间排的/.test(p)), firstWatch = r.acts.findIndex((a) => /看视频/.test(a)), firstAct = r.acts.findIndex((a) => /^\d+\. (点|输入|按)/.test(a));
+    assert.ok(wp.length >= 3 && /已经记下的：/.test(wp[wp.length - 1]) && firstWatch >= 0 && firstWatch < firstAct, "先看视频再动手，看过的一起给小模型：" + JSON.stringify(r.acts));
+    assert.ok(vlm.watchImgs.length && vlm.watchImgs.every(([w, h]) => w >= 700 && h >= 400), "看的是 2×2 的关键帧拼图（每格是视频那一块）：" + JSON.stringify(vlm.watchImgs.slice(0, 2)));
+    const regs = vlm.regions.filter(Boolean);
+    assert.ok(regs.length && regs.every((g) => g.x < 1500 && g.x + g.w <= 1510), "做的时候只看酷狗窗口（视频在右边另一个窗口，不点它）：" + JSON.stringify(regs.slice(0, 2)));
+    assert.ok(d.st.clicks.every((c) => !(c.x >= 1510 && c.y >= 600)), "没点到视频窗口里");
+    ok(`跟着视频做（视觉双轨注意力）：右边在播的视频认成流，本机看了 ${wp.length} 次 2×2 关键帧拼图（${vlm.watchImgs[0][0]}×${vlm.watchImgs[0][1]}），记下 3 条示范，锁死酷狗窗口照着搜了「稻香」——${Date.now() - t0} 毫秒`);
+  }
+  {
+    // 练兵采集：平时一张截图都不存；老师手动打开才连画面一起存进本机单独的练兵缓存；一键销毁原始截图；重启回到不存
+    const pngs = (dir) => { const out = []; const walk = (p) => { for (const f of fs.readdirSync(p, { withFileTypes: true })) { const q = path.join(p, f.name); if (f.isDirectory()) walk(q); else if (/\.png$/i.test(f.name)) out.push(q); } }; walk(dir); return out; };
+    // 样本写盘最多等 2 秒（等没认完的字认出来）：等到条数不再涨
+    const settle = async (pc0) => { let n = -1; for (let k = 0; k < 40; k++) { await new Promise((res) => setTimeout(res, 300)); const g = pc0 ? await pc0.drill("get") : { samples: 0, writing: 0 }, m = g.samples; if (m === n && !g.writing && k >= 3) break; n = m; } };
+    let { d, pc, wd, by } = mk({}, { pc: { recordPractice: true } });
+    let r = await by("pc_task").run(PLAY); await d.waitIdle(); await settle(pc);
+    assert.ok(r.ok && !pngs(wd).length && !fs.existsSync(path.join(wd, "练兵缓存")) && !(await pc.drill("get")).on, "平时（练兵采集关着）：一张截图都不存：" + pngs(wd).join(","));
+    ({ d, pc, wd, by } = mk());
+    let v = await pc.drill("set", { on: true });
+    assert.ok(v.on && v.frames === 0, JSON.stringify(v));
+    r = await by("pc_task").run(PLAY); await d.waitIdle(); await settle(pc);
+    v = await pc.drill("get");
+    const lines = fs.readFileSync(path.join(v.dir, "样本.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)), withImg = lines.filter((x) => x.image);
+    assert.ok(r.ok && withImg.length >= 2 && v.frames === withImg.length && lines.every((x) => x.image || x.image_skipped) && withImg.every((x) => x.fmt === "lg.step/1" && x.goal === PLAY.goal && fs.existsSync(path.join(v.dir, x.image))), "开着：每一下的样本配一张截图（字还没认完的那一下宁可不存）：" + JSON.stringify(v) + JSON.stringify(lines.map((x) => x.image_skipped || "img")));
+    const png = fs.readFileSync(path.join(v.dir, withImg[0].image)), pw = png.readUInt32BE(16), ph = png.readUInt32BE(20);
+    assert.ok(png.slice(1, 4).toString() === "PNG" && pw > 100 && pw < d.W && ph <= d.H, `截图是锁定的酷狗窗口那一块（${pw}×${ph}，整屏 ${d.W}×${d.H}）`);
+    assert.ok(pngs(wd).every((f) => f.startsWith(v.dir)), "截图只在练兵缓存里");
+    const p0 = await pc.drill("purge");
+    assert.ok(p0.removed === v.frames && p0.frames === 0 && !fs.existsSync(path.join(v.dir, "截图")) && !fs.readFileSync(path.join(v.dir, "样本.jsonl"), "utf8").includes('"image"') && p0.samples === lines.length, "一键销毁原始截图：截图没了，样本的文字部分留着：" + JSON.stringify(p0));
+    const pc2 = PC.create({ driver: FD.create({ mind: false }).drv, workdir: wd });
+    assert.ok(!(await pc2.drill("get")).on, "重启（新的实例）以后练兵采集是关的");
+    // 画面里有「密码」这类字的那一下：不存画面，样本照存、写一句为什么
+    const PW = ["密码", "林宥嘉", "大小说家", "04:13"];
+    ({ d, pc, wd, by } = mk({ extraSongs: [...DUPS, PW] }));
+    await pc.drill("set", { on: true });
+    d.st.search = "晴天"; d.st.page = "results"; d.st.results = [FD.SONGS[0], ...DUPS, PW]; await d.waitIdle();
+    r = await by("pc_task").run({ goal: "放周杰伦唱的《晴天》，不要 Live 版", scope: "酷狗音乐" }); await d.waitIdle(); await settle(pc);
+    v = await pc.drill("get");
+    const l2 = fs.readFileSync(path.join(v.dir, "样本.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.ok(r.ok && v.frames === 0 && l2.length >= 1 && l2.every((x) => /密码|没认出来/.test(x.image_skipped || "")) && l2.some((x) => /密码/.test(x.image_skipped || "")), "画面里有「密码」：不存画面：" + JSON.stringify(l2.map((x) => x.image_skipped)));
+    ok(`练兵采集：平时一张截图都不存；手动打开后每一下的样本（lg.step/1）配一张锁定窗口那一块的截图（${pw}×${ph}；字还没认完的那一下宁可不存），存在单独的练兵缓存；一键销毁 ${p0.removed} 张原始截图（样本的文字留着）；重启回到不存；画面里有「密码」这类字的那一下不存画面`);
   }
   {
     const { d, by } = mk({}, { vlm: false });

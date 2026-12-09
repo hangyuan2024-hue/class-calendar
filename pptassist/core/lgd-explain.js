@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.3.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // 讲给人听（也是喂给模型、记进样本的字典语）：条件、[描述]、一个动作、一个任务
 "use strict";
 const V = require("./lgd-vocab");

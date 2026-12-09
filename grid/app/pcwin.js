@@ -1597,7 +1597,8 @@ try {
   $script:${cls}Ok = $true
 } catch { $script:${cls}Err = '${cls}: ' + [string]$_.Exception.Message }`;
 
-const PS = (pid, f = {}) => `
+// opt.hand：手的那个小程序（第二个进程）——只管鼠标键盘、前台窗口、光标、摸一摸：不带视网膜 / 认字 / 听，线程优先级正常
+const PS = (pid, f = {}, opt = {}) => `
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -1612,7 +1613,7 @@ ${CS}
 '@ -ReferencedAssemblies $refs
 }
 [LgPc]::Init(${pid})
-${PS_EYE(pid, f)}
+${opt.hand ? "$script:eyeOk = $false; $script:eyeErr = 'hand'" : PS_EYE(pid, f)}
 # ---------- 手的安全小工具（LgSafe，单独编译：编不过也不影响上面的） ----------
 $script:safeOk = $false; $script:safeErr = ''
 $safeCs = '${psq(f.safeCs)}'
@@ -1627,9 +1628,9 @@ try {
   $script:safeOk = $true
 } catch { $script:safeErr = 'safe: ' + [string]$_.Exception.Message }
 ${PS_UNIT("摸一摸", "LgProbe", f.probeCs, f.probeDll, "-ReferencedAssemblies $refs")}
-${PS_UNIT("听", "LgEar", f.earCs, f.earDll, "")}
-# 截屏、认字、读控件都在这个线程上：让它比别的软件低一档，电脑忙的时候先让要操作的软件跑（钩子线程另外是最高）
-try { [System.Threading.Thread]::CurrentThread.Priority = [System.Threading.ThreadPriority]::BelowNormal } catch { }
+${opt.hand ? "$script:LgEarOk = $false; $script:LgEarErr = 'hand'" : PS_UNIT("听", "LgEar", f.earCs, f.earDll, "")}
+# 截屏、认字、读控件都在这个线程上：让它比别的软件低一档，电脑忙的时候先让要操作的软件跑（钩子线程另外是最高）；手的那个小程序照常
+try { [System.Threading.Thread]::CurrentThread.Priority = [System.Threading.ThreadPriority]::${opt.hand ? "Normal" : "BelowNormal"} } catch { }
 $ErrorActionPreference = 'Continue'
 [Console]::Out.WriteLine('LGPC_READY')
 $parent = ${pid}
@@ -1850,7 +1851,7 @@ function create(o = {}) {
     ready.catch(() => { ready = null; });
     return ready;
   }
-  async function req(op, body = {}, ms = 20000) {
+  async function reqMain(op, body = {}, ms = 20000) {
     await start();
     const id = ++seq;
     return new Promise((resolve, reject) => {
@@ -1858,6 +1859,67 @@ function create(o = {}) {
       wait.set(id, { resolve, reject, t });
       p.stdin.write(JSON.stringify({ id, op, ...body }) + "\n");
     });
+  }
+  // ---------- 手（第二个小程序）：动鼠标键盘、问前台窗口和光标，不排在认字、截屏、取窗口列表后面 ----------
+  //   以前只有一个 PowerShell 小程序、一问一答排着队：认一块字几十到几百毫秒，这时候鼠标那一小段只能等着（鼠标走走停停、半天不动）。
+  //   手的小程序只做这几样（线程优先级正常；认字那个低一档）。第一次启动 DLL 还没编好时先不开（不另外现编一遍），照旧走一个；
+  //   3 分钟没动手就关掉（省内存），要动手再开
+  const HAND_OPS = new Set(["input", "cursor", "winrect", "alive", "focus", "show", "place", "imeoff", "imeset", "hit", "probe"]);
+  let hp = null, hbuf = "", hready = null, hseq = 0, hfail = 0, hidleT = null, hok = false;
+  const hwait = new Map(), hs = { reqs: 0, fallbacks: 0, starts: 0 };
+  const handCan = () => o.handWorker !== false && hfail < 2 && (!!o.spawn || (() => { try { const f = paths(); return fsx.existsSync(f.pcDll) && fsx.existsSync(f.safeDll) && fsx.existsSync(f.probeDll); } catch (e) { return false; } })());
+  function handStop() { clearTimeout(hidleT); hidleT = null; const q = hp; hp = null; hready = null; hok = false; if (q) { try { q.stdin.end(); } catch (e) {} setTimeout(() => { try { q.kill(); } catch (e) {} }, 1500); } }
+  function handStart() {
+    if (hready) return hready;
+    hready = new Promise((resolve, reject) => {
+      const fs = require("fs"), path = require("path"), os = require("os");
+      const file = path.join(os.tmpdir(), `lgpc-hand-${process.pid}.ps1`);
+      try { fs.writeFileSync(file, "\ufeff" + PS(process.pid, paths(), { hand: true }), "utf8"); } catch (e) { reject(e); return; }
+      const q = (o.spawn || spawn)("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      hp = q; hs.starts++; let up = false;
+      const t = setTimeout(() => reject(new Error("手的小程序 20 秒没启动起来")), 20000);
+      q.stdout.on("data", (d) => {
+        hbuf += d.toString("utf8");
+        let i;
+        while ((i = hbuf.indexOf("\n")) >= 0) {
+          const line = hbuf.slice(0, i).trim(); hbuf = hbuf.slice(i + 1);
+          if (line === "LGPC_READY") { clearTimeout(t); up = true; if (hp === q) hok = true; resolve(); continue; }
+          if (!line.startsWith("LGPC ")) continue;
+          let r; try { r = JSON.parse(line.slice(5)); } catch (e) { continue; }
+          const w = hwait.get(r.id); if (!w) continue;
+          hwait.delete(r.id); clearTimeout(w.t);
+          r.ok ? w.resolve(r.data) : w.reject(new Error(r.err || "出错了"));
+        }
+      });
+      q.stderr.on("data", (d) => log("手的小程序：" + String(d).trim().slice(0, 300)));
+      q.on("error", (e) => { clearTimeout(t); reject(e); });
+      // 没起来就退出了（脚本出错）：马上算失败，不干等 20 秒
+      q.on("exit", () => { if (!up) { clearTimeout(t); reject(new Error("手的小程序没起来就退出了")); } if (hp === q) { hp = null; hready = null; hok = false; } for (const w of hwait.values()) w.reject(Object.assign(new Error("手的小程序退出了"), { handDead: true })); hwait.clear(); });
+      q.stdin.on("error", () => {});
+    });
+    hready.catch(() => { hready = null; hp = null; hfail++; });
+    return hready;
+  }
+  async function reqHand(op, body = {}, ms = 20000) {
+    await handStart();
+    clearTimeout(hidleT); hidleT = setTimeout(handStop, o.handIdleMs || 180000); if (hidleT.unref) hidleT.unref();
+    const id = ++hseq, q = hp; hs.reqs++;
+    if (!q) throw Object.assign(new Error("手的小程序不在了"), { handDead: true });
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { hwait.delete(id); reject(new Error("没响应（" + op + "）")); }, ms);
+      hwait.set(id, { resolve, reject, t });
+      q.stdin.write(JSON.stringify({ id, op, ...body }) + "\n");
+    });
+  }
+  // 手的那几样：手的小程序开好了就走它；还在开（一两秒）就这一下照旧走原来那个、不等它，顺手把它开起来
+  async function req(op, body = {}, ms = 20000) {
+    if (HAND_OPS.has(op) && handCan()) {
+      if (hok && hp) {
+        try { return await reqHand(op, body, ms); }
+        catch (e) { if (!(e && (e.handDead || /手的小程序/.test(e.message || "")))) throw e; hs.fallbacks++; log("手的小程序不在了，这一下照旧走一个：" + e.message); }
+      } else { hs.fallbacks++; handStart().catch(() => {}); }
+    }
+    return reqMain(op, body, ms);
   }
   let appsCache = null, appsAt = 0;
   async function apps(find) {
@@ -2004,7 +2066,8 @@ function create(o = {}) {
   }
   try { require("electron").ipcMain.on("pc-stop", (ev) => { if (barWin && !barWin.isDestroyed() && ev.sender === barWin.webContents) { try { o.onStop && o.onStop(); } catch (e) {} idle(); } }); } catch (e) {}
   //   opt.quiet：主动帮忙（老师在忙自己的）时不把捞小智缩下去，做完也不弹回来
-  function busy(say, opt) { if (!hidden && !(opt && opt.quiet)) { hidden = true; try { hideSelf(); } catch (e) {} } try { bar(say || "操作中"); } catch (e) {} }
+  // 开始操作电脑：手的小程序先开起来（一两秒，和别的准备一起做），第一下点的时候就不用等它
+  function busy(say, opt) { if (!hidden && !(opt && opt.quiet)) { hidden = true; try { hideSelf(); } catch (e) {} } try { bar(say || "操作中"); } catch (e) {} if (isWin && !hp && handCan()) handStart().catch(() => {}); }
   function idle() { try { bar(null); } catch (e) {} try { intentHide(); } catch (e) {} if (hidden) { hidden = false; try { showSelf(); } catch (e) {} } }
   // 提示条让开的次数（点的地方真在提示条上才让开）
   const gs = { asides: 0, asideSkips: 0 };
@@ -2067,7 +2130,7 @@ function create(o = {}) {
     setOverlay: (on) => { if (on) { if (/关掉了/.test(overlayOff)) overlayOff = ""; } else { overlayOff = "关掉了"; intentHide(); } return !overlayOff; },
     setHooks: (on) => { hooksOff = !on; if (hooksOff) req("watch", { on: false }, 6000).catch(() => {}); return !hooksOff; },
     alive: async (id = 0, ms = 250) => { const c = await capsFn(); if (!c.safe) return 1; const v = +(await req("alive", { hwnd: Number(id) || 0, ms: Math.max(20, Math.min(2000, ms | 0)) }, ms + 4000)); return Number.isFinite(v) ? v : 1; },
-    health: () => ({ stream: { ...vs }, overlay: overlayOff || "开着", captureSafe: captureSafe(), hooks: hooksOff ? "关掉了" : "开着", asideSkips: gs.asideSkips, asides: gs.asides }),
+    health: () => ({ stream: { ...vs }, overlay: overlayOff || "开着", captureSafe: captureSafe(), hooks: hooksOff ? "关掉了" : "开着", asideSkips: gs.asideSkips, asides: gs.asides, hand: { on: !!hp, ready: hok, can: handCan(), ...hs } }),
     intent: (ev) => intent(ev),
     watch: async (on) => req("watch", { on: !!on }, 6000),
     onUser: (cb) => { if (typeof cb === "function") userCbs.add(cb); },
@@ -2190,7 +2253,7 @@ function create(o = {}) {
     },
     busy, idle,
     close() {
-      idle(); if (p) { try { p.stdin.end(); } catch (e) {} const q = p; setTimeout(() => { try { q.kill(); } catch (e) {} }, 1500); }
+      idle(); handStop(); if (p) { try { p.stdin.end(); } catch (e) {} const q = p; setTimeout(() => { try { q.kill(); } catch (e) {} }, 1500); }
       closeFd(); for (const f of [`lgretina-${process.pid}.raw`, `lgocr-${process.pid}-0.bmp`, `lgocr-${process.pid}-1.bmp`]) { try { fsx.rmSync(pathx.join(tmp(), f), { force: true }); } catch (e) {} }
     },
   };

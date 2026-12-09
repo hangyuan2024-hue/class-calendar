@@ -59,20 +59,23 @@ function chatAt(base, messages, opt = {}) {
 function chatOnce(base, messages, { tools, onDelta, onThink, temperature = 0.3, maxTokens = 1500, model = "local", extra, apiKey, timeoutMs, loopGuard = true } = {}) {
   let req = null, stopped = false, timedOut = false;
   const url = new URL(endpoint(base)), lib = url.protocol === "https:" ? https : http;
+  const t0 = Date.now(); let tFirst = 0;   // 耗时：发出去 → 第一个字（本机看图模型：读图 + 预填）→ 写完
   const p = new Promise((resolve, reject) => {
     const body = JSON.stringify({ model, messages, stream: true, ...(temperature != null ? { temperature } : {}), max_tokens: maxTokens, ...(tools && tools.length ? { tools, tool_choice: "auto" } : {}),
       ...(apiKey ? { stream_options: { include_usage: true } } : {}), ...(extra || {}) });
     const headers = { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) };
     req = lib.request(url, { method: "POST", headers }, (res) => {
       if (res.statusCode !== 200) { let s = ""; res.on("data", (c) => (s += c)); res.on("end", () => reject(httpError(res.statusCode, s, !!apiKey))); return; }
-      let buf = "", content = "", think = "", usage = null, done = false, checked = 0, looped = false; const calls = [];
+      let buf = "", content = "", think = "", usage = null, timings = null, done = false, checked = 0, looped = false; const calls = [];
       res.setEncoding("utf8");
       const line = (l) => {
         l = l.trim(); if (!l.startsWith("data:")) return;
         const d = l.slice(5).trim(); if (d === "[DONE]") return;
         let j; try { j = JSON.parse(d); } catch (e) { return; }
         if (j.usage) usage = j.usage;
+        if (j.timings) timings = j.timings;   // llama-server 最后一块带上：读了多少 token、多少毫秒，写了多少 token、多少毫秒
         const delta = ((j.choices || [])[0] || {}).delta || {};
+        if (!tFirst && (delta.content || delta.reasoning_content || delta.tool_calls)) tFirst = Date.now();
         if (delta.reasoning_content) { think += delta.reasoning_content; onThink && onThink(delta.reasoning_content); }
         if (delta.content) {
           content += delta.content; onDelta && onDelta(delta.content);
@@ -97,6 +100,8 @@ function chatOnce(base, messages, { tools, onDelta, onThink, temperature = 0.3, 
         const r = finish(content, calls.filter(Boolean));
         if (think) r.reasoning_content = think;
         if (usage) r.usage = usage;
+        if (timings) r.timings = timings;
+        r.ms = Date.now() - t0; if (tFirst) r.ttftMs = tFirst - t0;
         if (looped) r.looped = true;
         resolve(r);
       };

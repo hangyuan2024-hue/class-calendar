@@ -477,7 +477,9 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
     return o.llm.lookLocal(imgs, prompt, opt);
   } : null;
   const brainCall = o.pcBrain && o.pcBrain.call ? o.pcBrain.call : lookLocalOnly || look, brainProfile = o.pcBrain && o.pcBrain.profile ? o.pcBrain.profile : o.llm && o.llm.visionProfile ? () => o.llm.visionProfile() : "qwen3vl";
-  const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look: o.pcVision === true ? look : null, vlm: brainCall, vlmProfile: brainProfile }) : [];   // 老的找东西不再问看图模型（o.pcVision 才给）
+  // 派任务时先把本机看图模型装进显卡（下好了才装；没下好不在这一步等下载）：第一下就不用等它开起来
+  const brainWarmUp = o.pcBrain && o.pcBrain.warm ? o.pcBrain.warm : o.llm && o.llm.eyesWarm ? () => (o.llm.eyesReady && !o.llm.eyesReady() ? null : o.llm.eyesWarm()) : null;
+  const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look: o.pcVision === true ? look : null, vlm: brainCall, vlmProfile: brainProfile, vlmWarm: brainWarmUp }) : [];   // 老的找东西不再问看图模型（o.pcVision 才给）
   const pcTools = pcAll.filter((t) => t.name.startsWith("pc_")), cmdTools = pcAll.filter((t) => !t.name.startsWith("pc_"));
   // 和模型打交道的只有 pc_task：模型派任务（goal / scope / done_condition），本机（世界引擎 + 本机小模型 + 手）30 毫秒一拍看着做；pc_click、pc_find 这些是本机自己的手眼，模型不直接用
   //   另外几个是老师直接交代的事（不是一步一步点）：盯着微信发文件、快慢、看学会了什么、电脑卡了查一查

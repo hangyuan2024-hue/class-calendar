@@ -98,6 +98,7 @@ function create(o = {}) {
   }
   // 预览多久：找得准的短、看图才认出来的长；同一个键连按只预览第一下；快速模式最短
   function leadOf(it) {
+    if (it.lead != null && !it.risky && !it.unsure) return Math.max(0, +it.lead || 0);   // 调用的一方说了预览多久（字典执行器：意图早就亮过了，不另外停）
     const base = L[it.kind] == null ? 150 : L[it.kind];
     if (fast) return Math.min(80, base);
     if (it.repeat) return Math.min(60, base);
@@ -157,11 +158,13 @@ function create(o = {}) {
         show(view(it));
       };
       look();
+      // 走过去：一段一段发（每段 4 个点），段和段之间看一眼目标挪没挪。同一下动作的后面几段告诉驱动「接着上一段」（不用再查前台窗口）
+      let sent = 0;
       while (go.length) {
         let k = 0, n = 0; while (k < go.length && n < 4) { if (go[k].t === "move" || go[k].t === "moveq") n++; k++; }
         while (k < go.length && go[k].t === "sleep") k++;
         const part = go.slice(0, k); go = go.slice(k);
-        await inject(part); if (intr) throw stopErr();
+        await inject(part, { cont: sent++ > 0 }); if (intr) throw stopErr();
         await follow(); look();
       }
       // 到了：预览还没亮够的那一会儿、按下前停的那一下（软件要先知道鼠标到它上面了），眼睛一直盯着——不另花时间；
@@ -172,17 +175,17 @@ function create(o = {}) {
       if (left > 0) await waitWatching(left, look);
       if (intr) throw stopErr();
       const dn = rest.findIndex((q) => q.t !== "sleep");
-      if (dn > 0) { await inject(rest.slice(0, dn)); rest = rest.slice(dn); if (intr) throw stopErr(); }
+      if (dn > 0) { await inject(rest.slice(0, dn), { cont: sent++ > 0 }); rest = rest.slice(dn); if (intr) throw stopErr(); }
       if (pend) await pend;
       await follow(); look(true);
       if (pend) await pend;
       await follow();
-      if (go.length) { await inject(go); go = []; if (intr) throw stopErr(); }
+      if (go.length) { await inject(go, { cont: sent++ > 0 }); go = []; if (intr) throw stopErr(); }
       ev = rest;
       if (!caps.captureSafe) { show({ op: "clear" }); await sleep(34); }   // 老 Windows 截屏会把意图层截进去：动手前收起
       else show({ op: "fire", kind: it.kind });
       if (it.onFire) { try { it.onFire(); } catch (e) {} }   // 真正按下去的那一刻（看画面变没变从这一刻算）
-      const r = await inject(ev);
+      const r = await inject(ev, { cont: sent > 0 });
       cur = null;
       return r;
     } catch (e) { cur = null; if (!intr) show({ op: "clear" }); throw e; }

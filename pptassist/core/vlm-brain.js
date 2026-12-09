@@ -9,12 +9,14 @@ const RASTER = require("./raster");
 
 // 各家模型的格式：坐标是 0～1000 归一化的（UI-TARS 2B、Qwen3-VL），还是送进去那张图的像素（Qwen2.5-VL）
 //   用像素的：图先缩成 28 的整数倍、不超过 1024 个图块（模型自己不再缩，它说的像素就是这张图的像素）
+// maxTok：一次最多写多少 token——一下动作只要一行（JSON 二三十个 token；UI-TARS 先写一句想法再写动作）。
+//   以前一律 300：2B 模型偶尔不听「不要解释」一路写下去，一秒三四十个 token，就是好几秒白等
 const PROFILES = {
-  uitars: { fmt: "uitars", coord: "rel1000" },
-  qwen3vl: { fmt: "json", coord: "rel1000" },
-  qwen25vl: { fmt: "json", coord: "abs", align: 28, maxPx: 1024 * 28 * 28 },
+  uitars: { fmt: "uitars", coord: "rel1000", maxTok: 192 },
+  qwen3vl: { fmt: "json", coord: "rel1000", maxTok: 64 },
+  qwen25vl: { fmt: "json", coord: "abs", align: 28, maxPx: 1024 * 28 * 28, maxTok: 64 },
   // 照 lg.step/1 微调过的本机 2B 模型（我们自己的格式）：输入 = 目标 + 世界引擎这一帧（字典词）+ 最近 3 下，输出一行字典语（点 #编号、GOAL_DONE、DISMISS_MODAL……）
-  lgstep: { fmt: "lgstep", coord: "rel1000" },
+  lgstep: { fmt: "lgstep", coord: "rel1000", maxTok: 48 },
 };
 const LGD = require("./lgd-index");
 function sizeFor(img, prof, maxW) {
@@ -127,18 +129,22 @@ function create(o = {}) {
   const maxW = o.maxW || 1280;
   const cache = new Map(), stat = { asks: 0, cached: 0, ms: 0, maxMs: 0, fails: 0 };
   const now = o.now || Date.now;
-  async function ask(img, prompt, key, sz, region) {
+  // 图片编码：宿主给了原生的（Electron 的 JPEG，几毫秒）就用它，没有用 PNG
+  const encode = (im) => { try { const u = o.encode ? o.encode(im) : null; if (u) return u; } catch (e) {} return RASTER.toDataUrl(im); };
+  async function ask(img, prompt, key, sz, region, maxTok) {
     if (!o.call) return { code: "NO_MODEL", why: "本地视觉语言模型没装好（看图引擎没开）" };
-    if (key && cache.has(key)) { stat.cached++; return cache.get(key); }
+    if (key && cache.has(key)) { stat.cached++; const c = cache.get(key); return { ...c, timing: { cached: true } }; }
+    const tP = now();
     const sent = sz.w !== img.w || sz.h !== img.h ? RASTER.scale(img, sz.w, sz.h) : img;
-    const t0 = now(); let text = "";
-    // region：这张图是从整屏的哪一块裁下来的（模型用不着，调试、测试用）
-    try { stat.asks++; text = String((await o.call([RASTER.toDataUrl(sent)], prompt, { temperature: 0, maxTokens: 300, gui: true, ...(region ? { region } : {}) })) || ""); }
+    const url = encode(sent), prepMs = now() - tP;
+    const t0 = now(); let text = "", mt = null;
+    // region：这张图是从整屏的哪一块裁下来的（模型用不着，调试、测试用）；onTiming：本机模型报回这一次读、写各花了多久
+    try { stat.asks++; text = String((await o.call([url], prompt, { temperature: 0, maxTokens: maxTok || 300, gui: true, ...(region ? { region } : {}), onTiming: (x) => { mt = x; } })) || ""); }
     catch (e) { stat.fails++; return { code: "NO_MODEL", why: "本地视觉语言模型没答上来：" + String(e.message || e).slice(0, 80) }; }
     const d = now() - t0; stat.ms += d; if (d > stat.maxMs) stat.maxMs = d;
     const r = { text, sentW: sent.w, sentH: sent.h };
     if (key) { cache.set(key, r); if (cache.size > 200) cache.delete(cache.keys().next().value); }
-    return r;
+    return { ...r, timing: { prepMs, callMs: d, w: sent.w, h: sent.h, ...(mt ? { model: mt } : {}) } };
   }
   // 锁定的窗口：只把这一块裁下来给模型看（小图更快，也看不到别的窗口），指出来的坐标再加回窗口的左上角
   const cut = (img, region) => (region ? { img: RASTER.crop(img, region.x, region.y, region.w, region.h), dx: region.x, dy: region.y, key: `@${region.x},${region.y},${region.w}x${region.h}` } : { img, dx: 0, dy: 0, key: "" });
@@ -149,7 +155,7 @@ function create(o = {}) {
     const prompt = prof.fmt === "uitars"
       ? UITARS(q.prim === "find" || q.prim === "read" ? `在屏幕上找到这个：${what}。找到了就 click 它的位置；屏幕上没有就 call_user()。` : `${verb}：${what}`)
       : `这是电脑屏幕的截图。找到：${what}。只回一行 JSON：{"point_2d":[x,y]}（它的中心，${COORD(prof, sz)}）。屏幕上没有就回 {"none":true}。不要解释。`;
-    const r = await ask(img, prompt, pn + "|" + prompt + "|" + (view.sig || "") + cu.key, sz, region);
+    const r = await ask(img, prompt, pn + "|" + prompt + "|" + (view.sig || "") + cu.key, sz, region, Math.min(64, prof.maxTok || 64) + (prof.fmt === "uitars" ? 128 : 0));
     if (r.code) return { ok: false, code: r.code, why: r.why };
     const a = parse(r.text, prof, img.w, img.h, r.sentW, r.sentH);
     // 模型说找不到（UI-TARS 回 call_user()、Qwen 回 none）：当没找到——执行器等画面变了再问，还没有就先试「返回」、再请大模型重新拆
@@ -168,31 +174,46 @@ function create(o = {}) {
     const prompt = prof.fmt === "lgstep" ? LGD.step.input({ goal: g.goal, frame: g.frame, history: hist })
       : prof.fmt === "uitars" ? UITARS(`${g.goal}${g.expect ? `（做到：${g.expect}）` : ""}`, hist)
       : `你在操作这台电脑，屏幕截图见图（只是锁定的那个软件窗口）。要做到：${g.goal}。${hist.length ? `最近做了：${hist.join("；")}。` : ""}下一步只能是这些之一：click、left_double、right_single、drag、hotkey、type、scroll、wait；已经做到了是 finished（要读东西的把读到的字写进 text）；有弹窗挡着先要关掉它是 dismiss_modal。只回一行 JSON，比如 {"action":"click","point_2d":[x,y]}、{"action":"hotkey","key":"esc"}、{"action":"type","text":"…"}、{"action":"finished","text":"…"}、{"action":"dismiss_modal"}（${COORD(prof, sz)}）。不要解释。`;
-    const r = await ask(img, prompt, pn + "|" + prompt + "|" + (view.sig || "") + cu.key, sz, region);
+    const r = await ask(img, prompt, pn + "|" + prompt + "|" + (view.sig || "") + cu.key, sz, region, prof.maxTok);
     if (r.code) return { code: r.code, why: r.why };
+    const timing = { ...r.timing, crop: region ? `${region.w}×${region.h}` : "整屏" };
     let a;
     if (prof.fmt === "lgstep") {
       // 我们自己的格式：#编号直接是世界引擎的实体（执行器按编号找位置）；(x,y) 是这张图上的 0～1000
       const x = LGD.parseAction(r.text);
-      if (!x) return { code: "NO_EFFECT", why: "模型的回答不是一行字典语：" + String(r.text).slice(0, 40) };
-      if (x.done) return { done: true, text: x.text || "" };
-      if (x.dismiss) return { dismiss: true };
+      if (!x) return { code: "NO_EFFECT", why: "模型的回答不是一行字典语：" + String(r.text).slice(0, 40), timing };
+      if (x.done) return { done: true, text: x.text || "", timing };
+      if (x.dismiss) return { dismiss: true, timing };
       a = { ...x };
       if (a.x != null && a.id == null) { a.x = (a.x * img.w) / 1000 + cu.dx; a.y = (a.y * img.h) / 1000 + cu.dy; }
       if (a.x2 != null && a.id2 == null) { a.x2 = (a.x2 * img.w) / 1000 + cu.dx; a.y2 = (a.y2 * img.h) / 1000 + cu.dy; }
-      if (a.id != null) return { action: a };
+      if (a.id != null) return { action: a, timing };
     } else {
       a = parse(r.text, prof, img.w, img.h, r.sentW, r.sentH);
-      if (a.done) return { done: true, text: a.text || "" };
-      if (a.dismiss) return { dismiss: true };
+      if (a.done) return { done: true, text: a.text || "", timing };
+      if (a.dismiss) return { dismiss: true, timing };
       if (a.x != null) { a.x += cu.dx; a.y += cu.dy; } if (a.x2 != null) { a.x2 += cu.dx; a.y2 += cu.dy; }
-      if (a.none || !a.prim) return { code: a.ask ? "ASK" : "NO_EFFECT", why: a.ask ? "模型说要问人" : "模型没给出能做的一下" };
+      if (a.none || !a.prim) return { code: a.ask ? "ASK" : "NO_EFFECT", why: a.ask ? "模型说要问人" : "模型没给出能做的一下", timing };
     }
     // 指出来的点对到世界的实体上：拿到编号，手按编号跟着它
     if (a.x != null) { const e = snap(view, a.x, a.y, region); if (e) { a.id = e.id; a.box = e.box; a.label = String((e.text && e.text.value) || e.name || "").slice(0, 16); } a.x = Math.round(a.x); a.y = Math.round(a.y); }
-    return { action: a };
+    return { action: a, timing };
   }
-  return { locate, decide, stats: () => ({ ...stat, avgMs: stat.asks ? Math.round(stat.ms / stat.asks) : 0, profile: profName() }), clear: () => cache.clear() };
+  // 看视频（跟着教程做的那一层）：一个流最近的 2×2 关键帧拼图（左上 T1 最早 → 右下 T4 最新）→ 一句话说出新示范的操作。
+  //   之前记下的一起给它，一样的就回「没有新的」（不重复播报）
+  async function watch(grid, g) {
+    const pn = profName(), prof = PROFILES[pn] || PROFILES.qwen3vl, sz = sizeFor(grid.img, prof, maxW), hist = (g.history || []).slice(-4);
+    const prompt = `图里是一段教程视频按时间排的 ${grid.n} 张截图（左上 T1 最早，右边、下面越来越晚）。视频在示范怎么操作电脑上的软件。要做的事：${g.goal}。` +
+      `用一句话说出这几张里新示范的那一个操作（点了哪里、打了什么字、按了什么键）。${hist.length ? "已经记下的：" + hist.join("；") + "。和它们一样就回「没有新的」。" : ""}` +
+      (prof.fmt === "lgstep" ? `只回一行：示范 "做了什么" 或者 没有新的。` : "只回这一句，不要解释。");
+    const r = await ask(grid.img, prompt, pn + "|watch|" + (grid.t || []).join(",") + "|" + hist.join("|"), sz, null, 120 + (prof.fmt === "uitars" ? 64 : 0));
+    if (r.code) return { code: r.code, why: r.why };
+    const tx = String(r.text || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim().split("\n").filter(Boolean).pop() || "";
+    let said = tx.replace(/^(示范|Thought|Action)\s*[:：]?\s*/i, "").trim();
+    const q = said.match(/^["“]([\s\S]*)["”]$/); if (q) said = q[1].trim();   // 整句带引号才去掉（句子里的「稻香」留着）
+    return { text: said.slice(0, 200), timing: r.timing };
+  }
+  return { locate, decide, watch, stats: () => ({ ...stat, avgMs: stat.asks ? Math.round(stat.ms / stat.asks) : 0, profile: profName() }), clear: () => cache.clear() };
 }
 
 module.exports = { create, parse, snap, describe, sizeFor, PROFILES, UITARS };

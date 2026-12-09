@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.3.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // 词表：读 dict/core.json，建好「说法 → 词」的查找。字典里没有任何软件、任何控件的位置——只有通用的动作、状态、条件
 "use strict";
 const fs = require("fs"), path = require("path");

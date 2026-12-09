@@ -264,8 +264,12 @@ function create(opt) {
         // 一句话里步骤很多（Blender 一做几十步）：这一句里早先的工具结果压短，免得超出模型能看的长度；真超了就压得更狠再试一次
         const ask = (hard) => { const q = llm.chat([sys, ...shrinkTurn(trim(messages), hard)], { tools: toolSchema(use), onDelta: (t) => emit({ type: "delta", text: t }), ...(use.some((t) => PPT_NAMES.has(t.name)) ? { mode: "ppt" } : {}) }); ac.abort = q.abort; return q; };
         let r;
+        const tThink = Date.now();
         try { r = await ask(false); }
         catch (e) { if (ac.aborted || !TOO_LONG.test(e.message || "")) throw e; emit({ type: "note", text: "对话有点长了，把前面查到的内容压短一些接着做…" }); r = await ask(true); }
+        // 大模型这一回合想了多久（云端一来一回）：后面要调工具的才报——老师看得出「两下之间是在等大模型」还是本机在做
+        const thinkMs = Date.now() - tThink;
+        if (r.tool_calls && r.tool_calls.length) emit({ type: "think", ms: thinkMs, round, tools: r.tool_calls.map((c) => c.function && c.function.name).filter(Boolean) });
         // 思考模式（DeepSeek）：带着工具的对话，之前每一轮的思考内容都要原样带回去，不然会报 400
         const rc = r.reasoning_content != null ? { reasoning_content: r.reasoning_content } : {};
         if (ac.aborted) { messages.push({ role: "assistant", content: (r.content || "") + "（老师让我停下了）", ...rc }); emit({ type: "done", stopped: true, changed }); return; }
@@ -290,10 +294,10 @@ function create(opt) {
             continue;
           }
           emit({ type: "tool", stage: "start", name, args: a, say: sayOf(name, a) });
-          let res, ok = true;
+          let res, ok = true; const tTool = Date.now();
           try { res = await run(name, a); if (changes(name)) { changed++; if (opt.onChanged) { const x = await opt.onChanged(name, res, a); if (x && res && typeof res === "object") res = { ...res, ...x }; } } }
           catch (e) { ok = false; res = { error: e.message }; if (e.halt) res.halt = true; }
-          emit({ type: "tool", stage: "done", name, args: a, say: sayOf(name, a), ok, result: res, changed: ok && changes(name) });
+          emit({ type: "tool", stage: "done", name, args: a, say: sayOf(name, a), ok, result: res, changed: ok && changes(name), ms: Date.now() - tTool });
           const bad = !ok || !!(res && (res.error || res.ok === false || res.changed === false || res.found === false || res.clicked === false));
           roundSig.push((bad ? "!" : "") + name + JSON.stringify(a) + "→" + sigOf(res)); if (ok && !(res && res.error)) roundOk++; else roundErr++;
           // 工具说"别再试了,停下"(halt):直接收尾,把原因告诉老师,不让模型继续空转

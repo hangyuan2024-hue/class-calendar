@@ -229,6 +229,12 @@
             <div class="muted small" id="stExpInfo"></div>
             <label class="sw st-sw"><input type="checkbox" id="stExpShare"><i></i><span>和调度中心里的其他电脑分享<small>只分享软件的结构（按钮的位置、名字），不分享屏幕上的内容、打过的字和截图；加入调度中心才能分享</small></span></label>
           </div>
+          <div class="glass sh-card wide" id="stDrillCard">
+            <div class="sh-card-h"><b>练兵采集（给本机小模型攒微调数据）</b><span class="grow"></span><button class="btn small ghost" id="stDrillOpen">打开文件夹</button><button class="btn small" id="stDrillPurge">一键销毁原始截图</button></div>
+            <div class="muted small">平时截图一张都不存。打开练兵采集以后，捞小智每做一下，就把那个软件窗口的画面和这一下（目标、这一帧、最近 3 下、做了什么）一起存进本机的练兵缓存，给微调本机小模型用，不上传。截图里看得到的都会存下来（包括框里打的字、聊天内容）；画面里有「密码、验证码、银行卡」这类字的那一下不存画面。练完了点「一键销毁原始截图」（尽力覆写再删，样本的文字部分留着）。</div>
+            <div class="muted small" id="stDrillInfo"></div>
+            <label class="sw st-sw"><input type="checkbox" id="stDrillOn"><i></i><span>开启练兵采集<small>只这一次开着的时候存；关掉捞小智再打开就回到不存</small></span></label>
+          </div>
           <h3 class="st-sec">身份和通用</h3>
           <div class="glass sh-card" id="stWho">
             <div class="sh-card-h"><b>身份</b></div>

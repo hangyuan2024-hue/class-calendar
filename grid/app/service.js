@@ -796,6 +796,9 @@ function createService(o) {
     // 经验地图：学到了什么、对不对（窗口里的数据走这里；设置页的按钮打开窗口）
     showExpMap: async (op, a) => show.expMap(op, a),
     showExpMapOpen: async (app) => ({ ok: !!(o.openExpMap && o.openExpMap(app)) }),
+    // 练兵采集：开关、存了多少、一键销毁原始截图、打开缓存文件夹
+    showDrill: async (op, a) => show.drill(op, a),
+    showDrillOpen: async () => { const v = await show.drill("get"); fs.mkdirSync(v.dir, { recursive: true }); if (o.openPath) o.openPath(v.dir); return true; },
     // 操控台（几条线同时做）
     showConsoleOpen: async () => ({ ok: !!(o.openConsole && o.openConsole()) }),
     showConsoleState: async () => show.consoleState(),

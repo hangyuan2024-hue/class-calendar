@@ -47,7 +47,7 @@ function create(o = {}) {
   const now = o.now || (() => Date.now());
   const vram = () => +(o.vram ? o.vram() : 0) || 0;
   const mainGB = () => +(o.mainGB ? o.mainGB() : 0) || 0;
-  let url = null, tier = null, warming = null, idleT = null, lastMs = 0, uses = 0;
+  let url = null, tier = null, warming = null, idleT = null, lastMs = 0, uses = 0, lastT = null;
   const cache = new Map();                       // 图片的 sha1 → 看到的文字（「先看后想」同一张图只看一次）
 
   // 挑哪种：显卡剩多少（总显存 - 对话大模型占的 - 留给系统 0.8G）
@@ -107,19 +107,29 @@ function create(o = {}) {
 
   // 直接看（要原样输出的：还原 PPT 一页、认公仔特征、操作电脑找按钮）：messages 原样（带图），opt 和 llm.chat 一样
   async function chat(messages, opt = {}) {
-    const b = borrow();
+    const b = borrow(), tw = now();
     const u = b || (await warm(opt.say));
+    const warmMs = now() - tw;   // 没开着：这一次先把模型装进显卡（不算在「读、写」里）
     const t0 = now();
     const ms = fit(messages, opt.detail ? 1600 : 1280);
     // 眼力 LoRA（4B 才挂得上）：看图引擎专用，一直开着
     const r = await CHAT.chatAt(u, ms, { temperature: opt.temperature != null ? opt.temperature : 0.1, maxTokens: Math.min(opt.maxTokens || 900, 1500), ...(opt.onDelta ? { onDelta: opt.onDelta } : {}),
       extra: { chat_template_kwargs: { enable_thinking: false } } });
     lastMs = now() - t0; uses++; if (!b) bump();
+    // 这一次花在哪（llama-server 自己报的）：读了多少 token（图 + 字）、读用了多久；写了多少 token、写用了多久。
+    //   读得慢（显卡上每秒不到 300 个 token）多半是显存不够、模型被挤到了内存里跑（Windows 显卡驱动会悄悄这样做，慢 5～20 倍）
+    const tm = r && r.timings ? r.timings : null, cpu = b ? false : !!(tier && tier.cpu);
+    const T = { ms: lastMs, ...(r && r.ttftMs != null ? { ttftMs: r.ttftMs } : {}), ...(tm ? { promptN: tm.prompt_n | 0, promptMs: Math.round(tm.prompt_ms || 0), genN: tm.predicted_n | 0, genMs: Math.round(tm.predicted_ms || 0) } : {}),
+      model: b ? "对话大模型（4B，带视觉组件）" : tier ? tier.label : "", where: cpu ? "CPU" : "显卡", ...(b ? { borrowed: true } : {}), ...(warmMs > 50 ? { warmMs } : {}) };
+    if (T.promptN >= 200 && T.promptMs > 0) { T.readTps = Math.round(T.promptN / (T.promptMs / 1000)); if (!cpu && T.readTps < 300) T.slow = "读图太慢：像是显存不够、模型被挤到内存里跑了"; }
+    if (T.genN >= 4 && T.genMs > 0) T.genTps = Math.round(T.genN / (T.genMs / 1000));
+    lastT = T;
+    if (opt.onTiming) { try { opt.onTiming(T); } catch (e) {} }
     return r;
   }
   async function look(imgs, prompt, opt = {}) {
     // 操作电脑的决策大脑问的（opt.gui）：温度 0，同一屏同一个问题答得一样
-    const r = await chat([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { maxTokens: opt.maxTokens || 700, detail: opt.detail, ...(opt.temperature != null ? { temperature: opt.temperature } : {}) });
+    const r = await chat([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { maxTokens: opt.maxTokens || 700, detail: opt.detail, ...(opt.temperature != null ? { temperature: opt.temperature } : {}), ...(opt.onTiming ? { onTiming: opt.onTiming } : {}) });
     return String(r.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   }
   // 「先看后想」：把对话里的图片换成看到的文字，交给对话大脑
@@ -155,7 +165,7 @@ function create(o = {}) {
     return t;
   }
   const ready = () => { const t = pick(); try { return !!(eyesLlm.hasModel(t.main) && eyesLlm.hasModel(t.mmproj)); } catch (e) { return false; } };
-  const info = () => ({ running: !!(url && eyesLlm.running && eyesLlm.running()), borrowed: !!borrow(), tier: tier ? { key: tier.key, label: tier.label, cpu: tier.cpu } : null, plan: (() => { const t = pick(); return { key: t.key, label: t.label, cpu: t.cpu }; })(), lastMs, uses });
+  const info = () => ({ running: !!(url && eyesLlm.running && eyesLlm.running()), borrowed: !!borrow(), tier: tier ? { key: tier.key, label: tier.label, cpu: tier.cpu } : null, plan: (() => { const t = pick(); return { key: t.key, label: t.label, cpu: t.cpu }; })(), lastMs, uses, last: lastT, vramGB: vram(), mainGB: mainGB() });
   return { warm, stop, chat, look, describe, ensureFiles, ready, info, pick, hasImg, DESCRIBE, lastMs: () => lastMs };
 }
 

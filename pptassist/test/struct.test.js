@@ -168,7 +168,8 @@ const at = (r) => ({ x: (r.rect.x + r.rect.w / 2) / (FD.W - 1), y: (r.rect.y + r
   // ================= 6. 看老师做：老师滚了哪块、在哪块打了字 =================
   {
     const d = FD.create({ app: "wechat", chats: NAMES });
-    const pc = PC.create({ driver: d.drv, workdir: tmpDir(), rng: () => 0.5, sight: true, debugFind: false, lead: { idle: 600 } });
+    // 预览放长一点（0.8 秒）：老师要在它按下去之前接手（机器忙的时候，手走得快就先按下去了）
+    const pc = PC.create({ driver: d.drv, workdir: tmpDir(), rng: () => 0.5, sight: true, debugFind: false, lead: { idle: 600, click: 800 } });
     const T = pc.tools({ look: null });
     await by(T, "pc_see").run({});
     const P = (x, y) => ({ x: x / (FD.W - 1), y: y / (FD.H - 1) });

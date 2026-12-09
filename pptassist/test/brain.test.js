@@ -94,7 +94,7 @@ const idOf = (text, label) => { const m = new RegExp("#(\\d+)[a-zA-Z]* " + label
     await T.find((t) => t.name === "pc_find").run({ what: "文件传输助手" }); await d.waitIdle();
     const flat = d.st.inputLog.flatMap((l) => l.ev), path0 = d.st.inputLog.filter((l) => l.kinds.every((k) => k === "move" || k === "sleep") && l.kinds.filter((k) => k === "move").length >= 3);
     let dwell = 0; for (let i = flat.findIndex((e) => e.t === "down") - 1; i >= 0 && flat[i].t === "sleep"; i--) dwell += flat[i].ms;   // 按下前连着停了多久（停的那一下单独先发：眼睛趁这时再看一眼）
-    assert.ok(path0.length >= 1 && dwell >= 90, "走过去（不一下跳到），到了停 " + dwell + "ms 再按");
+    assert.ok(path0.length >= 1 && dwell >= 50, "走过去（不一下跳到），到了停 " + dwell + "ms 再按");
     pc.stop();
     // 点之前目标挪了：圈和框一起挪
     const shows = [], drv = { handCaps: async () => ({ overlay: true, captureSafe: true, hooks: false }), intent: (e) => shows.push(e) };

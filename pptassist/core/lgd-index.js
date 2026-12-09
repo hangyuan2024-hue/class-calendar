@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.0.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.3.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // lg-dict · 桌面视觉智能体的标准化底层交互语言（ABI，lg.dict/2）
 //   一套状态词 + 8 个原子动作原语，五个地方都只说这一种话：
 //     感官压缩      世界引擎的一帧 → 几十行字典词（frame）
@@ -24,7 +24,7 @@ function compile(src) {
   return { ok: r.ok, task: r.task, plan: r.task ? E.task(r.task) : "", errors: r.errors };
 }
 module.exports = {
-  SPEC: V.SPEC, VERSION: "2.0.0", vocab: V,
+  SPEC: V.SPEC, VERSION: "2.3.0", vocab: V,
   parseTask, compile, parseCond: P.parseCondText, parseAction: P.parseAction, parseTarget: P.parseTarget, checkCond: K.checkCond,
   explain: E, run, TICK: DEF.tick, prompt, frame: F.frame, keyOf: F.keyOf, step: SF, select,
 };
