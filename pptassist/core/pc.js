@@ -2086,7 +2086,8 @@ function create(o = {}) {
           busy("点「" + lab(a) + "」");
           const q = nrm(p), risky = !!pend, cd = pend; pend = null;
           let at = 0; const t0 = now(), i0 = { ...injStat };
-          const onFire = () => { at = now(); E.act({ kind: "click", x: p.x, y: p.y }); };   // 按下去那一刻告诉世界引擎：之后附近的变化记成这一下引起的
+          // 按下去那一刻告诉世界引擎：之后附近的变化记成这一下引起的；带上点的是哪个东西（刚点的输入框正下方冒出来的下拉，世界之眼认成「搜索下拉联想框」，不当弹窗）
+          const onFire = () => { at = now(); E.act({ kind: "click", x: p.x, y: p.y, ...(a.id != null ? { target: a.id } : {}), ...(a.box ? { box: a.box } : {}) }); };
           // 经验里这个软件不认模拟点击：第一次就投进窗口（不白点一次、白等）
           if (!a.alt) { try { const xa = appNow(); if (xa && sight.exp.pressOf(xa) === "post" && (await postable())) a = { ...a, alt: { name: "post", via: "post" } }; } catch (e) {} }
           // lead: 0——这一下已经在意图层亮出来了（onAct），走过去的路上照样圈着，不再另外停下来预览

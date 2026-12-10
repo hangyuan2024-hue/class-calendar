@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.5.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.6.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // 校验：任务里的条件（done_condition）、[描述] 写得对不对。只看字典里有没有这些词，不看任何软件
 "use strict";
 const V = require("./lgd-vocab");

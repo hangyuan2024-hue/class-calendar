@@ -1226,6 +1226,65 @@ public static class LgProbe {
     } catch { }
     return "";
   }
+  // ---------- 大块的打字区（记事本的正文、写字板、代码编辑器……）：画面上一整块白、没边没字，世界引擎看不出是个东西 ----------
+  //   问 UI Automation：这个窗口里能键盘聚焦（IsKeyboardFocusable）、够大（占窗口一成以上、至少 160×80）、真能打字的 Document / Pane / Edit。
+  //   「真能打字」要有证据：值能改（ValuePattern 不是只读），或者是常见编辑控件的类名（RichEdit、Scintilla、Edit、TextBox……）——
+  //   自己画界面的软件（酷狗）只有一个能聚焦的大 Pane、没有这些证据，不算；网页（Chrome 的 Document 是只读的）也不算。
+  //   一次缓存请求取回；最多等 ms 毫秒（慢的软件不拖住手）；最多报 6 个。坐标是 0～1（和 At / Hit 一样）
+  public static string Editors(long hwnd, int ms) {
+    IntPtr h = hwnd != 0 ? new IntPtr(hwnd) : GetForegroundWindow();
+    if (h == IntPtr.Zero) return "{\"items\":[]}";
+    double sw = Math.Max(1, GetSystemMetrics(0) - 1), sh = Math.Max(1, GetSystemMetrics(1) - 1);
+    string res = null;
+    var th = new System.Threading.Thread(new System.Threading.ThreadStart(delegate () { try { res = Editors0(h, sw, sh); } catch { res = null; } }));
+    th.IsBackground = true; th.Start();
+    if (!th.Join(Math.Max(200, Math.Min(3000, ms)))) return "{\"items\":[],\"timeout\":true}";
+    return res ?? "{\"items\":[]}";
+  }
+  static readonly string[] EDIT_CLS = { "RichEdit", "Scintilla", "TextBox", "EditBox", "_WwG", "Edit" };
+  static string Editors0(IntPtr h, double sw, double sh) {
+    var root = AutomationElement.FromHandle(h);
+    if (root == null) return "{\"items\":[]}";
+    var wr = root.Current.BoundingRectangle;
+    double wa = (wr.IsEmpty || double.IsInfinity(wr.Width)) ? 0 : wr.Width * wr.Height;
+    var cr = new CacheRequest();
+    cr.Add(AutomationElement.NameProperty); cr.Add(AutomationElement.ControlTypeProperty); cr.Add(AutomationElement.BoundingRectangleProperty);
+    cr.Add(AutomationElement.ClassNameProperty); cr.Add(AutomationElement.HasKeyboardFocusProperty); cr.Add(AutomationElement.IsPasswordProperty);
+    cr.Add(AutomationElement.RuntimeIdProperty); cr.Add(AutomationElement.IsValuePatternAvailableProperty); cr.Add(ValuePattern.IsReadOnlyProperty);
+    cr.AutomationElementMode = AutomationElementMode.None;
+    var types = new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Pane), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+    var cond = new AndCondition(types, new PropertyCondition(AutomationElement.IsKeyboardFocusableProperty, true), new PropertyCondition(AutomationElement.IsOffscreenProperty, false));
+    AutomationElementCollection all;
+    using (cr.Activate()) { all = root.FindAll(TreeScope.Descendants, cond); }
+    var sb = new StringBuilder("{\"items\":["); int n = 0;
+    foreach (AutomationElement el in all) {
+      if (n >= 6) break;
+      try {
+        var c = el.Cached;
+        var r = c.BoundingRectangle;
+        if (r.IsEmpty || double.IsInfinity(r.Width) || r.Width < 160 || r.Height < 80) continue;
+        if (wa > 0 && r.Width * r.Height < wa * 0.1) continue;
+        if (c.IsPassword) continue;
+        string cls = c.ClassName ?? "";
+        object vpa = el.GetCachedPropertyValue(AutomationElement.IsValuePatternAvailableProperty);
+        object ro = el.GetCachedPropertyValue(ValuePattern.IsReadOnlyProperty, true);
+        bool writable = (vpa is bool) && (bool)vpa && (ro is bool) && !(bool)ro;
+        bool editCls = false;
+        foreach (string k in EDIT_CLS) if (cls.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) { editCls = true; break; }
+        if (!writable && !editCls) continue;
+        int[] rid = el.GetCachedPropertyValue(AutomationElement.RuntimeIdProperty) as int[];
+        string ridS = "";
+        if (rid != null) { var rb = new StringBuilder(); for (int i = 0; i < rid.Length; i++) { if (i > 0) rb.Append('.'); rb.Append(rid[i]); } ridS = rb.ToString(); }
+        string ctn = c.ControlType != null ? c.ControlType.ProgrammaticName.Replace("ControlType.", "") : "";
+        if (n > 0) sb.Append(',');
+        sb.Append("{\"type\":").Append(Js(ctn)).Append(",\"cls\":").Append(Js(Clip(cls, 40))).Append(",\"name\":").Append(Js(Clip(c.Name, 40)))
+          .Append(",\"focus\":").Append(c.HasKeyboardFocus ? "true" : "false").Append(",\"rid\":").Append(Js(ridS))
+          .Append(",\"box\":").Append(Box(r, sw, sh)).Append('}');
+        n++;
+      } catch { }
+    }
+    return sb.Append("]}").ToString();
+  }
 }
 `;
 const EARCS = String.raw`
@@ -1670,6 +1729,7 @@ while ($true) {
       'probe'   { if ($script:LgProbeOk) { Reply $q.id $true ([LgProbe]::At([double]$q.x, [double]$q.y, [bool]$q.uia)) } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
       'hit'     { if ($script:LgProbeOk) { $j = [LgProbe]::Hit([double]$q.x, [double]$q.y, [bool]$q.uia); Reply $q.id $true ($j.Substring(0, $j.Length - 1) + ',"elev":' + [LgPc]::ElevOf([long][LgProbe]::LastPid) + ',"uipi":' + [LgPc]::Uipi([long][LgProbe]::LastRoot) + ',"selfElev":' + [LgPc]::SelfElev() + '}') } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
       'uiado'   { if ($script:LgProbeOk) { Reply $q.id $true ([LgProbe]::Do([double]$q.x, [double]$q.y, [string]$q.act)) } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
+      'editors' { if ($script:LgProbeOk) { Reply $q.id $true ([LgProbe]::Editors([long]$q.hwnd, [int]$q.ms)) } else { Reply $q.id $false ('probe: ' + $script:LgProbeErr) } }
       'hold'    { Reply $q.id $true ([LgHook]::Hold([bool]$q.on, [int]$q.ms)) }
       'ear'     { if ($script:LgEarOk) { if ([bool]$q.on) { Reply $q.id $true ([LgEar]::Start()) } else { Reply $q.id $true ([LgEar]::Stop()) } } else { Reply $q.id $false ('ear: ' + $script:LgEarErr) } }
       'audio'   { if ($script:LgEarOk) { Reply $q.id $true ([LgEar]::Read()) } else { Reply $q.id $false ('ear: ' + $script:LgEarErr) } }
@@ -2217,6 +2277,8 @@ function create(o = {}) {
     probe: async (p = {}) => { const c = await capsFn(); if (!c.probe) return null; return req("probe", { x: Number.isFinite(+p.x) ? +p.x : -1, y: Number.isFinite(+p.y) ? +p.y : -1, uia: !!p.uia }, 5000); },
     // 手的本体感觉：落点下面是谁（窗口、进程是不是管理员身份、置顶、是不是前台那个软件的、鼠标形状；uia 时加上那一点的控件和它的状态）
     //   落点下面是捞小智自己的窗口（意图层、小窗）：标 self，不当成「被别的软件挡着」
+    // 大块的打字区（记事本的正文这类）：前面那个窗口里能键盘聚焦、真能打字的 Document / Pane / Edit（LgProbe.Editors，编不过就没有这个本事）
+    editors: async (a = {}) => { const c = await capsFn(); if (!c.probe) return null; const ms = Math.max(200, Math.min(3000, +a.ms || 800)); return req("editors", { hwnd: Number(a.hwnd) || 0, ms }, ms + 3000); },
     hit: async (p = {}) => { const c = await capsFn(); if (!c.probe) return null; const r = await req("hit", { x: +p.x || 0, y: +p.y || 0, uia: !!p.uia }, 3000); return r && r.pid === process.pid ? { ...r, self: true } : r; },
     // 投递点击（LgSafe.Post）：down / up 带 via: "post" 就直接放进落点下面那个窗口的消息队列（不认 SendInput 点击的软件用）
     canPost: async () => !!(await capsFn()).safe,

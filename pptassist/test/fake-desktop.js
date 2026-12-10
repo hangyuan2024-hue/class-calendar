@@ -64,7 +64,9 @@ function create(opt = {}) {
   const st = { minds: [], mindNow: null, page: "home", search: "", focused: false, playing: null, paused: false, results: [], fg: 7, loadingUntil: 0, clicks: [], ocrCalls: 0, ocrPx: 0, paints: 0, pixelRows: 0, uia: 0, inputs: 0, pending: [],
     intents: [], inputLog: [], hung: false, hungInputs: 0, aliveCalls: 0, watching: false, clip: null, cur: { x: 0.5, y: 0.5 }, ctrl: false, modal: null, modals: 0, blockedClicks: 0,
     chat: "张三", chats: { 张三: [{ me: false, text: "在吗" }], 张珊: [{ me: false, text: "明天几点开会" }], 李四: [], 文件传输助手: [] }, unread: {}, inputText: "", inputFiles: [], userClicks: [] };
-  const WECHAT = opt.app === "wechat", TITLE = WECHAT ? "微信" : "酷狗音乐";
+  const WECHAT = opt.app === "wechat", NOTEPAD = opt.app === "notepad", TITLE = WECHAT ? "微信" : NOTEPAD ? "无标题 - 记事本" : "酷狗音乐";
+  // 记事本（opt.app = "notepad"）：正文、光标、点在哪；opt.dropdown：酷狗点进搜索框以后冒出的热搜下拉（画了几次）
+  Object.assign(st, { npText: "", npFocus: false, npClicks: [], edCalls: 0, ddShown: 0, ddClicks: 0 });
   const G = opt.glyphs || null, T0 = Date.now();   // 图标照真的样子画、有悬停和提示
   const GLYPH_OF = { 搜索: "search", 设置: "settings", 播放: "play", 暂停: "pause", 收藏: "like", 上一首: "prev", 下一首: "next", 表情: "emoji", 文件: "folder", 语音: "volume" };
   Object.assign(st, { sw: {}, cover: null, coverClicks: 0, dropped: 0, uiaDos: 0, posted: 0 });
@@ -91,6 +93,7 @@ function create(opt = {}) {
     for (let i = 0; i < 6; i++) add({ kind: "icon", x: 12 + i * 56, y: H - 40, w: 32, h: 32, color: [200, 200, 200], name: "任务栏图标" + i });
     add({ kind: "text", text: "10:24", x: W - 70, y: H - 32, size: 14, color: [230, 230, 230] });
     if (WECHAT) { wechat(add); const L2 = hoverFx(L); return XF ? L2.map(xform) : L2; }
+    if (NOTEPAD) { notepad(add); return XF ? L.map(xform) : L; }
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, color: [247, 247, 247] });
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: 60, color: [30, 120, 220] });
     add({ kind: "text", text: "酷狗音乐", x: WIN.x + 20, y: WIN.y + 20, size: 18, color: [255, 255, 255] });
@@ -216,6 +219,16 @@ function create(opt = {}) {
       add({ kind: "text", text: st.modal.btn, x: px + pw / 2 - 45, y: py + 141, size: 15, color: [255, 255, 255] });
       add({ kind: "text", text: "×", x: px + pw - 34, y: py + 14, size: 18, color: [120, 120, 120], click: () => later(() => { st.modal = null; }) });
     }
+    // 点进搜索框以后，框正下方冒出热搜 / 搜索历史的下拉（opt.dropdown，真软件这样）：白底、细灰边，盖在下面的内容上；点里面的一项就搜它
+    if (opt.dropdown && st.focused && st.page !== "results" && !st.modal) {
+      st.ddShown++;
+      const bx = { x: WIN.x + 420, y: WIN.y + 13, w: 300, h: 34 }, dx = bx.x, dy = bx.y + bx.h + 6, dw = 380, dh = 270;   // 真酷狗的下拉差不多这么大（热搜 + 历史）
+      add({ kind: "panel", x: dx + 2, y: dy + 2, w: dw + 4, h: dh + 4, color: [205, 205, 205] });   // 影子
+      add({ kind: "panel", x: dx - 2, y: dy - 2, w: dw + 4, h: dh + 4, color: [170, 170, 170] });   // 边
+      add({ kind: "panel", x: dx, y: dy, w: dw, h: dh, color: [255, 255, 255], click: () => {} });
+      add({ kind: "text", text: "热门搜索", x: dx + 14, y: dy + 12, size: 13, color: [150, 150, 150] });
+      ["起风了", "海屿你", "稻香", "七里香", "搜索历史：夜曲"].forEach((t, i) => add({ kind: "text", text: i < 4 ? `${i + 1} ${t}` : t, x: dx + 14, y: dy + 46 + i * 42, size: 15, color: [30, 30, 30], click: () => { st.ddClicks++; later(() => { st.search = t.replace(/^搜索历史：/, ""); doSearch(); }); } }));
+    }
     const L3 = hoverFx(L), L4 = XF ? L3.map(xform) : L3;
     // 别的软件的通知盖在上面（屏幕坐标）：画在最上面
     if (st.cover) { const C = st.cover; L4.push({ kind: "panel", x: C.x, y: C.y, w: C.w, h: C.h, color: [40, 44, 52] }, { kind: "text", text: C.title + " 新消息", x: C.x + 14, y: C.y + 14, size: 14, color: [240, 240, 240] }); }
@@ -257,6 +270,22 @@ function create(opt = {}) {
     if (st.inputText) msgs.push({ me: true, text: st.inputText });
     st.inputText = ""; st.inputFiles = [];
   };
+  // 记事本：标题栏、菜单（文件 编辑 查看）、一整块白的正文区（和窗口一样白：没边、没字，世界引擎从画面上看不出是个东西）、状态栏
+  const NP_DOC = () => ({ x: WIN.x, y: WIN.y + 84, w: WIN.w, h: WIN.h - 84 - 30 });
+  function notepad(add) {
+    add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, color: [255, 255, 255] });
+    add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: 44, color: [236, 236, 236] });
+    add({ kind: "text", text: TITLE, x: WIN.x + 16, y: WIN.y + 14, size: 14, color: [30, 30, 30] });
+    ["文件", "编辑", "查看"].forEach((t, i) => add({ kind: "text", text: t, x: WIN.x + 16 + i * 60, y: WIN.y + 56, size: 14, color: [30, 30, 30], click: () => {} }));
+    const D = NP_DOC();
+    add({ kind: "panel", x: D.x, y: D.y, w: D.w, h: D.h, color: [255, 255, 255], doc: true, click: () => {} });
+    const lines = String(st.npText).split("\n");
+    lines.forEach((ln, i) => { if (ln) add({ kind: "text", text: ln, x: D.x + 14, y: D.y + 12 + i * 26, size: 16, color: [20, 20, 20] }); });
+    if (st.npFocus) { const last = lines[lines.length - 1] || ""; add({ kind: "panel", x: D.x + 14 + textW(last, 16) + 1, y: D.y + 10 + (lines.length - 1) * 26, w: 2, h: 20, color: [20, 20, 20] }); }   // 光标
+    add({ kind: "panel", x: WIN.x, y: WIN.y + WIN.h - 30, w: WIN.w, h: 30, color: [243, 243, 243] });
+    add({ kind: "text", text: `行 ${lines.length}，列 ${[...(lines[lines.length - 1] || "")].length + 1}`, x: WIN.x + 16, y: WIN.y + WIN.h - 22, size: 12, color: [80, 80, 80] });
+    add({ kind: "text", text: "UTF-8", x: WIN.x + WIN.w - 80, y: WIN.y + WIN.h - 22, size: 12, color: [80, 80, 80] });
+  }
   function wechat(add) {
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: WIN.w, h: WIN.h, color: [245, 245, 245] });
     add({ kind: "panel", x: WIN.x, y: WIN.y, w: 56, h: WIN.h, color: [46, 46, 46] });
@@ -395,6 +424,13 @@ function create(opt = {}) {
     if (WECHAT) { if (st.focusIn === "search") { st.wsearch = nv.slice(0, 20); st.listScroll = 0; } else st.inputText = nv; } else st.search = nv.slice(0, 30);
   }
   function key(vk) {
+    if (NOTEPAD) {   // 记事本：回车换行、退格、Ctrl+V 贴字（点进正文区以后才有用）
+      if (!st.npFocus) return;
+      if (vk === 13) later(() => { st.npText += "\n"; }, 20);
+      else if (vk === 8) later(() => { st.npText = st.npText.slice(0, -1); }, 20);
+      else if (st.ctrl && vk === 86 && st.clipText != null) { const t = st.clipText; later(() => { st.npText += t; }, 30); }
+      return;
+    }
     if (st.focused && st.ctrl && vk === 65) { st.sel = true; return; }                                       // Ctrl+A
     if (st.focused && st.ctrl && vk === 86 && st.clipText != null) { const t = st.clipText; later(() => edit((v) => v + t), 30); return; }   // Ctrl+V（字）
     if (st.focused && vk === 8) { later(() => edit((v) => v.slice(0, -1)), 20); return; }                     // 退格（全选着就是清空）
@@ -558,14 +594,22 @@ function create(opt = {}) {
     caps: async () => (opt.noCaps ? {} : { eye: true, ocr: !opt.noOcr, lang: "zh-Hans-CN", max: 10000 }),
     stream,
     ocr: async (rect, k) => ocr(rect, k),
-    uiFast: async () => { st.uia++; return { window: TITLE, app: opt.appName || (WECHAT ? "Weixin" : "KuGou"), items: opt.uiaItems || [] }; },
+    uiFast: async () => { st.uia++; return { window: TITLE, app: opt.appName || (WECHAT ? "Weixin" : NOTEPAD ? "Notepad" : "KuGou"), items: opt.uiaItems || [] }; },
+    // 大块的打字区（真驱动是 LgProbe.Editors：UI Automation 里能键盘聚焦、真能打字的 Document / Pane / Edit）：记事本报正文区；
+    //   opt.noEditors：问不到（老电脑、没编过）——世界之眼按窗口算出正文区；酷狗、微信没有
+    editors: async () => {
+      st.edCalls++;
+      if (!NOTEPAD || opt.noEditors) return opt.noEditors === "null" ? null : { items: [] };
+      const D = NP_DOC(), b = XF ? xform({ kind: "panel", ...D }) : D;
+      return { items: [{ type: "Document", cls: "RichEditD2DPT", name: "文本编辑器", focus: !!st.npFocus, rid: "42.7", box: { x: b.x / (SW - 1), y: b.y / (SH - 1), w: b.w / (SW - 1), h: b.h / (SH - 1) } }] };
+    },
     winRect: async () => ({ x: WP.x, y: WP.y, w: WP.w, h: WP.h, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH, id: 7, title: TITLE, self: false, max: st.wmax }),
     mask: async () => (opt.mindShown && st.mindNow ? [{ x: MB.x / SW, y: MB.y / SH, w: MB.w / SW, h: MB.h / SH }] : []),
     grab: async () => render(),
     aspect: () => SW / SH,
     // 窗口列表：主窗口（关到托盘里时 hidden，只有 all 才列出来）+ 单独弹出来的聊天窗口（opt.popouts，微信可以把一个聊天拖出来单独成窗）
     windows: async (o2) => {
-      const APP = opt.appName || (WECHAT ? "Weixin" : "KuGou"), pops = (opt.popouts || []).map((t, i) => ({ id: 20 + i, title: t, app: APP, active: st.activeWin === 20 + i, min: false, max: false, z: i + 1, fx: 0.62 + i * 0.03, fy: 0.2, fw: 0.3, fh: 0.55 }));
+      const APP = opt.appName || (WECHAT ? "Weixin" : NOTEPAD ? "Notepad" : "KuGou"), pops = (opt.popouts || []).map((t, i) => ({ id: 20 + i, title: t, app: APP, active: st.activeWin === 20 + i, min: false, max: false, z: i + 1, fx: 0.62 + i * 0.03, fy: 0.2, fw: 0.3, fh: 0.55 }));
       if (opt.running === false && !st.launched) return [];
       const main = { id: 7, title: TITLE, app: APP, active: !st.tray && (st.activeWin == null || st.activeWin === 7), min: !!st.wmin, max: st.wmax, z: 0, fx: WP.x / SW, fy: WP.y / SH, fw: WP.w / SW, fh: WP.h / SH, ...(st.tray ? { hidden: true } : {}) };
       // opt.other：旁边还开着别的软件的一个窗口（只有窗口、不画内容）；opt.thiefAfter = N：点完第 N 下它跳到最前面（抢走焦点）
@@ -586,7 +630,7 @@ function create(opt = {}) {
       flush(); const px = p.x * (SW - 1), py = p.y * (SH - 1), C = st.cover, inCov = !!C && px >= C.x && px <= C.x + C.w && py >= C.y && py <= C.y + C.h;
       let u = null;
       if (p.uia && !inCov) { const L = layout(); for (let i = L.length - 1; i >= 0; i--) { const w = L[i]; if (!w.uia) continue; const ww = w.kind === "text" ? textW(w.text, w.size) : w.w, hh = w.kind === "text" ? w.size : w.h; if (px >= w.x && px <= w.x + ww && py >= w.y && py <= w.y + hh) { u = { type: w.uia.type || "Button", name: w.uia.name || "", en: w.uia.en !== false, ...(w.uia.tg ? { tg: w.uia.tg() } : {}), pbox: { x: w.x / (SW - 1), y: w.y / (SH - 1), w: ww / (SW - 1), h: hh / (SH - 1) } }; break; } } }
-      return { hwnd: inCov ? 99 : 7, pid: inCov ? 4242 : 1000, fg: !inCov, fgSame: !inCov, top: inCov, title: inCov ? C.title : opt.appName || (WECHAT ? "微信" : "酷狗音乐"), cls: "", shape: shapeAt(st.cur), elev: opt.elevated ? -1 : 0, uipi: opt.elevated && !inCov ? 1 : 0, selfElev: 0, ...(p.uia ? { uia: u || { type: "Pane", name: "", en: true, pbox: null } } : {}) };
+      return { hwnd: inCov ? 99 : 7, pid: inCov ? 4242 : 1000, fg: !inCov, fgSame: !inCov, top: inCov, title: inCov ? C.title : opt.appName || TITLE, cls: "", shape: shapeAt(st.cur), elev: opt.elevated ? -1 : 0, uipi: opt.elevated && !inCov ? 1 : 0, selfElev: 0, ...(p.uia ? { uia: u || { type: "Pane", name: "", en: true, pbox: null } } : {}) };
     },
     uiaDo: async (p) => {
       st.uiaDos++; if (opt.elevated) return { ok: false, err: "denied" };
@@ -644,7 +688,7 @@ function create(opt = {}) {
         if (e.t === "down" && opt.noSendClick && e.via !== "post") { st.dropped++; continue; }   // 不认模拟点击的软件：移过去有反应，SendInput 的按下不认；投进窗口的认
         if (e.t === "down" && st.cover) { const C = st.cover, px = e.x * (SW - 1), py = e.y * (SH - 1); if (px >= C.x && px <= C.x + C.w && py >= C.y && py <= C.y + C.h) { st.coverClicks++; continue; } }   // 点到盖在上面的别的软件
         if (e.t === "down") downs.push({ px: e.x * (SW - 1), py: e.y * (SH - 1), ctrl: st.ctrl, shift: st.shift });   // 按下那一刻按着哪些修饰键（真软件就看这一刻）
-        else if (e.t === "text") { if (st.focused) { const s = garble(e.s); later(() => edit((v) => v + s), 30); } }
+        else if (e.t === "text") { if (NOTEPAD) { if (st.npFocus) { const s = garble(e.s); later(() => { st.npText += s; }, 30); } } else if (st.focused) { const s = garble(e.s); later(() => edit((v) => v + s), 30); } }
         else if (e.t === "wheel") { st.wheels++; wheel(e.d); }
         else if (e.t === "key" && e.vk === 17) st.ctrl = !!e.down;
         else if (e.t === "key" && e.vk === 16) st.shift = !!e.down;
@@ -657,6 +701,8 @@ function create(opt = {}) {
         if (opt.thiefAfter && st.clicks.length === opt.thiefAfter) later(() => { st.activeWin = 30; st.thief = (st.thief || 0) + 1; }, 20);
         const w = hit(d.px, d.py, downs.length > 1) || (downs.length > 1 ? hit(d.px, d.py, false) : null);
         if (st.focused && !(w && w.kind === "input")) st.focused = false;
+        // 记事本：点在正文区里就有光标（记下点在哪）；点到别处光标就没了
+        if (NOTEPAD) { const D = NP_DOC(), x = XF ? ux(d.px) : d.px, y = XF ? uy(d.py) : d.py, inDoc = x >= D.x && x <= D.x + D.w && y >= D.y && y <= D.y + D.h; st.npFocus = inDoc; st.npClicks.push({ x, y, inDoc, doc: { ...D } }); }
         if (st.menu && !(w && (w.menuItem || w.menuBtn))) st.menu = null;
         if (st.emoji && !(w && (w.popup || w.name === "表情"))) st.emoji = false;
         if (w) { const keep = { ctrl: st.ctrl, shift: st.shift }; st.ctrl = !!d.ctrl; st.shift = !!d.shift; try { (downs.length > 1 && w.dbl ? w.dbl : w.click)(); } finally { Object.assign(st, keep); } }

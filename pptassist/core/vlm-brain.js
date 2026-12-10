@@ -185,6 +185,8 @@ ${fr || "（没认出东西：只看图）"}
     // 弹窗那一行：在关弹窗那一层 → 只说怎么关；这一帧有（还算数的）弹窗 → 可以说先关；没有、或者刚认定那块不是弹窗 → 不许说关弹窗，做正事
     const modalLine = g.modal ? `这一层是关弹窗：点弹窗自己的关闭 / 取消 / 确定（写它的编号），或者 {"action":"keys","key":"esc"}；图上根本没有弹窗就回 {"action":"finished"}`
       : g.overlay && !g.noDismiss ? `有弹窗挡着、要先关掉：{"action":"dismiss_modal"}` : `这一帧没有弹窗：不要回 dismiss_modal，直接做正事`;
+    // 刚点的搜索框正下方冒出来的热搜 / 历史（世界之眼认成「搜索下拉联想框」）：不是弹窗，接着打字；要的那一项正好在里面也可以直接点
+    const ddLine = view && view.dropdown && !g.modal ? `\n搜索框下面弹出的是下拉联想（热搜 / 搜索历史），不是弹窗：接着打字就行；要的那一项正好在里面，也可以直接点它` : "";
     const prompt = prof.fmt === "lgstep" ? LGD.step.input({ goal: g.goal, frame: g.frame, history: hist })
       : `你在操作这台电脑。图是${region ? "锁定的那个软件窗口" : "整个屏幕"}的截图；「这一帧」是世界引擎从同一个画面认出来的东西：#编号是它给的（点编号最准），@(x,y) 是它在图上的位置（0～1000）。
 【目标】${g.goal}${g.expect ? `（做到：${g.expect}）` : ""}
@@ -196,7 +198,7 @@ ${clip(anchor(g.frame, view, region || { x: 0, y: 0, w: img0.w, h: img0.h })) ||
 拖：{"action":"drag","id":编号,"to":编号}　按键：{"action":"keys","key":"ctrl+a"}　滚动：{"action":"scroll","id":编号,"direction":"down"}　等一下：{"action":"wait"}
 打字：{"action":"type","id":框的编号,"text":"要打的字"}（先点进框才打得进去：写上框的编号，没点进去执行器先替你点）
 已经做到了：{"action":"finished","text":"要读的字（没有就空着）"}　做不到、要问人：{"action":"ask_user"}
-${modalLine}
+${modalLine}${ddLine}
 必须回一个具体动作，不要空着。不要解释。`;
     let r = await ask(img, prompt, pn + "|" + prompt + "|" + (view.sig || "") + cu.key, sz, region, prof.maxTok);
     if (r.code) return { code: r.code, why: r.why };

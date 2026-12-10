@@ -70,6 +70,22 @@ function fakeVlm(d) {
   fn.asked = asked; fn.regions = []; fn.watchImgs = [];
   return fn;
 }
+// 想得慢一点的假模型（每次 ms 毫秒）：借鼠标、接手这类按时间的测试用——过了开头的缓冲期，事情还没做完
+const slowVlm = (ms = 900) => (d2) => { const f = fakeVlm(d2); const g = async (...a) => { await new Promise((res) => setTimeout(res, ms)); return f(...a); }; g.asked = f.asked; g.regions = f.regions; g.watchImgs = f.watchImgs; return g; };
+// 记事本用的假模型：「这一帧」里有「#编号 文本编辑区」就往里打（o.noId：不说往哪打）；打进去了就说做完了；没有就等着（20 轮也找不到框就是没修好）
+function npVlm(d, o = {}) {
+  const asked = [];
+  const fn = async (imgs, prompt, opt = {}) => {
+    asked.push(prompt); fn.regions.push(opt.region || null);
+    const want = (sec(prompt, "目标").match(/「([^」]+)」/) || [])[1] || "";
+    if (want && d.st.npText.includes(want)) return JSON.stringify({ action: "finished", text: "" });
+    const m = /#(\d+) 文本编辑区/.exec(sec(prompt, "这一帧"));
+    if (!m) return JSON.stringify({ action: "wait" });
+    return JSON.stringify(o.noId ? { action: "type", text: want } : { action: "type", id: +m[1], text: want });
+  };
+  fn.asked = asked; fn.regions = []; fn.watchImgs = [];
+  return fn;
+}
 const mk = (opt = {}, po = {}) => { const d = FD.create({ mind: false, realSearch: true, glyphs: "line", rowHover: true, extraSongs: DUPS, ...opt }); const vlm = po.vlm === false ? null : typeof po.vlm === "function" ? po.vlm(d) : fakeVlm(d); const wd = tmp(); const pc = PC.create({ driver: d.drv, workdir: wd, rng: () => 0.5, sight: true, debugFind: false, ...(po.pc || {}) }); const T = pc.tools({ look: null, ...(vlm ? { vlm, vlmProfile: po.profile || "qwen3vl" } : {}) }); return { d, pc, vlm, wd, by: (n) => T.find((t) => t.name === n) }; };
 const PLAY = { goal: "在酷狗里放周杰伦唱的《晴天》，不要 Live 版", scope: "酷狗音乐", done_condition: "在放音乐 来自 酷狗音乐" };
 const onResults = async (d) => { d.st.search = "晴天"; d.st.page = "results"; d.st.results = [FD.SONGS[0], ...DUPS]; await d.waitIdle(); };
@@ -193,10 +209,11 @@ const onResults = async (d) => { d.st.search = "晴天"; d.st.page = "results"; 
     // 借鼠标（控制大屏开着）：做到一半老师动了鼠标——不是接手、不是在教，是借走鼠标：停在原地、世界之眼先不认画面、什么都不记；
     //   点「还给它」接着做完。连按两下 Esc 还是整个停下
     const lends = [];
-    const { d, pc, by } = mk({}, { pc: { borrowable: () => true, onLend: (on, ms) => lends.push([on, ms]) } });
+    const { d, pc, by } = mk({}, { pc: { borrowable: () => true, onLend: (on, ms) => lends.push([on, ms]) }, vlm: slowVlm(900) });
     // 开头的缓冲期（做完第一下、过 1.5 秒以前不认老师接手、不认借鼠标）过了以后才动鼠标
-    let fired = false; const orig = d.drv.intent, tj0 = Date.now();
-    d.drv.intent = (e) => { orig(e); if (!fired && e.op === "show" && Date.now() - tj0 > 1700) { fired = true; setTimeout(() => { d.user({ k: "m", x: 0.5, y: 0.5 }); d.user({ k: "m", x: 0.62, y: 0.6 }); }, 10); } };
+    //   （「做完第一下」：等到第二下要做的时候——第一下本身过了 1.7 秒才做的话，那时候还在缓冲期里）
+    let fired = false, shows = 0; const orig = d.drv.intent, tj0 = Date.now();
+    d.drv.intent = (e) => { orig(e); if (e.op === "show") shows++; if (!fired && e.op === "show" && shows >= 2 && Date.now() - tj0 > 1700) { fired = true; setTimeout(() => { d.user({ k: "m", x: 0.5, y: 0.5 }); d.user({ k: "m", x: 0.62, y: 0.6 }); }, 10); } };
     const job = by("pc_task").run(PLAY);
     for (let i = 0; i < 300 && !pc.lent(); i++) await new Promise((res) => setTimeout(res, 20));
     assert.ok(pc.lent() && lends.length === 1 && lends[0][0] === true, "老师一动：借走了鼠标（不是接手）：" + JSON.stringify(lends));
@@ -236,8 +253,8 @@ const onResults = async (d) => { d.st.search = "晴天"; d.st.page = "results"; 
     // 缓冲期过了以后真的接手：照停，说清楚是什么触发的；处理完标记清掉（模型想得慢一点，接手时事情还没做完）
     const slow = (d2) => { const f = fakeVlm(d2); const g = async (...a) => { await new Promise((res) => setTimeout(res, 900)); return f(...a); }; g.asked = f.asked; g.regions = f.regions; g.watchImgs = f.watchImgs; return g; };
     const x = mk({}, { vlm: slow });
-    let fired = false; const o2 = x.d.drv.intent, tj = Date.now();
-    x.d.drv.intent = (e) => { o2(e); if (!fired && e.op === "show" && Date.now() - tj > 1700) { fired = true; setTimeout(() => { x.d.user({ k: "m", x: 0.3, y: 0.3 }); x.d.user({ k: "m", x: 0.45, y: 0.4 }); }, 5); } };
+    let fired = false, shows = 0; const o2 = x.d.drv.intent, tj = Date.now();
+    x.d.drv.intent = (e) => { o2(e); if (e.op === "show") shows++; if (!fired && e.op === "show" && shows >= 2 && Date.now() - tj > 1700) { fired = true; setTimeout(() => { x.d.user({ k: "m", x: 0.3, y: 0.3 }); x.d.user({ k: "m", x: 0.45, y: 0.4 }); }, 5); } };
     const r1 = await x.by("pc_task").run(PLAY);
     assert.ok(!r1.ok && r1.failed && r1.failed.code === "INTERRUPTED" && r1.reason && r1.reason.trigger === "mouse_delta" && r1.reason.mouse_delta > 0.1 && "fg_hwnd_diff" in r1.reason, "真的接手：照停，触发原因写清楚：" + JSON.stringify(r1).slice(0, 600));
     assert.ok(!x.pc.hand().interrupted(), "处理完（等老师做完）接手标记就清掉了");
@@ -258,6 +275,53 @@ const onResults = async (d) => { d.st.search = "晴天"; d.st.page = "results"; 
     d.drv.input = inp;
     try { pc.stop(); } catch (e) {} try { d.drv.stream && d.drv.stream.stop(); } catch (e) {}
     ok("打的字被 Windows 拦下（管理员身份的软件）：马上停下照实说，不当成功接着打");
+  }
+  {
+    // 记事本（实测：跑了 20 轮找不到框）：正文区一整块白，世界引擎从画面上看不出是个东西——世界之眼问 UI Automation 要打字区，
+    //   这一帧里写成「#编号 文本编辑区」；模型往里打，执行器先替它点进去（空的点正中），打完核对
+    const NOTE = { goal: "在记事本里写「你好世界」", scope: "记事本", done_condition: "" };
+    for (const v of [{ name: "问得到打字区", opt: {}, po: {} }, { name: "问不到（老电脑、没编过）：按窗口算出正文区", opt: { noEditors: "null" }, po: {} }, { name: "模型没说往哪打", opt: {}, po: { noId: true } }]) {
+      const { d, pc, vlm, by } = mk({ app: "notepad", ...v.opt }, { vlm: (dd) => npVlm(dd, v.po) });
+      const t0 = Date.now();
+      const r = await by("pc_task").run(NOTE); await d.waitIdle();
+      const asks = vlm.asked.filter((p) => /【目标】在记事本里写/.test(p));
+      assert.ok(r.ok && d.st.npText === "你好世界", `${v.name}：打进去了：` + JSON.stringify({ ok: r.ok, failed: r.failed, acts: r.acts, text: d.st.npText, asks: asks.length, frame: sec(asks[0] || "", "这一帧").slice(0, 300) }));
+      assert.ok(/#\d+ 文本编辑区/.test(sec(asks[0] || "", "这一帧")), `${v.name}：第一次问模型，这一帧里就有文本编辑区：` + sec(asks[0] || "", "这一帧").slice(0, 300));
+      const inDoc = d.st.npClicks.filter((c) => c.inDoc);
+      assert.ok(inDoc.length >= 1 && d.st.npClicks.length <= 2, `${v.name}：先点进正文区（不在外面乱点）：` + JSON.stringify(d.st.npClicks));
+      const c0 = inDoc[0], D = c0.doc;
+      assert.ok(Math.abs(c0.x - (D.x + D.w / 2)) < D.w * 0.15 && Math.abs(c0.y - (D.y + D.h / 2)) < D.h * 0.2, `${v.name}：空白文档点的是正中：` + JSON.stringify(c0));
+      assert.ok(asks.length <= 4, `${v.name}：问了 ${asks.length} 次（以前 20 轮都找不到框）`);
+      assert.ok(v.opt.noEditors ? d.st.edCalls >= 1 : d.st.edCalls >= 1 && d.st.edCalls <= 6, `${v.name}：问了 ${d.st.edCalls} 次打字区`);
+      try { pc.stop(); } catch (e) {} try { d.drv.stream && d.drv.stream.stop(); } catch (e) {}
+      ok(`记事本 · ${v.name}：这一帧里有「#编号 文本编辑区」，先点正文区正中再打字，${r.acts.length} 下、问了模型 ${asks.length} 次、${Date.now() - t0} 毫秒写好`);
+    }
+    // 酷狗：问打字区只问一次（换了窗口才再问），一个也不报——整个软件的底不当文本编辑区
+    const { d, pc, vlm, by } = mk();
+    const r = await by("pc_task").run(PLAY); await d.waitIdle();
+    assert.ok(r.ok && d.st.edCalls <= 2 && !vlm.asked.some((p) => /文本编辑区/.test(sec(p, "这一帧"))), "酷狗：没有文本编辑区、只问了 " + d.st.edCalls + " 次");
+    try { pc.stop(); } catch (e) {} try { d.drv.stream && d.drv.stream.stop(); } catch (e) {}
+    ok("酷狗：打字区只问 " + d.st.edCalls + " 次、一个也不报（自己画界面的软件，整个底不当文本编辑区）");
+  }
+  {
+    // 酷狗搜索框的热搜下拉（实测被当成弹窗）：上边紧贴（差不到 20 像素）刚点过的输入框下边的新浮层——一律是「搜索下拉联想框」，不进关弹窗那一层
+    const { d, pc, vlm, by } = mk({ dropdown: true });
+    const t0 = Date.now(), seen = [];
+    const E0 = () => pc.eye();
+    const iv = setInterval(() => { try { const v = E0().view(); if (v.dropdown || v.overlay) seen.push({ dd: !!v.dropdown, ov: !!v.overlay, ddBox: v.dropdown && v.dropdown.box }); } catch (e) {} }, 25);
+    const r = await by("pc_task").run(PLAY); await d.waitIdle(); clearInterval(iv);
+    assert.ok(r.ok && d.st.playing && d.st.playing[1] === "周杰伦", "放对了歌：" + JSON.stringify({ ok: r.ok, failed: r.failed, acts: r.acts }));
+    assert.ok(d.st.ddShown > 0 && seen.some((x) => x.dd), "热搜下拉画出来了，世界之眼认成了搜索下拉联想框：" + JSON.stringify(seen.slice(0, 4)));
+    assert.ok(!seen.some((x) => x.ov), "一次都没当成弹窗：" + JSON.stringify(seen.filter((x) => x.ov).slice(0, 3)));
+    const asks = vlm.asked.filter((p) => /【目标】在酷狗里放/.test(p));
+    assert.ok(!asks.some((p) => /有弹窗|dismiss_modal"\}$|这一层是关弹窗/.test(p.split("必须回")[0]) && /有弹窗挡着/.test(p)), "没让模型去关弹窗");
+    assert.ok(asks.some((p) => /下拉联想/.test(sec(p, "这一帧"))) && asks.some((p) => /搜索框下面弹出的是下拉联想/.test(p)), "这一帧和提示里都写着：搜索框下面是下拉联想、不是弹窗");
+    assert.ok(!r.acts.some((a) => /关弹窗|esc/i.test(a)) && !d.st.ddClicks, "没去关它，也没误点里面的热搜：" + JSON.stringify(r.acts));
+    // 规则本身：上边离输入框下边不到 20 像素、横着对得上
+    const E = pc.eye(), ib = { x: 520, y: 113, w: 300, h: 34 };
+    assert.ok(E._hangsUnder({ x: 520, y: 153, w: 320, h: 190 }, ib) && E._hangsUnder({ x: 500, y: 140, w: 360, h: 200 }, ib) && !E._hangsUnder({ x: 520, y: 175, w: 320, h: 190 }, ib) && !E._hangsUnder({ x: 900, y: 150, w: 300, h: 200 }, ib), "差不到 20 像素、横着对得上才算");
+    try { pc.stop(); } catch (e) {} try { d.drv.stream && d.drv.stream.stop(); } catch (e) {}
+    ok(`酷狗热搜下拉：紧贴刚点的搜索框下边冒出来，认成「搜索下拉联想框」（不当弹窗、不去关、不误点），${r.acts.length} 下放对了歌（${Date.now() - t0} 毫秒）`);
   }
   {
     // 弹窗：贴着窗口下边、横着占满的一条（播放栏），慧眼按经验「以前见过」还原的罩子，都不算弹窗

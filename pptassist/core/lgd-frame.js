@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.5.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.6.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // 感官压缩：世界引擎的一帧（lg.world/1）→ 几十行字典词。
 //   本机小模型的「这一帧」、找不到时交给云端的页面、微调样本里的画面描述，都是这一种写法：
 //     窗口「酷狗音乐」（KuGou.exe）· 有弹窗盖在上面
@@ -18,10 +18,10 @@ function elemOf(e) {
   for (const w of (C.elements && C.elements.words) || []) { const r = w.world || {}; if (!e.role && (r.kind || []).includes(e.kind)) return [].concat(w.cn)[0]; }
   return KIND[e.kind] || e.kind || "东西";
 }
-const BOXY = new Set(["input", "listitem", "card", "menuitem"]);
+const BOXY = new Set(["input", "editor", "listitem", "card", "menuitem"]);
 // 一行里的字全是灰的：这一行就是灰的（一行写一句，状态也算这一行的）
 function kidsGray(e, I) { const ts = []; const walk = (id, d) => { if (d > 6) return; for (const c of I.kids.get(id) || []) { if (c.kind === "text") ts.push(c); walk(c.id, d + 1); } }; walk(e.id, 0); return ts.length > 0 && ts.every((t) => t.state && t.state.disabled); }
-const statesOf = (e, I, ctx) => { const st = SHOW.filter((id) => { try { return S.stateOk(e, id, I, ctx || {}); } catch (x) { return false; } }); if (BOXY.has(e.role) && e.role !== "input" && !st.includes("disabled") && kidsGray(e, I)) st.unshift("disabled"); return st; };
+const statesOf = (e, I, ctx) => { const st = SHOW.filter((id) => { try { return S.stateOk(e, id, I, ctx || {}); } catch (x) { return false; } }); if (BOXY.has(e.role) && !S.isInput(e) && !st.includes("disabled") && kidsGray(e, I)) st.unshift("disabled"); return st; };
 // 一个东西用字典词怎么说（经验按它记）：元素 + 状态词，不带字、不带软件——换个软件，一样的「灰的行」还是「行 灰的」
 function keyOf(e, I, ctx) { const st = statesOf(e, I, ctx).filter((s) => s !== "focused" && s !== "playing"); return elemOf(e) + (st.length ? " " + st.map(stName).join(" ") : ""); }
 function pickWin(view, within) {
@@ -43,6 +43,8 @@ function frame(view, o = {}) {
   const hung = !!win && I.ents.some((e) => e.kind !== "window" && under(e, win.id));
   const inWin = (e) => !win || (hung ? under(e, win.id) : S.ptIn(S.mid(e.box), win.box, 0));
   const ov = view.overlay || null, inOv = (e) => !!ov && S.ptIn(S.mid(e.box), ov, 0);
+  // 2.6 起：刚点的输入框正下方冒出来的一块（热搜、搜索历史）——执行的一方认成「搜索下拉联想框」（view.dropdown），不是弹窗
+  const dd = view.dropdown && view.dropdown.box ? view.dropdown : null, inDd = (e) => !!dd && e.id !== dd.id && S.ptIn(S.mid(e.box), dd.box, 0);
   const ctx = { grayOf: o.grayOf, focusOf: o.focusOf, inAd: o.inAd };
   const items = [];
   // 装在一行、一个框里的字算这一行、这个框的（一行写一句，不拆开）：往上找祖先，O(n·深度)
@@ -50,7 +52,7 @@ function frame(view, o = {}) {
   const ents = I.ents.filter((e) => e.kind !== "window" && e.kind !== "cursor" && inWin(e) && !inBoxy(e)).sort(S.reading);
   for (const e of ents) {
     let label = "";
-    if (e.role === "input") {
+    if (S.isInput(e)) {
       // 框里的字：只算字（不算框里的放大镜）；灰色的提示字不算内容
       const ts = []; const walk = (id, d) => { if (d > 4) return; for (const c of (I.kids.get(id) || []).slice().sort(S.reading)) { if (c.kind === "text" && c.role !== "placeholder" && c.text && c.text.value) ts.push(c.text.value); walk(c.id, d + 1); } }; walk(e.id, 0);
       label = ts.join("").trim(); if (label && o.maskInputs) label = `<${[...label].length} 字>`;
@@ -65,11 +67,12 @@ function frame(view, o = {}) {
     }
     else continue;
     const st = statesOf(e, I, ctx), les = lessonOf(keyOf(e, I, ctx), o.facts);
-    items.push({ e, ov: inOv(e), s: `#${e.id} ${elemOf(e)}${label ? `「${String(label).slice(0, 40)}」` : ""}${st.length ? " " + st.map(stName).join(" ") : ""}${inOv(e) ? "（弹窗里）" : ""}${les ? `（${les}）` : ""}` });
+    items.push({ e, ov: inOv(e), s: `#${e.id} ${elemOf(e)}${label ? `「${String(label).slice(0, 40)}」` : ""}${st.length ? " " + st.map(stName).join(" ") : ""}${inOv(e) ? "（弹窗里）" : inDd(e) ? "（下拉联想里）" : ""}${les ? `（${les}）` : ""}` });
   }
   // 弹窗里的放前面（挡在最上面，先看它）
   items.sort((p, q) => (q.ov ? 1 : 0) - (p.ov ? 1 : 0));
-  const head = win ? `窗口「${String(win.name || "").slice(0, 40)}」${win.ext && win.ext.app ? `（${win.ext.app}）` : ""}${ov ? " · 有弹窗盖在上面" : ""}` : ov ? "有弹窗盖在上面" : "（没有窗口）";
+  const ddNote = dd ? " · 搜索框下面弹出了下拉联想（热搜 / 搜索历史，不是弹窗）" : "";
+  const head = win ? `窗口「${String(win.name || "").slice(0, 40)}」${win.ext && win.ext.app ? `（${win.ext.app}）` : ""}${ov ? " · 有弹窗盖在上面" : ddNote}` : ov ? "有弹窗盖在上面" : ddNote ? ddNote.slice(3) : "（没有窗口）";
   const out = [head]; let n = head.length;
   for (let i = 0; i < items.length; i++) { if (out.length > max || n + items[i].s.length > maxChars) { out.push(`…（还有 ${items.length - i} 个）`); break; } out.push(items[i].s); n += items[i].s.length + 1; }
   return out.join("\n");

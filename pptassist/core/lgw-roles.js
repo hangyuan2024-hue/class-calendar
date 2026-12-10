@@ -1,4 +1,4 @@
-// 世界引擎 lg-world 1.2.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 世界引擎 lg-world 1.3.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 "use strict";
 // 作用：从结构推这个东西是干什么的（按钮、输入框、开关、勾选框、进度条、列表项、标题、侧栏……）。
 // 只看形状、颜色、大小、谁装着谁、和兄弟怎么排——这些规则对绝大多数界面成立，认不准的留给无障碍信息或识别器覆盖：
@@ -20,7 +20,7 @@ function inferRoles(list, byId, screen) {
   };
   for (const e of list) {
     const ch = kids.get(e.id) || [], b = e.box, par = byId.get(e.parent);
-    if (e.kind === "line") { set(e, b.w <= 3 && b.h <= 40 && par && par.role === "input" ? "caret" : "separator", 0.8); continue; }
+    if (e.kind === "line") { set(e, b.w <= 3 && b.h <= 40 && par && (par.role === "input" || par.role === "editor") ? "caret" : "separator", 0.8); continue; }
     if (e.kind === "control") {
       if (!e.style || !e.style.fill) continue;              // 只有无障碍信息、没看到样子的：作用以无障碍树为准
       const st = e.style || {}, tx = ch.filter((c) => c.kind === "text"), ic = ch.filter((c) => c.kind === "icon");

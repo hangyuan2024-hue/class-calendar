@@ -184,9 +184,52 @@ function create(o = {}) {
     const W = eng.world();
     const win = W.entities.find((e) => e.kind === "window" && e.state && e.state.focused) || null;
     const ov = overlay(W, win);
-    // pending：识别器还有几块字没认完（执行器等它认完、这一帧看清了再问小模型）
-    vMemo = { entities: W.entities, screen: W.screen, sounds: W.sounds, cursor: cur, win, overlay: ov, sig: sigOf(W, win, ov), pending: (W.stats && W.stats.pending) || 0 };
+    if (edWant(win)) edRefresh(win).catch(() => {});
+    // pending：识别器还有几块字没认完（执行器等它认完、这一帧看清了再问小模型）；这个窗口的打字区第一次还没问回来也算
+    vMemo = { entities: W.entities, screen: W.screen, sounds: W.sounds, cursor: cur, win, overlay: ov, ...(ddNow ? { dropdown: ddNow } : {}), sig: sigOf(W, win, ov), pending: ((W.stats && W.stats.pending) || 0) + (ED.first ? 1 : 0) };
     return { ...vMemo };
+  }
+  // ---------- 大块的打字区（lg-world 1.3 的 editor）：记事本的正文一整块白、没边没字，世界引擎从画面上看不出是个东西，模型就找不到往哪打字 ----------
+  //   有事在做（pc_task 开着）时问驱动的 UI Automation（能键盘聚焦、够大、真能打字的 Document / Pane / Edit），按无障碍旁路信息（组 editors）交给世界引擎，
+  //   这一帧里就有「#编号 文本编辑区」。换了窗口马上问（第一次问回来以前执行器先等着）；有打字区的窗口动了手以后最多 1.5 秒再问一次（焦点、位置跟着变），
+  //   没有的 20 秒才再问；超时的这次任务里不再问。问不到的记事本：按窗口算出正文区（菜单下面、状态栏上面），点正中就能打字
+  const ED = { busy: false, first: false, byWin: new Map() };
+  const NOTEPAD = /^notepad(\.exe)?$/i, MENU_W = /^(文件|编辑|查看|格式|帮助|File|Edit|View|Format|Help)$/, STATUS_W = /^(行\s*\d+|列\s*\d+|Ln\s*\d+|Col\s*\d+|UTF-?8.*|Windows\s*\(CRLF\)|Unix\s*\(LF\)|\d{2,3}\s*%)/i;
+  function edWant(win) {
+    if (!eng || !win || !win.ext || win.ext.os == null || inUse <= 0 || ED.busy) return false;
+    const s = ED.byWin.get(String(win.ext.os));
+    if (!s) return true;
+    if (s.off) return false;
+    const age = now() - s.at;
+    return s.n > 0 ? (actAt > s.at && age >= 1500) || age >= 10000 : actAt > s.at && age >= 20000;
+  }
+  async function edRefresh(win) {
+    const k = String(win.ext.os), app = String(win.ext.app || "").trim();
+    ED.busy = true; ED.first = !ED.byWin.has(k);
+    let items = null, slow = false;
+    try { const r = drv.editors ? await drv.editors({ hwnd: Number(win.ext.os) || 0, ms: 800 }) : null; if (r && Array.isArray(r.items)) items = r.items; slow = !!(r && r.timeout); } catch (e) { items = null; }
+    ED.busy = false; ED.first = false;
+    if (!eng) return;
+    const W = eng.world(), sw = Math.max(1, ((W.screen && W.screen.w) || 1920) - 1), sh = Math.max(1, ((W.screen && W.screen.h) || 1080) - 1);
+    const wNow = W.entities.find((e) => e.kind === "window" && e.ext && String(e.ext.os) === k) || win;
+    const nodes = (items || []).filter((it) => it && it.box && it.box.w > 0 && it.box.h > 0).slice(0, 4).map((it, i) => ({
+      id: "uia:" + (it.rid || k + "." + i), role: "editor", name: "文本编辑区", own: true, state: { focused: !!it.focus },
+      box: { x: Math.round(it.box.x * sw), y: Math.round(it.box.y * sh), w: Math.round(it.box.w * sw), h: Math.round(it.box.h * sh) } }));
+    // 记事本兜底：问不到（没有这个本事、超时、没报）——按窗口算出正文区
+    if (!nodes.length && NOTEPAD.test(app)) { const b = npDoc(W, wNow); if (b) nodes.push({ id: "np:" + k, role: "editor", name: "文本编辑区", own: true, box: b, state: { focused: false } }); }
+    ED.byWin.set(k, { at: now(), n: nodes.length, off: slow && !nodes.length });
+    if (ED.byWin.size > 50) ED.byWin.delete(ED.byWin.keys().next().value);
+    try { eng.hint({ kind: "a11y", group: "editors", nodes, t: now() }); } catch (e) { log("世界之眼：打字区没交上：" + String(e.message || e).slice(0, 60)); }
+    dirtyV(); wake();
+  }
+  // 记事本的正文区：菜单那一行（文件 编辑 查看）下面、状态栏（行 1，列 1 · UTF-8）上面；认不出就按窗口留出顶上一成、底下半成
+  function npDoc(W, win) {
+    const b = win && win.box; if (!b || b.w < 200 || b.h < 150) return null;
+    const ts = W.entities.filter((e) => e.kind === "text" && e.box && e.text && e.text.value && e.box.x >= b.x - 2 && e.box.x + e.box.w <= b.x + b.w + 2 && e.box.y >= b.y - 2 && e.box.y + e.box.h <= b.y + b.h + 2);
+    const menu = ts.filter((e) => MENU_W.test(String(e.text.value).trim()) && e.box.y < b.y + b.h * 0.3), stat = ts.filter((e) => STATUS_W.test(String(e.text.value).trim()) && e.box.y > b.y + b.h * 0.75);
+    const top = menu.length ? Math.max(...menu.map((e) => e.box.y + e.box.h)) + 8 : b.y + Math.round(Math.min(b.h * 0.12, 110));
+    const bot = stat.length ? Math.min(...stat.map((e) => e.box.y)) - 6 : b.y + b.h - Math.round(Math.min(b.h * 0.06, 40));
+    return bot - top >= 60 ? { x: b.x + 2, y: top, w: b.w - 4, h: bot - top } : null;
   }
   // 这一屏「内容」的指纹：只看有哪些字、大概在哪（8 像素一格）、哪个窗口在前、有没有弹窗——
   //   鼠标挪动、悬停变色、识别器补认都不改它：同一屏、同一个问题只问一次模型，答案也一样
@@ -199,6 +242,19 @@ function create(o = {}) {
   }
   // 盖在最上面的那一块：动手以后冒出来、比旁边都高一层、不太大也不太小的一块底（弹窗、菜单）；慧眼认出的罩子优先
   let actAt = 0;
+  // 搜索下拉联想框：刚点的输入框正下方冒出来的一块（热搜、搜索历史）——上边紧贴（差不到 20 像素）刚点过的输入框下边、横着和它对得上。
+  //   一律认成「搜索下拉联想框」（view.dropdown），不算弹窗、也不算广告：实测酷狗点了搜索框，热搜下拉被当成弹窗，执行器去关它
+  let lastClick = null, ddNow = null;
+  function clickedInput(W) {
+    if (!lastClick || lastClick.t < actAt - 50) return null;   // 最后一下不是点击
+    const byId = new Map(W.entities.map((e) => [e.id, e]));
+    const typey = (e) => !!e && !!e.box && (e.role === "input" || e.role === "editor" || (e.kind === "control" && e.box.w >= e.box.h * 3 && e.box.h <= 64));
+    for (let p = lastClick.id != null ? byId.get(lastClick.id) : null, k = 0; p && k < 6; p = byId.get(p.parent), k++) if (typey(p)) return p;
+    const L = lastClick, at = W.entities.filter((e) => typey(e) && L.x >= e.box.x - 2 && L.x <= e.box.x + e.box.w + 2 && L.y >= e.box.y - 2 && L.y <= e.box.y + e.box.h + 2).sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h)[0];
+    if (at) return at;
+    return L.box && L.box.w >= L.box.h * 2.5 && L.box.h <= 64 ? { id: L.id != null ? L.id : null, box: L.box } : null;
+  }
+  const hangsUnder = (b, ib) => !!b && !!ib && Math.abs(b.y - (ib.y + ib.h)) < 20 && b.x < ib.x + ib.w && ib.x < b.x + b.w;
   // 贴着窗口上边或下边、横着几乎占满整个窗口的一条（酷狗底下的播放栏、顶上的标题栏 / 搜索栏），或者贴着三条边的一大块：
   //   是软件本来的样子，不是弹窗——实测酷狗被认成「有弹窗」，执行器一上来就死磕关弹窗
   const barLike = (b, sc) => {
@@ -209,13 +265,19 @@ function create(o = {}) {
   };
   function overlay(W, win) {
     const scope = win ? win.box : { x: 0, y: 0, w: W.screen.w, h: W.screen.h };
+    const inp = clickedInput(W), ib = inp ? inp.box : null;
+    ddNow = null;
     // 慧眼（老的那条）认出的罩子：只认这一眼真看到变暗的（按经验「以前见过」还原的不认——记错了就每次都当有弹窗）；那块弹出来的框优先
     try {
       const s = o.sight && o.sight(); const ov2 = s && s.overlay ? s.overlay() : null;
       const r = ov2 && !ov2.learned ? ov2.panel || ov2.rect || ov2.box : null;
-      if (r && r.w > 0 && !barLike(r, scope)) return r;
+      if (r && r.w > 0 && !barLike(r, scope)) { if (hangsUnder(r, ib)) ddNow = { box: { ...r }, id: null, of: inp.id != null ? inp.id : null }; else return r; }
     } catch (e) {}
-    const cands = W.entities.filter((e) => (e.kind === "panel" || e.kind === "window") && e !== win && e.born != null && e.born >= actAt - 50 && actAt > 0 && e.box.w * e.box.h >= scope.w * scope.h * 0.03 && e.box.w * e.box.h <= scope.w * scope.h * 0.7 && !barLike(e.box, scope));
+    const cands0 = W.entities.filter((e) => (e.kind === "panel" || e.kind === "window") && e !== win && e.born != null && e.born >= actAt - 50 && actAt > 0 && e.box.w * e.box.h >= scope.w * scope.h * 0.03 && e.box.w * e.box.h <= scope.w * scope.h * 0.7 && !barLike(e.box, scope));
+    // 刚点的输入框正下方的：搜索下拉联想框，一律不算弹窗
+    const dds = ib ? cands0.filter((c) => hangsUnder(c.box, ib)) : [];
+    if (dds.length) { const d = dds.slice().sort((a, b) => (b.z || 0) - (a.z || 0) || b.born - a.born)[0]; ddNow = { box: { ...d.box }, id: d.id, of: inp.id != null ? inp.id : null }; }
+    const cands = cands0.filter((c) => !dds.includes(c) && !(ddNow && c.box.x >= ddNow.box.x - 2 && c.box.y >= ddNow.box.y - 2 && c.box.x + c.box.w <= ddNow.box.x + ddNow.box.w + 2 && c.box.y + c.box.h <= ddNow.box.y + ddNow.box.h + 2));
     if (!cands.length) return null;
     // 真的弹窗、菜单是「盖在」原来就有的东西上面的：底下压着动手之前就在的东西、层级比它们高。整页换掉（搜索结果出来）不算弹窗
     const byId = new Map(W.entities.map((e) => [e.id, e]));
@@ -232,9 +294,13 @@ function create(o = {}) {
     pops.sort((a, b) => (b.z || 0) - (a.z || 0) || b.born - a.born);
     return pops[0].box;
   }
-  function act(a) { actAt = now(); touch(); dirtyV(); try { return eng ? eng.act({ ...a, t: now() }) : null; } catch (e) { return null; } }
-  // 一件新的事开始：「动手以后冒出来的」从这件事自己的第一下算（上一件最后一下之后冒出来的——切到酷狗、重画一遍——不算弹窗）
-  function taskStart() { actAt = 0; dirtyV(); }
+  function act(a) {
+    actAt = now(); touch(); dirtyV();
+    lastClick = a && a.kind === "click" ? { x: +a.x, y: +a.y, id: a.target != null ? a.target : null, box: a.box || null, t: actAt } : null;
+    try { return eng ? eng.act({ ...a, t: now() }) : null; } catch (e) { return null; }
+  }
+  // 一件新的事开始：「动手以后冒出来的」从这件事自己的第一下算（上一件最后一下之后冒出来的——切到酷狗、重画一遍——不算弹窗）；打字区重新问
+  function taskStart() { actAt = 0; lastClick = null; ddNow = null; ED.byWin.clear(); dirtyV(); }
   function since(t0) { return changes.filter((c) => c.t >= t0); }
   function wait(ms) { return new Promise((res) => { const t = setTimeout(done, Math.max(1, ms)); function done() { clearTimeout(t); waiters.delete(done); res(); } waiters.add(done); }); }
   // 认识的东西：字比同一行、同一列的淡很多 = 灰的；带「广告」角标的那一块里 = 广告
@@ -246,12 +312,14 @@ function create(o = {}) {
     const W = eng ? eng.world() : { entities: [] };
     return W.entities.some((q2) => q2 !== e && q2.style && q2.style.ink && q2.style.fill && Math.abs((q2.box.y + q2.box.h / 2) - (e.box.y + e.box.h / 2)) < 200 && Math.abs(q2.box.x - e.box.x) < 30 && Math.abs(lum(q2.style.ink) - lum(q2.style.fill)) >= 150);
   }
+  // 搜索下拉联想框本身不当广告的「底」（里面带「广告」角标的那一行才是广告）
+  const isDd = (b) => !!ddNow && Math.abs(b.x - ddNow.box.x) <= 4 && Math.abs(b.y - ddNow.box.y) <= 4 && Math.abs(b.w - ddNow.box.w) <= 8 && Math.abs(b.h - ddNow.box.h) <= 8;
   function adBoxes() {
     if (!eng) return [];
     const W = eng.world(), out = [];
     for (const t of W.entities) {
       const s = String((t.text && t.text.value) || "").trim(); if (!AD_RE.test(s) || t.box.h > 24) continue;
-      const host = W.entities.filter((p) => (p.kind === "panel" || p.kind === "control" || p.kind === "image") && p.box.w > t.box.w * 3 && t.box.x >= p.box.x - 2 && t.box.y >= p.box.y - 2 && t.box.x + t.box.w <= p.box.x + p.box.w + 2 && t.box.y + t.box.h <= p.box.y + p.box.h + 2 && (t.box.y - p.box.y < 30 || p.box.y + p.box.h - t.box.y < 30)).sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h)[0];
+      const host = W.entities.filter((p) => (p.kind === "panel" || p.kind === "control" || p.kind === "image") && !isDd(p.box) && p.box.w > t.box.w * 3 && t.box.x >= p.box.x - 2 && t.box.y >= p.box.y - 2 && t.box.x + t.box.w <= p.box.x + p.box.w + 2 && t.box.y + t.box.h <= p.box.y + p.box.h + 2 && (t.box.y - p.box.y < 30 || p.box.y + p.box.h - t.box.y < 30)).sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h)[0];
       if (host) out.push(host.box);
     }
     return out;
@@ -289,7 +357,7 @@ function create(o = {}) {
     return { img: g, n: ks.length, t: ks.map((k) => k.t), cuts: ks.map((k) => !!k.cut) };
   }
   return {
-    start, stop, view, act, since, wait, grayOf, inAd, iconOf, live: () => on, freshWindows, focused, streams, streamGrid, image, screen, hold, held: () => held, taskStart, use, _barLike: barLike,
+    start, stop, view, act, since, wait, grayOf, inAd, iconOf, live: () => on, freshWindows, focused, streams, streamGrid, image, screen, hold, held: () => held, taskStart, use, _barLike: barLike, _hangsUnder: hangsUnder, _npDoc: npDoc,
     engine: () => eng, get: (id) => (eng ? eng.get(id) : null), settle: (o2) => (eng ? eng.settle(o2) : Promise.resolve({ changed: false })),
     stats: () => ({ ...stat, avgMs: stat.frames ? Math.round((stat.ms / stat.frames) * 10) / 10 : 0, ocrAvgMs: stat.ocrCalls ? Math.round(stat.ocrMs / stat.ocrCalls) : 0, modelAvgMs: stat.model ? Math.round(stat.modelMs / stat.model) : 0, winAvgMs: stat.winCalls ? Math.round(stat.winMs / stat.winCalls) : 0, fps, entities: eng ? eng.stats().entities : 0, pending: eng ? eng.stats().pending : 0 }),
   };

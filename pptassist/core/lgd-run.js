@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.5.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.6.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // lg.dict/2 参考执行器：实时状态机（不是步骤列表）。
 //   云端只给任务 { goal, scope, done_condition }。本机每 30 毫秒一拍，跑一遍 OODA：
 //     Observe  取世界引擎最新的一帧（lg.world/1 快照）
@@ -134,7 +134,7 @@ async function run(input, env, opt = {}) {
       case "becomes": { const r = await find(c.target, w); if (!r.ok || r.id == null) return false; const I = S.index(w), e = I.byId.get(r.id); return !!e && S.stateOk(e, c.state, I, {}); }
       case "value": { const r = await find(c.target, w); const e = r.ok && r.id != null ? S.index(w).byId.get(r.id) : null; if (!e || e.value == null) return false; const v = e.value; return c.op === "<=" ? v <= c.value : c.op === "<" ? v < c.value : c.op === ">" ? v > c.value : c.op === "=" ? Math.abs(v - c.value) < 0.02 : v >= c.value; }
       case "overlay": return !!w.overlay;
-      case "focused": { const I = S.index(w); if (c.target) { const r = await find(c.target, w); const e = r.ok && r.id != null ? I.byId.get(r.id) : null; return !!e && S.focused(e, I, {}); } return I.ents.some((e) => (e.state && e.state.focused && e.role === "input") || e.role === "caret"); }
+      case "focused": { const I = S.index(w); if (c.target) { const r = await find(c.target, w); const e = r.ok && r.id != null ? I.byId.get(r.id) : null; return !!e && S.focused(e, I, {}); } return I.ents.some((e) => (e.state && e.state.focused && S.isInput(e)) || e.role === "caret"); }
       case "sound": case "silent": case "music": {
         const want = c.app ? V.norm(String(c.app).replace(/\.exe$/i, "")) : null;
         // 声音的来源是进程名（KuGou.exe），条件里写的是软件名（酷狗音乐）：看世界里标题含这个名字的窗口是哪个进程——不用查表
@@ -270,10 +270,10 @@ async function run(input, env, opt = {}) {
     }
     return null;
   }
-  // 这一帧里只有一个输入框（世界引擎认成 input 的）：模型没说往哪打时就是它
+  // 这一帧里只有一个能打字的（世界引擎认成 input 的输入框，或者 editor 文本编辑区）：模型没说往哪打时就是它
   function onlyInput(w) {
     const sb = scopeBox(w);
-    const ins = (w.entities || []).filter((e) => e.role === "input" && e.box && (!sb || inB({ x: e.box.x + e.box.w / 2, y: e.box.y + e.box.h / 2 }, sb, 0)));
+    const ins = (w.entities || []).filter((e) => S.isInput(e) && e.box && (!sb || inB({ x: e.box.x + e.box.w / 2, y: e.box.y + e.box.h / 2 }, sb, 0)));
     return ins.length === 1 ? ins[0] : null;
   }
   function typeTarget(a, w, I) {

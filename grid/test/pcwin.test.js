@@ -375,6 +375,10 @@ const ok = (m) => console.log("✓ " + m);
     if (ev.indexOf("GetMasterVolumeLevelScalar") !== 6 || ev.indexOf("GetMute") !== 12) bad.push("IAudioEndpointVolume 顺序不对：" + ev);
     assert.deepEqual(bad, [], bad.join("\n"));
     assert.ok(/'probe'   \{ if \(\$script:LgProbeOk\)/.test(ps) && /'audio'   \{ if \(\$script:LgEarOk\)/.test(ps) && /"probe":' \+ \$pb \+ ',"ear":' \+ \$er/.test(ps), "命令和本事都接上了");
+    // 打字区（记事本的正文）：命令接上了；只要能键盘聚焦、够大、有能打字的证据的 Document / Pane / Edit（自己画界面的软件整个底不算）
+    { const ed = P.PROBE.slice(P.PROBE.indexOf("public static string Editors("));
+      assert.ok(/'editors' \{ if \(\$script:LgProbeOk\) \{ Reply \$q\.id \$true \(\[LgProbe\]::Editors\(\[long\]\$q\.hwnd, \[int\]\$q\.ms\)\)/.test(ps), "editors 命令接上了");
+      assert.ok(/IsKeyboardFocusableProperty, true/.test(ed) && /ControlType\.Document/.test(ed) && /ControlType\.Pane/.test(ed) && /if \(!writable && !editCls\) continue;/.test(ed) && /th\.Join\(/.test(ed), "能键盘聚焦的 Document / Pane / Edit、要有能打字的证据、有时限"); }
     assert.ok(!/麦克风|eCapture|GetDefaultAudioEndpoint\(1,/.test(P.EARCS.replace(/\/\/[^\n]*/g, "")) && /GetDefaultAudioEndpoint\(0, 1/.test(P.EARCS) && /0x00020000/.test(P.EARCS), "只录系统输出（回环），不开麦克风");
     // 声音解码：16 位 → 浮点；中间没数据的那段按时间补上安静；音量表跟着往后挪
     const st = { last: 0 }, pcm = Buffer.alloc(3200 * 2); pcm.writeInt16LE(16384, 0);
@@ -392,6 +396,7 @@ const ok = (m) => console.log("✓ " + m);
         lines.push(`try { Add-Type -Path '${f}' ${how} -IgnoreWarnings; 'BUILT ${name}' } catch { 'FAIL ${name} ' + $_.Exception.Message }`);
       }
       lines.push("try { 'PROBE ' + [LgProbe]::At(0.5, 0.5, $true) } catch { 'PROBEERR ' + $_.Exception.Message }");
+      lines.push("try { 'EDITORS ' + [LgProbe]::Editors(0, 800) } catch { 'EDITORSERR ' + $_.Exception.Message }");
       lines.push("try { 'EARSTART ' + [LgEar]::Start(); Start-Sleep -Milliseconds 400; 'EARREAD ' + [LgEar]::Read(); 'EARSTOP ' + [LgEar]::Stop() } catch { 'EARERR ' + $_.Exception.Message }");
       // 视网膜真的开一次：桌面复制拿得到就用（COM 调用位置错了会在这里崩），拿不到要退回普通截屏或者好好说为什么
       lines.push("try { $rf = Join-Path $env:TEMP ('lgretina-ci-' + $PID + '.raw'); $r = [LgRetina]::Start($rf, 32, 2); 'RETINA ' + $r.Substring(0, [Math]::Min(60, $r.Length)); Start-Sleep -Milliseconds 400; 'SNAP ' + [LgRetina]::Snap($true); 'SRC ' + [LgRetina]::Source(); [void][LgRetina]::Stop() } catch { 'RETINAERR ' + $_.Exception.Message }");
@@ -400,6 +405,7 @@ const ok = (m) => console.log("✓ " + m);
       const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1], { encoding: "utf8", timeout: 240000 });
       for (const n of ["LgPc", "LgEye", "LgSafe", "LgProbe", "LgEar"]) assert.ok(out.includes("BUILT " + n), n + " 在 Windows 上编不过：\n" + out);
       const pr = /PROBE (\{.*\})/.exec(out); assert.ok(pr && JSON.parse(pr[1]).shape, "摸一摸真的调了：" + out);
+      const ed = /EDITORS (\{.*\})/.exec(out); assert.ok(ed && Array.isArray(JSON.parse(ed[1]).items), "打字区真的问了（前面没有窗口也要好好回答）：" + out);
       assert.ok(out.includes("RETINA-END"), "视网膜开关一次没把小程序弄崩：\n" + out);
       const sn = /SNAP (\{.*\})/.exec(out), src = /SRC (\w+)/.exec(out), rer = /RETINAERR (.*)/.exec(out);
       if (sn) { const j = JSON.parse(sn[1]); assert.ok(j.w > 0 && j.bands.length && j.bands[j.bands.length - 1][1] === j.h && /^(dup|gdi)$/.test(src && src[1]), "视网膜真的拿到画面了：" + sn[1].slice(0, 200)); }

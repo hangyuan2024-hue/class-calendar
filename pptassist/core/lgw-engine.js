@@ -1,4 +1,4 @@
-// 世界引擎 lg-world 1.2.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 世界引擎 lg-world 1.3.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 "use strict";
 // 世界引擎：画面（视频流的每一帧）、声音、旁路信息（窗口列表、无障碍树）、自己的操作进来，
 // 维护一个持续存在的「世界」——屏幕上每样东西是一个实体，有稳定的编号、外观、几何、状态、运动、动画、物理特性、声音。
@@ -12,7 +12,7 @@ const { Ear } = require("./lgw-audio");
 const { inferRoles, nameOf } = require("./lgw-roles");
 const Rd = require("./lgw-render");
 
-const SCHEMA = "lg.world/1", VERSION = "1.2.0";
+const SCHEMA = "lg.world/1", VERSION = "1.3.0";
 const LEAF = new Set(["text", "icon", "image", "line", "unknown"]);
 const PUBLIC = ["id", "kind", "role", "name", "parent", "z", "box", "style", "text", "look", "value", "state", "motion", "anim", "flow", "physics", "sound", "src", "conf", "born", "seen", "changed", "ext"];
 // 动静分流（每个实体各管各的）：一块大东西在 onMs 里换了 onN 次以上样子、而且几乎每次都是新样子 → 流（stream：在播放的视频、直播）；
@@ -368,12 +368,30 @@ function createEngine(opt = {}) {
       for (const e of [...ents.values()]) if (e.kind === "window" && !seen.has(e._key)) removeEnt(tick, e, "closed");
     } else if (h.kind === "a11y") {
       // 无障碍树的节点和看到的东西按位置对上：补上作用、名字、状态；看不到的可操作节点也记下（来源只有 a11y）
-      const cand = [...ents.values()].filter((e) => e.kind !== "cursor" && e.kind !== "screen" && e.kind !== "window");
+      //   1.3 起：同一个节点（同一个 id）再报一次，只有 a11y 来源的那个实体跟着改位置、名字、作用、状态（窗口挪了、焦点换了）；
+      //   带 group 的：这一组上次记下、这次没报的（只有 a11y 来源的）拿掉——调用方每次报一整组（比如「最前面窗口里的打字区」）；
+      //   own 的节点不和看到的东西对上，自己记成一个实体（调用方给的框就是准的：打字区要是对上了整个窗口的白底，菜单、状态栏的字就都成了它里面的字）
+      const onlyA = (e) => e.src.length === 1 && e.src[0] === "a11y";
+      const cand = [...ents.values()].filter((e) => e.kind !== "cursor" && e.kind !== "screen" && e.kind !== "window" && !onlyA(e));
+      const keys = new Set();
       for (const n of h.nodes || []) {
         if (!n.box) continue;
         const nb = U.rnd(n.box);
+        if (n.id != null) {
+          const key = "a11y:" + n.id, old = [...ents.values()].find((e) => e._key === key && onlyA(e));
+          if (old) {
+            keys.add(key); const fields = [];
+            if (old.box.x !== nb.x || old.box.y !== nb.y || old.box.w !== nb.w || old.box.h !== nb.h) { const from = { t: old.seen, box: old.box }; old.box = nb; M.moveSample(old, t, from); fields.push("box", "motion"); }
+            if (n.role && old.role !== n.role) { old.role = n.role; fields.push("role"); }
+            if (n.name != null && (n.name || null) !== old.name) { old.name = n.name || null; fields.push("name"); }
+            if (n.state && JSON.stringify({ ...(old.state || {}), ...n.state }) !== JSON.stringify(old.state || {})) { old.state = { ...(old.state || {}), ...n.state }; fields.push("state"); }
+            old.seen = t; if (h.group != null) old._grp = h.group;
+            if (fields.length) { old.changed = t; emit(tick, { op: "update", id: old.id, fields }); }
+            continue;
+          }
+        }
         let best = null, bv = 0.5;
-        for (const e of cand) { const v = U.iou(e.box, nb); if (v > bv) { bv = v; best = e; } }
+        if (!n.own) for (const e of cand) { const v = U.iou(e.box, nb); if (v > bv) { bv = v; best = e; } }
         if (best) {
           const fields = [];
           if (n.role && best.role !== n.role) { best.role = n.role; best._roleFixed = true; fields.push("role"); }
@@ -384,11 +402,13 @@ function createEngine(opt = {}) {
           if (fields.length) { best.changed = t; emit(tick, { op: "update", id: best.id, fields }); }
         } else if (n.role && nb.w > 0 && nb.h > 0 && U.inter(nb, root.box)) {
           const key = "a11y:" + (n.id ?? n.role + "@" + nb.x + "," + nb.y);
+          keys.add(key);
           if ([...ents.values()].some((e) => e._key === key)) continue;
           const e = addEnt(tick, { kind: "control", box: nb, style: {}, look: { hash: null }, role: n.role, name: n.name || null, state: n.state || undefined, src: ["a11y"], conf: 0.6 }, t);
-          e._key = key;
+          e._key = key; if (h.group != null) e._grp = h.group;
         }
       }
+      if (h.group != null) for (const e of [...ents.values()]) if (onlyA(e) && e._grp === h.group && !keys.has(e._key)) removeEnt(tick, e, "gone");
     } else throw new Error("不认识的 hint：" + h.kind);
     structure(tick, t);
     return finish(tick, "hint", 0);

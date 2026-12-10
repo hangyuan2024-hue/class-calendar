@@ -1,4 +1,4 @@
-// 通话字典 lg-dict 2.5.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
+// 通话字典 lg-dict 2.6.0（scripts/vendor-lg.js 拷来的，别在这里改：改源仓库再拷一次）
 // 指代落地之后的通用部分：硬条件（写着什么字、什么状态、在谁里面）、第几个、唯一、点哪一点。
 //   「描述的是哪一个」不在这里判断——那是执行一方的本地视觉模型的事（env.ground）；这里只做任何软件都一样的事
 "use strict";
@@ -65,12 +65,22 @@ function stateOk(e, id, I, ctx = {}) {
     default: return false;
   }
 }
+// 能往里打字的：输入框（一行）、文本编辑区（2.6 起：记事本正文这类大块的，世界引擎 role editor）
+const isInput = (e) => !!e && (e.role === "input" || e.role === "editor");
 // 框里的字（刚打的字、灰色的提示字）是框的内容：只有要找的就是那段字时才算它
-function inInput(e, I, known) { if (e.role === "placeholder") return true; let p = I.byId.get(e.parent), n = 0; while (p && n++ < 8) { if (p.role === "input" || (known && known.has(p.id))) return true; p = I.byId.get(p.parent); } return false; }
+function inInput(e, I, known) { if (e.role === "placeholder") return true; let p = I.byId.get(e.parent), n = 0; while (p && n++ < 8) { if (isInput(p) || (known && known.has(p.id))) return true; p = I.byId.get(p.parent); } return false; }
 // 点哪一点：一般正中；扁长的框里有图标的（搜索框里的放大镜），点离图标远的那一侧——那里才是打字的地方
 function pointOf(e, I) {
   const b = e.box, m = mid(b);
-  if (e.role === "input" || (e.kind === "control" && b.w >= b.h * 3)) {
+  // 文本编辑区：空的点正中（点进去就有光标）；有字的点最后一行字下面一点（光标落在末尾，接着往后打，不插到中间去）
+  if (e.role === "editor") {
+    const ts = []; const walk = (id, d) => { if (d > 4) return; for (const c of I.kids.get(id) || []) { if (c.kind === "text" && c.box) ts.push(c); walk(c.id, d + 1); } }; walk(e.id, 0);
+    if (!ts.length) return { x: Math.round(m.x), y: Math.round(m.y) };
+    const last = ts.reduce((a, c) => (c.box.y + c.box.h > a.box.y + a.box.h ? c : a));
+    const y = last.box.y + last.box.h + Math.max(8, Math.round(last.box.h * 0.6));
+    return y <= b.y + b.h - 4 ? { x: Math.round(Math.min(b.x + b.w - 8, Math.max(b.x + 8, last.box.x + last.box.w + 4))), y: Math.round(y) } : { x: Math.round(last.box.x + last.box.w + 2), y: Math.round(last.box.y + last.box.h / 2) };
+  }
+  if (e.role === "input" || (e.kind === "control" && e.role !== "editor" && b.w >= b.h * 3)) {
     const ics = I.ents.filter((c) => c.kind === "icon" && c.id !== e.id && ptIn(mid(c.box), b, 1));
     if (ics.length) { const right = ics.some((c) => mid(c.box).x > m.x), left = ics.some((c) => mid(c.box).x <= m.x); if (right && !left) return { x: Math.round(b.x + b.w * 0.35), y: Math.round(m.y) }; if (left && !right) return { x: Math.round(b.x + b.w * 0.62), y: Math.round(m.y) }; }
   }
@@ -78,4 +88,4 @@ function pointOf(e, I) {
 }
 const brief = (e, I) => ({ id: e.id, kind: e.kind, role: e.role || "", name: String((I ? I.own(e) || I.deep(e) : (e.text && e.text.value) || e.name) || "").slice(0, 24), box: e.box });
 
-module.exports = { index, textScore, focused, stateOk, inInput, pointOf, reading, mid, ptIn, inBox, brief };
+module.exports = { index, textScore, focused, stateOk, inInput, isInput, pointOf, reading, mid, ptIn, inBox, brief };
