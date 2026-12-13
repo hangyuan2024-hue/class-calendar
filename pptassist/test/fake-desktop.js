@@ -160,7 +160,10 @@ function create(opt = {}) {
         add({ kind: "text", text: s[1], x: mx + 290, y: y + 12, size: 14, color: [90, 90, 90] });
         add({ kind: "text", text: s[2], x: mx + 450, y: y + 12, size: 14, color: [90, 90, 90] });
         add({ kind: "text", text: s[3], x: mx + 670, y: y + 12, size: 14, color: [130, 130, 130] });
-        add({ kind: "icon", name: "播放", shape: "tri", x: mx + 790, y: y + 10, w: 20, h: 20, color: [20, 180, 80], click: play });
+        // opt.hoverPlay：真酷狗那样——行尾的播放按钮只有鼠标停在这一行上才出现
+        if (!opt.hoverPlay || hov) add({ kind: "icon", name: "播放", shape: "tri", x: mx + 790, y: y + 10, w: 20, h: 20, color: [20, 180, 80], click: play });
+        // opt.mvIcon：歌名右边一个小电视（MV），点了弹出 MV，不是放歌
+        if (opt.mvIcon) add({ kind: "icon", name: "电视形状", shape: "ring", x: mx + 50 + textW(s[0], 15) + 10, y: y + 11, w: 18, h: 18, color: [120, 120, 120], click: () => later(() => { st.modal = { title: "MV 播放中", sub: s[0], btn: "关闭" }; st.modals++; st.mv = s[0]; }) });
         add({ kind: "icon", name: "收藏", shape: "ring", x: mx + 830, y: y + 11, w: 18, h: 18, color: [200, 80, 80], click: () => {} });
       });
     } else if (st.page === "settings") {

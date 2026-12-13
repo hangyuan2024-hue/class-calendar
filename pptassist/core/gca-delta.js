@@ -26,17 +26,24 @@ function bands(prev, im, R, o = {}) {
 }
 
 // 上一次整窗的字（窗口坐标 × k）+ 这几条横带新认的字（横带坐标 × k）→ 新的整窗的字
-//   横带里旧的行（中心落在横带里的）丢掉，换成新认的；横带外的原样留着
+//   新认的行：贴着横带上下边的多半被切了一半，不要；其余换进来
+//   旧的行：横带外的原样留着；横带里的，被新认的行盖住的丢掉，没被盖住的——在横带正中（离边一行高以上）说明它真没了，丢掉；
+//     贴着横带边的（新认的那份被切掉了）留着旧的，不让一行字凭空消失
 function merge(prevLines, parts, k) {
-  const inBand = (ln) => parts.some((p) => { const cy = (ln.y + ln.h / 2) / k; return cy >= p.y0 && cy <= p.y1; });
-  const keep = (prevLines || []).filter((ln) => !inBand(ln));
   const add = [];
   for (const p of parts) for (const ln of (p.ocr && p.ocr.lines) || []) {
     const dy = p.y0 * k;
-    // 贴着横带上下边的行多半被切了一半：不要（横带四周多留了 10 像素，变了的行不会贴边）
     if ((ln.y <= 1 && p.y0 > 0) || (ln.y + ln.h >= (p.y1 - p.y0) * k - 1 && !p.atEnd)) continue;
     add.push({ ...ln, y: ln.y + dy, ws: (ln.ws || []).map((w) => [w[0], w[1], w[2] + dy, w[3], w[4]]) });
   }
+  const over = (a, b) => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > Math.min(a.h, b.h) * 0.5 && Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0;
+  const keep = (prevLines || []).filter((ln) => {
+    const cy = (ln.y + ln.h / 2) / k, p = parts.find((q) => cy >= q.y0 && cy <= q.y1);
+    if (!p) return true;
+    if (add.some((n) => over(n, ln))) return false;
+    const m = ln.h / k;
+    return (cy - p.y0 < m && p.y0 > 0) || (p.y1 - cy < m && !p.atEnd);
+  });
   return { lines: [...keep, ...add].sort((a, b) => a.y - b.y || a.x - b.x) };
 }
 

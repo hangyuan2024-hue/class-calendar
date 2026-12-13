@@ -3,6 +3,8 @@
 //   ② 每个新图标裁一小块（64×64）问 2B 一句「这是什么图标」，答案按图标的样子（缩成 8×8 的指纹）记住，同一个图标以后不再问。
 //   有名字的图标进清单：[14]图标:设置。名字只是提示：点之前照样走定位、点完照样核对。
 "use strict";
+const fs = require("fs");
+const path = require("path");
 const RASTER = require("./raster");
 
 // 缩一半的灰度图
@@ -62,7 +64,16 @@ function dhash(im, b) {
 }
 
 function create(o = {}) {
-  const names = new Map();   // 指纹 → 名字（"" = 问过、说不上来）
+  // 指纹 → 样子（2B 只说长什么样，不猜用途；"" = 问过、说不上来）；软件|指纹 → 点过以后真实出现的变化（从结果里学用途）
+  //   存在本机 gca/icons.json（只存字，不存图）
+  const file = o.workdir ? path.join(typeof o.workdir === "function" ? o.workdir() : o.workdir, "gca", "icons.json") : null;
+  const names = new Map(), effects = new Map();
+  if (file) { try { const j = JSON.parse(fs.readFileSync(file, "utf8")); for (const [k, v] of Object.entries(j.shapes || {})) names.set(k, v); for (const [k, v] of Object.entries(j.effects || {})) effects.set(k, v); } catch (e) {} }
+  let saveT = null;
+  const save = () => { if (!file || saveT) return; saveT = setTimeout(() => { saveT = null; try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify({ shapes: Object.fromEntries([...names].slice(-2000)), effects: Object.fromEntries([...effects].slice(-2000)) })); } catch (e) {} }, 300); if (saveT.unref) saveT.unref(); };
+  const ekey = (app, h) => String(app || "").toLowerCase() + "|" + h;
+  // 点了一个图标以后真实发生了什么（下次清单里写「点过：…」）
+  function learn(app, h, effect) { if (!h || !effect) return; effects.set(ekey(app, h), String(effect).slice(0, 40)); if (effects.size > 2000) effects.delete(effects.keys().next().value); save(); }
   const stat = { found: 0, asked: 0, cached: 0 };
   const encode = (im) => { try { const u = o.encode ? o.encode(im) : null; if (u) return u; } catch (e) {} return RASTER.toDataUrl(im); };
   async function name(im, b) {
@@ -72,10 +83,10 @@ function create(o = {}) {
     const pad = 6, R = { x: Math.max(0, b.x - pad), y: Math.max(0, b.y - pad), w: b.w + pad * 2, h: b.h + pad * 2 };
     const c = RASTER.scale(RASTER.crop(im, Math.round(R.x), Math.round(R.y), Math.round(Math.min(R.w, im.w - R.x)), Math.round(Math.min(R.h, im.h - R.y))), 64, 64);
     let t = "";
-    try { stat.asked++; t = String((await o.vlm([encode(c)], "这是软件界面上的一个小图标。用两到四个字说它是什么按钮（比如：设置、搜索、关闭、播放、返回、更多、菜单、最小化）。看不出就回：无", { temperature: 0, maxTokens: 8, gui: true, region: R })) || ""); } catch (e) { return ""; }
-    t = t.replace(/[\s"'“”。.，,：:]/g, "").slice(0, 6);
+    try { stat.asked++; t = String((await o.vlm([encode(c)], "这是软件界面上的一个小图标。只说它长什么样（形状、图案），两到六个字，比如：齿轮、三角形、爱心、放大镜、电视形状、三个点、向下箭头。不要猜它是干什么用的。看不出就回：无", { temperature: 0, maxTokens: 10, gui: true, region: R })) || ""); } catch (e) { return ""; }
+    t = t.replace(/[\s"'“”。.，,：:]/g, "").slice(0, 8);
     if (/^(无|不知道|看不出|none)/i.test(t)) t = "";
-    names.set(k, t); if (names.size > 2000) names.delete(names.keys().next().value);
+    names.set(k, t); if (names.size > 2000) names.delete(names.keys().next().value); save();
     return t;
   }
   // 把图标加进屏幕（每屏最多问 o.ask 个新图标；问不了的也列出来，只是没名字）
@@ -91,11 +102,11 @@ function create(o = {}) {
     for (const b of boxes) {
       let nm = ""; const k = dhash(im, b);
       if (names.has(k)) { nm = names.get(k); stat.cached++; } else if (asked < (ao.ask != null ? ao.ask : o.ask || 12)) { asked++; nm = await name(im, b); }
-      icons.push({ box: b, name: nm });
+      icons.push({ box: b, name: nm, hash: k, effect: effects.get(ekey(S.win && (S.win.app || S.win.title), k)) || "" });
     }
     return SEE.withIcons(S, icons);
   }
-  return { add, detect, name, stats: () => ({ ...stat, known: names.size }) };
+  return { add, detect, name, learn, stats: () => ({ ...stat, known: names.size, learned: effects.size }) };
 }
 
 module.exports = { create, detect, dhash };

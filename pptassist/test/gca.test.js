@@ -37,9 +37,19 @@ function cloud(mode = "good") {
     if (mode === "detour" && calls.length === 2) return J({ status: "go", actions: [{ do: "click", text: "发现音乐", expect: { change: true } }] });
     if (mode === "ro") return J({ status: "go", actions: [{ do: "type", text: "七里香" }] });
     if ((mode === "read" || mode === "lie") && /搜索结果/.test(scr)) return J({ status: "done", why: "结果第一行", value: mode === "read" ? "周杰伦" : "林俊杰" });
-    if (/设置/.test(goal)) { if (/桌面歌词/.test(scr)) return J({ status: "done", why: "看到了「桌面歌词」开关，在设置页" }); const gi = idOf(scr, "图标\\(像:设置\\)"); if (mode === "icons" && gi) return J({ status: "go", actions: [{ do: "click", id: gi, expect: { appear: ["桌面歌词"] } }] }); return J({ status: "go", actions: [{ do: "click", desc: "右上角齿轮形状的设置图标", expect: { appear: ["桌面歌词"] } }] }); }
+    if (/设置/.test(goal)) { if (/桌面歌词/.test(scr)) return J({ status: "done", why: "看到了「桌面歌词」开关，在设置页" }); const gi = idOf(scr, "图标\\(设置\\)"); if (mode === "icons" && gi) return J({ status: "go", actions: [{ do: "click", id: gi, expect: { appear: ["桌面歌词"] } }] }); return J({ status: "go", actions: [{ do: "click", desc: "右上角齿轮形状的设置图标", expect: { appear: ["桌面歌词"] } }] }); }
     const song = (goal.match(/《([^》]+)》/) || [])[1];
     if (scr.includes("正在播放：" + song)) return J({ status: "done", why: "底部写着正在播放：" + song });
+    // 悬停才出现播放按钮、歌名旁边有个小电视（MV）：先点错小电视 → 关掉 → 清单里那个图标写着「点过：出现 MV」→ 悬停那一行 → 点冒出来的播放
+    if (mode === "hovermv" && /搜索结果|MV\s*播放中/.test(scr)) {
+      if (/MV\s*播放中/.test(scr.replace(/（点过：[^）]*）/g, ""))) return J({ status: "go", actions: [{ do: "keys", keys: "esc", expect: { gone: ["MV 播放中"] } }] });
+      const row = scr.split("\n").find((l) => /第\d+行/.test(l) && new RegExp("\\]" + song + "(\\s|$)").test(l)) || "";
+      const playId = (row.match(/\[(\d+)\]图标\(播放\)/) || [])[1], tvId = (row.match(/\[(\d+)\]图标\(电视形状\)/) || [])[1], songId = (row.match(new RegExp("\\[(\\d+)\\]" + song)) || [])[1];
+      if (playId) return J({ status: "go", actions: [{ do: "click", id: Number(playId), expect: { appear: ["正在播放：" + song] } }] });
+      if (/点过：出现「MV/.test(row) && songId) return J({ status: "go", why: "小电视点过是 MV，不是放歌；悬停这一行看看有没有播放按钮", actions: [{ do: "hover", id: Number(songId) }] });
+      if (tvId) return J({ status: "go", actions: [{ do: "click", id: Number(tvId), expect: { appear: ["正在播放：" + song] } }] });
+      if (songId && /搜索结果/.test(scr)) return J({ status: "go", why: "这一行没看到播放按钮，悬停看看", actions: [{ do: "hover", id: Number(songId) }] });
+    }
     // 同名好几处（搜索框里和列表里都是这首歌）：本机把候选交回来，规划按编号挑列表里那一行
     const amb = sec(u, "本机提醒").match(/\[(\d+)\]在列表/);
     if (/搜索结果/.test(scr) && amb) return J({ status: "go", actions: [{ do: "click", id: Number(amb[1]), double: true, expect: { appear: ["正在播放：" + song] } }] });
@@ -306,7 +316,7 @@ async function rest() {
     const { d, plan, vlm, by } = mk({ mode: "icons" });
     const r = await by("pc_task").run({ goal: "打开酷狗的设置", scope: "酷狗", done_condition: "出现「桌面歌词」" });
     assert.ok(r.ok && d.st.page === "settings", JSON.stringify(r).slice(0, 400));
-    assert.ok(/\[\d+\]图标\(像:设置\)/.test(plan.calls[0]) && /图标\(像:播放\)/.test(plan.calls[0]), "清单里有带名字的图标：" + plan.calls[0].slice(0, 600));
+    assert.ok(/\[\d+\]图标\(设置\)/.test(plan.calls[0]) && /图标\(播放\)/.test(plan.calls[0]), "清单里有带名字的图标：" + plan.calls[0].slice(0, 600));
     assert.ok(!vlm.asks.some((p) => /指出「/.test(p)), "图标有了名字和编号：不用再让 2B 指位置");
     const n1 = vlm.named;
     await by("pc_health").run({ gca: "酷狗" });
@@ -450,8 +460,8 @@ async function rest() {
     const L = (t, x, y) => ({ t, x, y, w: [...t].length * 14, h: 14, ws: [[t, x, y, [...t].length * 14, 14]] });
     const mkS = (lines, icons = []) => SEE.build({ win, ocr: { lines }, k: 1, scr, icons });
     const S1 = mkS([L("取消", 100, 500), L("你好", 100, 200)], [{ box: { x: 700, y: 520, w: 24, h: 24 }, name: "发送" }]);
-    assert.ok(/图标\(像:发送\)/.test(S1.text()) && /本机小模型猜的图标名/.test(S1.text()), "普通模式：图标名写成「像:…」，开头说明哪些是看到的、哪些是猜的");
-    assert.ok(/图标\(下右\)/.test(S1.text({ strict: true })) && !/像:/.test(S1.text({ strict: true })), "严谨模式：图标不写猜的名字，只写在哪个角");
+    assert.ok(/图标\(发送\)/.test(S1.text()) && /本机小模型看出来的样子/.test(S1.text()), "普通模式：图标写本机看出来的样子，开头说明哪些是看到的、哪些是本机看出来的");
+    assert.ok(/图标\(下右\)/.test(S1.text({ strict: true })) && !/图标\(发送\)/.test(S1.text({ strict: true })), "严谨模式：图标不写本机看出来的样子，只写在哪个角");
     const runOn = async (S, plans, strict) => {
       const clicks = [], wd = tmp(); let k = 0;
       const env = { see: async () => S, settle: async () => ({ changed: true }), plan: async () => plans[Math.min(k++, plans.length - 1)],
@@ -491,6 +501,51 @@ async function rest() {
     x = await runOn(S3, ['{"status":"go","actions":[{"do":"click","text":"发送"}]}', done], true);
     assert.ok(x.clicks.length === 1 && x.clicks[0].risky && /"basis":"ocr"/.test(x.audit), "严谨模式：屏幕上看得到的「发送」可以点（照样倒数），审计记着凭的是屏幕原文");
     ok("来源标记：图标名写成「像:…」、开头说明哪些是看到的哪些是猜的；普通模式猜的能用、写着「发送 / 删除」的自动倒数；严谨模式撤不回的只点看到的字；同名好几处本机不挑、把几处连编号交回云端（只有记忆里核对过的位置能直接认）；审计里每一步记着凭的是什么");
+  }
+  {
+    // 看不全就先看一看：小电视点过是 MV → 记到图标上；播放按钮要悬停才出现 → 悬停那一行、记进这个软件的记忆
+    const wd = tmp();
+    const { d, plan, by } = mk({ mode: "hovermv", fd: { hoverPlay: true, mvIcon: true } }, wd);
+    const r = await by("pc_task").run({ goal: "在酷狗里放《晴天》", scope: "酷狗", done_condition: "出现「正在播放：晴天」" });
+    assert.ok(r.ok && d.st.playing && d.st.playing[0] === "晴天" && d.st.mv === "晴天", "先点错了小电视（MV），最后靠悬停找到播放按钮放了：" + JSON.stringify(r.acts));
+    assert.ok(plan.calls.some((c) => /图标\(电视形状\)（点过：出现「MV\s*播放中/.test(c)), "点过的图标，清单里写着点了以后真实出现了什么");
+    const icj = JSON.parse(fs.readFileSync(path.join(wd, "gca", "icons.json"), "utf8"));
+    assert.ok(Object.values(icj.effects).some((e) => /MV\s*播放中/.test(e)), "图标点过的结果存在本机：" + JSON.stringify(icj.effects));
+    // 第二首：鼠标不在那一行上，播放按钮没出来 → 悬停那一行 → 冒出播放 → 点
+    const pB = mk({ mode: "hovermv", fd: { hoverPlay: true } }, wd);
+    const rB = await pB.by("pc_task").run({ goal: "在酷狗里放《七里香》", scope: "酷狗", done_condition: "出现「正在播放：七里香」" });
+    assert.ok(rB.ok && pB.d.st.playing[0] === "七里香" && rB.acts.some((x) => /把鼠标放到「七里香」上看看 → 出现了.*「播放」/.test(x)), "悬停那一行，冒出了播放按钮：" + JSON.stringify(rB.acts));
+    const memj = JSON.parse(fs.readFileSync(path.join(wd, "gca", "memory.json"), "utf8"));
+    assert.ok(Object.values(memj.hovers)[0].some((h) => h.where === "列表的行" && h.appear.includes("播放")), "记进记忆：这个软件列表的行悬停会出现「播放」");
+    // 下一次：规划一开始就知道这个软件的列表行悬停会出现播放
+    const p2 = mk({}, wd);
+    await p2.by("pc_task").run({ goal: "在酷狗里放《稻香》", scope: "酷狗", done_condition: "出现「正在播放：稻香」" });
+    assert.ok(/【这个软件里悬停过的地方】列表的行悬停会出现.*「播放」/.test(p2.plan.calls[0]), "下一次规划时告诉云端：列表的行悬停会出现播放");
+    ok("看不全先看一看：点过的图标记下真实结果（小电视 → 出现 MV）、清单里写出来；播放按钮要悬停才出现 → 悬停那一行找到了，并记进这个软件的记忆，下次规划一开始就知道");
+  }
+  {
+    // 凑近看：本机放大那一块、客观描述，交回给规划；交给云端的话有上限，超了先砍不要紧的
+    const S = SEE.build({ win: { x: 0, y: 0, w: 800, h: 600, title: "T" }, ocr: { lines: [{ t: "晴天", x: 100, y: 200, w: 28, h: 14, ws: [["晴天", 100, 200, 28, 14]] }] }, k: 1, scr: { w: 800, h: 600 }, icons: [{ box: { x: 140, y: 198, w: 18, h: 18 }, name: "电视形状" }] });
+    const calls = []; let k = 0;
+    const env = { see: async () => S, settle: async () => ({ changed: false }), look: async (b) => `灰色线条画的小电视，在「晴天」右边 ${Math.round(b.x - 128)} 像素`,
+      plan: async (m) => { calls.push(m[1].content); return k++ === 0 ? '{"status":"go","actions":[{"do":"look","id":2}]}' : '{"status":"done","why":"看清了"}'; }, act: {} };
+    await GCA.create({ workdir: tmp() }).run({ goal: "看看这是什么" }, env, { params: { shadow: 0, stream: 0 } });
+    assert.ok(/【本机提醒】凑近看\[2\]：灰色线条画的小电视/.test(calls[1] || ""), "凑近看的描述交回给规划：" + (calls[1] || "").slice(0, 200));
+    const big = Array.from({ length: 400 }, (_, i) => `    第${i + 1}行 [${i + 10}]歌曲${i} | [${i + 500}]歌手${i}`).join("\n");
+    const msg = PLAN.userMsg({ goal: "放歌", note: "提醒一下", screen: "窗口\n" + big, others: [{ app: "x", name: "y", steps: "z".repeat(200) }], routes: [{ what: "设置", to: ["常规"] }], history: Array.from({ length: 8 }, (_, i) => ({ said: "点" + i, effect: "变了" })), budget: 3000 });
+    assert.ok(msg.length <= 3200 && /【目标】放歌/.test(msg) && /【本机提醒】提醒一下/.test(msg) && !/别的软件/.test(msg) && !/在这一页点过/.test(msg) && /更早的省略/.test(msg) && /清单太长，后面 \d+ 行没列出/.test(msg), "超了上限：先砍别的软件参考、页面路线、更早的历史，最后从后面截清单；目标和提醒一直在：" + msg.length);
+    ok(`凑近看：本机放大描述、交回规划；交给云端的话有上限（这次 400 行的清单压到 ${msg.length} 字），按不要紧的先砍，目标和提醒一直在`);
+  }
+  {
+    // 「9.9元开通 > HQ」挨在一起：点 HQ 不当成撤不回的、落点躲开「开通」；点「开通」本身当撤不回（倒数）
+    const L2 = { t: "9.9元开通 > HQ", x: 100, y: 300, w: 160, h: 16, ws: [..."9.9元开通>"].map((c, i) => [c, 100 + i * 14, 300, 14, 16]).concat([["H", 252, 300, 10, 16], ["Q", 262, 300, 10, 16]]) };
+    const S = SEE.build({ win: { x: 0, y: 0, w: 800, h: 600, title: "T" }, ocr: { lines: [L2, { t: "首页", x: 20, y: 20, w: 28, h: 14, ws: [["首页", 20, 20, 28, 14]] }] }, k: 1, scr: { w: 800, h: 600 } });
+    const run2 = async (act0) => { const clicks = []; let k = 0; const env = { see: async () => S, settle: async () => ({ changed: true }), act: { click: async (p, a) => { clicks.push({ ...p, risky: !!a.risky }); return { ok: true }; } }, plan: async () => (k++ === 0 ? JSON.stringify({ status: "go", actions: [act0] }) : '{"status":"done"}') }; await GCA.create({ workdir: tmp() }).run({ goal: "x" }, env, { params: { shadow: 0, stream: 0 } }); return clicks; };
+    let c = await run2({ do: "click", text: "HQ", expect: { change: true } });
+    assert.ok(c.length === 1 && !c[0].risky && c[0].x >= 252, "点 HQ：落在 HQ 上、不当成撤不回：" + JSON.stringify(c));
+    c = await run2({ do: "click", text: "开通", expect: { change: true } });
+    assert.ok(c.length === 1 && c[0].risky, "点「开通」：花钱的，当撤不回（倒数、老师能拦）");
+    ok("「9.9元开通 > HQ」挨在一起：点 HQ 落在 HQ 上、不倒数；点「开通」算花钱的、自动倒数");
   }
   {
     // 自检：真屏幕上的第一次机会——认一遍窗口，清单 + 框图存进调试文件夹（只在本机）

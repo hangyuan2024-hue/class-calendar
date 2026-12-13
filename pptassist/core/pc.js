@@ -2236,12 +2236,24 @@ function create(o = {}) {
         },
         type: async (t, a = {}) => { await front(); busy("打字"); return guard(() => doType(String(t), String(t).length > 40 || /\n/.test(String(t)) ? "paste" : "type", { lead: 0 })); },
         keys: async (k, a = {}) => { await front(); busy("按 " + k); const risky = !!a.risky; return guard(() => keys(k, { risky, confirmed: !risky, label: risky ? "按 " + k : "", lead: risky ? undefined : 0 })); },
+        // 悬停：鼠标移过去不点（有的软件要悬停才冒出按钮）
+        hover: async (p, a = {}) => { await front(); busy("把鼠标放上去看看"); const q = nrm(p); return guard(() => act({ kind: "look", label: "鼠标移到「" + String(a.label || "这里").slice(0, 12) + "」上看看" }, hm.moveTo(q.x, q.y, { aspect: aspect() }))); },
         scroll: async (dir, n, p) => { await front(); busy("滚动"); const c = p ? nrm(p) : target ? nrm({ x: target.x + target.w / 2, y: target.y + target.h / 2 }) : { x: 0.5, y: 0.5 }; return guard(async () => act({ kind: "scroll", x: c.x, y: c.y, from: await fromNow(), dir }, hm.scroll(c.x, c.y, (dir === "up" ? 1 : -1) * 120 * Math.max(1, Math.min(30, n || 3)), { aspect: aspect() }))); },
       },
       say: (t) => { said.push(String(t)); try { hand.say(String(t).slice(0, 60)); } catch (e) {} },
       _pend: () => pend,
       _scr: () => scrWH,
       _delta: () => ({ ...deltaStat }),
+      // 凑近看：那一块连同周围放大，让本机看图模型只做客观描述（形状、颜色、上面的字、旁边有什么），不猜用途
+      look: async (b) => {
+        if (!vlmCall) return "";
+        const im = await grab(); if (!im) return "";
+        const pad = Math.max(40, Math.max(b.w, b.h)), x = Math.max(0, Math.round(b.x - pad)), y = Math.max(0, Math.round(b.y - pad)), w = Math.min(im.w - x, Math.round(b.w + pad * 2)), h = Math.min(im.h - y, Math.round(b.h + pad * 2));
+        let c = RASTER.crop(im, x, y, w, h); const k = Math.min(4, 320 / Math.max(w, h)); if (k > 1.05) c = RASTER.scale(c, Math.round(w * k), Math.round(h * k));
+        const cx = (b.x + b.w / 2 - x) / w, cy = (b.y + b.h / 2 - y) / h;
+        const t = await vlmCall([(drv && drv.encode && drv.encode(c)) || RASTER.toDataUrl(c)], `图是软件界面的一小块放大。客观描述正中间（大约在 ${Math.round(cx * 100)}%, ${Math.round(cy * 100)}% 处）那个东西：什么形状、什么颜色、上面有什么字、紧挨着它的是什么。不要猜它是干什么用的。一两句话。`, { temperature: 0, maxTokens: 80, gui: true, region: { x, y, w, h } });
+        return String(t || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      },
       // 严谨模式：那一块换个放大倍数再认一遍字
       reread: async (b) => {
         const k0 = gcaOf().learn.params().ocrScale || 1.5, k2 = k0 < 1.8 ? 2 : 1, pad = 6;

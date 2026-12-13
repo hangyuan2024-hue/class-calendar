@@ -122,8 +122,18 @@ function create(o = {}) {
     const E = db.edges[appKey(app)] || [];
     return E.filter((e) => jacc(e.from, lm) >= 0.7 && e.to && e.to.length).sort((a, b) => b.n - a.n).slice(0, max).map((e) => ({ what: e.what, to: e.to.filter((t) => !lm.includes(t)).slice(0, 4), n: e.n })).filter((r) => r.to.length);
   }
+  // 悬停过哪里、冒出了什么（这个软件里「要悬停才出现的按钮」）
+  function hover(app, where, appear) {
+    const A = appKey(app), H = (db.hovers = db.hovers || {})[A] = (db.hovers[A] || []);
+    const w = String(where || "").slice(0, 16), ap = (appear || []).filter(Boolean).slice(0, 8);
+    if (!w || !ap.length) return;
+    const hit = H.find((h) => h.where === w);
+    if (hit) { hit.appear = [...new Set([...ap, ...hit.appear])].slice(0, 8); hit.n++; } else { H.push({ where: w, appear: ap, n: 1 }); if (H.length > 20) H.shift(); }
+    save();
+  }
+  const hovers = (app) => ((db.hovers || {})[appKey(app)] || []).slice().sort((a, b) => b.n - a.n).slice(0, 3);
   const stats = () => ({ apps: Object.keys(db.flows).length, flows: Object.values(db.flows).reduce((n, F) => n + Object.keys(F).length, 0), edges: Object.values(db.edges).reduce((n, E) => n + E.length, 0) });
-  return { record, peek, peekKey, confirm, failed, suggest, match, catalog, others, edge, leadsTo, routes, flush, stats, goalKey };
+  return { record, peek, peekKey, confirm, failed, suggest, match, catalog, others, hover, hovers, edge, leadsTo, routes, flush, stats, goalKey };
 }
 
 module.exports = { create, goalKey, jacc };

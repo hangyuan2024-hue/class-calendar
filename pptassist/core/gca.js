@@ -16,7 +16,7 @@ const TXT = require("./sight-text");
 
 const VERSION = "1.0.0";
 // 撤不回的动作：目标上写着这些字，规划没标风险也当有风险（倒数，老师能拦）
-const RISKY_TXT = /发送|提交|付款|支付|删除|移除|退出登录|注销|清空|转账|购买|下单|确认订单/;
+const RISKY_TXT = /发送|提交|付款|支付|删除|移除|退出登录|注销|清空|转账|购买|下单|确认订单|开通|续费|充值|订阅|开会员|升级会员/;
 const REVIEW_NAME = `另外给这件事起一个通用的名字（把这次具体的歌名、人名、要打的字换掉，比如「放一首歌」「给某人发消息」），并列出这次目标里会变的部分在步骤里出现的值：slots 例如 [{"name":"歌名","value":"稻香"}]。`;
 const REVIEW = `你是复盘员。下面是一件刚在电脑上做成的事，每一步做了什么、屏幕有什么变化。
 判断哪些步骤是把这件事做成必需的，哪些是试错、绕路（点错又退回来、没效果的）。
@@ -33,7 +33,7 @@ function create(o = {}) {
   const learn = o.learn || LEARN.create({ workdir: o.workdir, vlm: o.vlm, encode: o.encode, capture: o.capture, now: o.now });
   const mem = o.mem || MEM.create({ workdir: o.workdir });
   const ground = o.ground || GROUND.create({ vlm: o.vlm, encode: o.encode, now: o.now, zoom: () => learn.params().zoom });
-  const icons = o.icons || ICONS.create({ vlm: o.vlm, encode: o.encode });
+  const icons = o.icons || ICONS.create({ vlm: o.vlm, encode: o.encode, workdir: o.workdir });
   const audit = o.audit || AUDIT.create({ dir: o.workdir, now: o.now });
   const detector = o.detector !== undefined ? o.detector : o.visionDir ? DETECT.create({ dir: o.visionDir, log: o.log, now: o.now }) : null;
   let taskSeq = 0;
@@ -137,14 +137,15 @@ function create(o = {}) {
         let routes = []; try { routes = mem.routes(app(), S.landmarks); } catch (e) {}
         // 没认出是哪条做法：把这个软件里记过的做法列给规划认（说法不同也能认出来）；这个软件一条都没有：别的软件里做过的给它参考
         const catalog = !m && !memBad ? mem.catalog(app()) : [], others = !m && !catalog.length ? mem.others(app()) : [];
-        const req = { goal, done, screen: S.text({ strict }), history: hist, note, memory: m && !m.trusted ? m.text : "", routes, catalog, others };
+        const req = { goal, done, screen: S.text({ strict }), history: hist, note, memory: m && !m.trusted ? m.text : "", routes, catalog, others, hovers: mem.hovers(app()), budget: P.budget };
+        const msgs0 = PLAN.messages(req); tm.promptChars = (tm.promptChars || 0) + msgs0[1].content.length; tm.prompts = (tm.prompts || 0) + 1;
         // 影子：和云端同时问 2B（不等它、不用它的结果动手）
         let shadowP = null;
         if (o.vlm && P.shadow && env.grab) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img); })().catch(() => null);
         // 边收边做：云端第一下动作写完整就先做（后面几下接着收），省掉等它写完的时间
         const a0 = now(); let text = "", buf = "", early = null, firstRes = null;
         const firstP = new Promise((r) => { firstRes = r; });
-        const fullP = Promise.resolve().then(() => env.plan(PLAN.messages(req), P.stream ? { onDelta: (x) => { buf += String(x || ""); if (!early) { const f = PLAN.streamFirst(buf); if (f) { early = f; firstRes(f); } } } } : {}));
+        const fullP = Promise.resolve().then(() => env.plan(msgs0, P.stream ? { onDelta: (x) => { buf += String(x || ""); if (!early) { const f = PLAN.streamFirst(buf); if (f) { early = f; firstRes(f); } } } } : {}));
         fullP.catch(() => {});
         const won = await Promise.race([firstP.then((f) => ({ f })), fullP.then((t) => ({ t }), (e) => ({ e }))]);
         if (won.f) {
@@ -212,7 +213,7 @@ function create(o = {}) {
         if (cnt >= 3) { total.loops++; note = `「${said}」在同一个页面上已经做了 ${cnt - 1} 次都没到目标：这条路不通，换个办法`; hist.push({ said, effect: "没做（原地打转）" }); steps--; break; }
         // 指
         let g = null;
-        const needPt = a.do === "click" || ((a.do === "type" || a.do === "scroll") && (a.id != null || a.find || a.desc));
+        const needPt = a.do === "click" || a.do === "hover" || a.do === "look" || ((a.do === "type" || a.do === "scroll") && (a.id != null || a.find || a.desc));
         if (needPt) {
           const ga = now(); const img = a.desc && env.grab ? await env.grab() : null;
           g = await ground.resolve(a, planS, S, img, { strict });
@@ -220,8 +221,32 @@ function create(o = {}) {
           if (!g.ok && g.code === "AMBIGUOUS") { rec.n--; if (++ambBad >= 3) return fail(strict ? "UNSURE" : "AMBIGUOUS", g.why); }
           if (!g.ok) { note = `第 ${i + 1} 下（${said}）没做：${g.why}`; hist.push({ said, effect: "没做：" + g.why }); steps--; if (from === "memory") memBad = true; if (from === "local") { localBad++; learn.demote(app()); } break; }
         }
-        // 撤不回的那一下：规划标了、或者目标上写着「发送 / 提交 / 删除……」
-        const risky = !!a.risky || !!(g && g.el && RISKY_TXT.test(String(g.el.text || "")));
+        // 凑近看：本机放大那一块客观描述，交回规划（不动手）
+        if (a.do === "look") {
+          steps--; let dsc = "";
+          try { dsc = env.look && g ? String((await env.look(g.el ? g.el.box : { x: g.x - 30, y: g.y - 30, w: 60, h: 60 })) || "") : ""; } catch (e) { dsc = ""; }
+          note = dsc ? `凑近看${g.el ? "[" + (S.byId.get(g.el.id) === g.el ? g.el.id : "?") + "]" : "那一块"}：${dsc.slice(0, 200)}` : "凑近看不了（本机看图模型没开）：只能凭清单判断，或者 hover 试试";
+          hist.push({ said, effect: dsc ? "看了：" + dsc.slice(0, 60) : "看不了" }); learn.log({ k: "ask", kind: "look", app: app(), ok: !!dsc }); aud("step", { n: steps, said, effect: "凑近看" });
+          break;
+        }
+        // 撤不回的那一下：规划标了、或者要点的那段字上写着「发送 / 提交 / 删除 / 开通……」（长一段字里只点其中一截时，看那一截）
+        const tgtText = g && g.el ? (a.find && g.how === "text" && TXT.norm(g.el.text).length > TXT.norm(a.find).length * 2 ? a.find : String(g.el.text || "")) : "";
+        const risky = a.do !== "hover" && (!!a.risky || RISKY_TXT.test(tgtText));
+        // 落点检查：要点的位置紧挨着（4 像素内）另一个撤不回的东西（「9.9元开通」旁边的「HQ」）→ 往远离它的方向挪；挪了还贴着就不点
+        if (g && (a.do === "click" || a.do === "type") && !risky) {
+          const bad = [];
+          for (const e of S.els) { if (e === g.el && !(e.words && e.words.length)) continue; if (e === g.el) { for (const w of e.words) if (RISKY_TXT.test(w.t) || RISKY_TXT.test(e.text) && /开|通|续|费|充|值|删|除|发|送|付|款|购|买/.test(w.t)) bad.push(w.box); } else if (RISKY_TXT.test(String(e.text || ""))) bad.push(e.box); }
+          const dist = (p, b) => Math.hypot(Math.max(b.x - p.x, 0, p.x - (b.x + b.w)), Math.max(b.y - p.y, 0, p.y - (b.y + b.h)));
+          const near = bad.filter((b) => dist(g, b) < 4);
+          if (near.length && g.el) {
+            const tb = g.how === "text" && a.find ? GROUND.subBox(g.el, a.find) : g.el.box, b0 = near[0];
+            const cand = [{ x: tb.x + tb.w * 0.8, y: tb.y + tb.h / 2 }, { x: tb.x + tb.w * 0.2, y: tb.y + tb.h / 2 }, { x: tb.x + tb.w / 2, y: tb.y + tb.h * 0.8 }, { x: tb.x + tb.w / 2, y: tb.y + tb.h * 0.2 }];
+            const best = cand.map((p) => ({ p, d: Math.min(...near.map((b) => dist(p, b))) })).sort((x, y) => y.d - x.d)[0];
+            void b0;
+            if (best && best.d >= 4) { g.x = best.p.x; g.y = best.p.y; g.nudged = true; }
+            else { steps--; note = `「${said}」的位置紧挨着会花钱 / 撤不回的东西，怕点错没点：用 look 凑近看一下，或者换个办法`; hist.push({ said, effect: "没做（离撤不回的东西太近）" }); aud("step", { n: steps, said, effect: "落点太近拦下" }); break; }
+          }
+        }
         if (strict && g) {
           // 严谨模式：撤不回的只能点看到的字或软件自报的控件；同样的字好几处又没说清：不挑，交回去
           let why2 = "";
@@ -239,6 +264,7 @@ function create(o = {}) {
           else if (a.do === "keys") r = await env.act.keys(a.keys, { risky: !!a.risky });
           else if (a.do === "scroll") r = await env.act.scroll(a.dir, a.n, g ? { x: g.x, y: g.y } : null);
           else if (a.do === "open") r = await env.act.open(a.app);
+          else if (a.do === "hover") r = env.act.hover ? await env.act.hover({ x: g.x, y: g.y }, { label: g.el ? g.el.text : "" }) : { code: "NO_HOVER", why: "这里不能悬停" };
         } catch (e) { r = { code: e.code || "ACT_FAILED", why: String(e.message || e), fatal: !!e.halt }; }
         tm.actMs += now() - aa;
         if (r && (r.code || r.ok === false)) {
@@ -268,11 +294,16 @@ function create(o = {}) {
           if (shadowRec && !shadowRec.agree && !miss.length) learn.log({ k: "dpo", app: app(), goal, screen: planS.text({ max: 160 }), history: hist.slice(-4, -1), chosen: a, rejected: shadowRec.student });
         }
         // 审计：凭的是什么（来源）、撤不回没有；严谨模式把点的那一块存成小图
+        // 悬停：冒出来的东西记进这个软件的记忆（哪里悬停会出什么）；然后让规划看新清单
+        if (a.do === "hover") { const where = g && g.el ? (g.el.list ? "列表的行" : ({ top: "顶部", left: "左侧", main: "主区", bottom: "底部" }[g.el.zone] || "")) : ""; if (d.appear.length) { try { mem.hover(app(), where, d.appear); } catch (e) {} } learn.log({ k: "ask", kind: "hover", app: app(), appear: d.appear.length }); }
+        // 点了一个图标：把真实发生的变化记到这个图标上（下次清单里写「点过：…」，用途从结果里学）
+        if (a.do === "click" && g && g.el && g.el.src === "icon" && g.el.hash) { try { const iconT = new Set(S2.els.filter((e) => e.src === "icon").map((e) => TXT.norm(e.text))), fresh = d.appear.filter((t) => !iconT.has(TXT.norm(t)) && !S.els.some((e) => TXT.norm(e.text) === TXT.norm(t))).sort((x, y) => String(y).length - String(x).length); icons.learn(app(), g.el.hash, !moved ? "没反应" : fresh.length ? "出现" + fresh.slice(0, 3).map((t) => "「" + String(t).slice(0, 10) + "」").join("") : "画面变了"); } catch (e) {} }
         aud("step", { n: steps, said, effect: eff.slice(0, 160), from, how: g ? g.how : "", basis: g ? g.basis : undefined, target: g && g.el ? String(g.el.text || "").slice(0, 40) : undefined, risky: risky || undefined, evidence: evid, miss: miss.length ? miss.join("，").slice(0, 120) : undefined });
         if (env.onStep) try { env.onStep({ n: steps, said, effect: eff, from, miss, how: g ? g.how : "" }); } catch (e) {}
         S = S2;
         noChange = moved ? 0 : noChange + 1;
         if (noChange >= 4) return fail("NO_PROGRESS", "连着 4 下画面一点没变");
+        if (a.do === "hover" && !miss.length) { note = d.appear.length ? `悬停以后冒出来了：${d.appear.slice(0, 8).map((t) => "「" + String(t).slice(0, 10) + "」").join("")}，看新清单再决定` : "悬停以后什么都没冒出来"; break; }
         if (miss.length) {
           total.mismatches++;
           note = `「${said}」做完和预期不符：${miss.join("，")}。看现在的屏幕重新规划`;

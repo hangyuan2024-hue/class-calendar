@@ -48,7 +48,7 @@ function build(inp) {
     els.push({ src: "uia", role, text: name || val, value: val || undefined, box, uia: { type: u.type, name } });
   }
   // 没字的图标（gca-icons 找出来、2B 起了名字的）
-  for (const ic of icons) if (inWin(ic.box)) els.push({ src: "icon", role: "图标", text: String(ic.name || ""), box: ic.box });
+  for (const ic of icons) if (inWin(ic.box)) els.push({ src: "icon", role: "图标", text: String(ic.name || ""), box: ic.box, hash: ic.hash, effect: ic.effect || "" });
   // 编号：按行（中心高度差不到半个字高算一行）、行内从左到右
   els.sort((a, b) => a.box.y + a.box.h / 2 - (b.box.y + b.box.h / 2) || a.box.x - b.box.x);
   const rows = [];
@@ -81,7 +81,8 @@ function build(inp) {
   { const R = zrows.main; let i = 0;
     while (i < R.length) { let j = i; const gap = (a, b) => R[b].cy - R[a].cy;
       // 接得上的下一行：行距差不多，而且「列」对得上（每一段的左边和上一行某一段差不到 24 像素，对上的占 85% 以上）——标题行、表头行就接不进来
-      const align = (a, b) => { const xa = R[a].els.map((e) => e.box.x), xb = R[b].els.map((e) => e.box.x); let m = 0; for (const x of xa) if (xb.some((y) => Math.abs(x - y) < 24)) m++; return m / Math.max(xa.length, xb.length); };
+      const xsOf = (r) => { const t = r.els.filter((e) => e.src !== "icon"); return (t.length ? t : r.els).map((e) => e.box.x); };   // 图标不算列（鼠标停在哪一行，哪一行就多冒出几个图标）
+      const align = (a, b) => { const xa = xsOf(R[a]), xb = xsOf(R[b]); let m = 0; for (const x of xa) if (xb.some((y) => Math.abs(x - y) < 24)) m++; return m / Math.max(xa.length, xb.length); };
       while (j + 1 < R.length && R[j + 1].els.length >= 2 && R[j].els.length >= 2 && align(j, j + 1) >= 0.85 && (j === i || Math.abs(gap(j, j + 1) - gap(j - 1, j)) <= Math.max(6, gap(j - 1, j) * 0.35))) j++;
       if (j - i + 1 >= 3 && R[i].els.length >= 2) { const L = { id: lists.length + 1, rows: R.slice(i, j + 1) }; L.rows.forEach((r, k) => r.els.forEach((e) => { e.list = L.id; e.row = k + 1; })); lists.push(L); i = j + 1; } else i++; } }
   // 表头：列表上面紧挨着的一行，每一段都对得上列表的某一列（左边差不到 40 像素）→ 当表头，列表每一格按列名说
@@ -110,9 +111,10 @@ function describe(S, o = {}) {
   const max = o.max || 260, cut = (t, n = 40) => (t.length > n ? t.slice(0, n) + "…" : t);
   // 图标的名字是本机小模型猜的：写成「像:设置」（不当成屏幕上的字）；严谨模式干脆不写名字，只写在窗口的哪个角
   const posOf = (e) => { const cx = (e.box.x + e.box.w / 2 - S.win.x) / S.win.w, cy = (e.box.y + e.box.h / 2 - S.win.y) / S.win.h; return (cy < 0.33 ? "上" : cy > 0.67 ? "下" : "中") + (cx < 0.33 ? "左" : cx > 0.67 ? "右" : "中"); };
-  const tag = (e) => e.src === "icon" ? `[${e.id}]图标${o.strict ? "(" + posOf(e) + ")" : e.text ? "(像:" + cut(e.text, 8) + ")" : ""}` : `[${e.id}]${e.role ? e.role + ":" : ""}${cut(e.text) || "（没字）"}${e.value && e.value !== e.text ? "＝" + cut(e.value, 20) : ""}`;
+  // 图标：写本机小模型看出来的样子（不写它猜的用途），加上以前点过以后真实出现的变化（从结果学来的用途）；严谨模式只写位置和点过的结果
+  const tag = (e) => e.src === "icon" ? `[${e.id}]图标(${o.strict ? posOf(e) : e.text ? cut(e.text, 8) : posOf(e)})${e.effect ? "（点过：" + cut(e.effect, 24) + "）" : ""}` : `[${e.id}]${e.role ? e.role + ":" : ""}${cut(e.text) || "（没字）"}${e.value && e.value !== e.text ? "＝" + cut(e.value, 20) : ""}`;
   const out = [`窗口「${cut(String(S.win.title || ""), 30)}」${S.win.app ? "（" + S.win.app + "）" : ""} ${Math.round(S.win.w)}×${Math.round(S.win.h)}`];
-  if (o.legend !== false) out.push(o.strict ? "（字 = 屏幕原文；「输入框:」这类 = 软件自己报的控件类型；分块、列表、表头 = 本机按排列整理的；图标只写位置，不猜名字）" : "（字 = 屏幕原文；「输入框:」这类 = 软件自己报的控件类型；分块、列表、表头 = 本机按排列整理的；「像:…」= 本机小模型猜的图标名，不是屏幕上的字）");
+  if (o.legend !== false) out.push(o.strict ? "（字 = 屏幕原文；「输入框:」这类 = 软件自己报的控件类型；分块、列表、表头 = 本机按排列整理的；图标只写位置；「点过：…」= 以前点了以后真实出现的变化）" : "（字 = 屏幕原文；「输入框:」这类 = 软件自己报的控件类型；分块、列表、表头 = 本机按排列整理的；「图标(…)」= 本机小模型看出来的样子，不是屏幕上的字；「点过：…」= 以前点了以后真实出现的变化）");
   if (S.windows && S.windows.length > 1) out.push("别的窗口：" + S.windows.filter((w) => String(w.id) !== String(S.win.id)).slice(0, 6).map((w) => "「" + cut(String(w.title || w.app || ""), 16) + "」").join(" "));
   let used = 0;
   const NAME = { top: "顶部", left: "左侧", main: "主区", bottom: "底部" };
@@ -126,7 +128,7 @@ function describe(S, o = {}) {
       if (l && l !== lastList) { const L = S.lists.find((q) => q.id === l); out.push(`  列表${l}（${L.rows.length} 行${L.head ? "，表头：" + L.head.map((h) => h.t).join(" | ") : ""}）：`); }
       if (!l && r.els.every((e) => e.head)) continue;
       lastList = l || 0;
-      if (l && r.els[0].row > 30) { skipped += r.els.length; continue; }
+      if (l && r.els[0].row > (o.rows || 20)) { skipped += r.els.length; continue; }
       const L2 = l ? S.lists.find((q) => q.id === l) : null;
       const colOf = (e) => { if (!L2 || !L2.names) return ""; let bi = -1, bd = 40; L2.cols.forEach((x, ci) => { const d = Math.abs(x - e.box.x); if (d < bd) { bd = d; bi = ci; } }); return bi >= 0 && L2.names[bi] ? L2.names[bi] + "=" : ""; };
       const lead = l ? `    第${r.els[0].row}行 ` : z === "left" && r.els[0].level ? "  " + "  ".repeat(r.els[0].level) + "└" : "  ";
