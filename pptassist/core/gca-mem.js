@@ -73,8 +73,13 @@ function create(o = {}) {
     save();
   }
   function leadsTo(app, lm, what) { const E = db.edges[appKey(app)] || [], k = TXT.norm(what || ""); const hit = E.find((e) => e.what === k && jacc(e.from, lm) >= 0.7); return hit ? hit.to : null; }
+  // 在这一页点过什么、到了哪（给规划参考：找不到入口时先走过去）
+  function routes(app, lm, max = 6) {
+    const E = db.edges[appKey(app)] || [];
+    return E.filter((e) => jacc(e.from, lm) >= 0.7 && e.to && e.to.length).sort((a, b) => b.n - a.n).slice(0, max).map((e) => ({ what: e.what, to: e.to.filter((t) => !lm.includes(t)).slice(0, 4), n: e.n })).filter((r) => r.to.length);
+  }
   const stats = () => ({ apps: Object.keys(db.flows).length, flows: Object.values(db.flows).reduce((n, F) => n + Object.keys(F).length, 0), edges: Object.values(db.edges).reduce((n, E) => n + E.length, 0) });
-  return { record, failed, suggest, edge, leadsTo, flush, stats, goalKey };
+  return { record, failed, suggest, edge, leadsTo, routes, flush, stats, goalKey };
 }
 
 module.exports = { create, goalKey, jacc };

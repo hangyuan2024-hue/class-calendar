@@ -10,6 +10,8 @@ const MEM = require("./gca-mem");
 const LEARN = require("./gca-learn");
 const ICONS = require("./gca-icons");
 const AUDIT = require("./gca-audit");
+const DETECT = require("./gca-detect");
+const DELTA = require("./gca-delta");
 const TXT = require("./sight-text");
 
 const VERSION = "1.0.0";
@@ -23,6 +25,7 @@ function create(o = {}) {
   const ground = o.ground || GROUND.create({ vlm: o.vlm, encode: o.encode, now: o.now, zoom: () => learn.params().zoom });
   const icons = o.icons || ICONS.create({ vlm: o.vlm, encode: o.encode });
   const audit = o.audit || AUDIT.create({ dir: o.workdir, now: o.now });
+  const detector = o.detector !== undefined ? o.detector : o.visionDir ? DETECT.create({ dir: o.visionDir, log: o.log, now: o.now }) : null;
   let taskSeq = 0;
   const total = { tasks: 0, ok: 0, plans: 0, memory: 0, local: 0, steps: 0, mismatches: 0, loops: 0 };
 
@@ -96,17 +99,30 @@ function create(o = {}) {
       if (!plan) {
         if (!env.plan) return fail("NO_PLANNER", "没有能用的云端规划（GCA 要联网的大模型来规划）");
         if (replans >= P.replans) return fail("REPLAN", `重新规划了 ${replans} 次还没做完`);
-        const req = { goal, done, screen: S.text(), history: hist, note, memory: m && !m.trusted ? m.text : "" };
+        let routes = []; try { routes = mem.routes(app(), S.landmarks); } catch (e) {}
+        const req = { goal, done, screen: S.text(), history: hist, note, memory: m && !m.trusted ? m.text : "", routes };
         // 影子：和云端同时问 2B（不等它、不用它的结果动手）
         let shadowP = null;
         if (o.vlm && P.shadow && env.grab) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img); })().catch(() => null);
-        const a0 = now(); let text = "";
-        try { text = await env.plan(PLAN.messages(req)); } catch (e) { tm.planMs += now() - a0; tm.plans++; replans++; if (++bad >= 3) return fail("NO_PLANNER", "云端规划连着出错：" + String(e.message || e).slice(0, 80)); note = "（上一次没问到）"; await sleep(400); continue; }
+        // 边收边做：云端第一下动作写完整就先做（后面几下接着收），省掉等它写完的时间
+        const a0 = now(); let text = "", buf = "", early = null, firstRes = null;
+        const firstP = new Promise((r) => { firstRes = r; });
+        const fullP = Promise.resolve().then(() => env.plan(PLAN.messages(req), P.stream ? { onDelta: (x) => { buf += String(x || ""); if (!early) { const f = PLAN.streamFirst(buf); if (f) { early = f; firstRes(f); } } } } : {}));
+        fullP.catch(() => {});
+        const won = await Promise.race([firstP.then((f) => ({ f })), fullP.then((t) => ({ t }), (e) => ({ e }))]);
+        if (won.f) {
+          tm.firstMs = (tm.firstMs || 0) + (now() - a0); tm.plans++; replans++; total.plans++; bad = 0;
+          plan = { status: "go", why: "", actions: [won.f], pending: fullP.then((t) => { tm.planMs += now() - a0; return t; }) };
+          if (shadowP) { const sp = await shadowP; if (sp && sp.act) { sh.asked++; const agree = learn.judge(app(), won.f, sp.act, S); if (agree) sh.agree++; shadowRec = { student: sp.act, agree }; lastShadow = shadowRec; } }
+        }
+        if (!plan) try { if (won.e) throw won.e; text = won.t; } catch (e) { tm.planMs += now() - a0; tm.plans++; replans++; if (++bad >= 3) return fail("NO_PLANNER", "云端规划连着出错：" + String(e.message || e).slice(0, 80)); note = "（上一次没问到）"; await sleep(400); continue; }
+        if (!plan) {
         tm.planMs += now() - a0; tm.plans++; replans++; total.plans++;
         const pr = PLAN.parse(text, P.chunk);
         if (!pr.ok) { if (++bad >= 3) return fail("REPLAN", "云端规划的回答连着看不懂：" + pr.why); note = pr.why + "：只回一个 JSON"; continue; }
         bad = 0; plan = pr;
         if (shadowP) { const sp = await shadowP; if (sp && sp.act && plan.actions[0]) { sh.asked++; const agree = learn.judge(app(), plan.actions[0], sp.act, S); if (agree) sh.agree++; shadowRec = { student: sp.act, agree }; lastShadow = shadowRec; } }
+        }
       }
       src[from]++; if (from !== "cloud") total[from]++;
       note = "";
@@ -124,7 +140,18 @@ function create(o = {}) {
 
       // ---- 一块一块做：每一下指、做、等、看、核对 ----
       const planS = S;
-      for (let i = 0; i < plan.actions.length; i++) {
+      // 边收边做时，后面几下还在路上：做完手上的再等它（等到的第一下要和已经做的那下一样，不一样就不接着做）
+      const sameA = (x, y) => !!(x && y && x.do === y.do && x.id === y.id && (x.find || "") === (y.find || "") && (x.desc || "") === (y.desc || "") && (x.text || "") === (y.text || "") && (x.keys || "") === (y.keys || ""));
+      const more = async () => {
+        if (!plan.pending) return false;
+        const pend = plan.pending; plan.pending = null;
+        let full = null; try { full = PLAN.parse(await pend, P.chunk); } catch (e) { return false; }
+        if (!full || !full.ok || full.status !== "go" || !sameA(full.actions[0], plan.actions[0])) return false;
+        plan.actions = full.actions; plan.why = full.why; return true;
+      };
+      for (let i = 0; ; i++) {
+        if (i >= plan.actions.length && !(await more())) break;
+        if (i >= plan.actions.length) break;
         const a = plan.actions[i], said = PLAN.say(a, planS);
         if (env.stopped && env.stopped()) return fail("INTERRUPTED", env.stopWhy ? env.stopWhy() : "停下了");
         if (++steps > P.steps) return fail("TIMEOUT", `做了 ${steps - 1} 下还没做完`);
@@ -172,6 +199,7 @@ function create(o = {}) {
         for (const t of ex.appear || []) if (!SEE.has(S2, t)) miss.push(`没出现「${t}」`);
         for (const t of ex.gone || []) if (SEE.has(S2, t)) miss.push(`「${t}」还在`);
         if (ex.change === true && !moved) miss.push("画面没变");
+        if (!a.expect && a.do === "click" && !moved && i + 1 >= plan.actions.length && plan.pending) await more();
         const nx = plan.actions[i + 1];
         if (!a.expect && a.do === "click" && !moved && !(nx && (nx.do === "type" || nx.do === "keys"))) miss.push("点了画面没变化");
         if (a.do === "type" && [...a.text].length <= 30 && !/\n/.test(a.text) && !SEE.has(S2, a.text) && !SEE.has(S2, a.text.slice(0, 8))) miss.push("打的字没在屏幕上认出来");
@@ -199,7 +227,7 @@ function create(o = {}) {
       void lastShadow;
     }
   }
-  return { run, mem, learn, ground, icons, audit, stats: () => ({ ...total, mem: mem.stats(), icons: icons.stats() }), version: VERSION };
+  return { run, mem, learn, ground, icons, audit, detector, stats: () => ({ ...total, mem: mem.stats(), icons: icons.stats() }), version: VERSION };
 }
 
-module.exports = { create, VERSION, SEE, PLAN, GROUND, MEM, LEARN, ICONS, AUDIT };
+module.exports = { create, VERSION, SEE, PLAN, GROUND, MEM, LEARN, ICONS, AUDIT, DETECT, DELTA };

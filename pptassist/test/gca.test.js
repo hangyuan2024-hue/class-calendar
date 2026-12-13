@@ -5,7 +5,7 @@
 "use strict";
 const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path");
 const PC = require("../core/pc"), FD = require("./fake-desktop");
-const BENCH = require("../core/gca-bench"), AUDIT = require("../core/gca-audit"), GCA = require("../core/gca"), SEE = require("../core/gca-see"), PLAN = require("../core/gca-plan"), GROUND = require("../core/gca-ground"), MEM = require("../core/gca-mem"), LEARN = require("../core/gca-learn");
+const BENCH = require("../core/gca-bench"), DETECT = require("../core/gca-detect"), DELTA = require("../core/gca-delta"), ICONS = require("../core/gca-icons"), AUDIT = require("../core/gca-audit"), GCA = require("../core/gca"), SEE = require("../core/gca-see"), PLAN = require("../core/gca-plan"), GROUND = require("../core/gca-ground"), MEM = require("../core/gca-mem"), LEARN = require("../core/gca-learn");
 const ok = (m) => console.log("✓ " + m);
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "gca-"));
 
@@ -309,6 +309,77 @@ async function rest() {
     r = await tool.run({ action: "list" }); assert.ok(/放七里香.*4 步.*2\/2 做成/.test(r.forModel), r.forModel);
     r = await tool.run({ action: "delete", name: "放七里香" }); assert.ok(r.ok && !fs.existsSync(path.join(wd, "离线测试", "放七里香")));
     ok("离线测试台：钩子录下老师亲手做的 4 步（打的字只记几个字）→ GCA 对着录像跑 2 遍都做成、真软件一下没动；走错一下记进报告；没到终点就说做完了单独记「误报完成」；一键删");
+  }
+  {
+    // 实时：边收边做（云端第一下写完整就动手）+ 只认变了的横带（打完字只重认那一条）
+    const base = cloud();
+    const streaming = async (msgs, po = {}) => { const full = await base(msgs); if (po.onDelta) for (let i = 0; i < full.length; i += 12) { po.onDelta(full.slice(i, i + 12)); await new Promise((q) => setTimeout(q, 25)); } return full; };
+    const { d, by } = mk({ plan: streaming });
+    const ocrH = [], o0 = d.drv.ocr; d.drv.ocr = async (R, k) => { ocrH.push(R.h); return o0(R, k); };
+    const r = await by("pc_task").run({ goal: "在酷狗里放《晴天》", scope: "酷狗", done_condition: "出现「正在播放：晴天」" });
+    assert.ok(r.ok && d.st.playing[0] === "晴天", JSON.stringify(r).slice(0, 400));
+    assert.ok(r.timing.firstMs > 0 && r.timing.firstMs < r.timing.planMs, "第一下比整份规划写完早动手：" + JSON.stringify(r.timing));
+    const H = d.WIN.h;
+    assert.ok(ocrH.some((h) => h < H * 0.45) && ocrH.filter((h) => h >= H * 0.9).length < ocrH.length, "有几次只认了变的那几条：" + ocrH.join(","));
+    ok(`实时：边收边做（云端第一下 ${r.timing.firstMs} 毫秒就动手，写完整要 ${r.timing.planMs} 毫秒）；画面只变了几条时只重认那几条（${ocrH.filter((h) => h < H * 0.45).length}/${ocrH.length} 次是局部）`);
+  }
+  {
+    // 只认变了的横带：拼回去和整窗重认一样
+    const d = FD.create({ mind: false, realSearch: true, glyphs: "line" });
+    const R = await d.drv.winRect(0), k = 1.5, A = await d.drv.grab(), oA = await d.drv.ocr(R, k);
+    d.st.search = "七里香"; await d.waitIdle();
+    const B = await d.drv.grab(), crop = (im) => require("../core/raster").crop(im, R.x, R.y, R.w, R.h);
+    const bands = DELTA.bands(crop(A), crop(B), { x: 0, y: 0, w: R.w, h: R.h });
+    assert.ok(bands && bands.length >= 1 && bands.reduce((s2, b) => s2 + b.y1 - b.y0, 0) < R.h * 0.2, "改了搜索框：只有顶上一条变了：" + JSON.stringify(bands));
+    const parts = []; for (const b of bands) parts.push({ ...b, atEnd: b.y1 >= R.h - 1, ocr: await d.drv.ocr({ x: R.x, y: R.y + b.y0, w: R.w, h: b.y1 - b.y0 }, k) });
+    const merged = DELTA.merge(oA.lines, parts, k), full = await d.drv.ocr(R, k);
+    const txt = (o) => o.lines.map((l) => l.t).sort().join("|");
+    assert.strictEqual(txt(merged), txt(full), "拼回去的字和整窗重认的一样");
+    assert.deepStrictEqual(DELTA.bands(crop(B), crop(B), { x: 0, y: 0, w: R.w, h: R.h }), [], "没变：一条都不用认");
+    ok("只认变了的横带：改了搜索框只重认顶上一条，拼回去和整窗重认的字一模一样；没变就一个字都不认");
+  }
+  {
+    // 界面元素检测模型（ONNX）：等比缩放到 640 → 输出解码（两种格式）→ 去重 → 换回整屏坐标；细线条的 ‹ › 也框得到，连通块框不到
+    const d = FD.create({ mind: false, glyphs: "line" });
+    const R = await d.drv.winRect(0), im = await d.drv.grab();
+    const icons = d.layout().filter((w) => w.kind === "icon");
+    const fakeOrt = (transposed) => ({
+      Tensor: function (t, data, dims) { this.data = data; this.dims = dims; },
+      InferenceSession: { create: async () => ({ inputNames: ["images"], outputNames: ["output0"], run: async (feeds) => {
+        assert.deepStrictEqual(feeds.images.dims, [1, 3, 640, 640]);
+        const s2 = 640 / Math.max(R.w, R.h), px = Math.floor((640 - Math.round(R.w * s2)) / 2), py = Math.floor((640 - Math.round(R.h * s2)) / 2);
+        const N = icons.length * 2, data = new Float32Array(5 * N);
+        icons.forEach((w, i) => { for (const [j, sc, jit] of [[i * 2, 0.9, 0], [i * 2 + 1, 0.6, 1]]) { const v = [px + (w.x - R.x + w.w / 2 + jit) * s2, py + (w.y - R.y + w.h / 2) * s2, w.w * s2, w.h * s2, sc]; v.forEach((x, c) => { if (transposed) data[j * 5 + c] = x; else data[c * N + j] = x; }); } });
+        return { output0: { data, dims: transposed ? [1, N, 5] : [1, 5, N] } };
+      } }) },
+    });
+    const dir = tmp(); fs.writeFileSync(path.join(dir, "ui_detect.onnx"), "x");
+    for (const tr of [false, true]) {
+      const D = DETECT.create({ dir, ort: fakeOrt(tr) });
+      const boxes = await D.detect(im, R);
+      assert.strictEqual(boxes.length, icons.length, "两个重叠的框去掉一个：" + boxes.length);
+      for (const w of icons) assert.ok(boxes.some((b) => Math.abs(b.x + b.w / 2 - (w.x + w.w / 2)) < 3 && Math.abs(b.y + b.h / 2 - (w.y + w.h / 2)) < 3), "框换回整屏坐标：" + w.name);
+    }
+    const o = await d.drv.ocr(R, 1.5), S = SEE.build({ win: { ...R, app: "KuGou", id: 7 }, ocr: o, k: 1.5, scr: { w: d.W, h: d.H } });
+    const vlm = async (imgs, p2, op) => { const ic = icons.find((w) => w.x + w.w / 2 >= op.region.x && w.x + w.w / 2 <= op.region.x + op.region.w && w.y + w.h / 2 >= op.region.y && w.y + w.h / 2 <= op.region.y + op.region.h); return ic ? ic.name : "无"; };
+    const S1 = await ICONS.create({ vlm }).add(S, im, SEE, {}), S2 = await ICONS.create({ vlm }).add(S, im, SEE, { detector: DETECT.create({ dir, ort: fakeOrt(false) }) });
+    const named = (X) => X.els.filter((e) => e.src === "icon" && e.text).map((e) => e.text);
+    assert.ok(named(S2).length > named(S1).length && named(S2).includes("后退"), "有模型：连通块漏掉的细线条图标也找到了：" + named(S1).join(",") + " → " + named(S2).join(","));
+    ok(`界面元素检测模型：两种输出格式都解得对、重叠框去重、坐标换回整屏；接上以后找到的图标 ${named(S1).length} → ${named(S2).length} 个（细线条的后退 / 前进也有了）`);
+  }
+  {
+    // 表格：表头认出来，每一格按列名说；状态图：在这一页点过什么会到哪，告诉规划
+    const { d, plan, by } = mk({ mode: "read" });
+    await by("pc_task").run({ goal: "在酷狗里搜《晴天》", scope: "酷狗", done_condition: "出现「搜索结果」" });
+    const r = await by("pc_health").run({ gca: "酷狗" });
+    assert.ok(/表头：歌曲 \| 歌手 \| 专辑 \| 时长/.test(r.preview) && /歌手=\[\d+\]周杰伦/.test(r.preview), r.preview.slice(0, 800));
+    const wd = tmp(), M = MEM.create({ workdir: wd });
+    M.edge("KuGou", ["发现音乐", "我的音乐"], "设置", ["设置", "常规", "桌面歌词"]); M.edge("KuGou", ["发现音乐", "我的音乐"], "设置", ["设置", "常规", "桌面歌词"]);
+    const rt = M.routes("KuGou", ["发现音乐", "我的音乐"]);
+    assert.ok(rt.length === 1 && rt[0].n === 2 && rt[0].to.includes("桌面歌词"));
+    assert.ok(/【在这一页点过什么会到哪】点「设置」→ 到有「设置」「常规」「桌面歌词」的页面/.test(PLAN.userMsg({ goal: "x", screen: "y", routes: rt })));
+    void d; void plan;
+    ok("表格：表头认出来、每一格写成「歌手=周杰伦」（行号这种没名的列不乱配）；状态图：这一页点什么会到哪，规划时告诉云端");
   }
   {
     // 自检：真屏幕上的第一次机会——认一遍窗口，清单 + 框图存进调试文件夹（只在本机）

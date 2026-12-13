@@ -81,7 +81,10 @@ function create(o = {}) {
   // 把图标加进屏幕（每屏最多问 o.ask 个新图标；问不了的也列出来，只是没名字）
   async function add(S, im, SEE, ao = {}) {
     if (!im || !S) return S;
-    let boxes = []; try { boxes = detect(im, S, o); } catch (e) { return S; }
+    // 有界面元素检测模型就用它框（准，细线条也框得到）；没有就用连通块
+    let boxes = null;
+    if (ao.detector) { try { const raw = await ao.detector.detect(im, S.win); if (raw) { boxes = raw.filter((b) => b.w <= 160 && b.h <= 160 && !S.els.some((e) => { const cx = e.box.x + e.box.w / 2, cy = e.box.y + e.box.h / 2; return (e.src !== "ocr" || e.text) && cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h && (e.src !== "ocr" || e.box.w * e.box.h > b.w * b.h * 0.15); })); stat.model = (stat.model || 0) + 1; } } catch (e) { boxes = null; } }
+    if (!boxes) { try { boxes = detect(im, S, o); } catch (e) { return S; } }
     stat.found += boxes.length;
     let asked = 0;
     const icons = [];

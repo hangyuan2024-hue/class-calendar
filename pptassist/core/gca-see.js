@@ -72,8 +72,24 @@ function build(inp) {
   const lists = [];
   { const R = zrows.main; let i = 0;
     while (i < R.length) { let j = i; const gap = (a, b) => R[b].cy - R[a].cy;
-      while (j + 1 < R.length && R[j + 1].els.length >= 2 && R[j].els.length >= 2 && (j === i || Math.abs(gap(j, j + 1) - gap(j - 1, j)) <= Math.max(6, gap(j - 1, j) * 0.35))) j++;
+      // 接得上的下一行：行距差不多，而且「列」对得上（每一段的左边和上一行某一段差不到 24 像素，对上的占 85% 以上）——标题行、表头行就接不进来
+      const align = (a, b) => { const xa = R[a].els.map((e) => e.box.x), xb = R[b].els.map((e) => e.box.x); let m = 0; for (const x of xa) if (xb.some((y) => Math.abs(x - y) < 24)) m++; return m / Math.max(xa.length, xb.length); };
+      while (j + 1 < R.length && R[j + 1].els.length >= 2 && R[j].els.length >= 2 && align(j, j + 1) >= 0.85 && (j === i || Math.abs(gap(j, j + 1) - gap(j - 1, j)) <= Math.max(6, gap(j - 1, j) * 0.35))) j++;
       if (j - i + 1 >= 3 && R[i].els.length >= 2) { const L = { id: lists.length + 1, rows: R.slice(i, j + 1) }; L.rows.forEach((r, k) => r.els.forEach((e) => { e.list = L.id; e.row = k + 1; })); lists.push(L); i = j + 1; } else i++; } }
+  // 表头：列表上面紧挨着的一行，每一段都对得上列表的某一列（左边差不到 40 像素）→ 当表头，列表每一格按列名说
+  for (const L of lists) {
+    const R0 = L.rows[0], i0 = zrows.main.indexOf(R0), H = i0 > 0 ? zrows.main[i0 - 1] : null;
+    if (!H || H.els.length < 2 || H.els.some((e) => e.list) || R0.cy - H.cy > (L.rows.length > 1 ? (L.rows[1].cy - R0.cy) * 1.8 : 60)) continue;
+    const cols = R0.els.map((e) => e.box.x);
+    if (H.els.every((h) => cols.some((x) => Math.abs(x - h.box.x) < 40))) {
+      // 每个列名配给离它最近的那一列（一列一个名；行号这种没名的列不配）
+      const names = cols.map(() => "");
+      for (const h of H.els) { let bi = -1, bd = 40; cols.forEach((x, ci) => { const d = Math.abs(x - h.box.x); if (d < bd && !names[ci]) { bd = d; bi = ci; } }); if (bi >= 0) names[bi] = h.text; }
+      L.head = H.els.map((h) => ({ x: h.box.x, t: h.text })); L.cols = cols; L.names = names; for (const h of H.els) h.head = L.id;
+    }
+  }
+  // 树 / 分级导航：左侧栏里按缩进分级（比最左的多缩进一格算一级）
+  { const lx = zrows.left.flatMap((r) => r.els).map((e) => e.box.x); if (lx.length >= 3) { const m = Math.min(...lx); for (const r of zrows.left) for (const e of r.els) e.level = Math.min(4, Math.round((e.box.x - m) / 18)); } }
   const byId = new Map(els.map((e) => [e.id, e]));
   const norms = els.map((e) => TXT.norm(e.text)).filter((t) => t && !DYNAMIC.test(t));
   const landmarks = [...new Set(els.filter((e) => (e.zone === "top" || e.zone === "left") && e.text.length <= 12).map((e) => TXT.norm(e.text)).filter((t) => t && !DYNAMIC.test(t)))].sort();
@@ -96,10 +112,14 @@ function describe(S, o = {}) {
     for (const r of R) {
       const l = r.els[0].list;
       if (used >= max) { skipped += r.els.length; continue; }
-      if (l && l !== lastList) { const L = S.lists.find((q) => q.id === l); out.push(`  列表${l}（${L.rows.length} 行）：`); }
+      if (l && l !== lastList) { const L = S.lists.find((q) => q.id === l); out.push(`  列表${l}（${L.rows.length} 行${L.head ? "，表头：" + L.head.map((h) => h.t).join(" | ") : ""}）：`); }
+      if (!l && r.els.every((e) => e.head)) continue;
       lastList = l || 0;
       if (l && r.els[0].row > 30) { skipped += r.els.length; continue; }
-      out.push((l ? `    第${r.els[0].row}行 ` : "  ") + r.els.map(tag).join("  "));
+      const L2 = l ? S.lists.find((q) => q.id === l) : null;
+      const colOf = (e) => { if (!L2 || !L2.names) return ""; let bi = -1, bd = 40; L2.cols.forEach((x, ci) => { const d = Math.abs(x - e.box.x); if (d < bd) { bd = d; bi = ci; } }); return bi >= 0 && L2.names[bi] ? L2.names[bi] + "=" : ""; };
+      const lead = l ? `    第${r.els[0].row}行 ` : z === "left" && r.els[0].level ? "  " + "  ".repeat(r.els[0].level) + "└" : "  ";
+      out.push(lead + r.els.map((e) => colOf(e) + tag(e)).join(l ? " | " : "  "));
       used += r.els.length;
     }
     if (skipped) out.push(`  …还有 ${skipped} 个没列出（要的话滚动或换个说法找）`);

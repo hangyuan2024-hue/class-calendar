@@ -78,7 +78,7 @@ function create(o = {}) {
   }
 
   // ---------- 参数沙盒 ----------
-  const SPEC = { settleMax: [800, 6000, 2500], settleQuiet: [120, 1000, 300], chunk: [1, 5, 4], replans: [3, 30, 14], steps: [5, 80, 40], ocrScale: [1, 2, 1.5], zoom: [0, 1, 1], shadow: [0, 1, 1], icons: [0, 1, 1], iconAsk: [0, 30, 12] };
+  const SPEC = { settleMax: [800, 6000, 2500], settleQuiet: [120, 1000, 300], chunk: [1, 5, 4], replans: [3, 30, 14], steps: [5, 80, 40], ocrScale: [1, 2, 1.5], zoom: [0, 1, 1], shadow: [0, 1, 1], icons: [0, 1, 1], iconAsk: [0, 30, 12], stream: [0, 1, 1] };
   const defaults = () => Object.fromEntries(Object.entries(SPEC).map(([k, v]) => [k, v[2]]));
   const prof = read(pfile, null) || { v: 1, cur: defaults(), hist: [], outcomes: [] };
   for (const k of Object.keys(SPEC)) if (typeof prof.cur[k] !== "number") prof.cur[k] = SPEC[k][2];

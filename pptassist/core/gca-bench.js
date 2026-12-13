@@ -177,7 +177,7 @@ async function run(c, o) {
     runs.push({
       i: i + 1, ok: !!r.ok && reached, said: !!r.ok, reached, falseDone: !!r.ok && !reached, code: r.ok ? "" : r.failed ? r.failed.code : "?", why: r.ok ? "" : r.failed ? String(r.failed.why || "").slice(0, 100) : "",
       at: R.J.state, of: R.n, wrong: R.J.wrong.length, wrongs: R.J.wrong.slice(0, 10), actions: R.J.actions, plans: r.timing ? r.timing.plans : 0,
-      ms: now() - t0, planMs: r.timing ? r.timing.planMs : 0, localMs: r.timing ? r.timing.seeMs + r.timing.groundMs + r.timing.actMs + r.timing.settleMs : 0,
+      ms: now() - t0, planMs: r.timing ? r.timing.planMs : 0, firstMs: r.timing ? r.timing.firstMs || 0 : 0, localMs: r.timing ? r.timing.seeMs + r.timing.groundMs + r.timing.actMs + r.timing.settleMs : 0,
       value: r.value != null ? String(r.value) : undefined, valueOk, verified: r.verified,
     });
   }
@@ -187,6 +187,7 @@ async function run(c, o) {
     success: sum((x) => x.ok), falseDone: sum((x) => x.falseDone), wrongAvg: +(sum((x) => x.wrong) / k).toFixed(2),
     plansAvg: +(sum((x) => x.plans) / k).toFixed(2), msAvg: Math.round(sum((x) => x.ms) / k), localMsPerAction: Math.round(sum((x) => x.localMs) / Math.max(1, sum((x) => x.actions))),
     planMsAvg: Math.round(sum((x) => x.planMs) / Math.max(1, sum((x) => x.plans))),
+    firstMsAvg: Math.round(sum((x) => x.firstMs) / Math.max(1, sum((x) => x.plans))),
     valueOk: c.value ? sum((x) => x.valueOk) : null,
   };
   return { summary: S, runs };
@@ -200,7 +201,8 @@ function report(res) {
   L.push(`| 误报完成（没到终点就说做完了） | ${S.falseDone} |`);
   L.push(`| 平均做错几下 | ${S.wrongAvg} |`);
   L.push(`| 平均问云端几次 | ${S.plansAvg} |`);
-  L.push(`| 云端一次平均 | ${S.planMsAvg} 毫秒 |`);
+  L.push(`| 云端一次平均（写完整） | ${S.planMsAvg} 毫秒 |`);
+  if (S.firstMsAvg) L.push(`| 云端出第一下平均（边收边做） | ${S.firstMsAvg} 毫秒 |`);
   L.push(`| 本机每一下平均（认屏幕 + 定位 + 做 + 等） | ${S.localMsPerAction} 毫秒 |`);
   L.push(`| 一遍平均总时间 | ${S.msAvg} 毫秒 |`);
   if (S.valueOk != null) L.push(`| 读出的结果对 | ${S.valueOk} / ${S.repeat} |`);

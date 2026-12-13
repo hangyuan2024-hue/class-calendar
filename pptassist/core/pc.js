@@ -2126,15 +2126,16 @@ function create(o = {}) {
   //   想：云端大模型读文字清单规划 1～5 下（截图不出这台电脑）；本机 2B 只在没字的图标上指位置，旁边影子跟着学
   //   做：照旧走手（意图层亮出来、老师随时接手、有风险的倒数）；做完等画面稳、再认一遍、核对预期
   let gcaPlan = o.plan || null, gcaInst = null, gcaVlm = null;
+  const deltaStat = { full: 0, part: 0, skip: 0 };
   const gcaOn = () => { if (o.gca === false || !gcaPlan || !(drv && drv.ocr)) return false; try { return gcaPlan.ok ? !!gcaPlan.ok() : true; } catch (e) { return false; } };
   function gcaOf() {
     if (gcaInst && gcaVlm === vlmCall) return gcaInst;
     gcaVlm = vlmCall;
-    gcaInst = GCA.create({ workdir: workdir(), vlm: vlmCall || null, encode: (im) => (drv && drv.encode ? drv.encode(im) : null), capture: () => drillOn, now });
+    gcaInst = GCA.create({ workdir: workdir(), visionDir: () => { try { return o.visionDir || path.join(require("./modelstore").create({ app: "捞小智" }).dir(), "vision"); } catch (e) { return ""; } }, log, vlm: vlmCall || null, encode: (im) => (drv && drv.encode ? drv.encode(im) : null), capture: () => drillOn, now });
     return gcaInst;
   }
   function gcaEnv(scope, said, tk) {
-    let target = null, scrWH = null, lastKey = "", lastS = null, uiaBad = 0, pend = null;
+    let target = null, scrWH = null, lastKey = "", lastS = null, uiaBad = 0, pend = null, lastRaw = null;
     const self = (w) => !!(w && (w.self || /捞小智|捞捞/.test(String(w.title || "")) && /electron|捞/i.test(String(w.app || ""))));
     const match = (w) => { const k = String(scope || "").toLowerCase(); return !!k && (String(w.title || "") + " " + String(w.app || "")).toLowerCase().includes(k); };
     const pxOf = (w) => { const S2 = scrWH || { w: 1920, h: 1080 }; return w.w != null && w.fw == null ? w : { x: (w.fx || 0) * S2.w, y: (w.fy || 0) * S2.h, w: (w.fw || 1) * S2.w, h: (w.fh || 1) * S2.h }; };
@@ -2183,15 +2184,29 @@ function create(o = {}) {
         const im = await grab(), key = im ? keyOf(im, R) : "";
         if (key && key === lastKey && lastS) return lastS;
         const k = (gcaOf().learn.params().ocrScale) || 1;
-        let ocr = null; try { ocr = await drv.ocr(R, k); } catch (e) { log("GCA 认字失败：" + e.message); }
+        // 只认变了的那几条横带（窗口没挪、倍数没变、上一次认过整窗）；变得太多就整窗重认
+        let ocr = null, part = null;
+        const same = lastRaw && lastRaw.k === k && lastRaw.R.x === R.x && lastRaw.R.y === R.y && lastRaw.R.w === R.w && lastRaw.R.h === R.h && lastRaw.n < 20;
+        // 窗口那一块拷一份留着比（视频流的帧可能是同一块内存、下一帧就被改掉）
+        let cur = null; try { cur = im ? RASTER.crop(im, Math.max(0, Math.round(R.x)), Math.max(0, Math.round(R.y)), Math.min(im.w - Math.max(0, Math.round(R.x)), Math.round(R.w)), Math.min(im.h - Math.max(0, Math.round(R.y)), Math.round(R.h))) : null; } catch (e) { cur = null; }
+        if (same && cur && lastRaw.im) part = GCA.DELTA.bands(lastRaw.im, cur, { x: 0, y: 0, w: cur.w, h: cur.h });
+        if (part && part.length) {
+          try { const parts = []; for (const b of part) parts.push({ ...b, atEnd: b.y1 >= R.h - 1, ocr: await drv.ocr({ x: R.x, y: R.y + b.y0, w: R.w, h: b.y1 - b.y0 }, k) }); ocr = GCA.DELTA.merge(lastRaw.ocr.lines, parts, k); deltaStat.part++; }
+          catch (e) { ocr = null; part = null; }
+        } else if (part && !part.length && lastRaw) { ocr = lastRaw.ocr; deltaStat.skip++; }
+        if (!ocr) { try { ocr = await drv.ocr(R, k); deltaStat.full++; } catch (e) { log("GCA 认字失败：" + e.message); } part = null; }
+        if (ocr) lastRaw = { R: { ...R }, k, ocr, im: cur, n: part ? lastRaw.n + 1 : 0, uia: lastRaw && part ? lastRaw.uia : null };
         let uia = null;
-        if (drv.uiFast && uiaBad < 2) { const t0 = now(); try { uia = await drv.uiFast({ hwnd: Number(T.id) || 0, max: 300, scopes: 1, ms: 1500 }); } catch (e) { uia = null; } const n = uia && Array.isArray(uia.items) ? uia.items.length : 0; if (!n || (uia && uia.timeout) || now() - t0 > 1500) uiaBad++; else uiaBad = 0; }
+        // 只变了几条：控件接口也沿用上一次的（读一次控件树比认几行字慢得多）
+        if (part && lastRaw.uia) uia = lastRaw.uia;
+        else if (drv.uiFast && uiaBad < 2) { const t0 = now(); try { uia = await drv.uiFast({ hwnd: Number(T.id) || 0, max: 300, scopes: 1, ms: 1500 }); } catch (e) { uia = null; } const n = uia && Array.isArray(uia.items) ? uia.items.length : 0; if (!n || (uia && uia.timeout) || now() - t0 > 1500) uiaBad++; else uiaBad = 0; }
+        if (lastRaw && !part) lastRaw.uia = uia;
         // 捞小智自己的窗口（右下角小窗这些，截图里看得见的话）盖着的字不算
         let mask = []; try { mask = drv.mask ? (await drv.mask()) || [] : []; } catch (e) {}
         let S2 = GCA.SEE.build({ win: { x: R.x, y: R.y, w: R.w, h: R.h, title: T.title || "", app: T.app || "", id: T.id }, ocr, k, uia, scr: scr(), windows: wins, at: now() });
         // 没字的图标：找出来、新的问 2B 一句是什么（按样子记住，同一个图标不再问）
         const G0 = gcaOf(), P0 = G0.learn.params();
-        if (P0.icons && im) { try { S2 = await G0.icons.add(S2, im, GCA.SEE, { ask: P0.iconAsk }); } catch (e) { log("GCA 找图标出错：" + e.message); } }
+        if (P0.icons && im) { try { S2 = await G0.icons.add(S2, im, GCA.SEE, { ask: P0.iconAsk, detector: G0.detector }); } catch (e) { log("GCA 找图标出错：" + e.message); } }
         if (mask.length) { const M = mask.map((m) => ({ x: m.x * scr().w, y: m.y * scr().h, w: m.w * scr().w, h: m.h * scr().h })); const keep = S2.els.filter((e) => !M.some((m) => e.box.x + e.box.w / 2 >= m.x && e.box.x + e.box.w / 2 <= m.x + m.w && e.box.y + e.box.h / 2 >= m.y && e.box.y + e.box.h / 2 <= m.y + m.h)); if (keep.length !== S2.els.length) { S2.els = keep; S2.byId = new Map(keep.map((e) => [e.id, e])); for (const z of Object.keys(S2.rows)) S2.rows[z] = S2.rows[z].map((r) => ({ ...r, els: r.els.filter((e) => keep.includes(e)) })).filter((r) => r.els.length); } }
         lastKey = key; lastS = S2;
         try { flow({ k: "gca-see", n: S2.els.length, lists: S2.lists.length, win: String(T.title || "").slice(0, 30) }); } catch (e) {}
@@ -2208,7 +2223,7 @@ function create(o = {}) {
         while (now() - t0 < max) { const im = await grab(); if (!im) { await sleep(quiet); break; } const k2 = keyOf(im, R); if (!first) first = k2; if (k2 === prev) { if (++same >= 1) break; } else same = 0; prev = k2; await sleep(quiet); }
         return { changed: !!(lastKey && prev && prev !== lastKey), ms: now() - t0 };
       },
-      plan: async (msgs) => { busy("想下一步（云端规划）"); return String((await gcaPlan(msgs)) || ""); },
+      plan: async (msgs, po) => { busy("想下一步（云端规划）"); return String((await gcaPlan(msgs, po)) || ""); },
       onStep: (st) => { flow({ k: "step", n: st.n, said: String(st.said || "").slice(0, 40), effect: String(st.effect || "").slice(0, 60), from: st.from }); note("gca-step", { n: st.n, from: st.from, how: st.how, miss: (st.miss || []).length }); try { hand.plan([st.said]); } catch (e) {} },
       act: {
         open: async (t) => { busy("打开「" + String(t).slice(0, 20) + "」"); const r = await openApp(String(t)); target = null; lastKey = ""; return r && r.ok === false ? { ok: false, code: "NOT_FOUND", why: r.note || r.error || "打不开" } : { ok: true }; },
@@ -2224,6 +2239,7 @@ function create(o = {}) {
       say: (t) => { said.push(String(t)); try { hand.say(String(t).slice(0, 60)); } catch (e) {} },
       _pend: () => pend,
       _scr: () => scrWH,
+      _delta: () => ({ ...deltaStat }),
       // 严谨模式：那一块换个放大倍数再认一遍字
       reread: async (b) => {
         const k0 = gcaOf().learn.params().ocrScale || 1.5, k2 = k0 < 1.8 ? 2 : 1, pad = 6;
@@ -2317,7 +2333,7 @@ function create(o = {}) {
     let c; try { c = BENCH.load(dir); } catch (e) { return { ok: false, why: `没有叫「${name}」的录像` }; }
     if (!gcaPlan || (gcaPlan.ok && !gcaPlan.ok())) return { ok: false, why: "离线测试要用云端规划（和真的一样），云端现在没开" };
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gca-bench-"));
-    const res = await BENCH.run(c, { plan: (m) => gcaPlan(m), repeat: a.repeat || 3, strict: !!a.strict, readonly: !!a.readonly, now, log: (k, d) => note("bench-" + k, d),
+    const res = await BENCH.run(c, { plan: (m, po) => gcaPlan(m, po), repeat: a.repeat || 3, strict: !!a.strict, readonly: !!a.readonly, now, log: (k, d) => note("bench-" + k, d),
       makeGca: (i) => GCA.create({ workdir: path.join(tmpRoot, String(i)), vlm: vlmCall || null, encode: (im) => (drv && drv.encode ? drv.encode(im) : null), now }) });
     try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) {}
     const md = BENCH.report(res), stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);

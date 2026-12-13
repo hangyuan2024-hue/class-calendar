@@ -27,6 +27,7 @@ function userMsg(r) {
   const parts = [`【目标】${r.goal}`];
   if (r.done) parts.push(`【做完的样子】${r.done}`);
   if (r.memory) parts.push(`【以前在这个软件里做成过】${clip(r.memory, 600)}`);
+  if (r.routes && r.routes.length) parts.push("【在这一页点过什么会到哪】" + r.routes.map((x) => `点「${clip(x.what, 12)}」→ 到有${x.to.map((t) => "「" + clip(t, 8) + "」").join("")}的页面`).join("；"));
   if (r.history && r.history.length) parts.push("【最近做了】\n" + r.history.slice(-8).map((h, i) => `${i + 1}. ${h.said} → ${h.effect}`).join("\n"));
   if (r.note) parts.push(`【本机提醒】${r.note}`);
   parts.push("【现在的屏幕】\n" + r.screen);
@@ -104,4 +105,21 @@ function say(a, S) {
   return a.do;
 }
 
-module.exports = { SYSTEM, messages, userMsg, parse, normAction, firstJson, say };
+// 边收边看（流式）：云端还在往下写，第一下动作已经写完整了就先拿出来做（省掉后面几下的生成时间）
+//   只认 status 写在 actions 前面、而且是 go 的；actions 里第一个对象括号配齐了才算写完
+function streamFirst(text) {
+  const s = String(text || "");
+  const st = s.match(/"status"\s*:\s*"(\w+)"/), ai = s.indexOf('"actions"');
+  if (!st || ai < 0 || st.index > ai || st[1].toLowerCase() !== "go") return null;
+  const b = s.indexOf("[", ai); if (b < 0) return null;
+  const o0 = s.indexOf("{", b); if (o0 < 0) return null;
+  let d = 0, q = false, esc = false;
+  for (let j = o0; j < s.length; j++) {
+    const c = s[j];
+    if (q) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') q = false; continue; }
+    if (c === '"') q = true; else if (c === "{") d++; else if (c === "}") { if (--d === 0) { try { return normAction(JSON.parse(s.slice(o0, j + 1))); } catch (e) { return null; } } }
+  }
+  return null;
+}
+
+module.exports = { streamFirst, SYSTEM, messages, userMsg, parse, normAction, firstJson, say };

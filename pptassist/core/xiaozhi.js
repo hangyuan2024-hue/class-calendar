@@ -482,7 +482,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   // 派任务时先把本机看图模型装进显卡（下好了才装；没下好不在这一步等下载）：第一下就不用等它开起来
   const brainWarmUp = o.pcBrain && o.pcBrain.warm ? o.pcBrain.warm : o.llm && o.llm.eyesWarm ? () => (o.llm.eyesReady && !o.llm.eyesReady() ? null : o.llm.eyesWarm()) : null;
   // GCA v1.0 的规划：云端大模型只读本机认出来的文字清单（截图不出这台电脑）；云端没开就走原来的路线（ok() 说不能用）
-  const pcPlan = Object.assign(async (msgs) => { const m = rcloud(); if (!m) throw new Error("云端没开"); const r = await o.llm.chat(msgs, { model: m, think: false, temperature: 0.1, maxTokens: 900 }); return (r && r.content) || ""; }, { ok: () => o.pcGca !== false && !!rcloud() });
+  const pcPlan = Object.assign(async (msgs, po = {}) => { const m = rcloud(); if (!m) throw new Error("云端没开"); const r = await o.llm.chat(msgs, { model: m, think: false, temperature: 0.1, maxTokens: 900, ...(po.onDelta ? { onDelta: po.onDelta } : {}) }); return (r && r.content) || ""; }, { ok: () => o.pcGca !== false && !!rcloud() });
   const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look: o.pcVision === true ? look : null, vlm: brainCall, vlmProfile: brainProfile, vlmWarm: brainWarmUp, plan: pcPlan }) : [];   // 老的找东西不再问看图模型（o.pcVision 才给）
   const pcTools = pcAll.filter((t) => t.name.startsWith("pc_")), cmdTools = pcAll.filter((t) => !t.name.startsWith("pc_"));
   // 和模型打交道的只有 pc_task：模型派任务（goal / scope / done_condition），本机（世界引擎 + 本机小模型 + 手）30 毫秒一拍看着做；pc_click、pc_find 这些是本机自己的手眼，模型不直接用
