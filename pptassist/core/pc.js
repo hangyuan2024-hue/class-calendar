@@ -2224,6 +2224,8 @@ function create(o = {}) {
         return { changed: !!(lastKey && prev && prev !== lastKey), ms: now() - t0 };
       },
       plan: async (msgs, po) => { busy("想下一步（云端规划）"); return String((await gcaPlan(msgs, po)) || ""); },
+      // 复盘（做完以后后台问的）：不亮「在想」，老师那边已经看到做完了
+      review: async (msgs) => String((await gcaPlan(msgs, {})) || ""),
       onStep: (st) => { flow({ k: "step", n: st.n, said: String(st.said || "").slice(0, 40), effect: String(st.effect || "").slice(0, 60), from: st.from }); note("gca-step", { n: st.n, from: st.from, how: st.how, miss: (st.miss || []).length }); try { hand.plan([st.said]); } catch (e) {} },
       act: {
         open: async (t) => { busy("打开「" + String(t).slice(0, 20) + "」"); const r = await openApp(String(t)); target = null; lastKey = ""; return r && r.ok === false ? { ok: false, code: "NOT_FOUND", why: r.note || r.error || "打不开" } : { ok: true }; },

@@ -15,11 +15,22 @@ const idOf = (scr, re) => { const m = scr.match(new RegExp("\\[(\\d+)\\](?:[^\\[
 function cloud(mode = "good") {
   const calls = [];
   const fn = async (msgs) => {
-    const u = msgs[msgs.length - 1].content; calls.push(u);
+    const u = msgs[msgs.length - 1].content;
+    // 复盘（做成以后后台问的）：这个假云端按「点错又退回来的不要」挑步骤；要逐个处理的事不照搬
+    if (/你是复盘员/.test(msgs[0].content)) {
+      fn.reviews.push(u);
+      const steps = (u.split("【这次做的每一步】\n")[1] || "").split("\n【以前记的做法】")[0].split("\n").filter(Boolean);
+      const keep = steps.map((l, i) => (/我喜欢|发现音乐|没做/.test(l) ? 0 : i + 1)).filter(Boolean);
+      return JSON.stringify({ keep, replay: !/逐个/.test(sec(u, "目标")), better: "new", why: "去掉了点错又退回来的" });
+    }
+    calls.push(u);
     assert.ok(/你是电脑操作的规划者/.test(msgs[0].content), "系统提示是 GCA 的协议");
     assert.ok(!/data:image/.test(u), "云端只拿到文字，截图不出这台电脑");
     const goal = sec(u, "目标"), scr = sec(u, "现在的屏幕"), J = (o) => "好的：\n```json\n" + JSON.stringify(o) + "\n```";
     if (mode === "loop") return J({ status: "go", actions: [{ do: "click", text: "推荐歌单" }] });
+    // 绕弯路：先点进「我喜欢」、再点「发现音乐」回来，才去搜（都核对通过，但前两下是多余的）
+    if (mode === "detour" && calls.length === 1) return J({ status: "go", actions: [{ do: "click", text: "我喜欢", expect: { change: true } }] });
+    if (mode === "detour" && calls.length === 2) return J({ status: "go", actions: [{ do: "click", text: "发现音乐", expect: { change: true } }] });
     if (mode === "ro") return J({ status: "go", actions: [{ do: "type", text: "七里香" }] });
     if ((mode === "read" || mode === "lie") && /搜索结果/.test(scr)) return J({ status: "done", why: "结果第一行", value: mode === "read" ? "周杰伦" : "林俊杰" });
     if (/设置/.test(goal)) { if (/桌面歌词/.test(scr)) return J({ status: "done", why: "看到了「桌面歌词」开关，在设置页" }); const gi = idOf(scr, "图标\\(像:设置\\)"); if (mode === "icons" && gi) return J({ status: "go", actions: [{ do: "click", id: gi, expect: { appear: ["桌面歌词"] } }] }); return J({ status: "go", actions: [{ do: "click", desc: "右上角齿轮形状的设置图标", expect: { appear: ["桌面歌词"] } }] }); }
@@ -34,9 +45,11 @@ function cloud(mode = "good") {
     const box = idOf(scr, "(搜|猜你喜欢)");
     return J({ status: "go", why: "点搜索框、打歌名、回车", actions: [{ do: "click", id: box }, { do: "type", text: song }, { do: "keys", keys: "enter", expect: { appear: ["搜索结果"] } }] });
   };
-  fn.calls = calls;
+  fn.calls = calls; fn.reviews = [];
   return fn;
 }
+// 复盘在后台做：等记忆文件里这件事出现（或次数到了）
+async function memWait(wd, ok = 1, ms = 4000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { const j = JSON.parse(fs.readFileSync(path.join(wd, "gca", "memory.json"), "utf8")); const F = Object.values(j.flows)[0]; const f = F && Object.values(F)[0]; if (f && f.ok >= ok) return f; } catch (e) {} await new Promise((q) => setTimeout(q, 50)); } return null; }
 // ---------- 假 2B：指点（gca-ground 的提示）+ 影子（gca-learn 的提示） ----------
 function vlm2b(d) {
   const asks = [];
@@ -191,11 +204,14 @@ async function rest() {
     assert.ok(/"k":"step"/.test(data) && !/"do":"type","text":"七里香"/.test(data), "数据引擎记下老师 / 学生的动作（打的字不进数据）");
     ok(`整条链路：pc_task 交给 GCA，云端读文字清单规划「点框 → 打字 → 回车」一整块、再双击那一行，真的放了（问了 ${plan.calls.length} 次云端，做了 ${r.acts.length} 下）；影子 2B 同时比对，数据引擎记下`);
 
-    // 第二次、第三次：记忆
+    // 第二次、第三次：记忆（第一次做成以后，云端在后台复盘、记进记忆）
+    assert.ok(await memWait(wd, 1), "复盘完记进了记忆");
+    assert.ok(plan.reviews.length === 1 && /【这次做的每一步】/.test(plan.reviews[0]), "做成以后后台复盘了一次");
     ({ d, plan, by } = mk({}, wd));
     r = await by("pc_task").run({ goal: "在酷狗里放《七里香》", scope: "酷狗", done_condition: "底部出现「正在播放：七里香」" });
     assert.ok(r.ok && d.st.playing[0] === "七里香");
     assert.ok(/以前在这个软件里做成过/.test(plan.calls[0]), "做成过一次：当提示交给云端");
+    assert.ok(await memWait(wd, 2), "第二次复盘完，同一串做法记到 2 次");
     ({ d, plan, by } = mk({}, wd));
     r = await by("pc_task").run({ goal: "在酷狗里放《七里香》", scope: "酷狗", done_condition: "底部出现「正在播放：七里香」" });
     assert.ok(r.ok && d.st.playing[0] === "七里香", JSON.stringify(r).slice(0, 400));
@@ -205,6 +221,33 @@ async function rest() {
     r = await by("pc_task").run({ goal: "在酷狗里放《稻香》", scope: "酷狗", done_condition: "底部出现「正在播放：稻香」" });
     assert.ok(r.ok && d.st.playing[0] === "稻香" && plan.calls.length === 0, "换一首歌：模板里的空位换成新歌名，照样直接做");
     ok("记忆：第一次靠云端、第二次当提示、第三次起直接照做（0 次云端）；换一首歌空位自动填上");
+  }
+  {
+    // 记忆不记弯路：做成以后让云端复盘，挑出必需的步骤（不靠「回到之前的页面就是绕路」这种写死的规则）
+    const wd = tmp();
+    const { d, plan, by } = mk({ mode: "detour" }, wd);
+    const r = await by("pc_task").run({ goal: "在酷狗里放《晴天》", scope: "酷狗", done_condition: "出现「正在播放：晴天」" });
+    assert.ok(r.ok && d.st.playing[0] === "晴天" && r.acts.some((x) => /我喜欢/.test(x)), "这次确实绕了弯路：" + JSON.stringify(r.acts));
+    const f = await memWait(wd, 1);
+    assert.ok(f && !f.steps.some((x) => /我喜欢|发现音乐/.test(x.a.find || "")) && f.steps.length === 4, "复盘后记进记忆的没有绕的那两下：" + JSON.stringify(f && f.steps.map((x) => x.a.do + (x.a.find || ""))));
+    assert.ok(/1\. 点「我喜欢」/.test(plan.reviews[0]), "复盘看到的是这次完整的每一步");
+    ok(`记忆不记弯路：做成以后云端在后台复盘（不让用户等），挑出必需的 ${f.steps.length} 步，点进「我喜欢」又退回来的那两下没记`);
+  }
+  {
+    // 要逐个处理的事（步数随内容变）：复盘说不适合照搬 → 做成多少次都只当提示；复盘说旧做法更好 → 不换
+    const mkEnv = (rv) => { const S = SEE.build({ win: { x: 0, y: 0, w: 800, h: 600 }, ocr: { lines: [{ t: "收件箱", x: 20, y: 20, w: 60, h: 14, ws: [["收件箱", 20, 20, 60, 14]] }, { t: "回复", x: 300, y: 300, w: 30, h: 14, ws: [["回复", 300, 300, 30, 14]] }] }, k: 1, scr: { w: 800, h: 600 } });
+      let k = 0; return { see: async () => S, settle: async () => ({ changed: true }), act: { click: async () => ({ ok: true }) },
+        plan: async (m) => (/你是复盘员/.test(m[0].content) ? rv : k++ % 2 === 0 ? '{"status":"go","actions":[{"do":"click","text":"回复","expect":{"change":true}}]}' : '{"status":"done","why":"好了"}') }; };
+    const G = GCA.create({ workdir: tmp() });
+    for (let n = 0; n < 3; n++) { const rr = await G.run({ goal: "逐个回复收件箱里的邮件" }, mkEnv('{"keep":[1],"replay":false,"why":"要一封封处理"}'), { params: { shadow: 0, stream: 0 } }); assert.ok(rr.ok); await G.lastReview(); }
+    const sg = G.mem.suggest("", "逐个回复收件箱里的邮件", { landmarks: ["收件箱"], els: [{ text: "回复" }] });
+    assert.ok(sg && sg.ok >= 3 && !sg.trusted, "要逐个处理的事：做成 3 次也只当提示，不照搬：" + JSON.stringify(sg && { ok: sg.ok, trusted: sg.trusted }));
+    const G2 = GCA.create({ workdir: tmp() });
+    await G2.run({ goal: "回一封" }, mkEnv('{"keep":[1],"replay":true,"better":"new"}'), { params: { shadow: 0, stream: 0 } }); await G2.lastReview();
+    const before = JSON.stringify(G2.mem.peek("", "回一封").steps);
+    await G2.run({ goal: "回一封" }, mkEnv('{"keep":[1],"replay":true,"better":"old"}'), { params: { shadow: 0, stream: 0 } }); await G2.lastReview();
+    assert.strictEqual(JSON.stringify(G2.mem.peek("", "回一封").steps), before, "复盘说旧做法更好：不换");
+    ok("要逐个处理的事复盘说不适合照搬 → 做成几次都只当提示；复盘说旧做法更好就不换——这些判断都交给复盘的模型，不写死");
   }
   {
     // 规划错了：本机当场发现（和预期不符），后面那下不做，交回云端

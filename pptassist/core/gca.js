@@ -17,6 +17,12 @@ const TXT = require("./sight-text");
 const VERSION = "1.0.0";
 // 撤不回的动作：目标上写着这些字，规划没标风险也当有风险（倒数，老师能拦）
 const RISKY_TXT = /发送|提交|付款|支付|删除|移除|退出登录|注销|清空|转账|购买|下单|确认订单/;
+const REVIEW = `你是复盘员。下面是一件刚在电脑上做成的事，每一步做了什么、屏幕有什么变化。
+判断哪些步骤是把这件事做成必需的，哪些是试错、绕路（点错又退回来、没效果的）。
+- 给输入框焦点的点击、打开下一项要做的点击，都是必需的。
+- 如果这件事本身要对好几项一项项处理（比如逐封回复、逐行填写），来回的步骤是必需的；这种事下次步数会随内容变，不适合照搬，replay 回 false。
+- 给了「以前记的做法」时，再说哪种做法更好：better 回 "new"（这次的，去掉多余步骤以后）或 "old"。
+只回一个 JSON：{"keep":[保留的步骤编号],"replay":true 或 false,"better":"new" 或 "old","why":"一句话"}`;
 const READS = /读出|读一下|念一下|告诉我|是多少|是什么|是谁|是几|查一下|查查|查出|找出.*(信息|资料|号码|名字)/;
 const quoted = (s) => [...String(s || "").matchAll(/[「“"]([^」”"]{1,40})[」”"]/g)].map((m) => m[1]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -30,6 +36,25 @@ function create(o = {}) {
   const detector = o.detector !== undefined ? o.detector : o.visionDir ? DETECT.create({ dir: o.visionDir, log: o.log, now: o.now }) : null;
   let taskSeq = 0;
   const total = { tasks: 0, ok: 0, plans: 0, memory: 0, local: 0, steps: 0, mismatches: 0, loops: 0 };
+
+  // ---- 复盘：做成以后，让云端看一遍每一步，说哪些是必需的、适不适合照搬；以前记过的做法也拿来比 ----
+  //   不写「回到之前的页面就是绕路」这种规则：要逐个处理的事天生会在几个页面之间来回，只有看得懂目标的模型分得清
+  let lastReview = null;
+  async function review(app, goal, trace, env) {
+    if (!trace.length) return null;
+    const ask = env.review || env.plan;
+    if (!ask) { mem.record(app, goal, trace, { replay: false }); mem.flush(); return { kept: trace.length, replay: false, why: "没有云端复盘：只当提示" }; }
+    const old = mem.peek(app, goal);
+    const msgs = [{ role: "system", content: REVIEW }, { role: "user", content: `【目标】${goal}\n【这次做的每一步】\n${trace.map((t, i) => `${i + 1}. ${t.said} → ${t.effect}`).join("\n")}${old ? `\n【以前记的做法】\n${old.steps.map((x, i) => `${i + 1}. ${x.a.do}${x.a.find ? "「" + x.a.find + "」" : ""}${x.a.do === "type" ? " 打字" : ""}${x.a.keys ? " " + x.a.keys : ""}`).join("\n")}` : ""}` }];
+    let j = null; try { j = PLAN.firstJson(await ask(msgs, {})); } catch (e) {}
+    const keep = j && Array.isArray(j.keep) ? [...new Set(j.keep.map(Number).filter((n) => n >= 1 && n <= trace.length))].sort((a, b) => a - b) : null;
+    if (!keep || !keep.length) { mem.record(app, goal, trace, { replay: false }); mem.flush(); return { kept: trace.length, replay: false, why: "复盘没回成：只当提示" }; }
+    const steps = keep.map((n) => trace[n - 1]), replay = j.replay !== false, better = j.better === "old" ? "old" : "new";
+    if (!(old && better === "old")) mem.record(app, goal, steps, { replay, replace: !!old });
+    else mem.confirm(app, goal);
+    try { mem.flush(); } catch (e) {}
+    return { kept: steps.length, of: trace.length, replay, better: old ? better : undefined, why: String(j.why || "").slice(0, 120) };
+  }
 
   // task：{ goal, done（做完的样子，一句话）, scope（软件）}；env 见文件头
   async function run(task, env, opt = {}) {
@@ -47,6 +72,7 @@ function create(o = {}) {
     const src = { cloud: 0, memory: 0, local: 0 }, sh = { asked: 0, agree: 0 };
     let replans = 0, steps = 0, noChange = 0, bad = 0, roBad = 0, ambBad = 0, note = "", memBad = false, localBad = 0, lastShadow = null;
     const sigAct = [];
+    const from0 = () => (src.memory && !src.cloud && !src.local ? "memory-only" : "");
     total.tasks++;
     const see = async () => { const a = now(); try { return await env.see(); } finally { tm.seeMs += now() - a; } };
     let S = await see();
@@ -57,7 +83,10 @@ function create(o = {}) {
       r.ms = now() - t0; r.acts = hist; r.ticks = steps; r.timing = { ...tm }; r.gca = { v: VERSION, replans, src, shadow: sh, ground: ground.stats() };
       total.steps += steps; if (r.ok) total.ok++;
       try { learn.outcome(!!r.ok); } catch (e) {}
-      if (r.ok) { try { mem.record(app(), goal, trace.filter((t) => t.ok)); } catch (e) {} } else if (src.memory) { try { mem.failed(app(), goal); } catch (e) {} }
+      // 做成了：哪些步骤是必需的、适不适合下次照搬，交给云端复盘（后台做，不让用户等）；照记忆做成的不用复盘
+      if (r.ok && from0() === "memory-only") { try { mem.record(app(), goal, trace, { same: true }); } catch (e) {} }
+      else if (r.ok) lastReview = review(app(), goal, trace.slice(), env).catch(() => {});
+      else if (src.memory) { try { mem.failed(app(), goal); } catch (e) {} }
       try { mem.flush(); } catch (e) {}
       if (!r.ok && r.failed && !r.failed.page && S) r.failed.page = page();
       log("gca", { ok: !!r.ok, code: r.failed ? r.failed.code : "", steps, replans, ms: r.ms, src });
@@ -219,7 +248,7 @@ function create(o = {}) {
         if (a.do === "type" && [...a.text].length <= 30 && !/\n/.test(a.text) && !SEE.has(S2, a.text) && !SEE.has(S2, a.text.slice(0, 8))) miss.push("打的字没在屏幕上认出来");
         const eff = !moved ? "画面没变化" : [d.appear.length ? "出现了 " + d.appear.slice(0, 6).map((t) => "「" + String(t).slice(0, 14) + "」").join("") : "", d.gone.length ? "不见了 " + d.gone.slice(0, 4).map((t) => "「" + String(t).slice(0, 14) + "」").join("") : ""].filter(Boolean).join("；") || "画面变了";
         hist.push({ said, effect: eff + (miss.length ? "（和预期不符：" + miss.join("，") + "）" : "") });
-        trace.push({ lm: S.landmarks, act: a, text: g && g.el ? g.el.text : undefined, at: g ? { fx: +((g.x - S.win.x) / S.win.w).toFixed(3), fy: +((g.y - S.win.y) / S.win.h).toFixed(3) } : undefined, appear: d.appear.slice(0, 4), ok: !miss.length });
+        trace.push({ said, effect: eff.slice(0, 120), lm: S.landmarks, act: a, text: g && g.el ? g.el.text : undefined, at: g ? { fx: +((g.x - S.win.x) / S.win.w).toFixed(3), fy: +((g.y - S.win.y) / S.win.h).toFixed(3) } : undefined, appear: d.appear.slice(0, 4), ok: !miss.length });
         if (a.do === "click" && g && g.el && moved && S.landmarks.join() !== S2.landmarks.join()) { try { mem.edge(app(), S.landmarks, g.el.text, S2.landmarks); } catch (e) {} }
         if (i === 0 && from === "cloud") {
           learn.log({ k: "step", app: app(), goal, screen: planS.text({ max: 160 }), teacher: a, ...(shadowRec ? { student: shadowRec.student, agree: shadowRec.agree } : {}), ok: !miss.length });
@@ -242,7 +271,7 @@ function create(o = {}) {
       void lastShadow;
     }
   }
-  return { run, mem, learn, ground, icons, audit, detector, stats: () => ({ ...total, mem: mem.stats(), icons: icons.stats() }), version: VERSION };
+  return { run, lastReview: () => lastReview, mem, learn, ground, icons, audit, detector, stats: () => ({ ...total, mem: mem.stats(), icons: icons.stats() }), version: VERSION };
 }
 
 module.exports = { create, VERSION, SEE, PLAN, GROUND, MEM, LEARN, ICONS, AUDIT, DETECT, DELTA };
