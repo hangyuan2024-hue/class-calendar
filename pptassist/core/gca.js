@@ -46,7 +46,7 @@ function create(o = {}) {
     const hist = [], trace = [], tm = { plans: 0, planMs: 0, seeMs: 0, actMs: 0, settleMs: 0, groundMs: 0 };
     const src = { cloud: 0, memory: 0, local: 0 }, sh = { asked: 0, agree: 0 };
     let replans = 0, steps = 0, noChange = 0, bad = 0, roBad = 0, ambBad = 0, note = "", memBad = false, localBad = 0, lastShadow = null;
-    const sigAct = [], typed = [];
+    const sigAct = [];
     total.tasks++;
     const see = async () => { const a = now(); try { return await env.see(); } finally { tm.seeMs += now() - a; } };
     let S = await see();
@@ -173,9 +173,7 @@ function create(o = {}) {
         const needPt = a.do === "click" || ((a.do === "type" || a.do === "scroll") && (a.id != null || a.find || a.desc));
         if (needPt) {
           const ga = now(); const img = a.desc && env.grab ? await env.grab() : null;
-          g = await ground.resolve(a, planS, S, img, { echo: typed, next: plan.actions[i + 1], strict });
-          // 同名好几处、下一下还在路上（边收边做）：等它到了再按「下一下要干什么」判断一次
-          if (!g.ok && g.code === "AMBIGUOUS" && plan.pending && i + 1 >= plan.actions.length && (await more())) g = await ground.resolve(a, planS, S, img, { echo: typed, next: plan.actions[i + 1], strict });
+          g = await ground.resolve(a, planS, S, img, { strict });
           tm.groundMs += now() - ga;
           if (!g.ok && g.code === "AMBIGUOUS") { rec.n--; if (++ambBad >= 3) return fail(strict ? "UNSURE" : "AMBIGUOUS", g.why); }
           if (!g.ok) { note = `第 ${i + 1} 下（${said}）没做：${g.why}`; hist.push({ said, effect: "没做：" + g.why }); steps--; if (from === "memory") memBad = true; if (from === "local") { localBad++; learn.demote(app()); } break; }
@@ -201,7 +199,6 @@ function create(o = {}) {
           else if (a.do === "open") r = await env.act.open(a.app);
         } catch (e) { r = { code: e.code || "ACT_FAILED", why: String(e.message || e), fatal: !!e.halt }; }
         tm.actMs += now() - aa;
-        if (a.do === "type") { typed.push(a.text); if (typed.length > 4) typed.shift(); }
         if (r && (r.code || r.ok === false)) {
           const code = r.code || "ACT_FAILED";
           if (r.fatal || /^(DECLINED|INTERRUPTED|ASK|UIPI|INPUT_BLOCKED|DANGER|PAUSED)$/.test(code)) return fail(code, r.why || "", r.question ? { question: r.question } : {});

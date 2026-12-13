@@ -83,32 +83,19 @@ function create(o = {}) {
     }
     if (a.find) {
       let hits = SEE.findText(cur, { text: a.find, near: a.near, nth: a.nth });
-      // 同样的字好几处、又没说是哪一处：看这一下要干什么——紧接着要打字 → 只在能打字的地方里找；双击 → 只在列表行里找；
-      //   这样还分不清（或者看不出要干什么）→ 不猜，把几处连编号和位置交回去，让规划用编号说
-      const strongOf = (hs) => hs.filter((e) => TXT.norm(e.text) === TXT.norm(a.find) || TXT.sim(a.find, e.text) >= 0.95);
-      let strong = strongOf(hits);
+      // 同样的字好几处、又没说是哪一处：本机不替规划挑（不写「列表优先」「接着打字就找输入框」这类规则），
+      //   把几处连编号和位置交回去，让看得到整份清单和目标的规划用编号说。
+      //   唯一的例外是记忆：做成过的那一下记着它在窗口里的位置（核对通过过的事实，不是推测），按位置认
+      const strong = hits.filter((e) => TXT.norm(e.text) === TXT.norm(a.find) || TXT.sim(a.find, e.text) >= 0.95);
       if (strong.length > 1 && !a.near && !a.nth) {
-        const echo = new Set((opt.echo || []).map((t) => TXT.norm(t)));
-        const typing = a.do === "type" || (opt.next && opt.next.do === "type");
-        const inputish = (e) => e.role === "输入框" || e.role === "下拉" || (!e.list && (e.zone === "top" || echo.has(TXT.norm(e.text))));
-        let pick = null;
-        if (typing) pick = strong.filter(inputish);
-        else if (a.double) {
-          // 双击列表：同一行里好几处算同一项（取最左那个）；好几行都有 → 普通模式取「这行里第一列有字的」那一处（歌名一般在专辑前面），严谨模式不取
-          const rows = new Map();
-          for (const e of strong.filter((q) => q.list)) { const k = e.list + ":" + e.row; if (!rows.has(k) || e.box.x < rows.get(k).box.x) rows.set(k, e); }
-          pick = [...rows.values()];
-          if (pick.length > 1 && !opt.strict) {
-            const colOf = (e) => cur.els.filter((q) => q.list === e.list && q.row === e.row && !SEE.DYNAMIC.test(TXT.norm(q.text)) && q.box.x < e.box.x - 2).length;
-            const m = Math.min(...pick.map(colOf)), first = pick.filter((e) => colOf(e) === m);
-            if (first.length === 1) pick = first;
-          }
+        if (a.at && cur.win) {
+          const p = { x: cur.win.x + a.at.fx * cur.win.w, y: cur.win.y + a.at.fy * cur.win.h };
+          const near = strong.filter((e) => inside(p, e.box, 8));
+          if (near.length === 1) { stat.carried++; const el = near[0]; return { ok: true, ...center(el.box), el, how: "memory-pos", basis: basisOf(el), ambiguous: 0 }; }
         }
-        if (pick && pick.length === 1) { stat.exact++; const el = pick[0], b = subBox(el, a.find); return { ok: true, ...center(b), el, how: "text+intent", basis: basisOf(el), ambiguous: 0 }; }
         const where = (e) => (e.list ? `列表${e.list}第${e.row}行` : { top: "顶部", left: "左侧", main: "主区", bottom: "底部" }[e.zone] || "") + (e.role ? "的" + e.role : "");
-        const list = strong.slice(0, 5).map((e) => `[${e.id}]在${where(e)}`).join("、");
         stat.miss++;
-        return { ok: false, code: "AMBIGUOUS", ambiguous: strong.length, why: `屏幕上有 ${strong.length} 处「${String(a.find).slice(0, 16)}」：${list}。用编号说是哪一处` };
+        return { ok: false, code: "AMBIGUOUS", ambiguous: strong.length, why: `屏幕上有 ${strong.length} 处「${String(a.find).slice(0, 16)}」：${strong.slice(0, 5).map((e) => `[${e.id}]在${where(e)}`).join("、")}。用编号说是哪一处` };
       }
       if (hits.length) { stat.exact++; const el = hits[0], b = subBox(el, a.find); return { ok: true, ...center(b), el, how: "text", basis: basisOf(el), ambiguous: 0 }; }
       // 记忆里记着它在窗口里的位置（输入框里轮换的提示字这种，字变了位置没变）：那个位置上有东西就点它
