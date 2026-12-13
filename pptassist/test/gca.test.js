@@ -586,6 +586,7 @@ async function rest() {
         if (!opt.actor) return "";
         seen.calls++; if (/^data:image\//.test(imgs[0] || "")) seen.imgs++; if (/computer_use/.test(opt.system || "")) seen.sys++;
         if (o2.broken) throw new Error("看图引擎没开");
+        if (o2.garble) return "Action: 点第一行的播放键";
         const task = (prompt.match(/The user query: ([^\n]+)/) || [])[1] || "", W = d.WIN, L = d.layout();
         const at = (w) => `{"name":"computer_use","arguments":{"action":"%A","coordinate":[${Math.round(((w.x + (w.w || 20) / 2 - W.x) / W.w) * 1000)},${Math.round(((w.y + (w.h || 14) / 2 - W.y) / W.h) * 1000)}]}}`;
         const call = (w, act, said) => `Action: ${said}\n<tool_call>\n${at(w).replace("%A", act)}\n</tool_call>`;
@@ -650,10 +651,13 @@ async function rest() {
     ({ d, plan, eyes, by } = mk2({ broken: true }));
     r = await by("pc_task").run({ goal: "在酷狗里放《夜曲》", scope: "酷狗", done_condition: "在放夜曲" });
     assert.ok(!r.ok && r.gca && r.gca.mode === "ids" && plan.calls.some((c) => /改用清单编号/.test(sec(c, "本机提醒"))), "眼手用不了：这件事剩下的退回编号方式，规划收到提醒：" + JSON.stringify(r).slice(0, 300));
+    ({ d, plan, eyes, by } = mk2({ garble: true }));
+    r = await by("pc_task").run({ goal: "在酷狗里放《夜曲》", scope: "酷狗", done_condition: "在放夜曲" });
+    assert.ok(r.gca.mode === "ids" && eyes.seen.calls <= 4 && plan.calls.length <= 4 && plan.calls.some((c) => /连着 3 次看不懂（原话：Action: 点第一行的播放键/.test(sec(c, "本机提醒"))), "眼手回答一直看不懂（真机那次）：3 次就退回编号方式，原话交给规划，不再换着说法交 14 次：" + JSON.stringify({ eyes: eyes.seen.calls, plans: plan.calls.length }));
     ({ d, plan, eyes, by } = mk2({}));
     r = await by("pc_task").run({ goal: "在酷狗里放《夜曲》", scope: "酷狗", strict: true });
     assert.ok(r.gca && r.gca.mode === "ids" && eyes.seen.calls === 0, "严谨模式不用眼手（每一下都要按清单编号、有据可查）");
-    ok("眼手用不了（看图模型没装好）当场退回编号方式；严谨模式不用眼手");
+    ok("眼手用不了（看图模型没装好）、回答连着 3 次看不懂：当场退回编号方式（原话带给规划）；严谨模式不用眼手");
   }
   console.log("GCA 测试全部通过");
   process.exit(0);

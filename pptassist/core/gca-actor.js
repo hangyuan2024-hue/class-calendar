@@ -73,15 +73,37 @@ function grabJson(s) {
   }
   return null;
 }
+// 不是 JSON 的写法 → 同样的 { action, coordinate, text, keys }
+function loose(t) {
+  const fn = t.match(/\b(?:pyautogui\.)?(left_click|double_click|right_click|mouse_move|click|doubleClick|rightClick|moveTo|hover|type|typewrite|write|key|press|hotkey|scroll|wait|terminate|finished|answer)\s*\(([^)]*\)?[^)]*)\)/i);
+  const pnt = t.match(/<point>\s*\(?\s*(\d+(?:\.\d+)?)[\s,]+(\d+(?:\.\d+)?)\s*\)?\s*<\/point>/i);
+  if (!fn && !pnt) return null;
+  const name = fn ? fn[1] : "left_click", args = fn ? fn[2] : "";
+  const nums = (args.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+  const str = (args.match(/(?:text|content|keys?|status)\s*=\s*['"]([^'"]*)['"]/i) || args.match(/^\s*['"]([^'"]*)['"]/) || [])[1];
+  const o = { action: name };
+  if (pnt) o.coordinate = [+pnt[1], +pnt[2]];
+  else if (nums.length >= 2 && !/^(type|typewrite|write|key|press|hotkey|wait|terminate|finished|answer)$/i.test(name)) o.coordinate = nums.slice(0, nums.length >= 4 ? 4 : 2);
+  if (/^(type|typewrite|write|answer)$/i.test(name)) o.text = str != null ? str : "";
+  if (/^(key|press|hotkey)$/i.test(name)) o.keys = str != null ? str.split(/[+\s]+/) : (args.match(/['"]([^'"]+)['"]/g) || []).map((x) => x.slice(1, -1));
+  if (/^scroll$/i.test(name)) { const d = (args.match(/direction\s*=\s*['"](\w+)/i) || [])[1]; o.direction = d; o.pixels = d ? (/up/i.test(d) ? 3 : -3) : nums.length === 1 || nums.length === 3 ? nums[nums.length - 1] : -3; if (nums.length >= 2) o.coordinate = nums.slice(0, 2); }
+  if (/^(terminate|finished)$/i.test(name)) { o.action = "terminate"; o.status = /fail/i.test(args) ? "failure" : "success"; }
+  if (/^wait$/i.test(name)) o.time = nums[0] || 1;
+  return o;
+}
+
 // 它的回答 → 一下动作：{ do, at:{x,y}（0～1000）, double, button, text, keys, dir, n, ms, status, value, said }
 function parse(text) {
   const t = String(text || "").replace(/<think>[\s\S]*?<\/think>/g, "");
   const said = ((t.match(/Action\s*[:：]\s*([^\n<]+)/i) || [])[1] || "").trim().slice(0, 80);
   const m = t.match(/<tool_call>([\s\S]*?)(<\/tool_call>|$)/);
   let j = grabJson(m ? m[1] : t);
+  // 不是 JSON：认几种常见的写法（各家 GUI 模型的习惯）——left_click(x=512, y=300)、click(start_box='(512,300)')、pyautogui.click(512, 300)、<point>512 300</point>
+  if (!j) j = loose(t);
   if (!j) return { ok: false, why: "本机眼手的回答看不懂：" + clip(t.replace(/\s+/g, " "), 60) };
   const A = j.arguments && typeof j.arguments === "object" ? j.arguments : typeof j.arguments === "string" ? (() => { try { return JSON.parse(j.arguments); } catch (e) { return {}; } })() : j;
-  const act = String(A.action || "").toLowerCase();
+  // 动作名有的写在 arguments.action，有的直接当函数名（{"name":"left_click","arguments":{"coordinate":[…]}}）
+  const act = String(A.action || (j.name && j.name !== "computer_use" ? j.name : "") || "").toLowerCase().replace(/^pyautogui\./, "").replace(/^click$/, "left_click").replace(/^doubleclick$/, "double_click").replace(/^rightclick$/, "right_click").replace(/^moveto$/, "mouse_move").replace(/^(typewrite|write)$/, "type").replace(/^(press|hotkey)$/, "key");
   const at = pt(A.coordinate || A.coordinates || A.point || A.point_2d);
   const x = { ok: true, said };
   if (act === "left_click" || act === "click" || act === "tap") { if (!at) return { ok: false, why: "要点却没给位置" }; return { ...x, do: "click", at }; }

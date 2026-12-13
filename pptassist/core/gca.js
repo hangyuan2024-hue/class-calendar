@@ -90,7 +90,7 @@ function create(o = {}) {
     aud("task", { goal: goal.slice(0, 200), done: done.slice(0, 200), scope: String(task.scope || "").slice(0, 40), strict, readonly });
     const hist = [], trace = [], tm = { plans: 0, planMs: 0, seeMs: 0, actMs: 0, settleMs: 0, groundMs: 0, eyeMs: 0, eyes: 0 };
     // 眼手模式：有本机看图模型、能截窗口、不是严谨模式（严谨模式每一下都要有据可查：只点清单上的字 / 控件编号）
-    let actorOn = !!(vfg && env.shot && !strict && P.actor !== false);
+    let actorOn = !!(vfg && env.shot && !strict && P.actor !== false), eyesBad = 0;
     try { if (env.setMode) env.setMode({ actor: actorOn }); } catch (e) {}
     // 系统状态：系统媒体在放什么、前台窗口标题……（客观、不靠认字）；开始时记一份，做完拿来比
     const factsOf = async () => { if (!env.facts) return []; try { return ((await env.facts()) || []).map(String).filter(Boolean).slice(0, 6); } catch (e) { return []; } };
@@ -155,7 +155,7 @@ function create(o = {}) {
         let img = null; try { img = await env.shot(); } catch (e) { img = null; }
         if (!img) { note = "截不到窗口，眼手看不见"; hist.push({ said, effect: "没做：截不到窗口" }); return { ok: false }; }
         const ea = now(); let txt = "";
-        try { txt = String((await vfg([img], ACTOR.prompt({ task: a.task, goal, history: uh, note: uNote }), { system: ACTOR.SYSTEM, temperature: 0, maxTokens: 160, gui: true, actor: true })) || ""); }
+        try { txt = String((await vfg([img], ACTOR.prompt({ task: a.task, goal, history: uh, note: uNote }), { system: ACTOR.SYSTEM, temperature: 0, maxTokens: 400, gui: true, actor: true })) || ""); }
         catch (e) {
           // 眼手用不了（看图模型还没装好、起不来）：这件事剩下的退回 v1 的编号方式，不卡住
           tm.eyeMs += now() - ea; actorOn = false; try { if (env.setMode) env.setMode({ actor: false }); } catch (x) {}
@@ -163,7 +163,15 @@ function create(o = {}) {
         }
         const eMs = now() - ea; tm.eyeMs += eMs; tm.eyes++;
         const pr = ACTOR.parse(txt);
-        if (!pr.ok) { uNote = pr.why + "。只回一个 <tool_call>"; if (++bad2 >= 2) { note = `眼手做「${a.task}」时回答连着看不懂`; hist.push({ said, effect: "没做成：眼手回答看不懂" }); return { ok: false }; } continue; }
+        if (!pr.ok) {
+          // 原话记下来（只记文字、只在本机）：下次一眼看出是格式问题还是模型问题
+          try { learn.log({ k: "eyes-bad", app: app(), task: String(a.task).slice(0, 80), raw: txt.slice(0, 400) }); } catch (e) {}
+          eyesBad++;
+          // 这件事里眼手连着 3 次回答看不懂：别再让云端换着说法一遍遍交给它（真机上交了 14 次），剩下的退回编号方式
+          if (eyesBad >= 3) { actorOn = false; try { if (env.setMode) env.setMode({ actor: false }); } catch (x) {} note = `本机眼手的回答连着 ${eyesBad} 次看不懂（原话：${txt.replace(/\s+/g, " ").slice(0, 60) || "空的"}）：改用清单编号点（click 带 id）`; hist.push({ said, effect: "没做：眼手回答看不懂，退回编号方式" }); return { ok: false }; }
+          uNote = pr.why + "。只回一个 <tool_call>"; if (++bad2 >= 2) { note = `眼手做「${a.task}」时回答连着看不懂（原话：${txt.replace(/\s+/g, " ").slice(0, 60) || "空的"}）`; hist.push({ said, effect: "没做成：眼手回答看不懂" }); return { ok: false }; } continue;
+        }
+        eyesBad = 0;
         if (pr.do === "end") {
           const okEnd = pr.status !== "failure";
           hist.push({ said, effect: okEnd ? `眼手说这一段做完了${pr.value ? "：" + String(pr.value).slice(0, 40) : ""}（以屏幕和系统状态为准）` : `眼手说这一段做不到${pr.said ? "：" + pr.said : ""}` });

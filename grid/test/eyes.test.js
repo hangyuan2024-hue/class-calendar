@@ -2,7 +2,7 @@
 //   以及对话里带图时怎么走（core/cloud.js 的 wrap）
 const assert = require("assert"), http = require("http"), path = require("path"), fs = require("fs");
 const R = path.join(__dirname, "..");
-for (const f of ["chat.js", "cloud.js"]) { try { fs.copyFileSync(path.join(R, "..", "pptassist", "core", f), path.join(R, "app", "ppt", f)); } catch (e) {} }
+for (const f of ["chat.js", "cloud.js", "gca-actor.js"]) { try { fs.copyFileSync(path.join(R, "..", "pptassist", "core", f), path.join(R, "app", "ppt", f)); } catch (e) {} }
 const E = require("../app/eyes");
 const CLOUD = require("../app/ppt/cloud");
 const ok = (m) => console.log("✓ " + m);
@@ -136,6 +136,29 @@ const imgs = (m) => m.messages.flatMap((x) => (Array.isArray(x.content) ? x.cont
     assert.equal(eL.info().tier.lora, true);
     assert.ok(!mk({ vram: () => 6, actLora: () => null }).pick().lora, "没有就不挂");
     ok("看图引擎常驻；照练兵采集的真实轨迹蒸馏出来的动作 LoRA（只配 Qwen3-VL-2B）：用 Qwen 时有就挂上，GUI-Owl 不挂");
+  }
+
+  // ---------- 3d. 本机眼手的回答走真的接收链路（chat.js 会把 <tool_call> 挑出去，llama-server --jinja 也会）：拼回来、解析得了 ----------
+  {
+    const ACTOR = require("../app/ppt/gca-actor");
+    const TC = '<tool_call>\n{"name": "computer_use", "arguments": {"action": "left_click", "coordinate": [512, 300]}}\n</tool_call>';
+    const modes = {
+      text: (res) => res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Action: 点搜索框\n" + TC } }] })}\n\n`),
+      split: (res) => { res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Action: 点搜索框\n" } }] })}\n\n`); res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c0", function: { name: "computer_use", arguments: '{"action":"left_click",' } }] } }] })}\n\n`); res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"coordinate":[512,300]}' } }] } }] })}\n\n`); },
+      think: (res) => res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "搜索框在顶部中间。" + TC } }] })}\n\n`),
+    };
+    let mode = "text";
+    const s3 = await new Promise((r) => { const s = http.createServer((q, res) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => { res.writeHead(200, { "Content-Type": "text/event-stream" }); if (JSON.stringify(JSON.parse(b).messages).includes("这是什么颜色")) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "橙" } }] })}\n\n`); else modes[mode](res); res.end("data: [DONE]\n\n"); }); }); s.listen(0, "127.0.0.1", () => r({ s, url: `http://127.0.0.1:${s.address().port}` })); });
+    let on = false; const L3 = { ensure: async () => { on = true; return s3.url; }, running: () => on, stop: () => { on = false; }, hasModel: () => true, prefetch: async () => {} };
+    const e5 = E.create({ llm: L3, vram: () => 6 });
+    for (const m of Object.keys(modes)) {
+      mode = m;
+      const txt = await e5.look(["data:image/png;base64,AAA"], "The user query: 点击顶部的搜索框", { system: ACTOR.SYSTEM, actor: true, temperature: 0, maxTokens: 400 });
+      const pr = ACTOR.parse(txt);
+      assert.ok(pr.ok && pr.do === "click" && pr.at.x === 512 && pr.at.y === 300, m + "：" + JSON.stringify({ txt, pr }));
+    }
+    e5.stop(); s3.s.close();
+    ok("本机眼手的回答走真的接收链路：<tool_call> 留在正文、被挑进 tool_calls、写在思考里，三种都能拼回来解析出「点 (512,300)」");
   }
 
   const srv2 = await fakeServer("不该问到这里");
