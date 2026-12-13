@@ -813,6 +813,13 @@ function create(opt) {
         finally { leasing = false; lastLease = Date.now(); }
         // 领任务的请求在路上的时候软件被关了（stop）：领到的还回去，别关了以后还在算
         if (r.task && stopped) { await api("/api/fail", { task: r.task.id, release: true, error: "客户端关闭" }).catch(() => {}); return; }
+        // 领任务的请求在路上的时候老师点了「停止」/「暂停」（这一轮开头查的时候还能算）：领到的还回去，状态照实写「停了」，
+        //   不能让这一轮晚到的「现在没有要算的」把「你点了停止」盖成「空闲」，更不能领到了还接着算
+        if (paused || manual === "off") {
+          if (r.task) await api("/api/fail", { task: r.task.id, release: true, error: paused ? "你点了暂停" : "你点了停止" }).catch(() => {});
+          setState("paused", paused ? "你点了暂停" : "你点了停止");
+          return;
+        }
         if (r.task) runTask(r.task).catch((e) => log("任务出错：" + e.message, "error"));
         else { setState("idle", "现在没有要算的"); if (!opt.noSweep && !sweeping && Date.now() - lastSweep > (opt.sweepMs || 5 * 60e3)) sweepOrphans(); }
       }
