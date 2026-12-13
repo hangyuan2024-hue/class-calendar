@@ -587,6 +587,8 @@ async function rest() {
         seen.calls++; if (/^data:image\//.test(imgs[0] || "")) seen.imgs++; if (/computer_use/.test(opt.system || "")) seen.sys++;
         if (o2.broken) throw new Error("看图引擎没开");
         if (o2.garble) return "Action: 点第一行的播放键";
+        // 真机第三次内部测试那种：点完搜索框不收手，接着去点放大镜（自己追总目标）
+        if (o2.eager && /搜索框/.test(prompt) && d.st.focused) { const g = L.find((w) => w.kind === "icon" && w.name === "搜索"); if (g) return call(g, "left_click", "点放大镜搜索"); }
         const task = (prompt.match(/The user query: ([^\n]+)/) || [])[1] || "", W = d.WIN, L = d.layout();
         const at = (w) => `{"name":"computer_use","arguments":{"action":"%A","coordinate":[${Math.round(((w.x + (w.w || 20) / 2 - W.x) / W.w) * 1000)},${Math.round(((w.y + (w.h || 14) / 2 - W.y) / W.h) * 1000)}]}}`;
         const call = (w, act, said) => `Action: ${said}\n<tool_call>\n${at(w).replace("%A", act)}\n</tool_call>`;
@@ -623,7 +625,8 @@ async function rest() {
         if (new RegExp("正在播放「" + song + "」").test(facts)) return JSON.stringify({ status: "done", why: "系统媒体显示正在播放这首", evidence: ["系统状态"] });
         // 真机上犯的错：搜索结果里有歌名就说做完了（这里先不带证据、再带一个开始时就在的编号）
         if (mode === "premature" && /搜索结果/.test(scr) && premature < 2) { premature++; const id0 = idOf(scr, "酷狗音乐"); return JSON.stringify({ status: "done", why: "搜索结果里有这首歌", ...(premature === 2 && id0 ? { evidence: [id0] } : {}) }); }
-        if (/搜索结果/.test(scr)) return JSON.stringify({ status: "go", actions: [{ do: "ui", task: `在搜索结果列表里播放《${song}》这一行` }] });
+        if (/MV\s*播放中/.test(scr)) return JSON.stringify({ status: "go", why: "点开的是 MV，不是放歌：先关掉", actions: [{ do: "keys", keys: "escape" }] });
+        if (/搜索结果/.test(scr)) return JSON.stringify({ status: "go", actions: [{ do: "ui", task: `点击搜索结果里《${song}》这一行的播放按钮` }] });
         return JSON.stringify({ status: "go", actions: [{ do: "ui", task: "点击顶部的搜索框" }, { do: "type", text: song }, { do: "keys", keys: "enter" }] });
       };
       fn.calls = calls; return fn;
@@ -637,9 +640,15 @@ async function rest() {
     assert.strictEqual(r.gca.mode, "actor");
     assert.ok(eyes.seen.imgs === eyes.seen.calls && eyes.seen.sys === eyes.seen.calls, "眼手每次都看着窗口截图、带 computer_use 工具说明");
     assert.ok(/正在播放「晴天」/.test(r.forModel) && /系统状态/.test(r.forModel), "回给外面模型的话里带着系统状态（照这个说，不自己编）：" + r.forModel.slice(0, 200));
-    assert.ok(plan.calls.length <= 4, "云端只拆了几段：" + plan.calls.length);
-    assert.ok(r.acts.some((a) => /眼手：按 escape/.test(a)) && r.acts.some((a) => /眼手：点.*绿色三角/.test(a)), "回报里写着眼手做了什么、点在了什么上：" + JSON.stringify(r.acts));
-    ok(`v2 眼手模式：云端只拆「点搜索框 → 打字 → 回车 → 播放这一行」，本机眼手看着截图点（第一下点错了小电视，自己看见 MV 弹窗、按 Esc 关掉，再点行尾的播放键），系统媒体显示在放才算做完（问云端 ${plan.calls.length} 次，眼手出手 ${eyes.seen.calls} 次）`);
+    assert.ok(plan.calls.length <= 6, "云端只拆了几段（眼手一段只做一下，点错一次 MV 多问两次）：" + plan.calls.length);
+    assert.ok(r.acts.some((a) => /按 escape/.test(a)) && r.acts.some((a) => /眼手：点.*绿色三角/.test(a)), "回报里写着眼手做了什么、点在了什么上：" + JSON.stringify(r.acts));
+    ok(`v2 眼手模式：云端只拆「点搜索框 → 打字 → 回车 → 播放这一行」，本机眼手看着截图点（第一下点错了小电视，云端看见 MV 弹窗让按 Esc 关掉，眼手再点行尾的播放键），系统媒体显示在放才算做完（问云端 ${plan.calls.length} 次，眼手出手 ${eyes.seen.calls} 次）`);
+
+    ({ d, plan, eyes, by } = mk2({ eager: true }));
+    r = await by("pc_task").run({ goal: "在酷狗里放《夜曲》", scope: "酷狗", done_condition: "在放夜曲" });
+    assert.ok(r.ok && d.st.playing[0] === "夜曲" && !d.st.glassClicks, "眼手一段只做一下：点完搜索框就交回，后面的打字、回车照样做（不会自己接着点放大镜）：" + JSON.stringify(r.acts));
+    assert.ok(eyes.seen.calls <= 4 && !/Overall goal/.test(JSON.stringify(eyes.seen)), "眼手出手次数：" + eyes.seen.calls);
+    ok("眼手一段只做一下真正的动作、不给它总目标：真机那次「点搜索框 → 点放大镜 → 点搜索框……」的循环不会出现，打字、回车照样轮得到");
 
     ({ d, plan, eyes, by } = mk2({ mode: "premature" }));
     r = await by("pc_task").run({ goal: "在酷狗里放《稻香》", scope: "酷狗", done_condition: "在放稻香" });

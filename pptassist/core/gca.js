@@ -145,17 +145,18 @@ function create(o = {}) {
 
     // ---- 本机眼手做一小段 ----
     //   每一下：截窗口 → 眼手回一个 computer_use 调用（点哪、怎么点）→ 落点下面是什么（撤不回的要老师确认）→ 做 → 等画面稳 → 再看。
-    //   眼手说完成 / 做不了、连着两下没反应、同一处点了两次没反应、做满 P.uiSteps 下：交回云端（云端看着新屏幕和系统状态决定下一步）
+    //   一段只做「一下」真正的动作（悬停不算：悬停以后冒出来的按钮接着点）。第三次内部测试的教训：让 2B 自己判断一段做没做完，
+    //   它点了搜索框不收手，接着去点放大镜、再点搜索框……云端排在后面的「打字、回车」永远轮不到。做没做完、下一步做什么只由云端判断
     async function doUi(a, said) {
       const uh = []; let uNote = "", bad2 = 0, lastPt = null, still = 0;
-      const max = P.uiSteps || 5;
+      const max = P.uiSteps || 3;   // 最多 3 下：悬停、悬停、点（真正的动作做了一下就交回）
       for (let k = 0; k < max; k++) {
         if (env.stopped && env.stopped()) return { res: fail("INTERRUPTED", env.stopWhy ? env.stopWhy() : "停下了") };
         if (now() - t0 > maxMs) return { res: fail("TIMEOUT", `做了 ${Math.round((now() - t0) / 1000)} 秒还没做完`) };
         let img = null; try { img = await env.shot(); } catch (e) { img = null; }
         if (!img) { note = "截不到窗口，眼手看不见"; hist.push({ said, effect: "没做：截不到窗口" }); return { ok: false }; }
         const ea = now(); let txt = "";
-        try { txt = String((await vfg([img], ACTOR.prompt({ task: a.task, goal, history: uh, note: uNote }), { system: ACTOR.SYSTEM, temperature: 0, maxTokens: 400, gui: true, actor: true })) || ""); }
+        try { txt = String((await vfg([img], ACTOR.prompt({ task: a.task, history: uh, note: uNote }), { system: ACTOR.SYSTEM, temperature: 0, maxTokens: 400, gui: true, actor: true })) || ""); }
         catch (e) {
           // 眼手用不了（看图模型还没装好、起不来）：这件事剩下的退回 v1 的编号方式，不卡住
           tm.eyeMs += now() - ea; actorOn = false; try { if (env.setMode) env.setMode({ actor: false }); } catch (x) {}
@@ -191,8 +192,9 @@ function create(o = {}) {
         if (lastPt && p && pr.do === lastPt.do && Math.hypot(p.x - lastPt.x, p.y - lastPt.y) < 12 && !lastPt.moved) { note = `眼手在「${a.task}」里同一处${verb}了两次都没反应：换个说法、换条路，或者先 hover`; hist.push({ said, effect: "停下：同一处点了没反应" }); steps--; return { ok: false }; }
         const aa = now(); let r = { ok: true };
         try {
-          if (pr.do === "click") r = await env.act.click({ x: p.x, y: p.y }, { double: !!pr.double, button: pr.button, risky, label: el && !el.near ? String(el.text || "") : "" });
-          else if (pr.do === "hover") r = env.act.hover ? await env.act.hover({ x: p.x, y: p.y }, { label: el && !el.near ? String(el.text || "") : "" }) : { code: "NO_HOVER", why: "这里不能悬停" };
+          const lbl = el && !el.near && String(el.text || "").trim() ? String(el.text) : (pr.said || a.task || "").slice(0, 16);
+          if (pr.do === "click") r = await env.act.click({ x: p.x, y: p.y }, { double: !!pr.double, button: pr.button, risky, label: lbl });
+          else if (pr.do === "hover") r = env.act.hover ? await env.act.hover({ x: p.x, y: p.y }, { label: lbl }) : { code: "NO_HOVER", why: "这里不能悬停" };
           else if (pr.do === "type") { if (p) { r = await env.act.click({ x: p.x, y: p.y }, { label: el ? String(el.text || "") : "" }); await env.settle({ max: 900, quiet: 150 }); } if (!r || (r.ok !== false && !r.code)) r = await env.act.type(pr.text, { risky: false }); }
           else if (pr.do === "keys") r = await env.act.keys(pr.keys, { risky });
           else if (pr.do === "scroll") r = await env.act.scroll(pr.dir, pr.n, p);
@@ -223,8 +225,13 @@ function create(o = {}) {
         noChange = moved ? 0 : noChange + 1; still = moved ? 0 : still + 1;
         if (noChange >= 4) return { res: fail("NO_PROGRESS", "连着 4 下画面一点没变") };
         if (still >= 2) { note = `眼手做「${a.task}」连着两下画面都没变`; return { ok: false }; }
+        // 真正的动作做了一下：交回（排在后面的打字、回车接着做；做没做到由云端看）。点了画面没变、后面又不是打字按键：交回云端重新看
+        if (pr.do !== "hover") {
+          if (!moved && pr.do === "click") { note = `眼手「${said2}」以后画面没变`; return { ok: false }; }
+          return { ok: true };
+        }
       }
-      note = `眼手做「${a.task}」做了 ${max} 下还没说做完：看看现在的屏幕，接着拆`; hist.push({ said, effect: `做了 ${max} 下没说做完` });
+      note = `眼手做「${a.task}」只悬停了 ${max} 次，没找到要点的东西：换个说法`; hist.push({ said, effect: `悬停了 ${max} 次没点` });
       return { ok: false };
     }
 

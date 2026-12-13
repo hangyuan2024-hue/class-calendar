@@ -41,13 +41,14 @@ For each function call, return a json object with function name and arguments wi
 # Response format
 Action: one short sentence in Chinese saying what you do and why (describe the target by what you SEE: its shape, text, position).
 <tool_call>...</tool_call>
-Only one tool call per reply. Do not repeat an action that had no effect; try another way (double_click the row, hover first, scroll, etc.).`;
+Do exactly what the query says, nothing more: one tool call per reply. If the target only appears on hover, mouse_move first. If the query is already satisfied on the screen, call terminate with status success.`;
 
 const clip = (s, n) => (String(s || "").length > n ? String(s).slice(0, n) + "…" : String(s || ""));
 // 用户那一段：子任务 + 这一段里已经做过的几下（带效果），图在前
 function prompt(r) {
   const his = (r.history || []).slice(-6).map((h, i) => `Step ${i + 1}: ${clip(h.said, 60)} → ${clip(h.effect, 80)}`).join("\n");
-  return `The user query: ${r.task}${r.goal && r.goal !== r.task ? `\n(Overall goal: ${clip(r.goal, 120)})` : ""}
+  // 只给这一下要做的事（不给总目标：给了它会自己去追总目标，点了搜索框不收手、接着点放大镜）
+  return `The user query: ${r.task}
 Task progress (operations already done for this query):
 ${his || "(none yet)"}${r.note ? `\nNote: ${clip(r.note, 160)}` : ""}`;
 }
