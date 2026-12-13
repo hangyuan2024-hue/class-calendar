@@ -30,10 +30,23 @@ const quoted = (s) => [...String(s || "").matchAll(/[「“"]([^」”"]{1,40})[
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function create(o = {}) {
-  const learn = o.learn || LEARN.create({ workdir: o.workdir, vlm: o.vlm, encode: o.encode, capture: o.capture, now: o.now });
+  // 本机 2B 只有一个，排队：前台（指位置、凑近看、转正的 2B 出手）优先、马上跑；后台（影子、认图标样子）等前台空了才跑，
+  //   排不下（超过 6 个）就丢掉——后台的东西慢一点、少一点都不影响这一下做不做得成
+  const nowF = o.now || Date.now, vstat = { fg: 0, fgMs: 0, bg: 0, bgMs: 0, bgDrop: 0 };
+  let fgActive = 0, bgChain = Promise.resolve(), bgQueued = 0;
+  const vfg = o.vlm ? async (...a) => { fgActive++; const t = nowF(); try { return await o.vlm(...a); } finally { fgActive--; vstat.fg++; vstat.fgMs += nowF() - t; } } : null;
+  const vbg = o.vlm ? (...a) => {
+    if (bgQueued >= 6) { vstat.bgDrop++; return Promise.resolve(""); }
+    bgQueued++;
+    const p = bgChain.then(async () => { while (fgActive) await sleep(40); const t = nowF(); try { return await o.vlm(...a); } finally { vstat.bg++; vstat.bgMs += nowF() - t; } }).finally(() => { bgQueued--; });
+    bgChain = p.catch(() => {}); return p;
+  } : null;
+  // 2B 平均一次多久：快（< 300 毫秒，显卡上）就当场等它认图标；慢（CPU 上）就放后台，这一下先不等
+  const vAvg = () => (vstat.fg + vstat.bg ? (vstat.fgMs + vstat.bgMs) / (vstat.fg + vstat.bg) : 0);
+  const learn = o.learn || LEARN.create({ workdir: o.workdir, vlm: vfg, vlmBg: vbg, encode: o.encode, capture: o.capture, now: o.now });
   const mem = o.mem || MEM.create({ workdir: o.workdir });
-  const ground = o.ground || GROUND.create({ vlm: o.vlm, encode: o.encode, now: o.now, zoom: () => learn.params().zoom });
-  const icons = o.icons || ICONS.create({ vlm: o.vlm, encode: o.encode, workdir: o.workdir });
+  const ground = o.ground || GROUND.create({ vlm: vfg, encode: o.encode, now: o.now, zoom: () => learn.params().zoom });
+  const icons = o.icons || ICONS.create({ vlm: vbg, encode: o.encode, workdir: o.workdir, waitNames: () => vAvg() < 300 });
   const audit = o.audit || AUDIT.create({ dir: o.workdir, now: o.now });
   const detector = o.detector !== undefined ? o.detector : o.visionDir ? DETECT.create({ dir: o.visionDir, log: o.log, now: o.now }) : null;
   let taskSeq = 0;
@@ -73,8 +86,11 @@ function create(o = {}) {
     aud("task", { goal: goal.slice(0, 200), done: done.slice(0, 200), scope: String(task.scope || "").slice(0, 40), strict, readonly });
     const hist = [], trace = [], tm = { plans: 0, planMs: 0, seeMs: 0, actMs: 0, settleMs: 0, groundMs: 0 };
     const src = { cloud: 0, memory: 0, local: 0 }, sh = { asked: 0, agree: 0 };
-    let replans = 0, steps = 0, noChange = 0, bad = 0, roBad = 0, ambBad = 0, note = "", memBad = false, localBad = 0, lastShadow = null;
-    const sigAct = [];
+    let replans = 0, steps = 0, noChange = 0, bad = 0, roBad = 0, ambBad = 0, doneBad = 0, note = "", memBad = false, localBad = 0, lastShadow = null;
+    const sigAct = [], traceT = [];   // 每一下花在哪（给界面上那张表）
+    let chunkThink = 0;
+    // 影子：2B 的答案在后台到了以后再比（返回一个 promise，不挡着动手）
+    const shadowOf = (p, teacher, S1) => p.then((sp) => { if (!sp || !sp.act) return null; sh.asked++; const agree = learn.judge(app(), teacher, sp.act, S1); if (agree) sh.agree++; return { student: sp.act, agree }; }).catch(() => null);
     let usedMem = null, useSel = null;
     const from0 = () => (src.memory && !src.cloud && !src.local ? "memory-only" : "");
     total.tasks++;
@@ -84,7 +100,7 @@ function create(o = {}) {
     const app = () => (S && S.win && (S.win.app || S.win.title)) || task.scope || "";
     const page = () => (S ? S.text({ max: 120 }) : "");
     const end = (r) => {
-      r.ms = now() - t0; r.acts = hist; r.ticks = steps; r.timing = { ...tm }; r.gca = { v: VERSION, replans, src, shadow: sh, ground: ground.stats() };
+      r.ms = now() - t0; r.acts = hist; r.trace = traceT; r.ticks = steps; r.timing = { ...tm }; r.gca = { v: VERSION, replans, src, shadow: sh, ground: ground.stats() };
       total.steps += steps; if (r.ok) total.ok++;
       try { learn.outcome(!!r.ok); } catch (e) {}
       // 做成了：哪些步骤是必需的、适不适合下次照搬，交给云端复盘（后台做，不让用户等）；照记忆做成的不用复盘
@@ -124,7 +140,7 @@ function create(o = {}) {
       if (!strict && !READS.test(goal) && steps > 0 && want.length && want.every((t) => SEE.has(S, t)) && want.some((t) => !SEE.has(S0, t))) return end({ ok: true, goalMet: "screen", value: undefined });
 
       // ---- 这一块动作从哪来：记忆（做成过两次以上）→ 转正的 2B → 云端 ----
-      let plan = null, from = "cloud", shadowRec = null;
+      let plan = null, from = "cloud", shadowRec = null; chunkThink = 0;
       const m = mem.suggest(app(), goal, S, useSel);
       if (m && m.trusted && !memBad && !note) { plan = { status: "go", actions: m.acts.slice(0, P.chunk), why: "照以前做成过的做" }; from = "memory"; usedMem = { key: m.key, values: m.values }; }
       else if (!strict && o.vlm && learn.promoted(app()) && localBad < 1 && !note) {
@@ -141,7 +157,7 @@ function create(o = {}) {
         const msgs0 = PLAN.messages(req); tm.promptChars = (tm.promptChars || 0) + msgs0[1].content.length; tm.prompts = (tm.prompts || 0) + 1;
         // 影子：和云端同时问 2B（不等它、不用它的结果动手）
         let shadowP = null;
-        if (o.vlm && P.shadow && env.grab) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img); })().catch(() => null);
+        if (o.vlm && P.shadow && env.grab) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img, { bg: true }); })().catch(() => null);
         // 边收边做：云端第一下动作写完整就先做（后面几下接着收），省掉等它写完的时间
         const a0 = now(); let text = "", buf = "", early = null, firstRes = null;
         const firstP = new Promise((r) => { firstRes = r; });
@@ -149,13 +165,13 @@ function create(o = {}) {
         fullP.catch(() => {});
         const won = await Promise.race([firstP.then((f) => ({ f })), fullP.then((t) => ({ t }), (e) => ({ e }))]);
         if (won.f) {
-          tm.firstMs = (tm.firstMs || 0) + (now() - a0); tm.plans++; replans++; total.plans++; bad = 0;
+          tm.firstMs = (tm.firstMs || 0) + (now() - a0); chunkThink = now() - a0; tm.plans++; replans++; total.plans++; bad = 0;
           plan = { status: "go", why: "", actions: [won.f], pending: fullP.then((t) => { tm.planMs += now() - a0; return t; }) };
-          if (shadowP) { const sp = await shadowP; if (sp && sp.act) { sh.asked++; const agree = learn.judge(app(), won.f, sp.act, S); if (agree) sh.agree++; shadowRec = { student: sp.act, agree }; lastShadow = shadowRec; } }
+          if (shadowP) shadowRec = shadowOf(shadowP, won.f, S);
         }
         if (!plan) try { if (won.e) throw won.e; text = won.t; } catch (e) { tm.planMs += now() - a0; tm.plans++; replans++; if (++bad >= 3) return fail("NO_PLANNER", "云端规划连着出错：" + String(e.message || e).slice(0, 80)); note = "（上一次没问到）"; await sleep(400); continue; }
         if (!plan) {
-        tm.planMs += now() - a0; tm.plans++; replans++; total.plans++;
+        tm.planMs += now() - a0; chunkThink = now() - a0; tm.plans++; replans++; total.plans++;
         const pr = PLAN.parse(text, P.chunk);
         if (!pr.ok) { if (++bad >= 3) return fail("REPLAN", "云端规划的回答连着看不懂：" + pr.why); note = pr.why + "：只回一个 JSON"; continue; }
         bad = 0; plan = pr;
@@ -166,12 +182,18 @@ function create(o = {}) {
           if (m2 && m2.trusted && !memBad) { plan = { status: "go", actions: m2.acts.slice(0, P.chunk), why: `照「${m2.name}」的做法做` }; from = "memory"; usedMem = { key: m2.key, values: m2.values }; }
           else if (!pr.actions.length) { note = m2 ? `「${m2.name}」只做成过 ${m2.ok} 次，还不能直接照做：照它的步骤给出动作（${m2.text}）` : `没有「${pr.use}」这条做法，或者空位没填全：直接给出动作`; continue; }
         }
-        if (shadowP) { const sp = await shadowP; if (sp && sp.act && plan.actions[0]) { sh.asked++; const agree = learn.judge(app(), plan.actions[0], sp.act, S); if (agree) sh.agree++; shadowRec = { student: sp.act, agree }; lastShadow = shadowRec; } }
+        if (shadowP && plan.actions[0]) shadowRec = shadowOf(shadowP, plan.actions[0], S);
         }
       }
       src[from]++; if (from !== "cloud") total[from]++;
       note = "";
       aud("plan", { from, status: plan.status, n: plan.actions.length, why: String(plan.why || "").slice(0, 120) });
+      // 规划说做完了，但「做完的样子」里引号写着的字没在屏幕上：不收（先让它再看看；两次都这样就照实回「没核实」）
+      if (plan.status === "done" && want.length && !want.every((t) => SEE.has(S, t))) {
+        const lack = want.filter((t) => !SEE.has(S, t));
+        if (++doneBad >= 2) return fail("UNSURE", `规划说做完了，可是「${lack.join("」「")}」不在屏幕上`);
+        note = `你说做完了，可是做完的样子里的「${lack.join("」「")}」现在屏幕上没有：再看看，没做完就接着做`; continue;
+      }
       if (plan.status === "done") {
         if (strict && plan.value != null && String(plan.value).trim()) {
           const vv = await verifyValue(plan.value);
@@ -215,9 +237,9 @@ function create(o = {}) {
         let g = null;
         const needPt = a.do === "click" || a.do === "hover" || a.do === "look" || ((a.do === "type" || a.do === "scroll") && (a.id != null || a.find || a.desc));
         if (needPt) {
-          const ga = now(); const img = a.desc && env.grab ? await env.grab() : null;
+          var gMs0 = now(); const ga = gMs0; const img = a.desc && env.grab ? await env.grab() : null;
           g = await ground.resolve(a, planS, S, img, { strict });
-          tm.groundMs += now() - ga;
+          tm.groundMs += now() - ga; var gMs = now() - ga;
           if (!g.ok && g.code === "AMBIGUOUS") { rec.n--; if (++ambBad >= 3) return fail(strict ? "UNSURE" : "AMBIGUOUS", g.why); }
           if (!g.ok) { note = `第 ${i + 1} 下（${said}）没做：${g.why}`; hist.push({ said, effect: "没做：" + g.why }); steps--; if (from === "memory") memBad = true; if (from === "local") { localBad++; learn.demote(app()); } break; }
         }
@@ -266,7 +288,7 @@ function create(o = {}) {
           else if (a.do === "open") r = await env.act.open(a.app);
           else if (a.do === "hover") r = env.act.hover ? await env.act.hover({ x: g.x, y: g.y }, { label: g.el ? g.el.text : "" }) : { code: "NO_HOVER", why: "这里不能悬停" };
         } catch (e) { r = { code: e.code || "ACT_FAILED", why: String(e.message || e), fatal: !!e.halt }; }
-        tm.actMs += now() - aa;
+        tm.actMs += now() - aa; const aMs = now() - aa;
         if (r && (r.code || r.ok === false)) {
           const code = r.code || "ACT_FAILED";
           if (r.fatal || /^(DECLINED|INTERRUPTED|ASK|UIPI|INPUT_BLOCKED|DANGER|PAUSED)$/.test(code)) return fail(code, r.why || "", r.question ? { question: r.question } : {});
@@ -274,7 +296,9 @@ function create(o = {}) {
         }
         // 等画面稳、再看
         const sa = now(); const st = (await env.settle({ max: a.do === "open" ? Math.max(P.settleMax, 4000) : P.settleMax, quiet: P.settleQuiet })) || {}; tm.settleMs += now() - sa;
+        const sMs = now() - sa, se0 = now();
         const S2 = (await see()) || S;
+        const seeMs = now() - se0;
         const d = SEE.diff(S, S2), moved = !d.same || !!st.changed;
         // 核对
         const miss = [], ex = a.expect || {};
@@ -290,8 +314,10 @@ function create(o = {}) {
         trace.push({ said, effect: eff.slice(0, 120), lm: S.landmarks, act: a, text: g && g.el ? g.el.text : undefined, at: g ? { fx: +((g.x - S.win.x) / S.win.w).toFixed(3), fy: +((g.y - S.win.y) / S.win.h).toFixed(3) } : undefined, appear: d.appear.slice(0, 4), ok: !miss.length });
         if (a.do === "click" && g && g.el && moved && S.landmarks.join() !== S2.landmarks.join()) { try { mem.edge(app(), S.landmarks, g.el.text, S2.landmarks); } catch (e) {} }
         if (i === 0 && from === "cloud") {
-          learn.log({ k: "step", app: app(), goal, screen: planS.text({ max: 160 }), teacher: a, ...(shadowRec ? { student: shadowRec.student, agree: shadowRec.agree } : {}), ok: !miss.length });
-          if (shadowRec && !shadowRec.agree && !miss.length) learn.log({ k: "dpo", app: app(), goal, screen: planS.text({ max: 160 }), history: hist.slice(-4, -1), chosen: a, rejected: shadowRec.student });
+          // 影子在后台：2B 的答案到了再记（不等它）
+          const scr0 = planS.text({ max: 160 }), his0 = hist.slice(-4, -1), okNow = !miss.length;
+          if (shadowRec) shadowRec.then((sr) => { learn.log({ k: "step", app: app(), goal, screen: scr0, teacher: a, ...(sr ? { student: sr.student, agree: sr.agree } : {}), ok: okNow }); if (sr && !sr.agree && okNow) learn.log({ k: "dpo", app: app(), goal, screen: scr0, history: his0, chosen: a, rejected: sr.student }); }).catch(() => {});
+          else learn.log({ k: "step", app: app(), goal, screen: scr0, teacher: a, ok: okNow });
         }
         // 审计：凭的是什么（来源）、撤不回没有；严谨模式把点的那一块存成小图
         // 悬停：冒出来的东西记进这个软件的记忆（哪里悬停会出什么）；然后让规划看新清单
@@ -299,6 +325,7 @@ function create(o = {}) {
         // 点了一个图标：把真实发生的变化记到这个图标上（下次清单里写「点过：…」，用途从结果里学）
         if (a.do === "click" && g && g.el && g.el.src === "icon" && g.el.hash) { try { const iconT = new Set(S2.els.filter((e) => e.src === "icon").map((e) => TXT.norm(e.text))), fresh = d.appear.filter((t) => !iconT.has(TXT.norm(t)) && !S.els.some((e) => TXT.norm(e.text) === TXT.norm(t))).sort((x, y) => String(y).length - String(x).length); icons.learn(app(), g.el.hash, !moved ? "没反应" : fresh.length ? "出现" + fresh.slice(0, 3).map((t) => "「" + String(t).slice(0, 10) + "」").join("") : "画面变了"); } catch (e) {} }
         aud("step", { n: steps, said, effect: eff.slice(0, 160), from, how: g ? g.how : "", basis: g ? g.basis : undefined, target: g && g.el ? String(g.el.text || "").slice(0, 40) : undefined, risky: risky || undefined, evidence: evid, miss: miss.length ? miss.join("，").slice(0, 120) : undefined });
+        traceT.push({ n: steps, said, effect: eff.slice(0, 80), from, thinkMs: i === 0 ? chunkThink : 0, actMs: aMs, settleMs: sMs, seeMs, groundMs: needPt ? gMs || 0 : 0, how: g ? g.how : "", settleTimedOut: !!st.timedOut, miss: miss.length ? miss.join("，").slice(0, 60) : "" });
         if (env.onStep) try { env.onStep({ n: steps, said, effect: eff, from, miss, how: g ? g.how : "" }); } catch (e) {}
         S = S2;
         noChange = moved ? 0 : noChange + 1;
@@ -315,7 +342,7 @@ function create(o = {}) {
       void lastShadow;
     }
   }
-  return { run, lastReview: () => lastReview, mem, learn, ground, icons, audit, detector, stats: () => ({ ...total, mem: mem.stats(), icons: icons.stats() }), version: VERSION };
+  return { run, vlmStats: () => ({ ...vstat, avgMs: Math.round(vAvg()) }), lastReview: () => lastReview, mem, learn, ground, icons, audit, detector, stats: () => ({ ...total, mem: mem.stats(), icons: icons.stats() }), version: VERSION };
 }
 
 module.exports = { create, VERSION, SEE, PLAN, GROUND, MEM, LEARN, ICONS, AUDIT, DETECT, DELTA };

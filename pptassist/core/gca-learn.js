@@ -45,12 +45,13 @@ function create(o = {}) {
   const WIN = 30;
 
   // 2B 说它会怎么做（不动手）
-  async function propose(r, S, img) {
-    if (!o.vlm) return null;
+  async function propose(r, S, img, po = {}) {
+    const V = po.bg && o.vlmBg ? o.vlmBg : o.vlm;
+    if (!V) return null;
     try {
       let imgs = [];
       if (img && S) { const W = S.win, x = Math.max(0, Math.round(W.x)), y = Math.max(0, Math.round(W.y)), w = Math.min(img.w - x, Math.round(W.w)), h = Math.min(img.h - y, Math.round(W.h)); if (w > 8 && h > 8) { const c = RASTER.crop(img, x, y, w, h), k = Math.min(1, 1024 / Math.max(w, h)); imgs = [encode(k < 1 ? RASTER.scale(c, Math.round(w * k), Math.round(h * k)) : c)]; } }
-      const t0 = now(), text = await o.vlm(imgs, SHADOW_PROMPT(r), { temperature: 0, maxTokens: 48, gui: true, shadow: true });
+      const t0 = now(), text = await V(imgs, SHADOW_PROMPT(r), { temperature: 0, maxTokens: 48, gui: true, shadow: true });
       const j = PLAN.firstJson(text); if (!j) return { raw: String(text).slice(0, 80), ms: now() - t0 };
       if (String(j.do || j.action || "").toLowerCase() === "done") return { act: { do: "done" }, ms: now() - t0 };
       return { act: PLAN.normAction(j), ms: now() - t0 };

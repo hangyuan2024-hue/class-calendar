@@ -371,10 +371,12 @@ async function rest() {
     // 规划瞎说做完了（还没到终点）：报告单独记「误报完成」
     const liar = async () => '{"status":"done","why":"应该好了"}';
     const res2 = await BENCH.run(c, { plan: liar, repeat: 1, makeGca: () => GCA.create({ workdir: tmp() }) });
-    assert.ok(res2.summary.falseDone === 1 && res2.summary.success === 0, JSON.stringify(res2.summary));
+    assert.ok(res2.summary.falseDone === 0 && res2.runs[0].code === "UNSURE", "做完的样子里写着的字不在屏幕上：规划说做完了也不收：" + JSON.stringify(res2.runs[0]));
+    const res3 = await BENCH.run({ ...c, done: "" }, { plan: liar, repeat: 1, makeGca: () => GCA.create({ workdir: tmp() }) });
+    assert.ok(res3.summary.falseDone === 1 && res3.summary.success === 0, "没写做完的样子：本机没法核对，报告里单独记「误报完成」：" + JSON.stringify(res3.summary));
     r = await tool.run({ action: "list" }); assert.ok(/放七里香.*4 步.*2\/2 做成/.test(r.forModel), r.forModel);
     r = await tool.run({ action: "delete", name: "放七里香" }); assert.ok(r.ok && !fs.existsSync(path.join(wd, "离线测试", "放七里香")));
-    ok("离线测试台：钩子录下老师亲手做的 4 步（打的字只记几个字）→ GCA 对着录像跑 2 遍都做成、真软件一下没动；走错一下记进报告；没到终点就说做完了单独记「误报完成」；一键删");
+    ok("离线测试台：钩子录下老师亲手做的 4 步（打的字只记几个字）→ GCA 对着录像跑 2 遍都做成、真软件一下没动；走错一下记进报告；规划瞎说做完了：做完的样子不在屏幕上就不收，没写做完的样子就在报告里单独记「误报完成」；一键删");
   }
   {
     // 实时：边收边做（云端第一下写完整就动手）+ 只认变了的横带（打完字只重认那一条）
@@ -384,10 +386,19 @@ async function rest() {
     const ocrH = [], o0 = d.drv.ocr; d.drv.ocr = async (R, k) => { ocrH.push(R.h); return o0(R, k); };
     const r = await by("pc_task").run({ goal: "在酷狗里放《晴天》", scope: "酷狗", done_condition: "出现「正在播放：晴天」" });
     assert.ok(r.ok && d.st.playing[0] === "晴天", JSON.stringify(r).slice(0, 400));
-    assert.ok(r.timing.firstMs > 0 && r.timing.firstMs < r.timing.planMs, "第一下比整份规划写完早动手：" + JSON.stringify(r.timing));
+    assert.ok(r.gcaTiming.firstMs > 0 && r.gcaTiming.firstMs < r.gcaTiming.planMs && /问云端/.test(r.timing.text) && r.trace.length >= 4, "第一下比整份规划写完早动手；界面上那张表有每一下：" + JSON.stringify(r.timing));
     const H = d.WIN.h;
     assert.ok(ocrH.some((h) => h < H * 0.45) && ocrH.filter((h) => h >= H * 0.9).length < ocrH.length, "有几次只认了变的那几条：" + ocrH.join(","));
-    ok(`实时：边收边做（云端第一下 ${r.timing.firstMs} 毫秒就动手，写完整要 ${r.timing.planMs} 毫秒）；画面只变了几条时只重认那几条（${ocrH.filter((h) => h < H * 0.45).length}/${ocrH.length} 次是局部）`);
+    ok(`实时：边收边做（云端第一下 ${r.gcaTiming.firstMs} 毫秒就动手，写完整要 ${r.gcaTiming.planMs} 毫秒）；画面只变了几条时只重认那几条（${ocrH.filter((h) => h < H * 0.45).length}/${ocrH.length} 次是局部）`);
+  }
+  {
+    // 一直在动的小块（歌词滚动、频谱、进度条）：等画面稳不会每一下都等满
+    const { d, by } = mk({ fd: { anim: true } });
+    const r = await by("pc_task").run({ goal: "在酷狗里放《晴天》", scope: "酷狗", done_condition: "出现「正在播放：晴天」" });
+    assert.ok(r.ok && d.st.playing[0] === "晴天", JSON.stringify(r).slice(0, 300));
+    const slow = r.trace.filter((x) => /等满了/.test(x.settleWhy || ""));
+    assert.ok(!slow.length && r.trace.every((x) => x.settleMs < 2400), "顶上一块一直在动，等画面稳也不会等满：" + r.trace.map((x) => x.settleMs).join(","));
+    ok(`一直在动的小块不拖慢：顶上一块每 40 毫秒变一次，每一下等画面 ${r.trace.map((x) => x.settleMs).join("/")} 毫秒（这台测试机画一帧就要上百毫秒），没有一下等满 2.5 秒`);
   }
   {
     // 只认变了的横带：拼回去和整窗重认一样

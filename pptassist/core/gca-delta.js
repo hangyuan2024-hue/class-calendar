@@ -18,7 +18,7 @@ function bands(prev, im, R, o = {}) {
     if (dirty) rows.push([ty - y0, Math.min(y1, ty + T) - y0]);
   }
   if (!rows.length) return [];
-  const pad = o.pad || 10, gap = o.gap || 24, out = [];
+  const pad = o.pad != null ? o.pad : 10, gap = o.gap != null ? o.gap : 24, out = [];
   for (const [a, b] of rows) { const A = Math.max(0, a - pad), B = Math.min(y1 - y0, b + pad); const l = out[out.length - 1]; if (l && A - l.y1 <= gap) l.y1 = Math.max(l.y1, B); else out.push({ y0: A, y1: B }); }
   const H = y1 - y0, tot = out.reduce((s, b) => s + b.y1 - b.y0, 0);
   if (out.length > (o.maxBands || 4) || tot > H * (o.maxFrac || 0.45)) return null;

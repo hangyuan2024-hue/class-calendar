@@ -464,7 +464,7 @@
       const h = x.hand ? `走过去 ${sec(x.hand.toPressMs)} · 按 ${sec(x.hand.pressMs)}${x.hand.batches ? ` · 驱动 ${x.hand.batches} 批 ${sec(x.hand.driverMs)}（该睡 ${sec(x.hand.sleepMs)}）` : ""}` : "";
       return `<tr><td>${x.n}</td><td>${esc(String(x.said || "").slice(0, 28))}<div class="muted">${esc(x.effect || "")}</div></td><td>${sec(x.thinkMs)}${x.discards ? `<div class="muted">作废 ${x.discards}</div>` : ""}${x.waitMs ? `<div class="muted">等认字 ${sec(x.waitMs)}</div>` : ""}</td><td>${x.actMs != null ? sec(x.actMs) : "—"}</td><td>${x.settleMs != null ? sec(x.settleMs) : "—"}<div class="muted">${esc(x.settleWhy || "")}</div></td><td class="muted">${esc(mdl)}${mdl && h ? "<br>" : ""}${esc(h)}</td></tr>`;
     }).join("");
-    const d = add("sh-step timing", `<details><summary>${esc(T.text || "")}</summary><table><tr><th>#</th><th>这一下</th><th>想（秒）</th><th>手</th><th>等画面</th><th>细节</th></tr>${rows}</table><div class="muted">开头准备 ${sec(T.prepMs)} 秒${T.warmMs ? `（装看图模型 ${sec(T.warmMs)}）` : ""} · 认字平均 ${T.ocrAvgMs || 0} 毫秒、最慢 ${T.ocrMaxMs || 0} · 取窗口列表平均 ${T.winAvgMs || 0} 毫秒 · 世界引擎一拍平均 ${T.frameAvgMs || 0} 毫秒、最慢 ${T.frameMaxMs || 0}</div></details>`);
+    const d = add("sh-step timing", `<details><summary>${esc(T.text || "")}</summary><table><tr><th>#</th><th>这一下</th><th>想（秒）</th><th>手</th><th>等画面</th><th>细节</th></tr>${rows}</table><div class="muted">${T.foot ? esc(T.foot) : `开头准备 ${sec(T.prepMs)} 秒${T.warmMs ? `（装看图模型 ${sec(T.warmMs)}）` : ""} · 认字平均 ${T.ocrAvgMs || 0} 毫秒、最慢 ${T.ocrMaxMs || 0} · 取窗口列表平均 ${T.winAvgMs || 0} 毫秒 · 世界引擎一拍平均 ${T.frameAvgMs || 0} 毫秒、最慢 ${T.frameMaxMs || 0}`}</div></details>`);
     return d;
   }
   // 多个助手一起做：一行一个助手，排队 → 在做 → 在查什么 → 做完（几秒）/ 没做成

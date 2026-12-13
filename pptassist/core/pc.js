@@ -2135,7 +2135,7 @@ function create(o = {}) {
     return gcaInst;
   }
   function gcaEnv(scope, said, tk) {
-    let target = null, scrWH = null, lastKey = "", lastS = null, uiaBad = 0, pend = null, lastRaw = null;
+    let target = null, scrWH = null, lastKey = "", lastS = null, uiaBad = 0, pend = null, lastRaw = null, lastBase = null, lastGen = -1;
     const self = (w) => !!(w && (w.self || /捞小智|捞捞/.test(String(w.title || "")) && /electron|捞/i.test(String(w.app || ""))));
     const match = (w) => { const k = String(scope || "").toLowerCase(); return !!k && (String(w.title || "") + " " + String(w.app || "")).toLowerCase().includes(k); };
     const pxOf = (w) => { const S2 = scrWH || { w: 1920, h: 1080 }; return w.w != null && w.fw == null ? w : { x: (w.fx || 0) * S2.w, y: (w.fy || 0) * S2.h, w: (w.fw || 1) * S2.w, h: (w.fh || 1) * S2.h }; };
@@ -2182,7 +2182,12 @@ function create(o = {}) {
         const { target: T, wins } = await pick(); if (!T) return null;
         const R = { x: T.x, y: T.y, w: T.w, h: T.h };
         const im = await grab(), key = im ? keyOf(im, R) : "";
-        if (key && key === lastKey && lastS) return lastS;
+        // 画面没变：用上一次认的；后台刚认出了新图标的样子，就只把图标那部分重写一遍（不重新认字）
+        if (key && key === lastKey && lastS) {
+          const G1 = gcaOf();
+          if (lastBase && G1.icons.gen() !== lastGen && im) { lastGen = G1.icons.gen(); try { lastS = await G1.icons.add(lastBase, im, GCA.SEE, { ask: 0 }); } catch (e) {} }
+          return lastS;
+        }
         const k = (gcaOf().learn.params().ocrScale) || 1;
         // 只认变了的那几条横带（窗口没挪、倍数没变、上一次认过整窗）；变得太多就整窗重认
         let ocr = null, part = null;
@@ -2190,6 +2195,11 @@ function create(o = {}) {
         // 窗口那一块拷一份留着比（视频流的帧可能是同一块内存、下一帧就被改掉）
         let cur = null; try { cur = im ? RASTER.crop(im, Math.max(0, Math.round(R.x)), Math.max(0, Math.round(R.y)), Math.min(im.w - Math.max(0, Math.round(R.x)), Math.round(R.w)), Math.min(im.h - Math.max(0, Math.round(R.y)), Math.round(R.h))) : null; } catch (e) { cur = null; }
         if (same && cur && lastRaw.im) part = GCA.DELTA.bands(lastRaw.im, cur, { x: 0, y: 0, w: cur.w, h: cur.h });
+        // 几条横带合成一段认（每认一次字都要跟系统 OCR 来回一趟，少几趟比少认几行省时间）
+        if (part && part.length > 1) { const y0 = Math.min(...part.map((b) => b.y0)), y1 = Math.max(...part.map((b) => b.y1)); if (y1 - y0 <= R.h * 0.45) part = [{ y0, y1 }]; }
+        // 控件接口和认字同时进行（读控件树可能要好几百毫秒，不排队等）；只变了几条时沿用上一次的
+        const reuseUia = !!(part && part.length && lastRaw && lastRaw.uia), uiaT0 = now();
+        const uiaP = !reuseUia && drv.uiFast && uiaBad < 2 ? drv.uiFast({ hwnd: Number(T.id) || 0, max: 300, scopes: 1, ms: 800 }).catch(() => null) : null;
         if (part && part.length) {
           try { const parts = []; for (const b of part) parts.push({ ...b, atEnd: b.y1 >= R.h - 1, ocr: await drv.ocr({ x: R.x, y: R.y + b.y0, w: R.w, h: b.y1 - b.y0 }, k) }); ocr = GCA.DELTA.merge(lastRaw.ocr.lines, parts, k); deltaStat.part++; }
           catch (e) { ocr = null; part = null; }
@@ -2197,15 +2207,15 @@ function create(o = {}) {
         if (!ocr) { try { ocr = await drv.ocr(R, k); deltaStat.full++; } catch (e) { log("GCA 认字失败：" + e.message); } part = null; }
         if (ocr) lastRaw = { R: { ...R }, k, ocr, im: cur, n: part ? lastRaw.n + 1 : 0, uia: lastRaw && part ? lastRaw.uia : null };
         let uia = null;
-        // 只变了几条：控件接口也沿用上一次的（读一次控件树比认几行字慢得多）
-        if (part && lastRaw.uia) uia = lastRaw.uia;
-        else if (drv.uiFast && uiaBad < 2) { const t0 = now(); try { uia = await drv.uiFast({ hwnd: Number(T.id) || 0, max: 300, scopes: 1, ms: 1500 }); } catch (e) { uia = null; } const n = uia && Array.isArray(uia.items) ? uia.items.length : 0; if (!n || (uia && uia.timeout) || now() - t0 > 1500) uiaBad++; else uiaBad = 0; }
+        if (reuseUia) uia = lastRaw.uia;
+        else if (uiaP) { uia = await uiaP; const n = uia && Array.isArray(uia.items) ? uia.items.length : 0; if (!n || uia.timeout || now() - uiaT0 > 900) uiaBad++; else uiaBad = 0; }
         if (lastRaw && !part) lastRaw.uia = uia;
         // 捞小智自己的窗口（右下角小窗这些，截图里看得见的话）盖着的字不算
         let mask = []; try { mask = drv.mask ? (await drv.mask()) || [] : []; } catch (e) {}
         let S2 = GCA.SEE.build({ win: { x: R.x, y: R.y, w: R.w, h: R.h, title: T.title || "", app: T.app || "", id: T.id }, ocr, k, uia, scr: scr(), windows: wins, at: now() });
         // 没字的图标：找出来、新的问 2B 一句是什么（按样子记住，同一个图标不再问）
         const G0 = gcaOf(), P0 = G0.learn.params();
+        lastBase = S2; lastGen = G0.icons.gen();
         if (P0.icons && im) { try { S2 = await G0.icons.add(S2, im, GCA.SEE, { ask: P0.iconAsk, detector: G0.detector }); } catch (e) { log("GCA 找图标出错：" + e.message); } }
         if (mask.length) { const M = mask.map((m) => ({ x: m.x * scr().w, y: m.y * scr().h, w: m.w * scr().w, h: m.h * scr().h })); const keep = S2.els.filter((e) => !M.some((m) => e.box.x + e.box.w / 2 >= m.x && e.box.x + e.box.w / 2 <= m.x + m.w && e.box.y + e.box.h / 2 >= m.y && e.box.y + e.box.h / 2 <= m.y + m.h)); if (keep.length !== S2.els.length) { S2.els = keep; S2.byId = new Map(keep.map((e) => [e.id, e])); for (const z of Object.keys(S2.rows)) S2.rows[z] = S2.rows[z].map((r) => ({ ...r, els: r.els.filter((e) => keep.includes(e)) })).filter((r) => r.els.length); } }
         lastKey = key; lastS = S2;
@@ -2213,15 +2223,29 @@ function create(o = {}) {
         return S2;
       },
       // 等画面稳：每 quiet 毫秒看一眼窗口那一块，连着两眼一样就算稳（最多 max）；changed = 比动手前变了没有
+      // 等画面稳：隔 100 毫秒看一眼窗口那一块（按 24 像素一条横着分）。连着 3 眼都在变的那几条当成「一直在动」（歌词滚动、频谱、
+      //   进度条、轮播图，多大都一样），不算；其余的连着 quiet 毫秒不变就算稳。changed = 比动手前变了没有（一直在动的那几条不算）
       settle: async (so = {}) => {
-        const max = so.max || 2500, quiet = so.quiet || 300, t0 = now();
-        const r0 = ret();
-        if (r0) { try { await r0.settle({ max, quiet: Math.min(quiet, 400), grace: 400 }); const im = await grab(), R = target ? { x: target.x, y: target.y, w: target.w, h: target.h } : { x: 0, y: 0, w: scr().w, h: scr().h }, k2 = im ? keyOf(im, R) : ""; return { changed: !!(lastKey && k2 && k2 !== lastKey), ms: now() - t0 }; } catch (e) {} }
+        const max = so.max || 2500, quiet = so.quiet || 300, t0 = now(), TILE = 24;
         const R = target ? { x: target.x, y: target.y, w: target.w, h: target.h } : { x: 0, y: 0, w: scr().w, h: scr().h };
-        await sleep(Math.min(quiet, 250));
-        let prev = "", same = 0, first = "";
-        while (now() - t0 < max) { const im = await grab(); if (!im) { await sleep(quiet); break; } const k2 = keyOf(im, R); if (!first) first = k2; if (k2 === prev) { if (++same >= 1) break; } else same = 0; prev = k2; await sleep(quiet); }
-        return { changed: !!(lastKey && prev && prev !== lastKey), ms: now() - t0 };
+        const cropOf = (im) => { try { const x0 = Math.max(0, Math.round(R.x)), y0 = Math.max(0, Math.round(R.y)); return RASTER.crop(im, x0, y0, Math.min(im.w - x0, Math.round(R.w)), Math.min(im.h - y0, Math.round(R.h))); } catch (e) { return null; } };
+        const rowsOf = (a, b) => { const out = new Set(); for (const x of GCA.DELTA.bands(a, b, { x: 0, y: 0, w: b.w, h: b.h }, { maxFrac: 1, maxBands: 9999, pad: 0, gap: 0, tile: TILE }) || []) for (let y = x.y0; y < x.y1; y += TILE) out.add(Math.floor(y / TILE)); return out; };
+        await sleep(120);
+        let prev = null, stillSince = 0, last = null, timedOut = true; const run = new Map(), anim = new Set();
+        while (now() - t0 < max) {
+          const im = await grab(); const c = im ? cropOf(im) : null; if (!c) { await sleep(quiet); timedOut = false; break; }
+          if (prev && prev.w === c.w && prev.h === c.h) {
+            const ch = rowsOf(prev, c);
+            for (const r of [...run.keys()]) if (!ch.has(r)) run.delete(r);
+            for (const r of ch) { const n = (run.get(r) || 0) + 1; run.set(r, n); if (n >= 3) anim.add(r); }
+            const real = [...ch].filter((r) => !anim.has(r));
+            if (!real.length) { if (!stillSince) stillSince = now(); if (now() - stillSince >= quiet) { last = c; timedOut = false; break; } } else stillSince = 0;
+          }
+          prev = c; last = c; await sleep(100);
+        }
+        let changed = true;
+        if (last && lastRaw && lastRaw.im && lastRaw.im.w === last.w && lastRaw.im.h === last.h) changed = [...rowsOf(lastRaw.im, last)].some((r) => !anim.has(r));
+        return { changed, ms: now() - t0, timedOut };
       },
       plan: async (msgs, po) => { busy("想下一步（云端规划）"); return String((await gcaPlan(msgs, po)) || ""); },
       // 复盘（做完以后后台问的）：不亮「在想」，老师那边已经看到做完了
@@ -2377,6 +2401,7 @@ function create(o = {}) {
     flow({ k: "task", on: true, goal: goal.slice(0, 80), scope: a.scope || "", engine: "gca" });
     // 视频流开着（认字从它的快照里裁；等画面稳看它推来的帧）；做完放手（没人用一会儿自己关）
     let kept = false; try { if ((await sightOn()) && sight.stream) { await sight.stream.ensure(); sight.stream.keep(true); kept = true; } } catch (e) {}
+    const v0 = gcaOf().vlmStats(), d0 = { ...deltaStat };
     let r;
     try { r = await gcaOf().run({ goal, done: a.done_condition || "", scope: a.scope || "", strict: !!a.strict, readonly: !!a.readonly }, gcaEnv(a.scope || "", said, tk), x.lane ? { maxMs: 30000 } : {}); }
     catch (e) { r = { ok: false, failed: { code: e.code || "NO_EFFECT", why: e.message }, acts: [] }; }
@@ -2385,7 +2410,16 @@ function create(o = {}) {
     flow({ k: "task", on: false, ok: !!r.ok, code: r.failed ? r.failed.code : "", why: r.failed ? String(r.failed.why || "").slice(0, 80) : "", ms: r.ms || 0, acts: (r.acts || []).length, engine: "gca" });
     note("task", { engine: "gca", ok: !!r.ok, acts: (r.acts || []).length, code: r.failed ? r.failed.code : "", ms: r.ms || 0, timing: r.timing || null, gca: r.gca || null });
     const out = taskReport({ ...r, timing: null }, {});
-    out.engine = "gca"; out.ms = r.ms || 0; if (r.timing) out.timing = r.timing; if (r.gca) out.gca = r.gca;
+    out.engine = "gca"; out.ms = r.ms || 0; if (r.gca) out.gca = r.gca; if (r.timing) out.gcaTiming = r.timing;
+    // 界面上那张表（每一下花在哪）+ 总账：问云端、认屏幕、本机 2B、等画面、手各花了多少
+    try {
+      const T = r.timing || {}, v1 = gcaOf().vlmStats(), sec = (x) => ((x || 0) / 1000).toFixed(1), tr = r.trace || [];
+      const fg = v1.fg - v0.fg, fgMs = v1.fgMs - v0.fgMs, bg = v1.bg - v0.bg, bgMs = v1.bgMs - v0.bgMs, D = deltaStat;
+      out.trace = tr.slice(-30).map((x) => ({ n: x.n, said: x.said, effect: x.effect + (x.miss ? "（不符：" + x.miss + "）" : ""), thinkMs: x.thinkMs, actMs: x.actMs, settleMs: x.settleMs,
+        settleWhy: [x.settleTimedOut ? "画面一直在动，等满了" : "", "再认屏幕 " + sec(x.seeMs) + " 秒", x.groundMs > 50 ? "定位 " + sec(x.groundMs) + " 秒" : "", x.from === "memory" ? "照记忆" : x.from === "local" ? "本机 2B 出的" : "", x.how ? "（" + x.how + "）" : ""].filter(Boolean).join(" · ") }));
+      out.timing = { prepMs: 0, text: `GCA ${r.ok ? "做成了" : "没做成"}：${tr.length} 下，共 ${sec(r.ms)} 秒 ｜ 问云端 ${T.plans || 0} 次 ${sec((T.planMs || 0) + (T.firstMs || 0))} 秒${T.firstMs ? "（边收边做，出第一下平均 " + sec(T.firstMs / Math.max(1, T.plans)) + " 秒）" : ""} ｜ 认屏幕 ${sec(T.seeMs)} 秒 ｜ 本机 2B ${fg} 次 ${sec(fgMs)} 秒${bg ? "（后台另有 " + bg + " 次 " + sec(bgMs) + " 秒）" : ""} ｜ 等画面 ${sec(T.settleMs)} 秒 ｜ 手 ${sec(T.actMs)} 秒`,
+        foot: `交给云端的话平均 ${T.prompts ? Math.round(T.promptChars / T.prompts) : 0} 字 · 认字：整窗 ${D.full - d0.full} 次、只认变了的 ${D.part - d0.part} 次、没变跳过 ${D.skip - d0.skip} 次 · 来源：云端 ${r.gca ? r.gca.src.cloud : 0} 块、记忆 ${r.gca ? r.gca.src.memory : 0} 块` };
+    } catch (e) { log("GCA 耗时表出错：" + e.message); }
     if (r.ok && r.goalMet) out.forModel = (r.goalMet === "planner" ? "做完了（看屏幕判断的：" + String(r.why || "").slice(0, 80) + "）。" : r.goalMet === "screen" ? "做完了：做完的样子里写的字都出现了。" : "做完了。") + out.forModel.replace(/^做完了[^\n]*/, "");
     if (r.failed && r.failed.code === "ASK") out.forModel += "\n要问老师：" + String(r.failed.why || "");
     if (r.verified) { out.verified = r.verified; out.evidence = r.evidence || []; out.forModel += `\n严谨模式：结果「${String(r.value).slice(0, 60)}」原样在屏幕上${r.verified === "twice" ? "、换倍数再认一遍也一样" : ""}；原处小图存在本机（${(r.evidence || []).length} 张），请老师看一眼确认后再用`; }

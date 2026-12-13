@@ -86,10 +86,12 @@ function create(o = {}) {
     try { stat.asked++; t = String((await o.vlm([encode(c)], "这是软件界面上的一个小图标。只说它长什么样（形状、图案），两到六个字，比如：齿轮、三角形、爱心、放大镜、电视形状、三个点、向下箭头。不要猜它是干什么用的。看不出就回：无", { temperature: 0, maxTokens: 10, gui: true, region: R })) || ""); } catch (e) { return ""; }
     t = t.replace(/[\s"'“”。.，,：:]/g, "").slice(0, 8);
     if (/^(无|不知道|看不出|none)/i.test(t)) t = "";
-    names.set(k, t); if (names.size > 2000) names.delete(names.keys().next().value); save();
+    names.set(k, t); if (names.size > 2000) names.delete(names.keys().next().value); save(); gen++;
     return t;
   }
   // 把图标加进屏幕（每屏最多问 o.ask 个新图标；问不了的也列出来，只是没名字）
+  let gen = 0;   // 认出了新的样子就加一（清单要不要重写）
+  const pend = new Set();
   async function add(S, im, SEE, ao = {}) {
     if (!im || !S) return S;
     // 有界面元素检测模型就用它框（准，细线条也框得到）；没有就用连通块
@@ -101,12 +103,19 @@ function create(o = {}) {
     const icons = [];
     for (const b of boxes) {
       let nm = ""; const k = dhash(im, b);
-      if (names.has(k)) { nm = names.get(k); stat.cached++; } else if (asked < (ao.ask != null ? ao.ask : o.ask || 12)) { asked++; nm = await name(im, b); }
+      if (names.has(k)) { nm = names.get(k); stat.cached++; }
+      else if (asked < (ao.ask != null ? ao.ask : o.ask || 12) && !pend.has(k)) {
+        asked++;
+        // 2B 快：当场等；慢：放后台认，这一屏先写位置，认出来以后下一次看屏幕就有了
+        const wait = typeof o.waitNames === "function" ? o.waitNames() : o.waitNames !== false;
+        if (wait) nm = await name(im, b);
+        else { pend.add(k); stat.bgAsk = (stat.bgAsk || 0) + 1; name(im, b).then((t) => { pend.delete(k); if (t) gen++; }).catch(() => pend.delete(k)); }
+      }
       icons.push({ box: b, name: nm, hash: k, effect: effects.get(ekey(S.win && (S.win.app || S.win.title), k)) || "" });
     }
     return SEE.withIcons(S, icons);
   }
-  return { add, detect, name, learn, stats: () => ({ ...stat, known: names.size, learned: effects.size }) };
+  return { add, detect, name, learn, gen: () => gen, stats: () => ({ ...stat, known: names.size, learned: effects.size }) };
 }
 
 module.exports = { create, detect, dhash };
