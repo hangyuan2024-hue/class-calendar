@@ -2136,6 +2136,9 @@ function create(o = {}) {
   }
   function gcaEnv(scope, said, tk) {
     let target = null, scrWH = null, lastKey = "", lastS = null, uiaBad = 0, pend = null, lastRaw = null, lastBase = null, lastGen = -1;
+    // mode.actor：本机眼手在做（它看截图认图标，就不再让 2B 在后台给图标起名，省得抢显卡）
+    // autoK：认字放大倍数按屏幕上字的实际高度定（高分屏上字本来就大，不放大，认一遍省一半时间）
+    let mode = { actor: false }, autoK = null;
     const self = (w) => !!(w && (w.self || /捞小智|捞捞/.test(String(w.title || "")) && /electron|捞/i.test(String(w.app || ""))));
     const match = (w) => { const k = String(scope || "").toLowerCase(); return !!k && (String(w.title || "") + " " + String(w.app || "")).toLowerCase().includes(k); };
     const pxOf = (w) => { const S2 = scrWH || { w: 1920, h: 1080 }; return w.w != null && w.fw == null ? w : { x: (w.fx || 0) * S2.w, y: (w.fy || 0) * S2.h, w: (w.fw || 1) * S2.w, h: (w.fh || 1) * S2.h }; };
@@ -2188,7 +2191,7 @@ function create(o = {}) {
           if (lastBase && G1.icons.gen() !== lastGen && im) { lastGen = G1.icons.gen(); try { lastS = await G1.icons.add(lastBase, im, GCA.SEE, { ask: 0 }); } catch (e) {} }
           return lastS;
         }
-        const k = (gcaOf().learn.params().ocrScale) || 1;
+        const kBase = (gcaOf().learn.params().ocrScale) || 1, k = autoK != null ? Math.min(autoK, kBase) : kBase;
         // 只认变了的那几条横带（窗口没挪、倍数没变、上一次认过整窗）；变得太多就整窗重认
         let ocr = null, part = null;
         const same = lastRaw && lastRaw.k === k && lastRaw.R.x === R.x && lastRaw.R.y === R.y && lastRaw.R.w === R.w && lastRaw.R.h === R.h && lastRaw.n < 20;
@@ -2204,7 +2207,9 @@ function create(o = {}) {
           try { const parts = []; for (const b of part) parts.push({ ...b, atEnd: b.y1 >= R.h - 1, ocr: await drv.ocr({ x: R.x, y: R.y + b.y0, w: R.w, h: b.y1 - b.y0 }, k) }); ocr = GCA.DELTA.merge(lastRaw.ocr.lines, parts, k); deltaStat.part++; }
           catch (e) { ocr = null; part = null; }
         } else if (part && !part.length && lastRaw) { ocr = lastRaw.ocr; deltaStat.skip++; }
-        if (!ocr) { try { ocr = await drv.ocr(R, k); deltaStat.full++; } catch (e) { log("GCA 认字失败：" + e.message); } part = null; }
+        if (!ocr) { try { ocr = await drv.ocr(R, k); deltaStat.full++; } catch (e) { log("GCA 认字失败：" + e.message); } part = null;
+          // 字在屏幕上一般多高（按原始像素）：18 像素以上（高分屏、放大了的界面）下次不放大认
+          try { const hs = ((ocr && ocr.lines) || []).map((l) => (+l.h || 0) / k).filter((v) => v > 0).sort((a, b) => a - b); if (hs.length >= 5) autoK = hs[hs.length >> 1] >= 18 ? 1 : null; } catch (e) {} }
         if (ocr) lastRaw = { R: { ...R }, k, ocr, im: cur, n: part ? lastRaw.n + 1 : 0, uia: lastRaw && part ? lastRaw.uia : null };
         let uia = null;
         if (reuseUia) uia = lastRaw.uia;
@@ -2216,7 +2221,7 @@ function create(o = {}) {
         // 没字的图标：找出来、新的问 2B 一句是什么（按样子记住，同一个图标不再问）
         const G0 = gcaOf(), P0 = G0.learn.params();
         lastBase = S2; lastGen = G0.icons.gen();
-        if (P0.icons && im) { try { S2 = await G0.icons.add(S2, im, GCA.SEE, { ask: P0.iconAsk, detector: G0.detector }); } catch (e) { log("GCA 找图标出错：" + e.message); } }
+        if (P0.icons && im && !mode.actor) { try { S2 = await G0.icons.add(S2, im, GCA.SEE, { ask: P0.iconAsk, detector: G0.detector }); } catch (e) { log("GCA 找图标出错：" + e.message); } }
         if (mask.length) { const M = mask.map((m) => ({ x: m.x * scr().w, y: m.y * scr().h, w: m.w * scr().w, h: m.h * scr().h })); const keep = S2.els.filter((e) => !M.some((m) => e.box.x + e.box.w / 2 >= m.x && e.box.x + e.box.w / 2 <= m.x + m.w && e.box.y + e.box.h / 2 >= m.y && e.box.y + e.box.h / 2 <= m.y + m.h)); if (keep.length !== S2.els.length) { S2.els = keep; S2.byId = new Map(keep.map((e) => [e.id, e])); for (const z of Object.keys(S2.rows)) S2.rows[z] = S2.rows[z].map((r) => ({ ...r, els: r.els.filter((e) => keep.includes(e)) })).filter((r) => r.els.length); } }
         lastKey = key; lastS = S2;
         try { flow({ k: "gca-see", n: S2.els.length, lists: S2.lists.length, win: String(T.title || "").slice(0, 30) }); } catch (e) {}
@@ -2248,6 +2253,32 @@ function create(o = {}) {
         return { changed, ms: now() - t0, timedOut };
       },
       plan: async (msgs, po) => { busy("想下一步（云端规划）"); return String((await gcaPlan(msgs, po)) || ""); },
+      setMode: (m) => { mode = { ...mode, ...(m || {}) }; },
+      // 本机眼手看的：锁定窗口那一块的截图（只在本机；交给本机看图引擎，不出这台电脑）
+      ...(o.gcaActor !== false ? { shot: async () => {
+        if (!target) await pick(); if (!target) return null;
+        const im = await grab(); if (!im) return null;
+        const x0 = Math.max(0, Math.round(target.x)), y0 = Math.max(0, Math.round(target.y)), w = Math.min(im.w - x0, Math.round(target.w)), h = Math.min(im.h - y0, Math.round(target.h));
+        if (w < 8 || h < 8) return null;
+        const c = RASTER.crop(im, x0, y0, w, h);
+        return (drv && drv.encode && drv.encode(c)) || RASTER.toDataUrl(c);
+      } } : {}),
+      // 系统状态（客观、不靠认字）：系统媒体正在放什么、是不是在放（Windows 的媒体会话，音乐软件、浏览器都会报）
+      facts: async () => {
+        const out = [];
+        if (drv && drv.media) {
+          let ss = null; try { ss = await drv.media(); } catch (e) { ss = null; }
+          const ST = { playing: "正在播放", paused: "暂停", stopped: "停止", changing: "切换中", opened: "打开了", closed: "关了" };
+          const mmss = (v) => (v >= 0 ? `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, "0")}` : "");
+          for (const m of (Array.isArray(ss) ? ss : []).slice(0, 3)) {
+            const app = String(m.app || "").replace(/^.*[\\!]/, "").replace(/\.exe$/i, "").slice(0, 30);
+            const st = ST[String(m.status || "").toLowerCase()] || String(m.status || "");
+            if (!m.title && !st) continue;
+            out.push(`系统媒体（${app || "某个软件"}）：${st}${m.title ? "「" + String(m.title).slice(0, 60) + "」" : ""}${m.artist ? " - " + String(m.artist).slice(0, 30) : ""}${m.dur > 0 ? `（${mmss(m.pos)}/${mmss(m.dur)}）` : ""}`);
+          }
+        }
+        return out;
+      },
       // 复盘（做完以后后台问的）：不亮「在想」，老师那边已经看到做完了
       review: async (msgs) => String((await gcaPlan(msgs, {})) || ""),
       onStep: (st) => { flow({ k: "step", n: st.n, said: String(st.said || "").slice(0, 40), effect: String(st.effect || "").slice(0, 60), from: st.from }); note("gca-step", { n: st.n, from: st.from, how: st.how, miss: (st.miss || []).length }); try { hand.plan([st.said]); } catch (e) {} },
@@ -2416,11 +2447,15 @@ function create(o = {}) {
       const T = r.timing || {}, v1 = gcaOf().vlmStats(), sec = (x) => ((x || 0) / 1000).toFixed(1), tr = r.trace || [];
       const fg = v1.fg - v0.fg, fgMs = v1.fgMs - v0.fgMs, bg = v1.bg - v0.bg, bgMs = v1.bgMs - v0.bgMs, D = deltaStat;
       out.trace = tr.slice(-30).map((x) => ({ n: x.n, said: x.said, effect: x.effect + (x.miss ? "（不符：" + x.miss + "）" : ""), thinkMs: x.thinkMs, actMs: x.actMs, settleMs: x.settleMs,
-        settleWhy: [x.settleTimedOut ? "画面一直在动，等满了" : "", "再认屏幕 " + sec(x.seeMs) + " 秒", x.groundMs > 50 ? "定位 " + sec(x.groundMs) + " 秒" : "", x.from === "memory" ? "照记忆" : x.from === "local" ? "本机 2B 出的" : "", x.how ? "（" + x.how + "）" : ""].filter(Boolean).join(" · ") }));
+        settleWhy: [x.settleTimedOut ? "画面一直在动，等满了" : "", "再认屏幕 " + sec(x.seeMs) + " 秒", x.groundMs > 50 ? "定位 " + sec(x.groundMs) + " 秒" : "", x.from === "memory" ? "照记忆" : x.from === "local" ? "本机 2B 出的" : x.from === "eyes" ? "本机眼手看着截图出的（想 " + sec(x.thinkMs) + " 秒）" : "", x.how ? "（" + x.how + "）" : ""].filter(Boolean).join(" · ") }));
       out.timing = { prepMs: 0, text: `GCA ${r.ok ? "做成了" : "没做成"}：${tr.length} 下，共 ${sec(r.ms)} 秒 ｜ 问云端 ${T.plans || 0} 次 ${sec((T.planMs || 0) + (T.firstMs || 0))} 秒${T.firstMs ? "（边收边做，出第一下平均 " + sec(T.firstMs / Math.max(1, T.plans)) + " 秒）" : ""} ｜ 认屏幕 ${sec(T.seeMs)} 秒 ｜ 本机 2B ${fg} 次 ${sec(fgMs)} 秒${bg ? "（后台另有 " + bg + " 次 " + sec(bgMs) + " 秒）" : ""} ｜ 等画面 ${sec(T.settleMs)} 秒 ｜ 手 ${sec(T.actMs)} 秒`,
-        foot: `交给云端的话平均 ${T.prompts ? Math.round(T.promptChars / T.prompts) : 0} 字 · 认字：整窗 ${D.full - d0.full} 次、只认变了的 ${D.part - d0.part} 次、没变跳过 ${D.skip - d0.skip} 次 · 来源：云端 ${r.gca ? r.gca.src.cloud : 0} 块、记忆 ${r.gca ? r.gca.src.memory : 0} 块` };
+        foot: `${r.gca && r.gca.mode === "actor" ? `本机眼手看图出手 ${T.eyes || 0} 次 ${sec(T.eyeMs)} 秒 · ` : ""}交给云端的话平均 ${T.prompts ? Math.round(T.promptChars / T.prompts) : 0} 字 · 认字：整窗 ${D.full - d0.full} 次、只认变了的 ${D.part - d0.part} 次、没变跳过 ${D.skip - d0.skip} 次 · 来源：云端 ${r.gca ? r.gca.src.cloud : 0} 块、记忆 ${r.gca ? r.gca.src.memory : 0} 块` };
     } catch (e) { log("GCA 耗时表出错：" + e.message); }
     if (r.ok && r.goalMet) out.forModel = (r.goalMet === "planner" ? "做完了（看屏幕判断的：" + String(r.why || "").slice(0, 80) + "）。" : r.goalMet === "screen" ? "做完了：做完的样子里写的字都出现了。" : "做完了。") + out.forModel.replace(/^做完了[^\n]*/, "");
+    // 核实过的事实（系统状态、证据）原样交给外面的模型：回老师的话只能照这些说，不能自己编原因、编结果
+    if (r.facts && r.facts.length) { out.facts = r.facts; out.forModel += "\n系统状态（做完时查的，客观可靠）：" + r.facts.join("；"); }
+    if (r.ok && r.evidence && r.evidence.length && !r.verified) out.forModel += "\n证据（屏幕上的字）：" + r.evidence.map((t) => "「" + t + "」").join("");
+    out.forModel += "\n（回老师时只照上面这些说：做了什么、系统状态和屏幕显示什么。没写到的原因不要猜）";
     if (r.failed && r.failed.code === "ASK") out.forModel += "\n要问老师：" + String(r.failed.why || "");
     if (r.verified) { out.verified = r.verified; out.evidence = r.evidence || []; out.forModel += `\n严谨模式：结果「${String(r.value).slice(0, 60)}」原样在屏幕上${r.verified === "twice" ? "、换倍数再认一遍也一样" : ""}；原处小图存在本机（${(r.evidence || []).length} 张），请老师看一眼确认后再用`; }
     if (r.failed && r.failed.code === "UNSURE") out.forModel += "\n严谨模式：结果没有核实（" + String(r.failed.why || "") + "），不要当真，请老师自己看";

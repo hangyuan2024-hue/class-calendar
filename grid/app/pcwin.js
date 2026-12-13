@@ -1575,6 +1575,23 @@ function Lg-Await($op, [Type]$t) {
   if (-not $task.IsCompleted) { throw 'ocr timeout' }
   return $task.Result
 }
+# 系统媒体（Windows 的媒体会话：音乐软件、浏览器放东西都会报）：谁在放、放的什么、在放还是暂停、放到哪了
+#   给 GCA 当「系统状态」：放歌做没做到看它，不靠认屏幕上的字（v1 真机测试里搜索结果有歌名就以为放起来了）
+function Lg-Media {
+  Init-Ocr
+  if ($script:asTask -eq $null) { return 'null' }
+  try { $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime] } catch { return 'null' }
+  $mgr = Lg-Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+  $out = New-Object System.Collections.ArrayList
+  foreach ($s in $mgr.GetSessions()) {
+    $p = $null; try { $p = Lg-Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]) } catch { }
+    $st = ''; try { $st = [string]$s.GetPlaybackInfo().PlaybackStatus } catch { }
+    $pos = -1; $dur = -1; try { $tl = $s.GetTimelineProperties(); $pos = [int]$tl.Position.TotalSeconds; $dur = [int]$tl.EndTime.TotalSeconds } catch { }
+    $t = ''; $a = ''; if ($p -ne $null) { $t = [string]$p.Title; $a = [string]$p.Artist }
+    [void]$out.Add('{"app":' + (Lg-Js ([string]$s.SourceAppUserModelId)) + ',"title":' + (Lg-Js $t) + ',"artist":' + (Lg-Js $a) + ',"status":' + (Lg-Js $st) + ',"pos":' + $pos + ',"dur":' + $dur + '}')
+  }
+  return '[' + ($out -join ',') + ']'
+}
 # 认一张图里的字：一行一行，每行带每个词的框（图上的像素坐标）
 function Lg-OcrFile([string]$path) {
   $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -1721,6 +1738,7 @@ while ($true) {
       'streamhot' { if ($script:eyeOk) { Reply $q.id $true ([LgRetina]::Hot([int]$q.ms)) } else { Reply $q.id $true 'false' } }
       'snap'    { Reply $q.id $true ([LgRetina]::Snap([bool]$q.full)) }
       'ocr'     { Reply $q.id $true (Lg-Ocr $q) }
+      'media'   { Reply $q.id $true (Lg-Media) }
       'uifast'  { Reply $q.id $true ([LgEye]::UiFast([long]$q.hwnd, [int]$q.max, [int]$q.scopes, [int]$q.ms)) }
       'watch'   { if ([bool]$q.on) { Reply $q.id $true ([LgHook]::Start()) } else { Reply $q.id $true ([LgHook]::Stop()) } }
       'cursor'  { Reply $q.id $true ([LgPc]::Stat()) }
@@ -2304,6 +2322,8 @@ function create(o = {}) {
         return { seq: r.seq, w: r.w, h: r.h, bands };
       },
     } : null,
+    // 系统媒体会话（谁在放什么、在放还是暂停）；这台电脑没有（老系统）回 null
+    media: async () => { try { const r = await req("media", {}, 6000); return Array.isArray(r) ? r : null; } catch (e) { return null; } },
     ocr: async (rect, scale = 1) => req("ocr", { file: pathx.join(tmp(), `lgocr-${process.pid}-${ocrSeq++ % 2}.bmp`), x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h), scale: Number(scale) || 1 }, 30000),
     ocrFile: async (file) => req("ocr", { file: String(file) }, 30000),
     uiFast: async (a = {}) => { const ms = Math.max(500, Math.min(8000, a.ms || 2500)); return req("uifast", { hwnd: Number(a.hwnd) || 0, max: Math.min(600, a.max || 300), scopes: a.scopes || 1, ms }, ms + 8000); },

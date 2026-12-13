@@ -6,7 +6,7 @@
 //   · 「动静分离、专模专用」：对话、拆任务交给云端大脑；这台电脑的显卡上只常驻这一个「GUI 视觉动作小模型」——
 //     它不闲聊，只吃世界引擎这一帧（带编号的画面 + 客观状态），吐一行标准动作（点 #编号 / 输入 / 滚 …，lg.step/1）。
 //     以后的微调全在它身上：练兵采集录下的真实轨迹（世界引擎的真实画面 → 标准动作）蒸馏成「动作 LoRA」，挂在这里（o.actLora）
-//   · 只有一个看图模型：Qwen3-VL-2B（另下约 1.9G：模型 1.1G + 视觉组件 0.8G）。
+//   · 只有一个看图模型：GUI-Owl-1.5-2B（认界面的，见下面 GUI；下不来退回 Qwen3-VL-2B）（另下约 1.9G：模型 1.1G + 视觉组件 0.8G）。
 //     6G 显卡（3060 这种）上 4B 实时看图容易爆显存、被挤到内存里跑（慢 5～20 倍）；2B 整个放得下显卡，一下一下看得快。
 //     看清界面靠世界引擎：屏幕上的字、按钮、输入框由世界引擎认好、带编号写进「这一帧」，2B 只管对上编号、认没字的图标、看照片。
 //     不借对话大模型（4B）看图，也不让对话大模型为了看图重启。按显卡剩多少放：
@@ -30,6 +30,15 @@ const SMALL = {
   key: "2b", label: "Qwen3-VL-2B",
   main: { name: "Qwen3VL-2B-Instruct-Q4_K_M.gguf", mirrorModel: "eyesMain", label: "看图引擎", urls: urls("Qwen/Qwen3-VL-2B-Instruct-GGUF", "Qwen3VL-2B-Instruct-Q4_K_M.gguf") },
   mmproj: { name: "mmproj-Qwen3VL-2B-Instruct-F16.gguf", mirrorModel: "eyesMmproj", label: "看图引擎的视觉组件", urls: urls("Qwen/Qwen3-VL-2B-Instruct-GGUF", "mmproj-Qwen3VL-2B-Instruct-F16.gguf") },
+};
+// GCA v2 的本机眼手：GUI-Owl-1.5-2B（mPLUG，MIT 许可；在 Qwen3-VL-2B 上用大量软件界面操作数据训练过，原生出 computer_use 调用）。
+//   和 Qwen3-VL-2B 同一架构（28 层、同一种视觉组件），同一个 llama-server 直接跑，显存占用一样；看照片、写文字这些也照样能做。
+//   v1 真机测试的根因就在这：通用的 2B 没学过认界面（小电视当播放键）。GGUF 是 mradermacher 转的（llama.cpp 用的格式）。
+//   下不来（镜像没有、网络不通）：退回 Qwen3-VL-2B，照样能用，只是认界面差一些
+const GUI = {
+  key: "gui2b", label: "GUI-Owl-1.5-2B",
+  main: { name: "GUI-Owl-1.5-2B-Instruct.Q4_K_M.gguf", mirrorModel: "eyesGuiMain", label: "看图引擎（认界面）", urls: urls("mradermacher/GUI-Owl-1.5-2B-Instruct-GGUF", "GUI-Owl-1.5-2B-Instruct.Q4_K_M.gguf") },
+  mmproj: { name: "GUI-Owl-1.5-2B-Instruct.mmproj-f16.gguf", mirrorModel: "eyesGuiMmproj", label: "看图引擎（认界面）的视觉组件", urls: urls("mradermacher/GUI-Owl-1.5-2B-Instruct-GGUF", "GUI-Owl-1.5-2B-Instruct.mmproj-f16.gguf") },
 };
 const CTX = 6144;
 const FULL_NEED = 2.9;    // 整个放显卡要剩这么多（模型 1.1G + 视觉组件 0.8G + 上下文 0.7G + 计算缓冲）
@@ -61,7 +70,18 @@ function create(o = {}) {
   const cache = new Map();                       // 图片的 sha1 → 看到的文字（「先看后想」同一张图只看一次）
 
   // 挑怎么放：显卡剩多少（总显存 - 对话大模型占的 - 留给系统 0.8G）
-  const t2 = (x) => ({ ...SMALL, cpu: false, ...x, lora: actLora() });
+  // 用哪个模型：默认 GUI-Owl（认界面的）；它下不来过就用 Qwen3-VL-2B（o.model 可以指定）
+  //   以前下过 Qwen3-VL-2B、还没下 GUI-Owl 的（老用户升级）：先用 Qwen 不耽误，后台把 GUI-Owl 下好，下次开看图引擎时换上
+  let guiBad = false, guiFetch = null;
+  const has = (t) => { try { return !!(eyesLlm.hasModel(t.main) && eyesLlm.hasModel(t.mmproj)); } catch (e) { return false; } };
+  const base = () => {
+    if (o.model === "qwen" || guiBad) return SMALL;
+    if (o.model === "gui" || has(GUI) || !has(SMALL)) return GUI;
+    if (!guiFetch && eyesLlm.prefetch) guiFetch = (async () => { await eyesLlm.prefetch(GUI.main, () => {}); await eyesLlm.prefetch(GUI.mmproj, () => {}); log("认界面的看图模型（GUI-Owl）下好了，下次开看图引擎时换上"); })().catch((e) => { log("认界面的看图模型（GUI-Owl）没下成，先用 Qwen3-VL-2B：" + e.message); });
+    return SMALL;
+  };
+  // 动作 LoRA 是在 Qwen3-VL-2B 上练的，挂不到 GUI-Owl 上
+  const t2 = (x) => { const b = base(); return { ...b, cpu: false, ...x, label: x.ngl ? `${b.label}（${x.ngl}/${LAYERS} 层在显卡）` : b.label, lora: b === SMALL ? actLora() : null }; };
   // 动作 LoRA（照练兵采集的真实轨迹蒸馏出来的，只配 Qwen3-VL-2B）：有就挂上；换了新的下次开的时候带上
   const actLora = () => { try { return o.actLora ? o.actLora() || null : null; } catch (e) { return null; } };
   function pick() {
@@ -70,7 +90,7 @@ function create(o = {}) {
     const free = vram() - mainGB() - 0.8;
     if (free >= FULL_NEED) return t2({});
     // 放得下几层放几层：视觉组件和计算缓冲放显卡，剩下的按每层约 0.06G 算
-    if (free >= PART_NEED) { const n = Math.max(1, Math.min(LAYERS - 1, Math.floor((free - MM_GB - BUF_GB) / PER_LAYER_GB))); return t2({ ngl: n, layers: LAYERS, label: `Qwen3-VL-2B（${n}/${LAYERS} 层在显卡）` }); }
+    if (free >= PART_NEED) { const n = Math.max(1, Math.min(LAYERS - 1, Math.floor((free - MM_GB - BUF_GB) / PER_LAYER_GB))); return t2({ ngl: n, layers: LAYERS }); }
     return t2({ cpu: true });
   }
   const specOf = (t) => ({ ...t.main, mmproj: t.mmproj, ctx: o.ctx || CTX, slots: 1, cpu: t.cpu, noKvQuant: true, ...(t.ngl ? { ngl: t.ngl, layers: t.layers } : {}), startSay: `启动看图引擎（${t.label}${t.cpu ? "，放在 CPU 上" : ""}）`,
@@ -86,8 +106,14 @@ function create(o = {}) {
       if (!tier || !(eyesLlm.running && eyesLlm.running())) tier = pick();
       const t0 = now();
       const prog = (m) => { say && say(m); note(m); };
-      if (!ready()) prog(`第一次用看图：正在下载本机看图模型（Qwen3-VL-2B，${SIZE}，只下这一次，下完以后就快了）…`);
-      url = await eyesLlm.ensure(specOf(tier), prog);
+      if (!ready()) prog(`第一次用看图：正在下载本机看图模型（${tier.label}，${SIZE}，只下这一次，下完以后就快了）…`);
+      try { url = await eyesLlm.ensure(specOf(tier), prog); }
+      catch (e) {
+        // 认界面的模型下不来 / 起不来：退回 Qwen3-VL-2B（以前下过的直接用）
+        if (tier.key !== GUI.key || o.model === "gui") throw e;
+        log("认界面的看图模型（GUI-Owl）没准备成，换回 Qwen3-VL-2B：" + e.message); guiBad = true; tier = pick();
+        url = await eyesLlm.ensure(specOf(tier), prog);
+      }
       try { await CHAT.chatAt(url, [{ role: "user", content: [{ type: "image_url", image_url: { url: WARM_IMG } }, { type: "text", text: "一个字回答：这是什么颜色？" }] }], { maxTokens: 4, temperature: 0 }); } catch (e) { log("看图引擎热身没成：" + e.message); }
       log(`看图引擎开好了（${tier.label}${tier.cpu ? "，CPU" : ""}，${((now() - t0) / 1000).toFixed(1)} 秒）`);
       bump();
@@ -131,7 +157,8 @@ function create(o = {}) {
   }
   async function look(imgs, prompt, opt = {}) {
     // 操作电脑的决策大脑问的（opt.gui）：温度 0，同一屏同一个问题答得一样
-    const r = await chat([{ role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { maxTokens: opt.maxTokens || 700, detail: opt.detail, ...(opt.temperature != null ? { temperature: opt.temperature } : {}), ...(opt.onTiming ? { onTiming: opt.onTiming } : {}) });
+    // opt.system：本机眼手（GCA v2）要带 computer_use 工具说明当系统提示
+    const r = await chat([...(opt.system ? [{ role: "system", content: String(opt.system) }] : []), { role: "user", content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: prompt }] }], { maxTokens: opt.maxTokens || 700, detail: opt.detail, ...(opt.temperature != null ? { temperature: opt.temperature } : {}), ...(opt.onTiming ? { onTiming: opt.onTiming } : {}) });
     return String(r.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   }
   // 「先看后想」：把对话里的图片换成看到的文字，交给对话大脑
@@ -175,4 +202,4 @@ function create(o = {}) {
   return { warm, stop, chat, look, describe, ensureFiles, ready, info, pick, hasImg, DESCRIBE, lastMs: () => lastMs, lastVia: () => lastVia, dedicated: true };
 }
 
-module.exports = { create, SMALL, FULL_NEED, PART_NEED, CTX, DESCRIBE, hasImg, WARM_IMG };
+module.exports = { create, SMALL, GUI, FULL_NEED, PART_NEED, CTX, DESCRIBE, hasImg, WARM_IMG };

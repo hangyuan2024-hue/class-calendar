@@ -597,6 +597,8 @@ function create(opt = {}) {
     caps: async () => (opt.noCaps ? {} : { eye: true, ocr: !opt.noOcr, lang: "zh-Hans-CN", max: 10000 }),
     stream,
     ocr: async (rect, k) => ocr(rect, k),
+    // 系统媒体会话（Windows 的 GlobalSystemMediaTransportControls）：在放什么、在放还是暂停（opt.noMedia：这台电脑没有）
+    ...(opt.noMedia ? {} : { media: async () => (!WECHAT && st.playing ? [{ app: "KuGou.exe", title: st.playing[0], artist: st.playing[1], status: st.paused ? "Paused" : "Playing", pos: 3, dur: 229 }] : []) }),
     uiFast: async () => { st.uia++; return { window: TITLE, app: opt.appName || (WECHAT ? "Weixin" : NOTEPAD ? "Notepad" : "KuGou"), items: opt.uiaItems || [] }; },
     // 大块的打字区（真驱动是 LgProbe.Editors：UI Automation 里能键盘聚焦、真能打字的 Document / Pane / Edit）：记事本报正文区；
     //   opt.noEditors：问不到（老电脑、没编过）——世界之眼按窗口算出正文区；酷狗、微信没有

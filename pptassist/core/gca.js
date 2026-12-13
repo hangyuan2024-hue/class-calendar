@@ -1,5 +1,9 @@
-// GCA v1.0 · 总调度（gca）：看（gca-see）→ 想（云端规划 gca-plan / 记忆 gca-mem / 转正的 2B）→ 指（gca-ground）→ 做（手）
-//   → 等画面稳 → 再看 → 按预期核对 → 对不上马上停、带着新清单重新规划。
+// GCA v2.0 · 总调度（gca）：看（gca-see）→ 想（云端规划 gca-plan / 记忆 gca-mem）→ 做（本机眼手 gca-actor 看着截图点 / 手）
+//   → 等画面稳 → 再看 → 核对 → 对不上马上停、带着新清单重新规划。
+//   v2 的分工（v1 真机测试的根因：决定点哪里的云端看不到屏幕，只能照文字清单猜；本机 2B 没学过认界面，指错了也不知道）：
+//     云端只说「做什么」——一小段一小段的子任务（ui），写人话；本机眼手（专门认界面的 GUI-Owl-1.5）看着截图决定点哪、怎么点；
+//     做没做到以【系统状态】（系统媒体正在放什么、窗口标题）和屏幕上的字为准，云端说做完要给证据，本机核对证据，眼手说完成不算数。
+//   本机眼手没装好（或严谨模式）：退回 v1 的编号方式（云端按清单编号点，每一下都有据可查）。
 //   防打转：同一个页面同一下做到第 3 次换办法、第 4 次停；连着 4 下画面一点没变停；每件事的规划次数、步数、时间都有上限。
 //   和执行无关的东西（屏幕怎么认、手怎么动、云端怎么问）全在 env 里，测试里换成假的；pc.js 里换成真驱动和真的手。
 "use strict";
@@ -13,8 +17,9 @@ const AUDIT = require("./gca-audit");
 const DETECT = require("./gca-detect");
 const DELTA = require("./gca-delta");
 const TXT = require("./sight-text");
+const ACTOR = require("./gca-actor");
 
-const VERSION = "1.0.0";
+const VERSION = "2.0.0";
 // 撤不回的动作：目标上写着这些字，规划没标风险也当有风险（倒数，老师能拦）
 const RISKY_TXT = /发送|提交|付款|支付|删除|移除|退出登录|注销|清空|转账|购买|下单|确认订单|开通|续费|充值|订阅|开会员|升级会员/;
 const REVIEW_NAME = `另外给这件事起一个通用的名字（把这次具体的歌名、人名、要打的字换掉，比如「放一首歌」「给某人发消息」），并列出这次目标里会变的部分在步骤里出现的值：slots 例如 [{"name":"歌名","value":"稻香"}]。`;
@@ -25,7 +30,6 @@ const REVIEW = `你是复盘员。下面是一件刚在电脑上做成的事，�
 - 给了「以前记的做法」时，再说哪种做法更好：better 回 "new"（这次的，去掉多余步骤以后）或 "old"。
 - ${REVIEW_NAME}
 只回一个 JSON：{"keep":[保留的步骤编号],"replay":true 或 false,"better":"new" 或 "old","name":"通用名字","slots":[{"name":"空位名","value":"这次的值"}],"why":"一句话"}`;
-const READS = /读出|读一下|念一下|告诉我|是多少|是什么|是谁|是几|查一下|查查|查出|找出.*(信息|资料|号码|名字)/;
 const quoted = (s) => [...String(s || "").matchAll(/[「“"]([^」”"]{1,40})[」”"]/g)].map((m) => m[1]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -84,7 +88,13 @@ function create(o = {}) {
     const tid = `${now().toString(36)}-${++taskSeq}`;
     const aud = (k, d) => { try { audit.write({ k, id: tid, ...d }); } catch (e) {} };
     aud("task", { goal: goal.slice(0, 200), done: done.slice(0, 200), scope: String(task.scope || "").slice(0, 40), strict, readonly });
-    const hist = [], trace = [], tm = { plans: 0, planMs: 0, seeMs: 0, actMs: 0, settleMs: 0, groundMs: 0 };
+    const hist = [], trace = [], tm = { plans: 0, planMs: 0, seeMs: 0, actMs: 0, settleMs: 0, groundMs: 0, eyeMs: 0, eyes: 0 };
+    // 眼手模式：有本机看图模型、能截窗口、不是严谨模式（严谨模式每一下都要有据可查：只点清单上的字 / 控件编号）
+    let actorOn = !!(vfg && env.shot && !strict && P.actor !== false);
+    try { if (env.setMode) env.setMode({ actor: actorOn }); } catch (e) {}
+    // 系统状态：系统媒体在放什么、前台窗口标题……（客观、不靠认字）；开始时记一份，做完拿来比
+    const factsOf = async () => { if (!env.facts) return []; try { return ((await env.facts()) || []).map(String).filter(Boolean).slice(0, 6); } catch (e) { return []; } };
+    const facts0 = await factsOf(); let facts = facts0;
     const src = { cloud: 0, memory: 0, local: 0 }, sh = { asked: 0, agree: 0 };
     let replans = 0, steps = 0, noChange = 0, bad = 0, roBad = 0, ambBad = 0, doneBad = 0, note = "", memBad = false, localBad = 0, lastShadow = null;
     const sigAct = [], traceT = [];   // 每一下花在哪（给界面上那张表）
@@ -100,7 +110,8 @@ function create(o = {}) {
     const app = () => (S && S.win && (S.win.app || S.win.title)) || task.scope || "";
     const page = () => (S ? S.text({ max: 120 }) : "");
     const end = (r) => {
-      r.ms = now() - t0; r.acts = hist; r.trace = traceT; r.ticks = steps; r.timing = { ...tm }; r.gca = { v: VERSION, replans, src, shadow: sh, ground: ground.stats() };
+      r.ms = now() - t0; r.acts = hist; r.trace = traceT; r.ticks = steps; r.timing = { ...tm }; r.gca = { v: VERSION, mode: actorOn ? "actor" : "ids", replans, src, shadow: sh, ground: ground.stats() };
+      if (facts.length) r.facts = facts.slice();
       total.steps += steps; if (r.ok) total.ok++;
       try { learn.outcome(!!r.ok); } catch (e) {}
       // 做成了：哪些步骤是必需的、适不适合下次照搬，交给云端复盘（后台做，不让用户等）；照记忆做成的不用复盘
@@ -132,18 +143,94 @@ function create(o = {}) {
       return { ok: true, evidence: ev, twice: !!env.reread };
     }
 
+    // ---- 本机眼手做一小段 ----
+    //   每一下：截窗口 → 眼手回一个 computer_use 调用（点哪、怎么点）→ 落点下面是什么（撤不回的要老师确认）→ 做 → 等画面稳 → 再看。
+    //   眼手说完成 / 做不了、连着两下没反应、同一处点了两次没反应、做满 P.uiSteps 下：交回云端（云端看着新屏幕和系统状态决定下一步）
+    async function doUi(a, said) {
+      const uh = []; let uNote = "", bad2 = 0, lastPt = null, still = 0;
+      const max = P.uiSteps || 5;
+      for (let k = 0; k < max; k++) {
+        if (env.stopped && env.stopped()) return { res: fail("INTERRUPTED", env.stopWhy ? env.stopWhy() : "停下了") };
+        if (now() - t0 > maxMs) return { res: fail("TIMEOUT", `做了 ${Math.round((now() - t0) / 1000)} 秒还没做完`) };
+        let img = null; try { img = await env.shot(); } catch (e) { img = null; }
+        if (!img) { note = "截不到窗口，眼手看不见"; hist.push({ said, effect: "没做：截不到窗口" }); return { ok: false }; }
+        const ea = now(); let txt = "";
+        try { txt = String((await vfg([img], ACTOR.prompt({ task: a.task, goal, history: uh, note: uNote }), { system: ACTOR.SYSTEM, temperature: 0, maxTokens: 160, gui: true, actor: true })) || ""); }
+        catch (e) {
+          // 眼手用不了（看图模型还没装好、起不来）：这件事剩下的退回 v1 的编号方式，不卡住
+          tm.eyeMs += now() - ea; actorOn = false; try { if (env.setMode) env.setMode({ actor: false }); } catch (x) {}
+          note = "本机眼手用不了（" + String(e.message || e).slice(0, 50) + "）：改用清单编号点（click 带 id）"; hist.push({ said, effect: "没做：眼手用不了" }); return { ok: false };
+        }
+        const eMs = now() - ea; tm.eyeMs += eMs; tm.eyes++;
+        const pr = ACTOR.parse(txt);
+        if (!pr.ok) { uNote = pr.why + "。只回一个 <tool_call>"; if (++bad2 >= 2) { note = `眼手做「${a.task}」时回答连着看不懂`; hist.push({ said, effect: "没做成：眼手回答看不懂" }); return { ok: false }; } continue; }
+        if (pr.do === "end") {
+          const okEnd = pr.status !== "failure";
+          hist.push({ said, effect: okEnd ? `眼手说这一段做完了${pr.value ? "：" + String(pr.value).slice(0, 40) : ""}（以屏幕和系统状态为准）` : `眼手说这一段做不到${pr.said ? "：" + pr.said : ""}` });
+          traceT.push({ n: steps, said: `眼手：${okEnd ? "这段做完了" : "做不到"}`, effect: "", from: "eyes", thinkMs: eMs, actMs: 0, settleMs: 0, seeMs: 0, groundMs: 0, how: "eyes" });
+          if (!okEnd) { note = `眼手说「${a.task}」做不到${pr.said ? "（" + pr.said + "）" : ""}：换个说法或换条路`; return { ok: false }; }
+          return { ok: true };
+        }
+        if (++steps > P.steps) return { res: fail("TIMEOUT", `做了 ${steps - 1} 下还没做完`) };
+        const p = pr.at ? ACTOR.toScreen(pr.at, S.win) : null;
+        const el = p ? ACTOR.under(S, p) : null, place = p ? ACTOR.where(S, p) : "";
+        const verb = pr.do === "click" ? (pr.double ? "双击" : pr.button === "right" ? "右键点" : "点") : pr.do === "hover" ? "把鼠标放到" : pr.do === "type" ? "打字" : pr.do === "keys" ? "按 " + pr.keys : pr.do === "scroll" ? (pr.dir === "up" ? "往上滚" : "往下滚") : "等一下";
+        const said2 = `${verb}${p && pr.do !== "scroll" ? place : ""}${pr.do === "type" ? `（${[...pr.text].length} 个字）` : ""}`;
+        // 只读：打字、会提交的键、撤不回的点击一律不做
+        const risky = (pr.do === "click" && (!!a.risky || !!(el && !el.near && RISKY_TXT.test(String(el.text || ""))))) || (pr.do === "keys" && !!a.risky && /enter/i.test(pr.keys));
+        if (readonly && (pr.do === "type" || (pr.do === "keys" && !NAV.test(pr.keys)) || risky)) { steps--; note = `只读模式：眼手要「${said2}」，不能做`; hist.push({ said, effect: "没做（只读）" }); aud("step", { n: steps, said: said2, effect: "只读拦下" }); return { ok: false }; }
+        // 同一处同样的动作、上一下没反应：不再做第三次，交回云端
+        if (lastPt && p && pr.do === lastPt.do && Math.hypot(p.x - lastPt.x, p.y - lastPt.y) < 12 && !lastPt.moved) { note = `眼手在「${a.task}」里同一处${verb}了两次都没反应：换个说法、换条路，或者先 hover`; hist.push({ said, effect: "停下：同一处点了没反应" }); steps--; return { ok: false }; }
+        const aa = now(); let r = { ok: true };
+        try {
+          if (pr.do === "click") r = await env.act.click({ x: p.x, y: p.y }, { double: !!pr.double, button: pr.button, risky, label: el && !el.near ? String(el.text || "") : "" });
+          else if (pr.do === "hover") r = env.act.hover ? await env.act.hover({ x: p.x, y: p.y }, { label: el && !el.near ? String(el.text || "") : "" }) : { code: "NO_HOVER", why: "这里不能悬停" };
+          else if (pr.do === "type") { if (p) { r = await env.act.click({ x: p.x, y: p.y }, { label: el ? String(el.text || "") : "" }); await env.settle({ max: 900, quiet: 150 }); } if (!r || (r.ok !== false && !r.code)) r = await env.act.type(pr.text, { risky: false }); }
+          else if (pr.do === "keys") r = await env.act.keys(pr.keys, { risky });
+          else if (pr.do === "scroll") r = await env.act.scroll(pr.dir, pr.n, p);
+          else if (pr.do === "wait") { await sleep(pr.ms); r = { ok: true }; }
+        } catch (e) { r = { code: e.code || "ACT_FAILED", why: String(e.message || e), fatal: !!e.halt }; }
+        const aMs = now() - aa; tm.actMs += aMs;
+        if (r && (r.code || r.ok === false)) {
+          const code = r.code || "ACT_FAILED";
+          if (r.fatal || /^(DECLINED|INTERRUPTED|ASK|UIPI|INPUT_BLOCKED|DANGER|PAUSED)$/.test(code)) return { res: fail(code, r.why || "", r.question ? { question: r.question } : {}) };
+          note = `眼手「${said2}」没做成：${r.why || code}`; hist.push({ said: said2, effect: "没做成：" + (r.why || code) }); return { ok: false };
+        }
+        const sa = now(); const st = (await env.settle({ max: P.settleMax, quiet: P.settleQuiet })) || {}; const sMs = now() - sa; tm.settleMs += sMs;
+        const se0 = now(); const S2 = (await see()) || S; const seeMs = now() - se0;
+        const d = SEE.diff(S, S2), moved = !d.same || !!st.changed;
+        const eff = !moved ? "画面没变化" : [d.appear.length ? "出现了 " + d.appear.slice(0, 6).map((t) => "「" + String(t).slice(0, 14) + "」").join("") : "", d.gone.length ? "不见了 " + d.gone.slice(0, 4).map((t) => "「" + String(t).slice(0, 14) + "」").join("") : ""].filter(Boolean).join("；") || "画面变了";
+        uh.push({ said: pr.said || said2, effect: eff }); uNote = "";
+        hist.push({ said: `眼手：${said2}${pr.said ? "（" + pr.said.slice(0, 30) + "）" : ""}`, effect: eff });
+        // 记忆：落点下面有字的，记成「点那段字」（下次照做时按字找，窗口挪了也不怕）；没字的记位置
+        const memAct = pr.do === "click" || pr.do === "hover" ? { do: pr.do, ...(el && !el.near && el.src !== "icon" ? { find: String(el.text) } : { desc: pr.said || "那一处" }), ...(pr.double ? { double: true } : {}), ...(pr.button ? { button: pr.button } : {}) }
+          : pr.do === "type" ? { do: "type", text: pr.text } : pr.do === "keys" ? { do: "keys", keys: pr.keys } : pr.do === "scroll" ? { do: "scroll", dir: pr.dir, n: pr.n } : { do: "wait", ms: pr.ms || 800 };
+        trace.push({ said: said2, effect: eff.slice(0, 120), lm: S.landmarks, act: memAct, text: el && !el.near ? el.text : undefined, at: p ? { fx: +((p.x - S.win.x) / S.win.w).toFixed(3), fy: +((p.y - S.win.y) / S.win.h).toFixed(3) } : undefined, appear: d.appear.slice(0, 4), ok: moved });
+        if (pr.do === "hover" && d.appear.length) { try { mem.hover(app(), el && el.list ? "列表的行" : "", d.appear); } catch (e) {} }
+        aud("step", { n: steps, said: said2, effect: eff.slice(0, 160), from: "eyes", basis: el && !el.near ? (el.src === "uia" ? "uia" : el.src === "icon" ? "guess" : "ocr") : "model", target: el && !el.near ? String(el.text || "").slice(0, 40) : undefined, risky: risky || undefined });
+        traceT.push({ n: steps, said: said2, effect: eff.slice(0, 80), from: "eyes", thinkMs: eMs, actMs: aMs, settleMs: sMs, seeMs, groundMs: 0, how: "eyes", settleTimedOut: !!st.timedOut, miss: "" });
+        if (env.onStep) try { env.onStep({ n: steps, said: said2, effect: eff, from: "eyes", miss: [], how: "eyes" }); } catch (e) {}
+        lastPt = p ? { x: p.x, y: p.y, do: pr.do, moved } : null;
+        S = S2;
+        noChange = moved ? 0 : noChange + 1; still = moved ? 0 : still + 1;
+        if (noChange >= 4) return { res: fail("NO_PROGRESS", "连着 4 下画面一点没变") };
+        if (still >= 2) { note = `眼手做「${a.task}」连着两下画面都没变`; return { ok: false }; }
+      }
+      note = `眼手做「${a.task}」做了 ${max} 下还没说做完：看看现在的屏幕，接着拆`; hist.push({ said, effect: `做了 ${max} 下没说做完` });
+      return { ok: false };
+    }
+
     while (true) {
       if (env.stopped && env.stopped()) return fail("INTERRUPTED", env.stopWhy ? env.stopWhy() : "停下了");
       if (now() - t0 > maxMs) return fail("TIMEOUT", `做了 ${Math.round((now() - t0) / 1000)} 秒还没做完`);
-      // 做完的样子里写了引号里的字：做过至少一下、这些字全出现了（而且开始时不全在）→ 不用再问云端
-      // （严谨模式、或者目标是要读出点什么：不走这条捷径，让规划看着屏幕给出结果）
-      if (!strict && !READS.test(goal) && steps > 0 && want.length && want.every((t) => SEE.has(S, t)) && want.some((t) => !SEE.has(S0, t))) return end({ ok: true, goalMet: "screen", value: undefined });
+      // （v1 这里有条捷径：「做完的样子」里引号的字出现在屏幕上任何地方就算做完——真机上搜索结果里有歌名就报了「放起来了」。去掉了：
+      //   做没做完只由云端看着系统状态和屏幕判断，而且要给证据，本机核对）
 
       // ---- 这一块动作从哪来：记忆（做成过两次以上）→ 转正的 2B → 云端 ----
       let plan = null, from = "cloud", shadowRec = null; chunkThink = 0;
       const m = mem.suggest(app(), goal, S, useSel);
       if (m && m.trusted && !memBad && !note) { plan = { status: "go", actions: m.acts.slice(0, P.chunk), why: "照以前做成过的做" }; from = "memory"; usedMem = { key: m.key, values: m.values }; }
-      else if (!strict && o.vlm && learn.promoted(app()) && localBad < 1 && !note) {
+      else if (!strict && !actorOn && o.vlm && learn.promoted(app()) && localBad < 1 && !note) {
         const img = env.grab ? await env.grab() : null, p = await learn.propose({ goal, screen: S.text(), history: hist }, S, img);
         if (p && p.act && p.act.do !== "done") { plan = { status: "go", actions: [p.act], why: "本机 2B（这个软件已转正）" }; from = "local"; }
       }
@@ -153,11 +240,12 @@ function create(o = {}) {
         let routes = []; try { routes = mem.routes(app(), S.landmarks); } catch (e) {}
         // 没认出是哪条做法：把这个软件里记过的做法列给规划认（说法不同也能认出来）；这个软件一条都没有：别的软件里做过的给它参考
         const catalog = !m && !memBad ? mem.catalog(app()) : [], others = !m && !catalog.length ? mem.others(app()) : [];
-        const req = { goal, done, screen: S.text({ strict }), history: hist, note, memory: m && !m.trusted ? m.text : "", routes, catalog, others, hovers: mem.hovers(app()), budget: P.budget };
+        facts = await factsOf();
+        const req = { goal, done, screen: S.text({ strict }), history: hist, note, memory: m && !m.trusted ? m.text : "", routes, catalog, others, hovers: mem.hovers(app()), budget: P.budget, actor: actorOn, facts };
         const msgs0 = PLAN.messages(req); tm.promptChars = (tm.promptChars || 0) + msgs0[1].content.length; tm.prompts = (tm.prompts || 0) + 1;
         // 影子：和云端同时问 2B（不等它、不用它的结果动手）
         let shadowP = null;
-        if (o.vlm && P.shadow && env.grab) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img, { bg: true }); })().catch(() => null);
+        if (o.vlm && P.shadow && env.grab && !actorOn) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img, { bg: true }); })().catch(() => null);
         // 边收边做：云端第一下动作写完整就先做（后面几下接着收），省掉等它写完的时间
         const a0 = now(); let text = "", buf = "", early = null, firstRes = null;
         const firstP = new Promise((r) => { firstRes = r; });
@@ -185,7 +273,9 @@ function create(o = {}) {
         if (shadowP && plan.actions[0]) shadowRec = shadowOf(shadowP, plan.actions[0], S);
         }
       }
-      src[from]++; if (from !== "cloud") total[from]++;
+      // 云端只是看着屏幕确认「做完了」（没给动作）：不算云端出手——照记忆做完、云端确认的，仍然算照记忆做成的
+      if (from === "cloud" && plan.status === "done") src.confirm = (src.confirm || 0) + 1; else src[from]++;
+      if (from !== "cloud") total[from]++;
       note = "";
       aud("plan", { from, status: plan.status, n: plan.actions.length, why: String(plan.why || "").slice(0, 120) });
       // 规划说做完了，但「做完的样子」里引号写着的字没在屏幕上：不收（先让它再看看；两次都这样就照实回「没核实」）
@@ -193,6 +283,19 @@ function create(o = {}) {
         const lack = want.filter((t) => !SEE.has(S, t));
         if (++doneBad >= 2) return fail("UNSURE", `规划说做完了，可是「${lack.join("」「")}」不在屏幕上`);
         note = `你说做完了，可是做完的样子里的「${lack.join("」「")}」现在屏幕上没有：再看看，没做完就接着做`; continue;
+      }
+      // 眼手模式：说做完要给证据（屏幕上的编号，或者【系统状态】），本机核对证据真的在、而且不是开始时就有的
+      if (plan.status === "done" && actorOn && !plan.value) {
+        const ids = (plan.evidence || []).filter((x) => typeof x === "number"), sysCited = (plan.evidence || []).some((x) => typeof x === "string" && /系统/.test(x));
+        const evEls = ids.map((id) => S.byId.get(id)).filter(Boolean), lost = ids.filter((id) => !S.byId.get(id));
+        const sysChanged = facts.join("|") !== facts0.join("|");
+        let why2 = "";
+        if (!ids.length && !sysCited) why2 = "说做完了却没给证据：evidence 里写屏幕上能证明做到了的编号，或者写「系统状态」";
+        else if (lost.length) why2 = `证据 [${lost.join("][")}] 不在现在的屏幕上`;
+        else if (sysCited && !facts.length) why2 = "你引用了系统状态，可是现在没有系统状态";
+        else if (steps > 0 && !sysChanged && evEls.length && evEls.every((e) => S0.els.some((q) => TXT.norm(q.text) === TXT.norm(e.text) && Math.abs(q.box.y - e.box.y) < 8 && Math.abs(q.box.x - e.box.x) < 8))) why2 = `证据${evEls.map((e) => "「" + String(e.text).slice(0, 12) + "」").join("")}开始时就在屏幕上同一个地方，证明不了是这次做到的`;
+        if (why2) { if (++doneBad >= 3) return fail("UNSURE", why2); note = why2 + "。没做到就接着做"; aud("plan", { from, status: "done", rejected: why2.slice(0, 80) }); continue; }
+        return end({ ok: true, goalMet: "planner", why: plan.why, evidence: evEls.map((e) => String(e.text).slice(0, 40)), ...(sysCited ? { factsCited: true } : {}) });
       }
       if (plan.status === "done") {
         if (strict && plan.value != null && String(plan.value).trim()) {
@@ -233,6 +336,15 @@ function create(o = {}) {
         const cnt = ++rec.n;
         if (cnt >= 4) { total.loops++; return fail("LOOP", `「${said}」在同一个页面上做了 ${cnt - 1} 次还是没到`); }
         if (cnt >= 3) { total.loops++; note = `「${said}」在同一个页面上已经做了 ${cnt - 1} 次都没到目标：这条路不通，换个办法`; hist.push({ said, effect: "没做（原地打转）" }); steps--; break; }
+        // 交给本机眼手的一小段：它看着截图一下一下做（最多 P.uiSteps 下），做完 / 做不了 / 卡住都交回云端
+        if (a.do === "ui") {
+          steps--;
+          if (!actorOn) { note = "本机眼手没开（看图模型没装好）：用清单编号点（click 带 id）"; hist.push({ said, effect: "没做：眼手没开" }); break; }
+          const u = await doUi(a, said);
+          if (u.res) return u.res;
+          if (!u.ok) break;
+          continue;
+        }
         // 指
         let g = null;
         const needPt = a.do === "click" || a.do === "hover" || a.do === "look" || ((a.do === "type" || a.do === "scroll") && (a.id != null || a.find || a.desc));

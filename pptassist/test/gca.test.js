@@ -1,4 +1,4 @@
-// GCA v1.0（core/gca*.js）：认屏幕（系统 OCR + 控件接口）→ 云端规划动作块 → 本机定位、做、核对 → 对不上重新规划。
+// GCA v1.0 / v2.0（core/gca*.js）：认屏幕（系统 OCR + 控件接口）→ 云端规划动作块 → 本机定位、做、核对 → 对不上重新规划。
 //   测试里的「云端」是个照着清单文字挑动作的假规划者（只读 pc_task 交给它的文字，和真的一样看不到截图），
 //   「2B」是个照着假桌面指点的假模型。测的是：感知的格式、协议解析、定位（编号 / 字 / 图标）、闭环核对、防打转、记忆、影子模式、数据引擎、参数沙盒，
 //   以及接进 pc_task 以后整条链路（真的手、真的核对）在假桌面上跑通。
@@ -10,7 +10,7 @@ const ok = (m) => console.log("✓ " + m);
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "gca-"));
 
 // ---------- 假云端：只读 user 消息里的【目标】【现在的屏幕】【本机提醒】 ----------
-const sec = (p, k) => { const i = p.indexOf("【" + k + "】"); if (i < 0) return ""; const r = p.slice(i + k.length + 2); const j = r.search(/\n【(目标|做完的样子|以前在这个软件里做成过|最近做了|本机提醒|现在的屏幕)】/); return j < 0 ? r : r.slice(0, j); };
+const sec = (p, k) => { const i = p.indexOf("【" + k + "】"); if (i < 0) return ""; const r = p.slice(i + k.length + 2); const j = r.search(/\n【(目标|做完的样子|以前在这个软件里做成过|最近做了|本机提醒|系统状态|现在的屏幕)】/); return j < 0 ? r : r.slice(0, j); };
 const idOf = (scr, re) => { const m = scr.match(new RegExp("\\[(\\d+)\\](?:[^\\[\\s:]*:)?[^\\[\\n]*" + re)); return m ? Number(m[1]) : null; };
 function cloud(mode = "good") {
   const calls = [];
@@ -38,8 +38,8 @@ function cloud(mode = "good") {
     if (mode === "ro") return J({ status: "go", actions: [{ do: "type", text: "七里香" }] });
     if ((mode === "read" || mode === "lie") && /搜索结果/.test(scr)) return J({ status: "done", why: "结果第一行", value: mode === "read" ? "周杰伦" : "林俊杰" });
     if (/设置/.test(goal)) { if (/桌面歌词/.test(scr)) return J({ status: "done", why: "看到了「桌面歌词」开关，在设置页" }); const gi = idOf(scr, "图标\\(设置\\)"); if (mode === "icons" && gi) return J({ status: "go", actions: [{ do: "click", id: gi, expect: { appear: ["桌面歌词"] } }] }); return J({ status: "go", actions: [{ do: "click", desc: "右上角齿轮形状的设置图标", expect: { appear: ["桌面歌词"] } }] }); }
-    const song = (goal.match(/《([^》]+)》/) || [])[1];
-    if (scr.includes("正在播放：" + song)) return J({ status: "done", why: "底部写着正在播放：" + song });
+    const song = (goal.match(/《([^》]+)》/) || [])[1] || (sec(u, "做完的样子").match(/正在播放[:：]([^」]+)」/) || [])[1];
+    if (new RegExp("正在播放[:：]\\s*" + song).test(scr)) return J({ status: "done", why: "底部写着正在播放：" + song });
     // 悬停才出现播放按钮、歌名旁边有个小电视（MV）：先点错小电视 → 关掉 → 清单里那个图标写着「点过：出现 MV」→ 悬停那一行 → 点冒出来的播放
     if (mode === "hovermv" && /搜索结果|MV\s*播放中/.test(scr)) {
       if (/MV\s*播放中/.test(scr.replace(/（点过：[^）]*）/g, ""))) return J({ status: "go", actions: [{ do: "keys", keys: "esc", expect: { gone: ["MV 播放中"] } }] });
@@ -84,7 +84,7 @@ function vlm2b(d) {
   fn.asks = asks; fn.shadow = 0; fn.named = 0;
   return fn;
 }
-const mk = (po = {}, wd = tmp()) => { const d = FD.create({ mind: false, realSearch: true, glyphs: "line", rowHover: true, ...(po.fd || {}) }); const plan = po.plan === undefined ? cloud(po.mode) : po.plan; const vlm = po.vlm === false ? null : vlm2b(d); const pc = PC.create({ driver: d.drv, workdir: wd, rng: () => 0.5, sight: false, ...(po.pc || {}) }); const T = pc.tools({ look: null, ...(plan ? { plan } : {}), ...(vlm ? { vlm, vlmProfile: "qwen3vl" } : {}) }); return { d, pc, plan, vlm, wd, by: (n) => T.find((t) => t.name === n) }; };
+const mk = (po = {}, wd = tmp()) => { const d = FD.create({ mind: false, realSearch: true, glyphs: "line", rowHover: true, ...(po.fd || {}) }); const plan = po.plan === undefined ? cloud(po.mode) : po.plan; const vlm = po.vlm === false ? null : vlm2b(d); const pc = PC.create({ driver: d.drv, workdir: wd, rng: () => 0.5, sight: false, gcaActor: false, ...(po.pc || {}) }); const T = pc.tools({ look: null, ...(plan ? { plan } : {}), ...(vlm ? { vlm, vlmProfile: "qwen3vl" } : {}) }); return { d, pc, plan, vlm, wd, by: (n) => T.find((t) => t.name === n) }; };
 
 (async () => {
   // ---------- 1. 感知：OCR 一行拆成几段、控件接上名字、按区域 / 行编号、列表认出来 ----------
@@ -210,7 +210,7 @@ async function rest() {
     assert.ok(r.ok, "做成了：" + JSON.stringify(r).slice(0, 600));
     assert.strictEqual(r.engine, "gca");
     assert.ok(d.st.playing && d.st.playing[0] === "七里香", "真放了七里香");
-    assert.ok(plan.calls.length <= 3, "一块 3 下（点框、打字、回车）+ 同名交回去一次 + 一下双击：问云端不超过 3 次，实际 " + plan.calls.length);
+    assert.ok(plan.calls.length <= 4, "一块 3 下（点框、打字、回车）+ 同名交回去一次 + 一下双击 + 云端看着屏幕确认做完（v2 去掉了「字出现就算完」的捷径）：问云端不超过 4 次，实际 " + plan.calls.length);
     assert.ok(/【顶部】\n  \[1\]酷狗音乐  \[2\]/.test(plan.calls[0]), "云端看到的是带编号的文字清单");
     assert.ok(r.acts.some((x) => /输入 3 个字/.test(x)), "回报里打的字只说几个字");
     assert.ok(vlm.shadow >= 1 && r.gca.shadow.asked >= 1, "影子模式：2B 每次都在旁边说它会怎么做");
@@ -229,18 +229,19 @@ async function rest() {
     ({ d, plan, by } = mk({}, wd));
     r = await by("pc_task").run({ goal: "在酷狗里放《七里香》", scope: "酷狗", done_condition: "底部出现「正在播放：七里香」" });
     assert.ok(r.ok && d.st.playing[0] === "七里香", JSON.stringify(r).slice(0, 400));
-    assert.strictEqual(plan.calls.length, 0, "做成两次以后：照记忆直接做（每一下照样核对），一次都不用问云端：" + JSON.stringify(r.acts) + JSON.parse(fs.readFileSync(path.join(wd, "gca", "memory.json"), "utf8")).flows.kugou ? JSON.stringify(JSON.parse(fs.readFileSync(path.join(wd, "gca", "memory.json"), "utf8")).flows) : "");
+    assert.ok(plan.calls.length <= 1 && !plan.calls.some((c) => !/正在播放[:：]七里香/.test(sec(c, "现在的屏幕"))), "做成两次以后：照记忆直接做（每一下照样核对），只在最后问一次云端确认做到了：" + JSON.stringify(r.acts) + JSON.parse(fs.readFileSync(path.join(wd, "gca", "memory.json"), "utf8")).flows.kugou ? JSON.stringify(JSON.parse(fs.readFileSync(path.join(wd, "gca", "memory.json"), "utf8")).flows) : "");
     assert.ok(r.gca.src.memory >= 1);
     ({ d, plan, by } = mk({}, wd));
     r = await by("pc_task").run({ goal: "在酷狗里放《稻香》", scope: "酷狗", done_condition: "底部出现「正在播放：稻香」" });
-    assert.ok(r.ok && d.st.playing[0] === "稻香" && plan.calls.length === 0, "换一首歌：模板里的空位换成新歌名，照样直接做");
+    if (!(r.ok && d.st.playing[0] === "稻香" && plan.calls.length <= 1)) console.log("DBG", JSON.stringify({ok:r.ok, f:r.failed, acts:r.acts, n:plan.calls.length, play:d.st.playing}).slice(0,1500));
+    assert.ok(r.ok && d.st.playing[0] === "稻香" && plan.calls.length <= 1, "换一首歌：模板里的空位换成新歌名，照样直接做（只在最后问一次确认）");
     // 换个说法、没有书名号：规划从记过的做法里认出是「放一首歌」、填上歌名，后面照记忆做
     assert.ok(await memWait(wd, 4));
     ({ d, plan, by } = mk({}, wd));
     r = await by("pc_task").run({ goal: "帮我在酷狗里播放晴天", scope: "酷狗", done_condition: "出现「正在播放：晴天」" });
     assert.ok(r.ok && d.st.playing[0] === "晴天", JSON.stringify(r).slice(0, 400));
-    assert.ok(plan.calls.length === 1 && /【这个软件里记过的做法】\nM1 放一首歌（空位：歌名）/.test(plan.calls[0]), "只问了一次云端（认做法、填空位），后面照记忆做：" + plan.calls.length + " " + (plan.calls[0] || "").slice(0, 200));
-    ok("记忆：第一次靠云端、第二次当提示、第三次起直接照做（0 次云端）；换一首歌空位自动填上；换个说法（「帮我播放晴天」，没有书名号）由规划认出是「放一首歌」，只问一次云端");
+    assert.ok(plan.calls.length <= 2 && /【这个软件里记过的做法】\nM1 放一首歌（空位：歌名）/.test(plan.calls[0]), "问一次云端认做法、填空位，后面照记忆做，最后问一次确认做到了：" + plan.calls.length + " " + (plan.calls[0] || "").slice(0, 200));
+    ok("记忆：第一次靠云端、第二次当提示、第三次起直接照做（只在最后问云端确认一次）；换一首歌空位自动填上；换个说法（「帮我播放晴天」，没有书名号）由规划认出是「放一首歌」");
   }
   {
     // 记忆不记弯路：做成以后让云端复盘，挑出必需的步骤（不靠「回到之前的页面就是绕路」这种写死的规则）
@@ -565,6 +566,94 @@ async function rest() {
     assert.ok(r.ok && r.count >= 10 && r.ocr >= 10 && /【左侧】/.test(r.preview), JSON.stringify(r).slice(0, 300));
     assert.ok(r.dir.startsWith(wd) && ["清单.txt", "元素.json", "云端看到的.txt", "框.png"].every((f) => fs.existsSync(path.join(r.dir, f))), "清单、元素、云端会看到的提示、框图都存了");
     ok(`自检：pc_health gca=酷狗 认一遍窗口（${r.count} 个东西、${r.ms} 毫秒），清单 / 元素 / 云端提示 / 框图存进调试文件夹`);
+  }
+  {
+    // ---------- v2 眼手模式：云端只说做什么，本机眼手看着截图点；做没做到看系统状态（复现真机那次：搜索结果有歌名就以为放起来了、把小电视当播放键） ----------
+    const ACTOR = require("../core/gca-actor");
+    let x = ACTOR.parse('Action: 点搜索框\n<tool_call>\n{"name": "computer_use", "arguments": {"action": "left_click", "coordinate": [500, 40]}}\n</tool_call>');
+    assert.ok(x.ok && x.do === "click" && x.at.x === 500 && x.said === "点搜索框");
+    assert.ok(ACTOR.parse('<tool_call>{"name":"computer_use","arguments":{"action":"double_click","coordinate":[10,20,30,40]}}</tool_call>').at.x === 20, "框取中心");
+    assert.strictEqual(ACTOR.parse('<tool_call>{"name":"computer_use","arguments":{"action":"key","keys":["Control","A"]}}</tool_call>').keys, "ctrl+a");
+    assert.strictEqual(ACTOR.parse('<tool_call>{"name":"computer_use","arguments":{"action":"scroll","pixels":-360,"coordinate":[500,500]}}</tool_call>').dir, "down");
+    assert.ok(ACTOR.parse('<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"failure"}}</tool_call>').status === "failure");
+    assert.ok(!ACTOR.parse("我觉得应该点那个按钮").ok, "没有工具调用：不猜");
+    assert.ok(PLAN.parse('{"status":"done","evidence":["系统状态",12,"[13]"]}').evidence.join() === "系统状态,12,13");
+
+    // 假眼手（「看得见」：照假桌面的真实布局回答，像一个认界面的模型）：mistake 时第一下把小电视当成播放（真机上 2B 犯的错）
+    const eyesOf = (d, o2 = {}) => {
+      const seen = { imgs: 0, calls: 0, sys: 0 }; let mist = !!o2.mistake;
+      const fn = async (imgs, prompt, opt = {}) => {
+        if (!opt.actor) return "";
+        seen.calls++; if (/^data:image\//.test(imgs[0] || "")) seen.imgs++; if (/computer_use/.test(opt.system || "")) seen.sys++;
+        if (o2.broken) throw new Error("看图引擎没开");
+        const task = (prompt.match(/The user query: ([^\n]+)/) || [])[1] || "", W = d.WIN, L = d.layout();
+        const at = (w) => `{"name":"computer_use","arguments":{"action":"%A","coordinate":[${Math.round(((w.x + (w.w || 20) / 2 - W.x) / W.w) * 1000)},${Math.round(((w.y + (w.h || 14) / 2 - W.y) / W.h) * 1000)}]}}`;
+        const call = (w, act, said) => `Action: ${said}\n<tool_call>\n${at(w).replace("%A", act)}\n</tool_call>`;
+        const end = '<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>';
+        if (d.st.modal) return 'Action: 先关掉弹出来的 MV\n<tool_call>{"name":"computer_use","arguments":{"action":"key","keys":["escape"]}}</tool_call>';
+        if (/搜索框/.test(task)) { if (d.st.focused) return end; const b = L.find((w) => w.kind === "input"); return call(b, "left_click", "点顶部的搜索框"); }
+        const song = (task.match(/《([^》]+)》/) || [])[1];
+        if (song) {
+          if (d.st.playing && d.st.playing[0] === song) return end;
+          const row = L.find((w) => w.kind === "text" && (w.text === song || w.text === [...song].slice(0, 4).join("") + "…") && w.y > W.y + 150);
+          if (!row) return '<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"failure"}}</tool_call>';
+          const inRow = (w) => Math.abs(w.y + w.h / 2 - (row.y + 7)) < 14;
+          const tv = L.find((w) => w.kind === "icon" && w.name === "电视形状" && inRow(w));
+          if (mist && tv) { mist = false; return call(tv, "left_click", "点歌名右边的小图标"); }
+          const play = L.find((w) => w.kind === "icon" && w.name === "播放" && inRow(w));
+          if (play) return call(play, "left_click", "点这一行行尾冒出来的绿色三角播放键");
+          return call(row, "mouse_move", "播放键要悬停才出来：鼠标放到这一行上");
+        }
+        return end;
+      };
+      fn.seen = seen; return fn;
+    };
+    // 假云端（v2 协议）：只拆步骤；做没做到看【系统状态】
+    const cloud2 = (mode = "good") => {
+      const calls = []; let premature = 0;
+      const fn = async (msgs) => {
+        const u = msgs[msgs.length - 1].content;
+        if (/你是复盘员/.test(msgs[0].content)) return '{"keep":[1,2,3,4,5],"replay":false,"name":"放一首歌","slots":[]}';
+        calls.push(u);
+        assert.ok(!/data:image/.test(u), "云端只拿到文字");
+        const v2 = /眼手/.test(msgs[0].content);
+        if (!v2) return '{"status":"fail","why":"没有眼手"}';
+        const song = (sec(u, "目标").match(/《([^》]+)》/) || [])[1], facts = sec(u, "系统状态"), scr = sec(u, "现在的屏幕");
+        if (new RegExp("正在播放「" + song + "」").test(facts)) return JSON.stringify({ status: "done", why: "系统媒体显示正在播放这首", evidence: ["系统状态"] });
+        // 真机上犯的错：搜索结果里有歌名就说做完了（这里先不带证据、再带一个开始时就在的编号）
+        if (mode === "premature" && /搜索结果/.test(scr) && premature < 2) { premature++; const id0 = idOf(scr, "酷狗音乐"); return JSON.stringify({ status: "done", why: "搜索结果里有这首歌", ...(premature === 2 && id0 ? { evidence: [id0] } : {}) }); }
+        if (/搜索结果/.test(scr)) return JSON.stringify({ status: "go", actions: [{ do: "ui", task: `在搜索结果列表里播放《${song}》这一行` }] });
+        return JSON.stringify({ status: "go", actions: [{ do: "ui", task: "点击顶部的搜索框" }, { do: "type", text: song }, { do: "keys", keys: "enter" }] });
+      };
+      fn.calls = calls; return fn;
+    };
+    const mk2 = (o2 = {}) => { const d = FD.create({ mind: false, realSearch: true, glyphs: "line", rowHover: true, hoverPlay: true, mvIcon: true, ...(o2.fd || {}) }); const plan = cloud2(o2.mode), eyes = eyesOf(d, o2); const pc = PC.create({ driver: d.drv, workdir: tmp(), rng: () => 0.5, sight: false }); const T = pc.tools({ look: null, plan, vlm: eyes, vlmProfile: "qwen3vl" }); return { d, plan, eyes, by: (n) => T.find((t) => t.name === n) }; };
+
+    let { d, plan, eyes, by } = mk2({ mistake: true });
+    let r = await by("pc_task").run({ goal: "在酷狗里放《晴天》", scope: "酷狗", done_condition: "在放晴天" });
+    assert.ok(r.ok && d.st.playing && d.st.playing[0] === "晴天", "放起来了：" + JSON.stringify(r.acts));
+    assert.ok(d.st.mv === "晴天", "眼手第一下点错了小电视（MV），自己看见弹窗、关掉，再悬停那一行、点冒出来的播放键");
+    assert.strictEqual(r.gca.mode, "actor");
+    assert.ok(eyes.seen.imgs === eyes.seen.calls && eyes.seen.sys === eyes.seen.calls, "眼手每次都看着窗口截图、带 computer_use 工具说明");
+    assert.ok(/正在播放「晴天」/.test(r.forModel) && /系统状态/.test(r.forModel), "回给外面模型的话里带着系统状态（照这个说，不自己编）：" + r.forModel.slice(0, 200));
+    assert.ok(plan.calls.length <= 4, "云端只拆了几段：" + plan.calls.length);
+    assert.ok(r.acts.some((a) => /眼手：按 escape/.test(a)) && r.acts.some((a) => /眼手：点.*绿色三角/.test(a)), "回报里写着眼手做了什么、点在了什么上：" + JSON.stringify(r.acts));
+    ok(`v2 眼手模式：云端只拆「点搜索框 → 打字 → 回车 → 播放这一行」，本机眼手看着截图点（第一下点错了小电视，自己看见 MV 弹窗、按 Esc 关掉，再点行尾的播放键），系统媒体显示在放才算做完（问云端 ${plan.calls.length} 次，眼手出手 ${eyes.seen.calls} 次）`);
+
+    ({ d, plan, eyes, by } = mk2({ mode: "premature" }));
+    r = await by("pc_task").run({ goal: "在酷狗里放《稻香》", scope: "酷狗", done_condition: "在放稻香" });
+    assert.ok(r.ok && d.st.playing[0] === "稻香", JSON.stringify(r.acts));
+    const notes = plan.calls.map((c) => sec(c, "本机提醒")).join("\n");
+    assert.ok(/没给证据/.test(notes) && /开始时就在屏幕上/.test(notes), "云端看见搜索结果就说做完了：没证据不收、拿开始时就有的字当证据也不收，接着做到系统媒体在放：" + notes);
+    ok("云端过早说「做完了」（真机那次的错）：没给证据不收；拿开始时就在屏幕上的字当证据也不收；接着做，直到系统状态显示在放");
+
+    ({ d, plan, eyes, by } = mk2({ broken: true }));
+    r = await by("pc_task").run({ goal: "在酷狗里放《夜曲》", scope: "酷狗", done_condition: "在放夜曲" });
+    assert.ok(!r.ok && r.gca && r.gca.mode === "ids" && plan.calls.some((c) => /改用清单编号/.test(sec(c, "本机提醒"))), "眼手用不了：这件事剩下的退回编号方式，规划收到提醒：" + JSON.stringify(r).slice(0, 300));
+    ({ d, plan, eyes, by } = mk2({}));
+    r = await by("pc_task").run({ goal: "在酷狗里放《夜曲》", scope: "酷狗", strict: true });
+    assert.ok(r.gca && r.gca.mode === "ids" && eyes.seen.calls === 0, "严谨模式不用眼手（每一下都要按清单编号、有据可查）");
+    ok("眼手用不了（看图模型没装好）当场退回编号方式；严谨模式不用眼手");
   }
   console.log("GCA 测试全部通过");
   process.exit(0);
