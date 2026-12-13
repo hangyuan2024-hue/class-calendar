@@ -17,12 +17,14 @@ const TXT = require("./sight-text");
 const VERSION = "1.0.0";
 // 撤不回的动作：目标上写着这些字，规划没标风险也当有风险（倒数，老师能拦）
 const RISKY_TXT = /发送|提交|付款|支付|删除|移除|退出登录|注销|清空|转账|购买|下单|确认订单/;
+const REVIEW_NAME = `另外给这件事起一个通用的名字（把这次具体的歌名、人名、要打的字换掉，比如「放一首歌」「给某人发消息」），并列出这次目标里会变的部分在步骤里出现的值：slots 例如 [{"name":"歌名","value":"稻香"}]。`;
 const REVIEW = `你是复盘员。下面是一件刚在电脑上做成的事，每一步做了什么、屏幕有什么变化。
 判断哪些步骤是把这件事做成必需的，哪些是试错、绕路（点错又退回来、没效果的）。
 - 给输入框焦点的点击、打开下一项要做的点击，都是必需的。
 - 如果这件事本身要对好几项一项项处理（比如逐封回复、逐行填写），来回的步骤是必需的；这种事下次步数会随内容变，不适合照搬，replay 回 false。
 - 给了「以前记的做法」时，再说哪种做法更好：better 回 "new"（这次的，去掉多余步骤以后）或 "old"。
-只回一个 JSON：{"keep":[保留的步骤编号],"replay":true 或 false,"better":"new" 或 "old","why":"一句话"}`;
+- ${REVIEW_NAME}
+只回一个 JSON：{"keep":[保留的步骤编号],"replay":true 或 false,"better":"new" 或 "old","name":"通用名字","slots":[{"name":"空位名","value":"这次的值"}],"why":"一句话"}`;
 const READS = /读出|读一下|念一下|告诉我|是多少|是什么|是谁|是几|查一下|查查|查出|找出.*(信息|资料|号码|名字)/;
 const quoted = (s) => [...String(s || "").matchAll(/[「“"]([^」”"]{1,40})[」”"]/g)].map((m) => m[1]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,14 +46,15 @@ function create(o = {}) {
     if (!trace.length) return null;
     const ask = env.review || env.plan;
     if (!ask) { mem.record(app, goal, trace, { replay: false }); mem.flush(); return { kept: trace.length, replay: false, why: "没有云端复盘：只当提示" }; }
-    const old = mem.peek(app, goal);
+    const om = mem.match(app, goal), old = om ? mem.peekKey(app, om.key) : null;
     const msgs = [{ role: "system", content: REVIEW }, { role: "user", content: `【目标】${goal}\n【这次做的每一步】\n${trace.map((t, i) => `${i + 1}. ${t.said} → ${t.effect}`).join("\n")}${old ? `\n【以前记的做法】\n${old.steps.map((x, i) => `${i + 1}. ${x.a.do}${x.a.find ? "「" + x.a.find + "」" : ""}${x.a.do === "type" ? " 打字" : ""}${x.a.keys ? " " + x.a.keys : ""}`).join("\n")}` : ""}` }];
     let j = null; try { j = PLAN.firstJson(await ask(msgs, {})); } catch (e) {}
     const keep = j && Array.isArray(j.keep) ? [...new Set(j.keep.map(Number).filter((n) => n >= 1 && n <= trace.length))].sort((a, b) => a - b) : null;
     if (!keep || !keep.length) { mem.record(app, goal, trace, { replay: false }); mem.flush(); return { kept: trace.length, replay: false, why: "复盘没回成：只当提示" }; }
     const steps = keep.map((n) => trace[n - 1]), replay = j.replay !== false, better = j.better === "old" ? "old" : "new";
-    if (!(old && better === "old")) mem.record(app, goal, steps, { replay, replace: !!old });
-    else mem.confirm(app, goal);
+    const slots = Array.isArray(j.slots) ? j.slots.filter((x) => x && typeof x === "object" && x.value != null).slice(0, 6) : [];
+    if (!(old && better === "old")) mem.record(app, goal, steps, { replay, replace: !!old, name: j.name ? String(j.name) : undefined, slots });
+    else mem.confirm(app, om.key, goal, om.values);
     try { mem.flush(); } catch (e) {}
     return { kept: steps.length, of: trace.length, replay, better: old ? better : undefined, why: String(j.why || "").slice(0, 120) };
   }
@@ -72,6 +75,7 @@ function create(o = {}) {
     const src = { cloud: 0, memory: 0, local: 0 }, sh = { asked: 0, agree: 0 };
     let replans = 0, steps = 0, noChange = 0, bad = 0, roBad = 0, ambBad = 0, note = "", memBad = false, localBad = 0, lastShadow = null;
     const sigAct = [];
+    let usedMem = null, useSel = null;
     const from0 = () => (src.memory && !src.cloud && !src.local ? "memory-only" : "");
     total.tasks++;
     const see = async () => { const a = now(); try { return await env.see(); } finally { tm.seeMs += now() - a; } };
@@ -84,9 +88,9 @@ function create(o = {}) {
       total.steps += steps; if (r.ok) total.ok++;
       try { learn.outcome(!!r.ok); } catch (e) {}
       // 做成了：哪些步骤是必需的、适不适合下次照搬，交给云端复盘（后台做，不让用户等）；照记忆做成的不用复盘
-      if (r.ok && from0() === "memory-only") { try { mem.record(app(), goal, trace, { same: true }); } catch (e) {} }
+      if (r.ok && from0() === "memory-only" && usedMem) { try { mem.record(app(), goal, trace, { same: true, key: usedMem.key, values: usedMem.values }); } catch (e) {} }
       else if (r.ok) lastReview = review(app(), goal, trace.slice(), env).catch(() => {});
-      else if (src.memory) { try { mem.failed(app(), goal); } catch (e) {} }
+      else if (src.memory && usedMem) { try { mem.failed(app(), usedMem.key); } catch (e) {} }
       try { mem.flush(); } catch (e) {}
       if (!r.ok && r.failed && !r.failed.page && S) r.failed.page = page();
       log("gca", { ok: !!r.ok, code: r.failed ? r.failed.code : "", steps, replans, ms: r.ms, src });
@@ -121,8 +125,8 @@ function create(o = {}) {
 
       // ---- 这一块动作从哪来：记忆（做成过两次以上）→ 转正的 2B → 云端 ----
       let plan = null, from = "cloud", shadowRec = null;
-      const m = mem.suggest(app(), goal, S);
-      if (m && m.trusted && !memBad && !note) { plan = { status: "go", actions: m.acts.slice(0, P.chunk), why: "照以前做成过的做" }; from = "memory"; }
+      const m = mem.suggest(app(), goal, S, useSel);
+      if (m && m.trusted && !memBad && !note) { plan = { status: "go", actions: m.acts.slice(0, P.chunk), why: "照以前做成过的做" }; from = "memory"; usedMem = { key: m.key, values: m.values }; }
       else if (!strict && o.vlm && learn.promoted(app()) && localBad < 1 && !note) {
         const img = env.grab ? await env.grab() : null, p = await learn.propose({ goal, screen: S.text(), history: hist }, S, img);
         if (p && p.act && p.act.do !== "done") { plan = { status: "go", actions: [p.act], why: "本机 2B（这个软件已转正）" }; from = "local"; }
@@ -131,7 +135,9 @@ function create(o = {}) {
         if (!env.plan) return fail("NO_PLANNER", "没有能用的云端规划（GCA 要联网的大模型来规划）");
         if (replans >= P.replans) return fail("REPLAN", `重新规划了 ${replans} 次还没做完`);
         let routes = []; try { routes = mem.routes(app(), S.landmarks); } catch (e) {}
-        const req = { goal, done, screen: S.text({ strict }), history: hist, note, memory: m && !m.trusted ? m.text : "", routes };
+        // 没认出是哪条做法：把这个软件里记过的做法列给规划认（说法不同也能认出来）；这个软件一条都没有：别的软件里做过的给它参考
+        const catalog = !m && !memBad ? mem.catalog(app()) : [], others = !m && !catalog.length ? mem.others(app()) : [];
+        const req = { goal, done, screen: S.text({ strict }), history: hist, note, memory: m && !m.trusted ? m.text : "", routes, catalog, others };
         // 影子：和云端同时问 2B（不等它、不用它的结果动手）
         let shadowP = null;
         if (o.vlm && P.shadow && env.grab) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img); })().catch(() => null);
@@ -152,6 +158,13 @@ function create(o = {}) {
         const pr = PLAN.parse(text, P.chunk);
         if (!pr.ok) { if (++bad >= 3) return fail("REPLAN", "云端规划的回答连着看不懂：" + pr.why); note = pr.why + "：只回一个 JSON"; continue; }
         bad = 0; plan = pr;
+        // 规划认出来了：这句目标就是记过的某条做法（空位它填好了）
+        if (pr.use) {
+          const m2 = mem.suggest(app(), goal, S, { id: pr.use, fill: pr.fill });
+          if (m2) useSel = { id: pr.use, fill: pr.fill };
+          if (m2 && m2.trusted && !memBad) { plan = { status: "go", actions: m2.acts.slice(0, P.chunk), why: `照「${m2.name}」的做法做` }; from = "memory"; usedMem = { key: m2.key, values: m2.values }; }
+          else if (!pr.actions.length) { note = m2 ? `「${m2.name}」只做成过 ${m2.ok} 次，还不能直接照做：照它的步骤给出动作（${m2.text}）` : `没有「${pr.use}」这条做法，或者空位没填全：直接给出动作`; continue; }
+        }
         if (shadowP) { const sp = await shadowP; if (sp && sp.act && plan.actions[0]) { sh.asked++; const agree = learn.judge(app(), plan.actions[0], sp.act, S); if (agree) sh.agree++; shadowRec = { student: sp.act, agree }; lastShadow = shadowRec; } }
         }
       }

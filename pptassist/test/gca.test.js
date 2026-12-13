@@ -21,11 +21,15 @@ function cloud(mode = "good") {
       fn.reviews.push(u);
       const steps = (u.split("【这次做的每一步】\n")[1] || "").split("\n【以前记的做法】")[0].split("\n").filter(Boolean);
       const keep = steps.map((l, i) => (/我喜欢|发现音乐|没做/.test(l) ? 0 : i + 1)).filter(Boolean);
-      return JSON.stringify({ keep, replay: !/逐个/.test(sec(u, "目标")), better: "new", why: "去掉了点错又退回来的" });
+      const sg = (sec(u, "目标").match(/《([^》]+)》/) || [])[1];
+      return JSON.stringify({ keep, replay: !/逐个/.test(sec(u, "目标")), better: "new", ...(sg ? { name: "放一首歌", slots: [{ name: "歌名", value: sg }] } : {}), why: "去掉了点错又退回来的" });
     }
     calls.push(u);
     assert.ok(/你是电脑操作的规划者/.test(msgs[0].content), "系统提示是 GCA 的协议");
     assert.ok(!/data:image/.test(u), "云端只拿到文字，截图不出这台电脑");
+    // 记过的做法列出来了、这句目标说法不一样（没有书名号）：认出是「放一首歌」，空位填上歌名
+    const cat = sec(u, "这个软件里记过的做法"), g0 = sec(u, "目标");
+    if (cat && !/《/.test(g0)) { const id = (cat.match(/(M\d+) 放一首歌/) || [])[1], sname = (g0.match(/(?:播放|放)(.+?)$/) || [])[1]; if (id && sname) return JSON.stringify({ status: "go", use: id, fill: { 歌名: sname.trim() } }); }
     const goal = sec(u, "目标"), scr = sec(u, "现在的屏幕"), J = (o) => "好的：\n```json\n" + JSON.stringify(o) + "\n```";
     if (mode === "loop") return J({ status: "go", actions: [{ do: "click", text: "推荐歌单" }] });
     // 绕弯路：先点进「我喜欢」、再点「发现音乐」回来，才去搜（都核对通过，但前两下是多余的）
@@ -157,7 +161,7 @@ async function rest() {
     s = M.suggest("KuGou", "放《稻香》", S);
     assert.ok(s.trusted && s.ok === 2, "同一串做成两次：信得过，下次直接照做");
     assert.strictEqual(M.suggest("KuGou", "放《稻香》", { landmarks: ["设置", "常规"], els: [] }), null, "页面不像（顶部、左侧的字对不上）不套");
-    M.failed("KuGou", "放《稻香》"); M.failed("KuGou", "放《稻香》");
+    M.failed("KuGou", s.key); M.failed("KuGou", s.key);
     assert.strictEqual(M.suggest("KuGou", "放《稻香》", S), null, "照做失败多了就删掉");
     M.flush(); assert.ok(fs.existsSync(path.join(wd, "gca", "memory.json")));
     assert.ok(!fs.readFileSync(path.join(wd, "gca", "memory.json"), "utf8").includes("夜曲"), "记忆里不存打的字（换成了 $1）");
@@ -220,7 +224,13 @@ async function rest() {
     ({ d, plan, by } = mk({}, wd));
     r = await by("pc_task").run({ goal: "在酷狗里放《稻香》", scope: "酷狗", done_condition: "底部出现「正在播放：稻香」" });
     assert.ok(r.ok && d.st.playing[0] === "稻香" && plan.calls.length === 0, "换一首歌：模板里的空位换成新歌名，照样直接做");
-    ok("记忆：第一次靠云端、第二次当提示、第三次起直接照做（0 次云端）；换一首歌空位自动填上");
+    // 换个说法、没有书名号：规划从记过的做法里认出是「放一首歌」、填上歌名，后面照记忆做
+    assert.ok(await memWait(wd, 4));
+    ({ d, plan, by } = mk({}, wd));
+    r = await by("pc_task").run({ goal: "帮我在酷狗里播放晴天", scope: "酷狗", done_condition: "出现「正在播放：晴天」" });
+    assert.ok(r.ok && d.st.playing[0] === "晴天", JSON.stringify(r).slice(0, 400));
+    assert.ok(plan.calls.length === 1 && /【这个软件里记过的做法】\nM1 放一首歌（空位：歌名）/.test(plan.calls[0]), "只问了一次云端（认做法、填空位），后面照记忆做：" + plan.calls.length + " " + (plan.calls[0] || "").slice(0, 200));
+    ok("记忆：第一次靠云端、第二次当提示、第三次起直接照做（0 次云端）；换一首歌空位自动填上；换个说法（「帮我播放晴天」，没有书名号）由规划认出是「放一首歌」，只问一次云端");
   }
   {
     // 记忆不记弯路：做成以后让云端复盘，挑出必需的步骤（不靠「回到之前的页面就是绕路」这种写死的规则）
@@ -425,6 +435,12 @@ async function rest() {
     assert.ok(rt.length === 1 && rt[0].n === 2 && rt[0].to.includes("桌面歌词"));
     assert.ok(/【在这一页点过什么会到哪】点「设置」→ 到有「设置」「常规」「桌面歌词」的页面/.test(PLAN.userMsg({ goal: "x", screen: "y", routes: rt })));
     void d; void plan;
+    // 跨软件：换到没用过的软件，别的软件里做过的同类事给规划参考
+    const M2 = MEM.create({ workdir: tmp() });
+    M2.record("KuGou", "放《稻香》", [{ lm: [], act: { do: "click", find: "搜索" }, text: "搜索", ok: true }, { lm: [], act: { do: "type", text: "稻香" }, ok: true }, { lm: [], act: { do: "keys", keys: "enter" }, ok: true }], { name: "放一首歌", slots: [{ name: "歌名", value: "稻香" }] });
+    const oth = M2.others("网易云音乐");
+    assert.ok(oth.length === 1 && oth[0].name === "放一首歌" && /点「搜索」 → 打字（\$1） → 按enter/.test(oth[0].steps), JSON.stringify(oth));
+    assert.ok(/【别的软件里做过的类似事（界面不一样，只作参考）】\nkugou：放一首歌：点「搜索」/.test(PLAN.userMsg({ goal: "x", screen: "y", others: oth })));
     ok("表格：表头认出来、每一格写成「歌手=周杰伦」（行号这种没名的列不乱配）；状态图：这一页点什么会到哪，规划时告诉云端");
   }
   {
