@@ -1,0 +1,80 @@
+// GCA v1.0 · 记忆（gca-mem）：做成过的事记成「工作流」（Agent Workflow Memory 的做法：把成功的一串动作抽成带空位的模板），
+//   页面按「顶部 + 左侧的字」认（不按像素），页面之间点什么到哪记成状态图。
+//   下次同一类目标：做成两次以上、最近没失败 → 直接照做（每一下照样核对，对不上马上交回云端）；只做成一次 → 当提示给云端看。
+//   只存字（软件名、按钮上的字、动作），打的字换成 $1 这样的空位，不存截图。
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const TXT = require("./sight-text");
+
+const PARAM = /[「《“"]([^」》”"]{1,60})[」》”"]/g;
+function goalKey(goal) { const params = []; const key = TXT.compact(String(goal || "")).replace(PARAM, (m, p) => { params.push(p); return "$" + params.length; }).replace(/\s+/g, ""); return { key, params }; }
+const jacc = (a, b) => { if (!a.length && !b.length) return 1; const A = new Set(a), B = new Set(b); let n = 0; for (const x of A) if (B.has(x)) n++; return n / (A.size + B.size - n || 1); };
+const fill = (s, params) => String(s).replace(/\$(\d)/g, (m, i) => (params[i - 1] != null ? params[i - 1] : m));
+const slot = (s, params) => { const i = params.findIndex((p) => p && TXT.norm(p) === TXT.norm(s)); return i >= 0 ? "$" + (i + 1) : s; };
+
+function create(o = {}) {
+  const file = o.workdir ? path.join(o.workdir, "gca", "memory.json") : null;
+  let db = { v: 1, flows: {}, edges: {} };
+  if (file) { try { const j = JSON.parse(fs.readFileSync(file, "utf8")); if (j && j.v === 1) db = j; } catch (e) {} }
+  let dirty = false, saveT = null;
+  const save = () => { dirty = true; if (!file || saveT) return; saveT = setTimeout(flush, 300); if (saveT.unref) saveT.unref(); };
+  function flush() { clearTimeout(saveT); saveT = null; if (!file || !dirty) return; try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(db)); dirty = false; } catch (e) {} }
+  const appKey = (app) => TXT.norm(app || "") || "?";
+
+  // 做成了：trace = [{ lm: 页面的字, act: 规划里的一下（已经解析出点的是什么字）, appear: 做完冒出来的字 }]
+  function record(app, goal, trace) {
+    const { key, params } = goalKey(goal), A = appKey(app);
+    const steps = trace.filter((t) => t.act && t.act.do !== "wait").slice(0, 24).map((t) => {
+      const a = { do: t.act.do };
+      if (t.act.do === "click" || t.act.do === "type" || t.act.do === "scroll") { const tx = t.text || t.act.find; if (tx) a.find = slot(tx, params); else if (t.act.desc) a.desc = t.act.desc; if (t.at) a.at = t.at; if (t.act.double) a.double = true; if (t.act.button) a.button = t.act.button; }
+      if (t.act.do === "type") a.text = slot(t.act.text, params);
+      if (t.act.do === "keys") a.keys = t.act.keys;
+      if (t.act.do === "scroll") { a.dir = t.act.dir; a.n = t.act.n; }
+      if (t.act.do === "open") a.app = t.act.app;
+      if (t.act.risky) a.risky = true;
+      // 预期只记规划时写明、而且核对通过的（画面上顺带冒出来的字——轮换的热搜词、广告——不当预期）
+      const exp = t.act.expect && t.act.expect.appear ? t.act.expect.appear : [];
+      return { lm: (t.lm || []).slice(0, 30), a, appear: exp.slice(0, 4).map((x) => slot(x, params)) };
+    });
+    if (!steps.length) return;
+    const F = (db.flows[A] = db.flows[A] || {});
+    const f = F[key];
+    // 同一串：动作一样、打的字 / 按键一样、点的是同一个东西（字一样，或者窗口里同一个位置——输入框里轮换的提示字）
+    const sameA = (x, y) => x.do === y.do && (x.text || "") === (y.text || "") && (x.keys || "") === (y.keys || "") && !!x.double === !!y.double && ((x.find || "") === (y.find || "") || (x.at && y.at && Math.abs(x.at.fx - y.at.fx) < 0.03 && Math.abs(x.at.fy - y.at.fy) < 0.03));
+    if (f && f.steps.length === steps.length && f.steps.every((s, i) => sameA(s.a, steps[i].a))) { f.ok++; f.last = Date.now(); f.fail = 0; }
+    else if (!f || f.ok <= 1 || f.fail > 0) F[key] = { steps, ok: 1, fail: 0, last: Date.now() };
+    const ks = Object.keys(F); if (ks.length > 80) { ks.sort((a, b) => F[a].last - F[b].last); for (const k of ks.slice(0, ks.length - 80)) delete F[k]; }
+    save();
+  }
+  function failed(app, goal) { const { key } = goalKey(goal), f = (db.flows[appKey(app)] || {})[key]; if (f) { f.fail++; if (f.fail >= 2 && f.fail >= f.ok) delete db.flows[appKey(app)][key]; save(); } }
+
+  // 这个目标以前做成过吗：现在在哪一步（页面的字最像、要点的字在屏幕上）→ 从那一步起的动作（空位填好）
+  function suggest(app, goal, S) {
+    const { key, params } = goalKey(goal), f = (db.flows[appKey(app)] || {})[key];
+    if (!f) return null;
+    const lm = S ? S.landmarks : [];
+    let at = -1, best = 0;
+    const okAt = (i) => { const s = f.steps[i]; return jacc(s.lm, lm) >= 0.5 && visOf(s); };
+    const visOf = (s) => !s.a.find || !S || S.els.some((e) => TXT.sim(fill(s.a.find, params), e.text) >= 0.85) || (s.a.at && S.win && S.els.some((e) => { const px = S.win.x + s.a.at.fx * S.win.w, py = S.win.y + s.a.at.fy * S.win.h; return px >= e.box.x - 6 && px <= e.box.x + e.box.w + 6 && py >= e.box.y - 6 && py <= e.box.y + e.box.h + 6; }));
+    f.steps.forEach((s, i) => { const j = jacc(s.lm, lm); const vis = !s.a.find || !S || S.els.some((e) => TXT.sim(fill(s.a.find, params), e.text) >= 0.85) || (s.a.at && S.win && S.els.some((e) => { const px = S.win.x + s.a.at.fx * S.win.w, py = S.win.y + s.a.at.fy * S.win.h; return px >= e.box.x - 6 && px <= e.box.x + e.box.w + 6 && py >= e.box.y - 6 && py <= e.box.y + e.box.h + 6; })); if (vis && j > best + 0.001) { best = j; at = i; } });
+    // 第一步就套得上（在起始页面上）：从头做——一件事一般从头开始，不从中间某步接（中间几步的页面可能长得很像）
+    if (at > 0 && f.steps.length && okAt(0)) at = 0;
+    if (at < 0 || best < 0.5) return null;
+    const acts = f.steps.slice(at).map((s) => { const a = { ...s.a }; if (a.find) a.find = fill(a.find, params); if (a.text) a.text = fill(a.text, params); if (s.appear && s.appear.length) a.expect = { appear: s.appear.map((x) => fill(x, params)), gone: [] }; return a; });
+    return { from: at, acts, ok: f.ok, fail: f.fail, trusted: f.ok >= (o.trustAfter || 2) && f.fail === 0, text: acts.map((a, i) => `${i + 1}. ${a.do}${a.find ? "「" + a.find + "」" : a.desc ? "（" + a.desc + "）" : ""}${a.do === "type" ? " 输入「" + a.text + "」" : ""}${a.keys ? " " + a.keys : ""}`).join("；") };
+  }
+  // 状态图：在什么页面点了什么字，到了什么页面（只记字）
+  function edge(app, fromLm, what, toLm) {
+    const A = appKey(app), E = (db.edges[A] = db.edges[A] || []);
+    const k = TXT.norm(what || ""); if (!k) return;
+    const hit = E.find((e) => e.what === k && jacc(e.from, fromLm) >= 0.7);
+    if (hit) { hit.n++; hit.to = toLm.slice(0, 20); } else { E.push({ from: fromLm.slice(0, 20), what: k, to: toLm.slice(0, 20), n: 1 }); if (E.length > 300) E.splice(0, E.length - 300); }
+    save();
+  }
+  function leadsTo(app, lm, what) { const E = db.edges[appKey(app)] || [], k = TXT.norm(what || ""); const hit = E.find((e) => e.what === k && jacc(e.from, lm) >= 0.7); return hit ? hit.to : null; }
+  const stats = () => ({ apps: Object.keys(db.flows).length, flows: Object.values(db.flows).reduce((n, F) => n + Object.keys(F).length, 0), edges: Object.values(db.edges).reduce((n, E) => n + E.length, 0) });
+  return { record, failed, suggest, edge, leadsTo, flush, stats, goalKey };
+}
+
+module.exports = { create, goalKey, jacc };

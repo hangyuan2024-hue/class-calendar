@@ -1,0 +1,205 @@
+// GCA v1.0 · 总调度（gca）：看（gca-see）→ 想（云端规划 gca-plan / 记忆 gca-mem / 转正的 2B）→ 指（gca-ground）→ 做（手）
+//   → 等画面稳 → 再看 → 按预期核对 → 对不上马上停、带着新清单重新规划。
+//   防打转：同一个页面同一下做到第 3 次换办法、第 4 次停；连着 4 下画面一点没变停；每件事的规划次数、步数、时间都有上限。
+//   和执行无关的东西（屏幕怎么认、手怎么动、云端怎么问）全在 env 里，测试里换成假的；pc.js 里换成真驱动和真的手。
+"use strict";
+const SEE = require("./gca-see");
+const PLAN = require("./gca-plan");
+const GROUND = require("./gca-ground");
+const MEM = require("./gca-mem");
+const LEARN = require("./gca-learn");
+const ICONS = require("./gca-icons");
+const AUDIT = require("./gca-audit");
+const TXT = require("./sight-text");
+
+const VERSION = "1.0.0";
+const READS = /读出|读一下|念一下|告诉我|是多少|是什么|是谁|是几|查一下|查查|查出|找出.*(信息|资料|号码|名字)/;
+const quoted = (s) => [...String(s || "").matchAll(/[「“"]([^」”"]{1,40})[」”"]/g)].map((m) => m[1]);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function create(o = {}) {
+  const learn = o.learn || LEARN.create({ workdir: o.workdir, vlm: o.vlm, encode: o.encode, capture: o.capture, now: o.now });
+  const mem = o.mem || MEM.create({ workdir: o.workdir });
+  const ground = o.ground || GROUND.create({ vlm: o.vlm, encode: o.encode, now: o.now, zoom: () => learn.params().zoom });
+  const icons = o.icons || ICONS.create({ vlm: o.vlm, encode: o.encode });
+  const audit = o.audit || AUDIT.create({ dir: o.workdir, now: o.now });
+  let taskSeq = 0;
+  const total = { tasks: 0, ok: 0, plans: 0, memory: 0, local: 0, steps: 0, mismatches: 0, loops: 0 };
+
+  // task：{ goal, done（做完的样子，一句话）, scope（软件）}；env 见文件头
+  async function run(task, env, opt = {}) {
+    const P = { ...learn.params(), ...(opt.params || {}) };
+    const now = env.now || Date.now, t0 = now(), maxMs = opt.maxMs || 180000;
+    const log = env.log || (() => {});
+    const goal = String(task.goal || ""), done = String(task.done || "");
+    // 严谨模式：只听云端（不让 2B 自己出手）；结果必须原样出现在屏幕上、换个放大倍数再认一遍还一样才算；附上原处的小图给人确认
+    //   只读：不打字、不按会提交的键、不点有风险的东西
+    const strict = !!task.strict, readonly = !!(task.readonly || (task.strict && task.strict.readonly));
+    const tid = `${now().toString(36)}-${++taskSeq}`;
+    const aud = (k, d) => { try { audit.write({ k, id: tid, ...d }); } catch (e) {} };
+    aud("task", { goal: goal.slice(0, 200), done: done.slice(0, 200), scope: String(task.scope || "").slice(0, 40), strict, readonly });
+    const hist = [], trace = [], tm = { plans: 0, planMs: 0, seeMs: 0, actMs: 0, settleMs: 0, groundMs: 0 };
+    const src = { cloud: 0, memory: 0, local: 0 }, sh = { asked: 0, agree: 0 };
+    let replans = 0, steps = 0, noChange = 0, bad = 0, roBad = 0, note = "", memBad = false, localBad = 0, lastShadow = null;
+    const sigAct = [], typed = [];
+    total.tasks++;
+    const see = async () => { const a = now(); try { return await env.see(); } finally { tm.seeMs += now() - a; } };
+    let S = await see();
+    if (!S && task.scope && env.act.open) { await env.act.open(task.scope); await env.settle({ max: 4000 }); S = await see(); }
+    const app = () => (S && S.win && (S.win.app || S.win.title)) || task.scope || "";
+    const page = () => (S ? S.text({ max: 120 }) : "");
+    const end = (r) => {
+      r.ms = now() - t0; r.acts = hist; r.ticks = steps; r.timing = { ...tm }; r.gca = { v: VERSION, replans, src, shadow: sh, ground: ground.stats() };
+      total.steps += steps; if (r.ok) total.ok++;
+      try { learn.outcome(!!r.ok); } catch (e) {}
+      if (r.ok) { try { mem.record(app(), goal, trace.filter((t) => t.ok)); } catch (e) {} } else if (src.memory) { try { mem.failed(app(), goal); } catch (e) {} }
+      try { mem.flush(); } catch (e) {}
+      if (!r.ok && r.failed && !r.failed.page && S) r.failed.page = page();
+      log("gca", { ok: !!r.ok, code: r.failed ? r.failed.code : "", steps, replans, ms: r.ms, src });
+      aud("end", { ok: !!r.ok, code: r.failed ? r.failed.code : "", why: r.failed ? String(r.failed.why || "").slice(0, 120) : String(r.why || "").slice(0, 120), value: r.value != null ? String(r.value).slice(0, 200) : undefined, verified: r.verified, evidence: r.evidence, steps, ms: r.ms });
+      return r;
+    };
+    const fail = (code, why, ex = {}) => end({ ok: false, failed: { code, why, ...ex } });
+    if (!S) return fail("NOT_FOUND", task.scope ? `没找到「${task.scope}」的窗口，也打不开` : "看不见要操作的窗口");
+    const S0 = S, want = quoted(done);
+    const NAV = /^(pageup|pagedown|page_up|page_down|up|down|left|right|home|end|tab|shift\+tab|esc|escape)$/i;
+    if (strict) note = "严谨模式：要读出来的结果放在 value 里，原样抄清单上的字（不改写、不补全、不推测）；清单上看不清或有两个说法就回 ask" + (readonly ? "。只读：不能打字、不能按回车这类会提交的键、不能点发送 / 删除 / 提交" : "");
+    // 严谨模式下核对结果：原样在屏幕上 → 换个放大倍数再认一遍那一块 → 两遍一样才算；附原处小图
+    async function verifyValue(v) {
+      const want2 = String(v || "").trim(); if (!want2) return { ok: false, why: "没给出要读的结果" };
+      const n = TXT.norm(want2);
+      const hits = S.els.filter((e) => TXT.norm(e.text).includes(n));
+      if (!hits.length) return { ok: false, why: `「${want2.slice(0, 30)}」在屏幕上找不到原样的字（可能是改写过或认错了）` };
+      const ev = [];
+      for (const e of hits.slice(0, 3)) {
+        if (env.reread) { let t2 = ""; try { t2 = String((await env.reread(e.box)) || ""); } catch (er) {} if (!TXT.norm(t2).includes(n)) return { ok: false, why: `第二遍认字对不上：第一遍「${e.text.slice(0, 30)}」，第二遍「${t2.slice(0, 30)}」` }; }
+        if (env.evidence) { try { const f = await env.evidence(e.box); if (f) ev.push(f); } catch (er) {} }
+      }
+      return { ok: true, evidence: ev, twice: !!env.reread };
+    }
+
+    while (true) {
+      if (env.stopped && env.stopped()) return fail("INTERRUPTED", env.stopWhy ? env.stopWhy() : "停下了");
+      if (now() - t0 > maxMs) return fail("TIMEOUT", `做了 ${Math.round((now() - t0) / 1000)} 秒还没做完`);
+      // 做完的样子里写了引号里的字：做过至少一下、这些字全出现了（而且开始时不全在）→ 不用再问云端
+      // （严谨模式、或者目标是要读出点什么：不走这条捷径，让规划看着屏幕给出结果）
+      if (!strict && !READS.test(goal) && steps > 0 && want.length && want.every((t) => SEE.has(S, t)) && want.some((t) => !SEE.has(S0, t))) return end({ ok: true, goalMet: "screen", value: undefined });
+
+      // ---- 这一块动作从哪来：记忆（做成过两次以上）→ 转正的 2B → 云端 ----
+      let plan = null, from = "cloud", shadowRec = null;
+      const m = mem.suggest(app(), goal, S);
+      if (m && m.trusted && !memBad && !note) { plan = { status: "go", actions: m.acts.slice(0, P.chunk), why: "照以前做成过的做" }; from = "memory"; }
+      else if (!strict && o.vlm && learn.promoted(app()) && localBad < 1 && !note) {
+        const img = env.grab ? await env.grab() : null, p = await learn.propose({ goal, screen: S.text(), history: hist }, S, img);
+        if (p && p.act && p.act.do !== "done") { plan = { status: "go", actions: [p.act], why: "本机 2B（这个软件已转正）" }; from = "local"; }
+      }
+      if (!plan) {
+        if (!env.plan) return fail("NO_PLANNER", "没有能用的云端规划（GCA 要联网的大模型来规划）");
+        if (replans >= P.replans) return fail("REPLAN", `重新规划了 ${replans} 次还没做完`);
+        const req = { goal, done, screen: S.text(), history: hist, note, memory: m && !m.trusted ? m.text : "" };
+        // 影子：和云端同时问 2B（不等它、不用它的结果动手）
+        let shadowP = null;
+        if (o.vlm && P.shadow && env.grab) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img); })().catch(() => null);
+        const a0 = now(); let text = "";
+        try { text = await env.plan(PLAN.messages(req)); } catch (e) { tm.planMs += now() - a0; tm.plans++; replans++; if (++bad >= 3) return fail("NO_PLANNER", "云端规划连着出错：" + String(e.message || e).slice(0, 80)); note = "（上一次没问到）"; await sleep(400); continue; }
+        tm.planMs += now() - a0; tm.plans++; replans++; total.plans++;
+        const pr = PLAN.parse(text, P.chunk);
+        if (!pr.ok) { if (++bad >= 3) return fail("REPLAN", "云端规划的回答连着看不懂：" + pr.why); note = pr.why + "：只回一个 JSON"; continue; }
+        bad = 0; plan = pr;
+        if (shadowP) { const sp = await shadowP; if (sp && sp.act && plan.actions[0]) { sh.asked++; const agree = learn.judge(app(), plan.actions[0], sp.act, S); if (agree) sh.agree++; shadowRec = { student: sp.act, agree }; lastShadow = shadowRec; } }
+      }
+      src[from]++; if (from !== "cloud") total[from]++;
+      note = "";
+      aud("plan", { from, status: plan.status, n: plan.actions.length, why: String(plan.why || "").slice(0, 120) });
+      if (plan.status === "done") {
+        if (strict && plan.value != null && String(plan.value).trim()) {
+          const vv = await verifyValue(plan.value);
+          if (!vv.ok) return fail("UNSURE", vv.why, { value: String(plan.value) });
+          return end({ ok: true, goalMet: "planner", value: String(plan.value), why: plan.why, verified: vv.twice ? "twice" : "once", evidence: vv.evidence, needHuman: true });
+        }
+        return end({ ok: true, goalMet: from === "cloud" ? "planner" : from, value: plan.value || undefined, why: plan.why });
+      }
+      if (plan.status === "fail") return fail("FAILED", plan.why || "规划说做不到");
+      if (plan.status === "ask") return fail("ASK", plan.why || "要先问老师");
+
+      // ---- 一块一块做：每一下指、做、等、看、核对 ----
+      const planS = S;
+      for (let i = 0; i < plan.actions.length; i++) {
+        const a = plan.actions[i], said = PLAN.say(a, planS);
+        if (env.stopped && env.stopped()) return fail("INTERRUPTED", env.stopWhy ? env.stopWhy() : "停下了");
+        if (++steps > P.steps) return fail("TIMEOUT", `做了 ${steps - 1} 下还没做完`);
+        // 只读：打字、会提交的键、有风险的点击一律不做
+        if (readonly && (a.do === "type" || (a.do === "keys" && !NAV.test(String(a.keys).replace(/\s+/g, ""))) || a.risky)) { steps--; note = `只读模式：「${said}」不能做，只能看、翻页、点开查看`; hist.push({ said, effect: "没做（只读）" }); aud("step", { n: steps, said, effect: "只读拦下" }); if (++roBad >= 3) return fail("READONLY", "规划一直要做只读模式不允许的事"); break; }
+        if (a.do === "wait") { await sleep(a.ms); S = await see() || S; hist.push({ said, effect: "等了一下" }); continue; }
+        // 防打转：同一个页面同一下
+        // 「同一个页面」不按指纹死比（轮换的热搜词、广告、时钟会让指纹一直变）：字有 85% 一样就算同一页
+        const tset = [...new Set(S.els.map((e) => e.text))];
+        let rec = sigAct.find((q) => q.said === said && MEM.jacc(q.t, tset) >= 0.85);
+        if (!rec) { rec = { said, t: tset, n: 0 }; sigAct.push(rec); }
+        const cnt = ++rec.n;
+        if (cnt >= 4) { total.loops++; return fail("LOOP", `「${said}」在同一个页面上做了 ${cnt - 1} 次还是没到`); }
+        if (cnt >= 3) { total.loops++; note = `「${said}」在同一个页面上已经做了 ${cnt - 1} 次都没到目标：这条路不通，换个办法`; hist.push({ said, effect: "没做（原地打转）" }); steps--; break; }
+        // 指
+        let g = null;
+        const needPt = a.do === "click" || ((a.do === "type" || a.do === "scroll") && (a.id != null || a.find || a.desc));
+        if (needPt) {
+          const ga = now(); const img = a.desc && env.grab ? await env.grab() : null;
+          g = await ground.resolve(a, planS, S, img, { echo: typed }); tm.groundMs += now() - ga;
+          if (!g.ok) { note = `第 ${i + 1} 下（${said}）没做：${g.why}`; hist.push({ said, effect: "没做：" + g.why }); steps--; if (from === "memory") memBad = true; if (from === "local") { localBad++; learn.demote(app()); } break; }
+        }
+        // 做
+        const aa = now(); let r = { ok: true };
+        try {
+          if (a.do === "click") r = await env.act.click({ x: g.x, y: g.y }, { double: !!a.double, button: a.button, risky: !!a.risky, label: g.el ? g.el.text : a.desc || "" });
+          else if (a.do === "type") { if (g) { r = await env.act.click({ x: g.x, y: g.y }, { label: g.el ? g.el.text : "" }); await env.settle({ max: 900, quiet: 150 }); } if (!r || r.ok !== false && !r.code) r = await env.act.type(a.text, { risky: !!a.risky }); }
+          else if (a.do === "keys") r = await env.act.keys(a.keys, { risky: !!a.risky });
+          else if (a.do === "scroll") r = await env.act.scroll(a.dir, a.n, g ? { x: g.x, y: g.y } : null);
+          else if (a.do === "open") r = await env.act.open(a.app);
+        } catch (e) { r = { code: e.code || "ACT_FAILED", why: String(e.message || e), fatal: !!e.halt }; }
+        tm.actMs += now() - aa;
+        if (a.do === "type") { typed.push(a.text); if (typed.length > 4) typed.shift(); }
+        if (r && (r.code || r.ok === false)) {
+          const code = r.code || "ACT_FAILED";
+          if (r.fatal || /^(DECLINED|INTERRUPTED|ASK|UIPI|INPUT_BLOCKED|DANGER|PAUSED)$/.test(code)) return fail(code, r.why || "", r.question ? { question: r.question } : {});
+          note = `「${said}」没做成：${r.why || code}`; hist.push({ said, effect: "没做成：" + (r.why || code) }); break;
+        }
+        // 等画面稳、再看
+        const sa = now(); const st = (await env.settle({ max: a.do === "open" ? Math.max(P.settleMax, 4000) : P.settleMax, quiet: P.settleQuiet })) || {}; tm.settleMs += now() - sa;
+        const S2 = (await see()) || S;
+        const d = SEE.diff(S, S2), moved = !d.same || !!st.changed;
+        // 核对
+        const miss = [], ex = a.expect || {};
+        for (const t of ex.appear || []) if (!SEE.has(S2, t)) miss.push(`没出现「${t}」`);
+        for (const t of ex.gone || []) if (SEE.has(S2, t)) miss.push(`「${t}」还在`);
+        if (ex.change === true && !moved) miss.push("画面没变");
+        const nx = plan.actions[i + 1];
+        if (!a.expect && a.do === "click" && !moved && !(nx && (nx.do === "type" || nx.do === "keys"))) miss.push("点了画面没变化");
+        if (a.do === "type" && [...a.text].length <= 30 && !/\n/.test(a.text) && !SEE.has(S2, a.text) && !SEE.has(S2, a.text.slice(0, 8))) miss.push("打的字没在屏幕上认出来");
+        const eff = !moved ? "画面没变化" : [d.appear.length ? "出现了 " + d.appear.slice(0, 6).map((t) => "「" + String(t).slice(0, 14) + "」").join("") : "", d.gone.length ? "不见了 " + d.gone.slice(0, 4).map((t) => "「" + String(t).slice(0, 14) + "」").join("") : ""].filter(Boolean).join("；") || "画面变了";
+        hist.push({ said, effect: eff + (miss.length ? "（和预期不符：" + miss.join("，") + "）" : "") });
+        trace.push({ lm: S.landmarks, act: a, text: g && g.el ? g.el.text : undefined, at: g ? { fx: +((g.x - S.win.x) / S.win.w).toFixed(3), fy: +((g.y - S.win.y) / S.win.h).toFixed(3) } : undefined, appear: d.appear.slice(0, 4), ok: !miss.length });
+        if (a.do === "click" && g && g.el && moved && S.landmarks.join() !== S2.landmarks.join()) { try { mem.edge(app(), S.landmarks, g.el.text, S2.landmarks); } catch (e) {} }
+        if (i === 0 && from === "cloud") {
+          learn.log({ k: "step", app: app(), goal, screen: planS.text({ max: 160 }), teacher: a, ...(shadowRec ? { student: shadowRec.student, agree: shadowRec.agree } : {}), ok: !miss.length });
+          if (shadowRec && !shadowRec.agree && !miss.length) learn.log({ k: "dpo", app: app(), goal, screen: planS.text({ max: 160 }), history: hist.slice(-4, -1), chosen: a, rejected: shadowRec.student });
+        }
+        aud("step", { n: steps, said, effect: eff.slice(0, 160), from, how: g ? g.how : "", miss: miss.length ? miss.join("，").slice(0, 120) : undefined });
+        if (env.onStep) try { env.onStep({ n: steps, said, effect: eff, from, miss, how: g ? g.how : "" }); } catch (e) {}
+        S = S2;
+        noChange = moved ? 0 : noChange + 1;
+        if (noChange >= 4) return fail("NO_PROGRESS", "连着 4 下画面一点没变");
+        if (miss.length) {
+          total.mismatches++;
+          note = `「${said}」做完和预期不符：${miss.join("，")}。看现在的屏幕重新规划`;
+          if (from === "memory") memBad = true;
+          if (from === "local") { localBad++; learn.demote(app()); }
+          break;
+        }
+      }
+      void lastShadow;
+    }
+  }
+  return { run, mem, learn, ground, icons, audit, stats: () => ({ ...total, mem: mem.stats(), icons: icons.stats() }), version: VERSION };
+}
+
+module.exports = { create, VERSION, SEE, PLAN, GROUND, MEM, LEARN, ICONS, AUDIT };
