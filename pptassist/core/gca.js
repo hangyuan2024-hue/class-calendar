@@ -15,6 +15,8 @@ const DELTA = require("./gca-delta");
 const TXT = require("./sight-text");
 
 const VERSION = "1.0.0";
+// 撤不回的动作：目标上写着这些字，规划没标风险也当有风险（倒数，老师能拦）
+const RISKY_TXT = /发送|提交|付款|支付|删除|移除|退出登录|注销|清空|转账|购买|下单|确认订单/;
 const READS = /读出|读一下|念一下|告诉我|是多少|是什么|是谁|是几|查一下|查查|查出|找出.*(信息|资料|号码|名字)/;
 const quoted = (s) => [...String(s || "").matchAll(/[「“"]([^」”"]{1,40})[」”"]/g)].map((m) => m[1]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,7 +45,7 @@ function create(o = {}) {
     aud("task", { goal: goal.slice(0, 200), done: done.slice(0, 200), scope: String(task.scope || "").slice(0, 40), strict, readonly });
     const hist = [], trace = [], tm = { plans: 0, planMs: 0, seeMs: 0, actMs: 0, settleMs: 0, groundMs: 0 };
     const src = { cloud: 0, memory: 0, local: 0 }, sh = { asked: 0, agree: 0 };
-    let replans = 0, steps = 0, noChange = 0, bad = 0, roBad = 0, note = "", memBad = false, localBad = 0, lastShadow = null;
+    let replans = 0, steps = 0, noChange = 0, bad = 0, roBad = 0, ambBad = 0, note = "", memBad = false, localBad = 0, lastShadow = null;
     const sigAct = [], typed = [];
     total.tasks++;
     const see = async () => { const a = now(); try { return await env.see(); } finally { tm.seeMs += now() - a; } };
@@ -100,7 +102,7 @@ function create(o = {}) {
         if (!env.plan) return fail("NO_PLANNER", "没有能用的云端规划（GCA 要联网的大模型来规划）");
         if (replans >= P.replans) return fail("REPLAN", `重新规划了 ${replans} 次还没做完`);
         let routes = []; try { routes = mem.routes(app(), S.landmarks); } catch (e) {}
-        const req = { goal, done, screen: S.text(), history: hist, note, memory: m && !m.trusted ? m.text : "", routes };
+        const req = { goal, done, screen: S.text({ strict }), history: hist, note, memory: m && !m.trusted ? m.text : "", routes };
         // 影子：和云端同时问 2B（不等它、不用它的结果动手）
         let shadowP = null;
         if (o.vlm && P.shadow && env.grab) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img); })().catch(() => null);
@@ -171,13 +173,28 @@ function create(o = {}) {
         const needPt = a.do === "click" || ((a.do === "type" || a.do === "scroll") && (a.id != null || a.find || a.desc));
         if (needPt) {
           const ga = now(); const img = a.desc && env.grab ? await env.grab() : null;
-          g = await ground.resolve(a, planS, S, img, { echo: typed }); tm.groundMs += now() - ga;
+          g = await ground.resolve(a, planS, S, img, { echo: typed, next: plan.actions[i + 1], strict });
+          // 同名好几处、下一下还在路上（边收边做）：等它到了再按「下一下要干什么」判断一次
+          if (!g.ok && g.code === "AMBIGUOUS" && plan.pending && i + 1 >= plan.actions.length && (await more())) g = await ground.resolve(a, planS, S, img, { echo: typed, next: plan.actions[i + 1], strict });
+          tm.groundMs += now() - ga;
+          if (!g.ok && g.code === "AMBIGUOUS") { rec.n--; if (++ambBad >= 3) return fail(strict ? "UNSURE" : "AMBIGUOUS", g.why); }
           if (!g.ok) { note = `第 ${i + 1} 下（${said}）没做：${g.why}`; hist.push({ said, effect: "没做：" + g.why }); steps--; if (from === "memory") memBad = true; if (from === "local") { localBad++; learn.demote(app()); } break; }
         }
+        // 撤不回的那一下：规划标了、或者目标上写着「发送 / 提交 / 删除……」
+        const risky = !!a.risky || !!(g && g.el && RISKY_TXT.test(String(g.el.text || "")));
+        if (strict && g) {
+          // 严谨模式：撤不回的只能点看到的字或软件自报的控件；同样的字好几处又没说清：不挑，交回去
+          let why2 = "";
+          if (risky && !(g.basis === "ocr" || g.basis === "uia")) why2 = `「${said}」撤不回，可目标是${g.basis === "guess" ? "猜出来的图标" : g.basis === "memory" ? "记忆里的位置" : "小模型指的位置"}：严谨模式只点屏幕上看得到的字或软件自报的控件`;
+          else if (g.ambiguous) why2 = `屏幕上有 ${g.ambiguous} 处一样的「${String(a.find).slice(0, 16)}」：严谨模式不替你挑，用 near 或编号说清是哪一处`;
+          if (why2) { steps--; rec.n--; note = why2; hist.push({ said, effect: "没做（严谨模式）" }); aud("step", { n: steps, said, effect: "严谨模式拦下", basis: g.basis }); if (++roBad >= 3) return fail("UNSURE", why2); break; }
+        }
+        // 严谨模式：动手之前把要点的那一块存成小图（审计里记着当时凭什么点这里）
+        let evid; if (strict && g && g.el && env.evidence) { try { evid = await env.evidence(g.el.box); } catch (e) {} }
         // 做
         const aa = now(); let r = { ok: true };
         try {
-          if (a.do === "click") r = await env.act.click({ x: g.x, y: g.y }, { double: !!a.double, button: a.button, risky: !!a.risky, label: g.el ? g.el.text : a.desc || "" });
+          if (a.do === "click") r = await env.act.click({ x: g.x, y: g.y }, { double: !!a.double, button: a.button, risky, label: g.el ? g.el.text : a.desc || "" });
           else if (a.do === "type") { if (g) { r = await env.act.click({ x: g.x, y: g.y }, { label: g.el ? g.el.text : "" }); await env.settle({ max: 900, quiet: 150 }); } if (!r || r.ok !== false && !r.code) r = await env.act.type(a.text, { risky: !!a.risky }); }
           else if (a.do === "keys") r = await env.act.keys(a.keys, { risky: !!a.risky });
           else if (a.do === "scroll") r = await env.act.scroll(a.dir, a.n, g ? { x: g.x, y: g.y } : null);
@@ -211,7 +228,8 @@ function create(o = {}) {
           learn.log({ k: "step", app: app(), goal, screen: planS.text({ max: 160 }), teacher: a, ...(shadowRec ? { student: shadowRec.student, agree: shadowRec.agree } : {}), ok: !miss.length });
           if (shadowRec && !shadowRec.agree && !miss.length) learn.log({ k: "dpo", app: app(), goal, screen: planS.text({ max: 160 }), history: hist.slice(-4, -1), chosen: a, rejected: shadowRec.student });
         }
-        aud("step", { n: steps, said, effect: eff.slice(0, 160), from, how: g ? g.how : "", miss: miss.length ? miss.join("，").slice(0, 120) : undefined });
+        // 审计：凭的是什么（来源）、撤不回没有；严谨模式把点的那一块存成小图
+        aud("step", { n: steps, said, effect: eff.slice(0, 160), from, how: g ? g.how : "", basis: g ? g.basis : undefined, target: g && g.el ? String(g.el.text || "").slice(0, 40) : undefined, risky: risky || undefined, evidence: evid, miss: miss.length ? miss.join("，").slice(0, 120) : undefined });
         if (env.onStep) try { env.onStep({ n: steps, said, effect: eff, from, miss, how: g ? g.how : "" }); } catch (e) {}
         S = S2;
         noChange = moved ? 0 : noChange + 1;

@@ -22,7 +22,7 @@ function cloud(mode = "good") {
     if (mode === "loop") return J({ status: "go", actions: [{ do: "click", text: "推荐歌单" }] });
     if (mode === "ro") return J({ status: "go", actions: [{ do: "type", text: "七里香" }] });
     if ((mode === "read" || mode === "lie") && /搜索结果/.test(scr)) return J({ status: "done", why: "结果第一行", value: mode === "read" ? "周杰伦" : "林俊杰" });
-    if (/设置/.test(goal)) { if (/桌面歌词/.test(scr)) return J({ status: "done", why: "看到了「桌面歌词」开关，在设置页" }); const gi = idOf(scr, "图标:设置"); if (mode === "icons" && gi) return J({ status: "go", actions: [{ do: "click", id: gi, expect: { appear: ["桌面歌词"] } }] }); return J({ status: "go", actions: [{ do: "click", desc: "右上角齿轮形状的设置图标", expect: { appear: ["桌面歌词"] } }] }); }
+    if (/设置/.test(goal)) { if (/桌面歌词/.test(scr)) return J({ status: "done", why: "看到了「桌面歌词」开关，在设置页" }); const gi = idOf(scr, "图标\\(像:设置\\)"); if (mode === "icons" && gi) return J({ status: "go", actions: [{ do: "click", id: gi, expect: { appear: ["桌面歌词"] } }] }); return J({ status: "go", actions: [{ do: "click", desc: "右上角齿轮形状的设置图标", expect: { appear: ["桌面歌词"] } }] }); }
     const song = (goal.match(/《([^》]+)》/) || [])[1];
     if (scr.includes("正在播放：" + song)) return J({ status: "done", why: "底部写着正在播放：" + song });
     if (/搜索结果/.test(scr)) return J({ status: "go", actions: [{ do: "click", text: song, double: true, expect: { appear: ["正在播放：" + song] } }] });
@@ -250,7 +250,7 @@ async function rest() {
     const { d, plan, vlm, by } = mk({ mode: "icons" });
     const r = await by("pc_task").run({ goal: "打开酷狗的设置", scope: "酷狗", done_condition: "出现「桌面歌词」" });
     assert.ok(r.ok && d.st.page === "settings", JSON.stringify(r).slice(0, 400));
-    assert.ok(/\[\d+\]图标:设置/.test(plan.calls[0]) && /图标:播放/.test(plan.calls[0]), "清单里有带名字的图标：" + plan.calls[0].slice(0, 600));
+    assert.ok(/\[\d+\]图标\(像:设置\)/.test(plan.calls[0]) && /图标\(像:播放\)/.test(plan.calls[0]), "清单里有带名字的图标：" + plan.calls[0].slice(0, 600));
     assert.ok(!vlm.asks.some((p) => /指出「/.test(p)), "图标有了名字和编号：不用再让 2B 指位置");
     const n1 = vlm.named;
     await by("pc_health").run({ gca: "酷狗" });
@@ -380,6 +380,54 @@ async function rest() {
     assert.ok(/【在这一页点过什么会到哪】点「设置」→ 到有「设置」「常规」「桌面歌词」的页面/.test(PLAN.userMsg({ goal: "x", screen: "y", routes: rt })));
     void d; void plan;
     ok("表格：表头认出来、每一格写成「歌手=周杰伦」（行号这种没名的列不乱配）；状态图：这一页点什么会到哪，规划时告诉云端");
+  }
+  {
+    // 来源标记：看到的（屏幕原文 / 软件自报的控件）和猜的（小模型认的图标名）分开写；严谨模式下撤不回的只点看到的、同样的字好几处不替人挑；
+    //   普通模式：猜的可以拿来用，目标上写着「发送 / 删除……」自动当有风险（倒数）
+    const win = { x: 0, y: 0, w: 800, h: 600, title: "聊天", app: "Chat", id: 1 }, scr = { w: 800, h: 600 };
+    const L = (t, x, y) => ({ t, x, y, w: [...t].length * 14, h: 14, ws: [[t, x, y, [...t].length * 14, 14]] });
+    const mkS = (lines, icons = []) => SEE.build({ win, ocr: { lines }, k: 1, scr, icons });
+    const S1 = mkS([L("取消", 100, 500), L("你好", 100, 200)], [{ box: { x: 700, y: 520, w: 24, h: 24 }, name: "发送" }]);
+    assert.ok(/图标\(像:发送\)/.test(S1.text()) && /本机小模型猜的图标名/.test(S1.text()), "普通模式：图标名写成「像:…」，开头说明哪些是看到的、哪些是猜的");
+    assert.ok(/图标\(下右\)/.test(S1.text({ strict: true })) && !/像:/.test(S1.text({ strict: true })), "严谨模式：图标不写猜的名字，只写在哪个角");
+    const runOn = async (S, plans, strict) => {
+      const clicks = [], wd = tmp(); let k = 0;
+      const env = { see: async () => S, settle: async () => ({ changed: true }), plan: async () => plans[Math.min(k++, plans.length - 1)],
+        act: { click: async (p2, a2) => { clicks.push({ ...p2, risky: !!a2.risky, label: a2.label }); return { ok: true }; }, type: async () => ({ ok: true }), keys: async () => ({ ok: true }), scroll: async () => ({ ok: true }) } };
+      const r = await GCA.create({ workdir: wd }).run({ goal: "回复消息", strict }, env, { params: { shadow: 0, stream: 0 } });
+      const af = path.join(wd, "gca", "audit", fs.readdirSync(path.join(wd, "gca", "audit"))[0]);
+      return { r, clicks, audit: fs.readFileSync(af, "utf8") };
+    };
+    const sendIcon = '{"status":"go","actions":[{"do":"click","text":"发送"}]}', done = '{"status":"done","why":"好了"}';
+    let x = await runOn(S1, [sendIcon, done], false);
+    assert.ok(x.clicks.length === 1 && x.clicks[0].risky, "普通模式：点猜出来的「发送」图标可以，但自动当有风险（倒数、老师能拦）");
+    assert.ok(/"basis":"guess"/.test(x.audit) && /"risky":true/.test(x.audit), "审计里记着凭的是猜的、撤不回");
+    x = await runOn(S1, [sendIcon], true);
+    assert.ok(!x.clicks.length && !x.r.ok && x.r.failed.code === "UNSURE" && /撤不回.*猜出来的图标/.test(x.r.failed.why), "严谨模式：撤不回的不点猜出来的图标：" + JSON.stringify(x.r.failed));
+    const S2 = mkS([L("确定", 100, 300), L("确定", 500, 300), L("你好", 100, 100)]);
+    const ok2 = '{"status":"go","actions":[{"do":"click","text":"确定","expect":{"change":true}}]}';
+    let seen = [];
+    const runSeen = async (S, plans, strict) => { const base2 = await runOn(S, plans, strict); return base2; };
+    x = await runOn(S2, [ok2, '{"status":"go","actions":[{"do":"click","id":2,"expect":{"change":true}}]}', done], false);
+    assert.ok(x.clicks.length === 1 && x.clicks[0].x < 300, "普通模式：同样的字两处、看不出要干什么 → 不猜，规划用编号再说一次才点：" + JSON.stringify(x.clicks));
+    void seen; void runSeen;
+    x = await runOn(S2, [ok2], true);
+    assert.ok(!x.clicks.length && x.r.failed.code === "UNSURE" && /2 处「确定」/.test(x.r.failed.why), "严谨模式：两处一样的「确定」不替人挑：" + JSON.stringify(x.r.failed));
+    // 放歌的场景：搜索框里是「七里香」、列表里也有「七里香」
+    const SM = mkS([L("七里香", 300, 20), L("七里香", 100, 200), L("周杰伦", 300, 200), L("晴天", 100, 240), L("周杰伦", 300, 240), L("稻香", 100, 280), L("周杰伦", 300, 280)]);
+    assert.ok(SM.lists.length === 1 && SM.els.find((e) => e.text === "七里香" && e.zone === "top"));
+    x = await runOn(SM, ['{"status":"go","actions":[{"do":"click","text":"七里香"},{"do":"type","text":"稻香"},{"do":"keys","keys":"enter"}]}', done], false);
+    assert.ok(x.clicks.length === 1 && x.clicks[0].y < 60, "换歌：点「七里香」再打字 → 点的是顶上的搜索框，不是列表里那首：" + JSON.stringify(x.clicks));
+    x = await runOn(SM, ['{"status":"go","actions":[{"do":"click","text":"七里香","double":true}]}', done], false);
+    assert.ok(x.clicks.length === 1 && x.clicks[0].y > 150, "双击「七里香」→ 列表里那首：" + JSON.stringify(x.clicks));
+    const calls = []; let kk = 0;
+    const envA = { see: async () => SM, settle: async () => ({ changed: true }), plan: async (m) => { calls.push(m[1].content); return kk++ === 0 ? '{"status":"go","actions":[{"do":"click","text":"七里香"}]}' : done; }, act: { click: async () => ({ ok: true }) } };
+    await GCA.create({ workdir: tmp() }).run({ goal: "换一首歌" }, envA, { params: { shadow: 0, stream: 0 } });
+    assert.ok(/有 2 处「七里香」：\[\d+\]在顶部、\[\d+\]在列表1第1行。用编号说/.test(calls[1] || ""), "只说点「七里香」、看不出要干什么：把两处连编号和位置交回云端：" + (calls[1] || "").slice(0, 300));
+    const S3 = mkS([L("发送", 600, 520), L("你好", 100, 100)]);
+    x = await runOn(S3, ['{"status":"go","actions":[{"do":"click","text":"发送"}]}', done], true);
+    assert.ok(x.clicks.length === 1 && x.clicks[0].risky && /"basis":"ocr"/.test(x.audit), "严谨模式：屏幕上看得到的「发送」可以点（照样倒数），审计记着凭的是屏幕原文");
+    ok("来源标记：图标名写成「像:…」、开头说明哪些是看到的哪些是猜的；普通模式猜的能用、写着「发送 / 删除」的自动倒数；严谨模式撤不回的只点看到的字；同名好几处按「这一下要干什么」挑（接着打字 → 搜索框，双击 → 列表），分不清就把几处连编号交回云端；审计里每一步记着凭的是什么");
   }
   {
     // 自检：真屏幕上的第一次机会——认一遍窗口，清单 + 框图存进调试文件夹（只在本机）

@@ -7,6 +7,8 @@ const RASTER = require("./raster");
 const TXT = require("./sight-text");
 const SEE = require("./gca-see");
 
+// 这个目标凭的是什么：ocr 屏幕原文 / uia 软件自报的控件 / guess 小模型猜的图标名 / model 小模型指的位置 / memory 记忆里的位置
+const basisOf = (e) => (!e ? "model" : e.src === "icon" ? "guess" : e.src === "uia" || (e.uia && !e.text) ? "uia" : "ocr");
 const center = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 const inside = (p, b, m = 0) => p.x >= b.x - m && p.x <= b.x + b.w + m && p.y >= b.y - m && p.y <= b.y + b.h + m;
 
@@ -77,19 +79,40 @@ function create(o = {}) {
       const el = plan === cur ? el0 : carry(el0, cur);
       if (!el) { stat.miss++; return { ok: false, code: "GONE", why: `「${String(el0.text).slice(0, 16)}」现在不在屏幕上了` }; }
       if (plan === cur) stat.exact++; else stat.carried++;
-      return { ok: true, ...center(el.box), el, how: plan === cur ? "id" : "carry" };
+      return { ok: true, ...center(el.box), el, how: plan === cur ? "id" : "carry", basis: basisOf(el) };
     }
     if (a.find) {
       let hits = SEE.findText(cur, { text: a.find, near: a.near, nth: a.nth });
-      // 同样的字好几处、又没说是哪一处：刚打进输入框的那段字（回显）往后排，列表里的往前排
-      if (hits.length > 1 && !a.near && !a.nth) {
+      // 同样的字好几处、又没说是哪一处：看这一下要干什么——紧接着要打字 → 只在能打字的地方里找；双击 → 只在列表行里找；
+      //   这样还分不清（或者看不出要干什么）→ 不猜，把几处连编号和位置交回去，让规划用编号说
+      const strongOf = (hs) => hs.filter((e) => TXT.norm(e.text) === TXT.norm(a.find) || TXT.sim(a.find, e.text) >= 0.95);
+      let strong = strongOf(hits);
+      if (strong.length > 1 && !a.near && !a.nth) {
         const echo = new Set((opt.echo || []).map((t) => TXT.norm(t)));
-        const pen = (e) => (echo.has(TXT.norm(e.text)) && (e.role === "输入框" || e.zone === "top" || !e.list) ? 2 : 0) + (e.list ? 0 : 1);
-        hits = hits.map((e, i) => ({ e, i, p: pen(e) })).sort((x, y) => x.p - y.p || x.i - y.i).map((x) => x.e);
+        const typing = a.do === "type" || (opt.next && opt.next.do === "type");
+        const inputish = (e) => e.role === "输入框" || e.role === "下拉" || (!e.list && (e.zone === "top" || echo.has(TXT.norm(e.text))));
+        let pick = null;
+        if (typing) pick = strong.filter(inputish);
+        else if (a.double) {
+          // 双击列表：同一行里好几处算同一项（取最左那个）；好几行都有 → 普通模式取「这行里第一列有字的」那一处（歌名一般在专辑前面），严谨模式不取
+          const rows = new Map();
+          for (const e of strong.filter((q) => q.list)) { const k = e.list + ":" + e.row; if (!rows.has(k) || e.box.x < rows.get(k).box.x) rows.set(k, e); }
+          pick = [...rows.values()];
+          if (pick.length > 1 && !opt.strict) {
+            const colOf = (e) => cur.els.filter((q) => q.list === e.list && q.row === e.row && !SEE.DYNAMIC.test(TXT.norm(q.text)) && q.box.x < e.box.x - 2).length;
+            const m = Math.min(...pick.map(colOf)), first = pick.filter((e) => colOf(e) === m);
+            if (first.length === 1) pick = first;
+          }
+        }
+        if (pick && pick.length === 1) { stat.exact++; const el = pick[0], b = subBox(el, a.find); return { ok: true, ...center(b), el, how: "text+intent", basis: basisOf(el), ambiguous: 0 }; }
+        const where = (e) => (e.list ? `列表${e.list}第${e.row}行` : { top: "顶部", left: "左侧", main: "主区", bottom: "底部" }[e.zone] || "") + (e.role ? "的" + e.role : "");
+        const list = strong.slice(0, 5).map((e) => `[${e.id}]在${where(e)}`).join("、");
+        stat.miss++;
+        return { ok: false, code: "AMBIGUOUS", ambiguous: strong.length, why: `屏幕上有 ${strong.length} 处「${String(a.find).slice(0, 16)}」：${list}。用编号说是哪一处` };
       }
-      if (hits.length) { stat.exact++; const el = hits[0], b = subBox(el, a.find); return { ok: true, ...center(b), el, how: "text", ambiguous: hits.length > 1 && !a.near && !a.nth ? hits.length : 0 }; }
+      if (hits.length) { stat.exact++; const el = hits[0], b = subBox(el, a.find); return { ok: true, ...center(b), el, how: "text", basis: basisOf(el), ambiguous: 0 }; }
       // 记忆里记着它在窗口里的位置（输入框里轮换的提示字这种，字变了位置没变）：那个位置上有东西就点它
-      if (a.at && cur.win) { const p = { x: cur.win.x + a.at.fx * cur.win.w, y: cur.win.y + a.at.fy * cur.win.h }; let best = cur.els.filter((e) => inside(p, e.box, 6)).sort((x, y) => x.box.w * x.box.h - y.box.w * y.box.h)[0] || null, bd = best ? -1 : Math.max(40, cur.win.w * 0.03); for (const e of cur.els) { const c = center(e.box), dd = Math.hypot(c.x - p.x, c.y - p.y); if (dd < bd) { bd = dd; best = e; } } if (best) { stat.carried++; return { ok: true, ...center(best.box), el: best, how: "memory-pos" }; } }
+      if (a.at && cur.win) { const p = { x: cur.win.x + a.at.fx * cur.win.w, y: cur.win.y + a.at.fy * cur.win.h }; let best = cur.els.filter((e) => inside(p, e.box, 6)).sort((x, y) => x.box.w * x.box.h - y.box.w * y.box.h)[0] || null, bd = best ? -1 : Math.max(40, cur.win.w * 0.03); for (const e of cur.els) { const c = center(e.box), dd = Math.hypot(c.x - p.x, c.y - p.y); if (dd < bd) { bd = dd; best = e; } } if (best) { stat.carried++; return { ok: true, ...center(best.box), el: best, how: "memory-pos", basis: "memory" }; } }
       if (!a.desc) { stat.miss++; return { ok: false, code: "NOT_FOUND", why: `屏幕上没找到「${String(a.find).slice(0, 16)}」` }; }
     }
     if (a.desc) {
@@ -106,7 +129,7 @@ function create(o = {}) {
         try { const p2 = await point(img, Z, a.desc, 720); if (p2 && Math.hypot(p2.x - p.x, p2.y - p.y) < s * 0.5) { p = p2; stat.zoom++; } } catch (e) {}
       }
       const q = snap(p, cur);
-      return { ok: true, x: q.x, y: q.y, el: q.el, how: q.snapped ? "model+snap" : "model" };
+      return { ok: true, x: q.x, y: q.y, el: q.el, how: q.snapped ? "model+snap" : "model", basis: "model" };
     }
     return { ok: false, code: "BAD_TARGET", why: "没说点哪" };
   }

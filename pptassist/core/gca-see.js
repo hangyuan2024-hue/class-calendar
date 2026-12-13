@@ -61,10 +61,18 @@ function build(inp) {
   const yOf = (e) => (e.box.y + e.box.h / 2 - win.y) / H;
   const mid = els.filter((e) => yOf(e) >= 0.11 && yOf(e) <= 0.9);
   let gutter = null;
+  // 左边那一列其实是表格的第一列：每一个都和右边同一行的东西配成对，右边那几组的列又一模一样（侧边栏旁边的内容每行长得不一样）
+  const tableLike = (left, g) => {
+    const cy = (e) => e.box.y + e.box.h / 2;
+    const groups = left.map((l) => mid.filter((r) => r.box.x >= g && Math.abs(cy(r) - cy(l)) < Math.max(l.box.h, r.box.h) * 0.6)).filter((x) => x.length);
+    if (groups.length < 3 || groups.length < left.length * 0.8) return false;
+    const sig = (gr) => gr.map((r) => Math.round(r.box.x / 12)).sort((p, q) => p - q).join(",");
+    return groups.every((gr) => sig(gr) === sig(groups[0]));
+  };
   { const iv = mid.map((e) => [e.box.x, e.box.x + e.box.w]).sort((a, b) => a[0] - b[0]), lo = win.x + W * 0.05, hi = win.x + W * 0.4;
     // 从左往右第一条够宽（≥24 像素）的空白：侧边栏和主区之间（主区里面列与列之间也有空白，但在它右边）
     let end = -Infinity;
-    for (const [a, b] of iv) { if (a > end && end >= lo && a <= hi && a - end >= 24) { const left = mid.filter((e) => e.box.x + e.box.w <= end); if (left.length >= 2 && new Set(left.map((e) => Math.round(e.box.y / 8))).size >= 2) { gutter = end; break; } } end = Math.max(end, b); } }
+    for (const [a, b] of iv) { if (a > end && end >= lo && a <= hi && a - end >= 24) { const left = mid.filter((e) => e.box.x + e.box.w <= end); if (left.length >= 2 && new Set(left.map((e) => Math.round(e.box.y / 8))).size >= 2 && !tableLike(left, end)) { gutter = end; break; } } end = Math.max(end, b); } }
   const zoneOf = (e) => { const cy = yOf(e); if (cy < 0.11) return "top"; if (cy > 0.9) return "bottom"; if (gutter != null && e.box.x + e.box.w <= gutter) return "left"; return "main"; };
   for (const e of els) e.zone = zoneOf(e);
   const zrows = { top: [], left: [], main: [], bottom: [] };
@@ -100,8 +108,11 @@ function build(inp) {
 // 给云端规划看的文字（每个东西一个 [编号]；列表一行一行写；不写坐标，只写在哪一块）
 function describe(S, o = {}) {
   const max = o.max || 260, cut = (t, n = 40) => (t.length > n ? t.slice(0, n) + "…" : t);
-  const tag = (e) => e.src === "icon" ? `[${e.id}]图标${e.text ? ":" + cut(e.text, 8) : ""}` : `[${e.id}]${e.role ? e.role + ":" : ""}${cut(e.text) || "（没字）"}${e.value && e.value !== e.text ? "＝" + cut(e.value, 20) : ""}`;
+  // 图标的名字是本机小模型猜的：写成「像:设置」（不当成屏幕上的字）；严谨模式干脆不写名字，只写在窗口的哪个角
+  const posOf = (e) => { const cx = (e.box.x + e.box.w / 2 - S.win.x) / S.win.w, cy = (e.box.y + e.box.h / 2 - S.win.y) / S.win.h; return (cy < 0.33 ? "上" : cy > 0.67 ? "下" : "中") + (cx < 0.33 ? "左" : cx > 0.67 ? "右" : "中"); };
+  const tag = (e) => e.src === "icon" ? `[${e.id}]图标${o.strict ? "(" + posOf(e) + ")" : e.text ? "(像:" + cut(e.text, 8) + ")" : ""}` : `[${e.id}]${e.role ? e.role + ":" : ""}${cut(e.text) || "（没字）"}${e.value && e.value !== e.text ? "＝" + cut(e.value, 20) : ""}`;
   const out = [`窗口「${cut(String(S.win.title || ""), 30)}」${S.win.app ? "（" + S.win.app + "）" : ""} ${Math.round(S.win.w)}×${Math.round(S.win.h)}`];
+  if (o.legend !== false) out.push(o.strict ? "（字 = 屏幕原文；「输入框:」这类 = 软件自己报的控件类型；分块、列表、表头 = 本机按排列整理的；图标只写位置，不猜名字）" : "（字 = 屏幕原文；「输入框:」这类 = 软件自己报的控件类型；分块、列表、表头 = 本机按排列整理的；「像:…」= 本机小模型猜的图标名，不是屏幕上的字）");
   if (S.windows && S.windows.length > 1) out.push("别的窗口：" + S.windows.filter((w) => String(w.id) !== String(S.win.id)).slice(0, 6).map((w) => "「" + cut(String(w.title || w.app || ""), 16) + "」").join(" "));
   let used = 0;
   const NAME = { top: "顶部", left: "左侧", main: "主区", bottom: "底部" };
