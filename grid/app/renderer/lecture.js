@@ -96,11 +96,43 @@
     if (b.dataset.drop) { await P("dropRecording", b.dataset.drop); return paintEdit(); }
   }));
 
+  // ---------- 选形象、选声音：直接在这里换（和插件「捞小智的形象」是同一个设置：换形象时它配的声音跟着换）----------
+  let AV = null;
+  async function paintPick() {
+    try { AV = await call("showAvatar"); } catch (e) { AV = null; }
+    const sa = $("#lvAvatar"), sv = $("#lvVoice");
+    if (!sa || !sv) return;
+    if (!AV) { $("#lvPick").hidden = true; return; }
+    $("#lvPick").hidden = false;
+    const cur = AV.use === "3d" ? AV.current : "robot";
+    sa.innerHTML = `<option value="robot"${cur === "robot" ? " selected" : ""}>机器人捞小智（默认公仔）</option>` +
+      (AV.lib || []).map((x) => `<option value="${esc(x.id)}"${x.id === cur ? " selected" : ""}>${esc(x.name)}</option>`).join("");
+    const it = cur === "robot" ? null : (AV.lib || []).find((x) => x.id === cur), vcur = (it && it.voice) || AV.voice || "laolao-voice";
+    sv.innerHTML = (AV.voices || []).map((v) => `<option value="${esc(v.key)}"${v.key === vcur ? " selected" : ""}${v.key === "teacher" && !v.ready ? " disabled" : ""}>${esc(v.label)}${v.key === "teacher" && !v.ready ? "（先在「捞小智的形象」里传录音）" : ""}</option>`).join("");
+    sa.disabled = sv.disabled = busy;
+  }
+  if ($("#lvAvatar")) {
+    $("#lvAvatar").onchange = guard(async () => {
+      await call("showAvatarUse", $("#lvAvatar").value);
+      window.dispatchEvent(new CustomEvent("lg-avatar")); window.dispatchEvent(new CustomEvent("lg-voice"));
+      toast("换好了：这份 PPT 就用它讲");
+    });
+    $("#lvVoice").onchange = guard(async () => {
+      const id = AV && AV.use === "3d" ? AV.current : "robot";
+      await call("showAvatarVoice", id, $("#lvVoice").value);
+      window.dispatchEvent(new CustomEvent("lg-voice"));
+      await paintPick();
+      toast("声音换好了");
+    });
+  }
+  window.addEventListener("lg-voice", () => { if (page === "lecvid") paintPick(); });
+
   // ---------- 形象：捞小智现在的形象（老师自己的 3D 小人；没有就用公仔）----------
   async function loadWho() {
+    paintPick();
     glb = null;
     try { const b64 = await call("showAvatarModel"); if (b64) glb = unb64(b64); } catch (e) {}
-    $("#lvWho").innerHTML = glb ? "形象：<b>捞小智现在的形象</b>（在插件「捞小智的形象」里换）" : "形象：<b>默认公仔</b>（插件「捞小智的形象」里做 / 导入老师的 3D 小人，讲课视频就用它）";
+    $("#lvWho").innerHTML = glb ? "" : '<span class="muted">还没有老师的 3D 小人：在插件「捞小智的形象」里一键做，或者导入、下载大家分享的，做好了在上面「形象」里选</span>';
     const host = $("#lvStage");
     if (stage) { try { stage.dispose(); } catch (e) {} stage = null; host.innerHTML = ""; }
     if (!window.LaoAvatar || !window.THREE) return;
@@ -218,6 +250,7 @@
     if (page !== "lecvid") { if (stage) stage.setManual(true); return; }
     if (stage) stage.setManual(false);
     paintLast();
+    paintPick();
     if (!inited) {
       inited = true;
       const S = await P("state");

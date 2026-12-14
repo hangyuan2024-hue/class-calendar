@@ -1472,3 +1472,5 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 .av-shared { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; } .av-shared .av-li { background: rgba(0,90,200,.05); }
 .av-more summary { cursor: pointer; padding: 4px 2px; } .av-more[open] { display: grid; gap: 8px; }
 .av-auto { border-width: 2px; }
+/* 讲课视频：选形象、选声音 */
+.lv-pick { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0; } .lv-pick label { display: flex; align-items: center; gap: 6px; } .lv-pick select { font-size: 13px; padding: 4px 6px; border-radius: 8px; max-width: 200px; }

@@ -401,7 +401,8 @@
         <div class="glass sh-card lv-make">
           <div class="lv-stage" id="lvStage"></div>
           <div class="small lv-who" id="lvWho"></div>
-          <div class="muted small">声音：捞小智现在选的声音（对话框下面换）；哪一段想用自己的录音，在那一段点「用我录的音频」。</div>
+          <div class="lv-pick" id="lvPick"><label class="small">形象 <select id="lvAvatar" title="用哪个形象讲：老师做的 / 导入的 / 大家分享的 3D 小人，或者机器人捞小智"></select></label><label class="small">声音 <select id="lvVoice" title="用谁的声音讲"></select></label></div>
+          <div class="muted small">形象和声音在这里换就行（和插件「捞小智的形象」里是同一个设置）；哪一段想用自己的录音，在那一段点「用我录的音频」。</div>
           <div class="lv-opts"><label class="small">形象在 <select id="lvSide"><option value="right">右边</option><option value="left">左边</option></select></label><label class="small">大小 <input type="range" id="lvScale" min="0.3" max="0.9" step="0.05"> <span id="lvScaleV"></span></label></div>
           <button class="btn primary" id="lvGo" disabled>开始生成</button>
           <div class="lv-jobs" id="lvJobs"></div>
