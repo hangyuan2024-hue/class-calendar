@@ -1474,3 +1474,6 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 .av-auto { border-width: 2px; }
 /* 讲课视频：选形象、选声音 */
 .lv-pick { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0; } .lv-pick label { display: flex; align-items: center; gap: 6px; } .lv-pick select { font-size: 13px; padding: 4px 6px; border-radius: 8px; max-width: 200px; }
+/* 云端做形象：课程表老师账号登录 */
+.av-cal { display: grid; gap: 6px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; margin: 6px 0; }
+.av-cal-row { display: flex; gap: 6px; flex-wrap: wrap; } .av-cal-row input { flex: 1 1 120px; min-width: 0; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); }

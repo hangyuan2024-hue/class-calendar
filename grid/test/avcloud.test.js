@@ -29,7 +29,11 @@ const ok = (m) => console.log("✓ " + m);
     return Buffer.concat([lh, nb, data, cd, nb, e]); };
   const fake = http.createServer((q, r) => {
     let s = ""; q.on("data", (c) => (s += c)); q.on("end", async () => {
+      // 假的捞捞课程表数据库：凭证 t-<账号> 认成这个账号；zhao 是老师、li 是学生
+      if (q.method === "GET" && q.url.startsWith("/auth/v1/user")) { const t = String(q.headers.authorization || "").replace("Bearer ", ""); const acct = (/^h\.t-(zhao|li|wang|qa|dev)\.s$/.exec(t) || [])[1]; if (!acct || q.headers.apikey !== "anon-key") { r.writeHead(401); return r.end("{}"); } r.setHeader("content-type", "application/json"); return r.end(JSON.stringify({ id: "uid-" + acct })); }
+      if (q.method === "GET" && q.url.startsWith("/rest/v1/profiles")) { const id = decodeURIComponent((/id=eq\.([^&]+)/.exec(q.url) || [])[1] || ""); const acct = id.replace("uid-", ""); r.setHeader("content-type", "application/json"); return r.end(JSON.stringify([{ id, account: acct, display_name: { zhao: "赵老师", li: "李同学", wang: "王老师", qa: "测试员小钱", dev: "开发者" }[acct], role: { zhao: "teacher", li: "student", wang: "teacher", qa: "tester", dev: "developer" }[acct] }])); }
       if (q.method === "GET") { if (q.url === "/r/fig.png") return r.end(png); if (q.url === "/r/doll.glb") return r.end(glb); if (q.url === "/r/doll.zip") return r.end(zipOf("model/doll.glb", glb)); r.writeHead(404); return r.end(); }
+      if (q.url.startsWith("/auth/v1/token")) { const b0 = JSON.parse(s || "{}"); r.setHeader("content-type", "application/json"); if (q.headers.apikey === "anon-key" && b0.email === "zhao@calendar.test" && b0.password === "pw-zhao-123") return r.end(JSON.stringify({ access_token: "h.t-zhao.s" })); r.writeHead(400); return r.end(JSON.stringify({ error_description: "Invalid login credentials" })); }
       const act = q.headers["x-tc-action"], b = JSON.parse(s || "{}"); seen.push({ act, b, auth: q.headers.authorization });
       const out = (R) => { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ Response: { RequestId: "x", ...R } })); };
       if (act === "SubmitTextToImageJob") { refImg = b.Images[0]; return out({ JobId: "img1" }); }
@@ -42,15 +46,28 @@ const ok = (m) => console.log("✓ " + m);
   await new Promise((k) => fake.listen(0, "127.0.0.1", k)); const FB = `http://127.0.0.1:${fake.address().port}`;
   const tc = TC.create({ id: "AKIDtest", key: "secret", base: FB });
   const st = fs.mkdtempSync(path.join(os.tmpdir(), "lg-avc-"));
-  const app = Server.create({ data: path.join(st, "server"), noTick: true, tencent: tc, env: { ...process.env, GRID_PUBLIC_URL: "https://grid.example", GRID_PYTHON: pyOk ? PY : "lg-no-python" } });
+  const app = Server.create({ data: path.join(st, "server"), noTick: true, tencent: tc, env: { ...process.env, GRID_PUBLIC_URL: "https://grid.example", GRID_PYTHON: pyOk ? PY : "lg-no-python", CAL_SB_URL: FB, CAL_SB_ANON: "anon-key" } });
   const port = await app.listen(0, "127.0.0.1"), url = `http://127.0.0.1:${port}`;
   const inv = app.core.invite({ maxUses: 5 });
-  const tA = app.core.join({ code: inv.code, name: "赵老师", device: { name: "A" } }).token, tB = app.core.join({ code: inv.code, name: "李老师", device: { name: "B" } }).token;
+  const dev0 = app.core.join({ code: inv.code, name: "张同学", device: { name: "A" } }).token;   // 只是加入了捞捞算力（不是老师）
+  const calLogin = async (acct) => { const r = await fetch(url + "/api/cal/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ access_token: `h.t-${acct}.s` }) }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
   const api = (tok) => async (p, b) => { const r = await fetch(url + p, { method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: JSON.stringify(b || {}) }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
+  // 课程表账号：老师能登录、学生不行；只加入了捞捞算力的电脑用不了云端做形象
+  await assert.rejects(calLogin("li"), /只给老师用/);
+  await assert.rejects(calLogin("dev"), /只给老师用/);
+  { const q = await calLogin("qa"); assert.ok(q.token, "测试员默认能用"); }
+  await assert.rejects(calLogin("nobody"), /失效|没认出/);
+  const z = await calLogin("zhao"), w = await calLogin("wang");
+  assert.ok(z.token.startsWith("cal_") && z.name === "赵老师" && z.role === "teacher");
+  const tA = z.token, tB = w.token;
+  let i0 = await api(dev0)("/api/avatar/cloud/info"); assert.ok(!i0.on && i0.needLogin && /只给老师用/.test(i0.why));
+  await assert.rejects(api(dev0)("/api/avatar/cloud/start", { kind: "make", consent: true, image: "AAAA" }), /只给老师用/);
+  await assert.rejects(api("cal_nope")("/api/avatar/cloud/info"), /过期/);
+  ok("捞捞课程表账号：老师用课程表账号登录换调度中心口令；学生、认不出的不行；只加入捞捞算力的电脑用不了云端做形象");
   const A = api(tA), B = api(tB);
   const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(5000, 1)]);
 
-  let inf = await A("/api/avatar/cloud/info"); assert.ok(inf.on && inf.left.draw === 6 && inf.left.make === 3);
+  let inf = await A("/api/avatar/cloud/info"); assert.ok(inf.on && inf.left.draw === 6 && inf.left.make === 3 && inf.who.name === "赵老师", JSON.stringify(inf));
   await assert.rejects(A("/api/avatar/cloud/start", { kind: "draw", image: jpg.toString("base64") }), /授权/);
   await assert.rejects(A("/api/avatar/cloud/start", { kind: "draw", consent: true, image: Buffer.from("hello").toString("base64") }), /jpg \/ png/);
   // 画立绘：参考图给的是调度中心的一次性地址；腾讯云能拿到那张图；画好以后地址失效、输入图删掉
@@ -102,7 +119,7 @@ const ok = (m) => console.log("✓ " + m);
     const bd = fs.mkdtempSync(path.join(st, "cl-")), photoF = path.join(bd, "me.jpg"); fs.writeFileSync(photoF, jpg);
     const applied = [];
     const apiGet = async (p) => { const r = await fetch(url + p, { headers: { authorization: "Bearer " + tB } }); if (!r.ok) throw new Error("下载没成 " + r.status); return Buffer.from(await r.arrayBuffer()); };
-    const C = AV.create({ base: () => bd, keyed: () => true, api: B, apiGet, pickFile: async () => photoF, pollMs: 200, shrink: (b) => b,
+    const C = AV.create({ base: () => bd, cloudReady: () => true, cloudApi: B, cloudGet: apiGet, pickFile: async () => photoF, pollMs: 200, shrink: (b) => b,
       voices: () => [{ key: "laolao-voice", ready: true }, { key: "speaker-zhao", label: "赵老师", ready: true }], applyVoice: async (v) => { applied.push(v); return {}; },
       // 服务器能绑骨骼：本机什么都不跑；绑不了（测试机没有 numpy 那些）：本机的 3D 工坊绑（这里用假的）
       ai3dMod: { inspect: () => (pyOk ? { ok: false } : { ok: true, hy: bd, python: "py" }) },
@@ -121,13 +138,26 @@ const ok = (m) => console.log("✓ " + m);
     qi = 0; const u2 = await HC.showAvatarCloudDraw(); assert.equal(u2.length, 2);
     ci = await HC.showAvatarCloud(); assert.equal(ci.left.draw, 4);
     // 没加入捞捞：说清楚，不去跑
-    const D = AV.create({ base: () => fs.mkdtempSync(path.join(st, "d-")), keyed: () => false, ai3dMod: { inspect: () => ({ ok: false }) }, ai3dFactory: () => ({ state: () => ({ busy: false }) }) });
-    assert.match((await D.cloudInfo()).why, /加入捞捞/);
+    const D = AV.create({ base: () => fs.mkdtempSync(path.join(st, "d-")), cloudReady: () => false, ai3dMod: { inspect: () => ({ ok: false }) }, ai3dFactory: () => ({ state: () => ({ busy: false }) }) });
+    const di = await D.cloudInfo(); assert.ok(di.needLogin && /老师账号登录/.test(di.why));
+    // 捞小智里的课程表登录：账号密码 → 课程表凭证（账号@calendar.test）；密码不对说清楚
+    const CAL = require("../app/calendar-auth");
+    const s0 = await CAL.signIn("Zhao", "pw-zhao-123", { urls: [FB], anon: "anon-key" }); assert.equal(s0.access_token, "h.t-zhao.s");
+    await assert.rejects(CAL.signIn("zhao", "wrong", { urls: [FB], anon: "anon-key" }), /账号或密码不对/);
+    await assert.rejects(CAL.signIn("赵", "x", { urls: [FB] }), /小写字母/);
     ok("捞小智一键做（云端）：要勾云端授权；选照片 → 云端画立绘 → 云端做 3D、绑骨骼 → 下载换上、配好声音；能再画一张；没加入捞捞说清楚");
   }
   // 没配密钥：说清楚
   const ac2 = AC.create({ db: new (require("node:sqlite").DatabaseSync)(":memory:"), dir: st, tc: TC.create({ id: "", key: "" }) });
-  await assert.rejects(ac2.start({ id: 1 }, { kind: "make", consent: true, image: png.toString("base64") }), /还没开通云端做形象/);
+  await assert.rejects(ac2.start({ id: 1, cal: true }, { kind: "make", consent: true, image: png.toString("base64") }), /还没开通云端做形象/);
+  const cu = await fetch(url + "/api/admin/cal-users", { headers: { authorization: "Bearer " + adm } }).then((r) => r.json());
+  assert.ok(cu.length === 3 && cu.some((x) => x.name === "赵老师") && cu.some((x) => x.role === "tester"));
+  // 管理员停用：口令马上失效、也不能再登录
+  await fetch(url + "/api/admin/cal-user", { method: "POST", headers: { authorization: "Bearer " + adm, "content-type": "application/json" }, body: JSON.stringify({ id: cu.find((x) => x.name === "王老师").id, disabled: true }) });
+  await assert.rejects(B("/api/avatar/cloud/info"), /过期/); await assert.rejects(calLogin("wang"), /停用/);
+  // 退出：口令作废
+  await A("/api/cal/logout"); await assert.rejects(A("/api/avatar/cloud/info"), /过期/);
+  ok("管理员看得到谁用课程表账号登录过、能停用；退出以后口令作废");
   await app.close(); fake.close();
   ok("服务器没配腾讯云密钥：老师那边看到「还没开通」");
   console.log("云端做形象：全部通过");

@@ -32,7 +32,9 @@ function unzipFind(buf, test) {
   return null;
 }
 
-function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, log = () => {}, limits = {} }) {
+// allow(dev)：谁能用（默认只给老师：用捞捞课程表的老师账号登录的，或者捞捞的管理员）；不能用时返回原因
+const TEACHER_ONLY = "云端做形象现在只给老师用：在捞小智「捞小智的形象」里用捞捞课程表的老师账号登录";
+function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, log = () => {}, limits = {}, allow = (dev) => (dev && (dev.cal || dev.role === "admin") ? null : TEACHER_ONLY) }) {
   db.exec("create table if not exists avcloud(id text primary key, device_id integer, kind text, tc_job text, status text, step text, error text, credits integer, raw text, token text, at integer, done_at integer)");
   const LIM = { draw: +(limits.draw || process.env.GRID_AV_DRAW || 6), make: +(limits.make || process.env.GRID_AV_MAKE || 3) };
   const root = path.join(dir, "avcloud"); fs.mkdirSync(root, { recursive: true });
@@ -50,12 +52,15 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     return pyOk;
   }
   function info(dev) {
-    return { on: tc.ok(), left: { draw: Math.max(0, LIM.draw - used(dev, "draw")), make: Math.max(0, LIM.make - used(dev, "make")) }, limit: LIM };
+    const no = allow(dev);
+    if (no) return { on: false, why: no, needLogin: true };
+    return { on: tc.ok(), who: dev.cal ? { name: dev.member_name, account: dev.account, role: dev.role } : null, left: { draw: Math.max(0, LIM.draw - used(dev, "draw")), make: Math.max(0, LIM.make - used(dev, "make")) }, limit: LIM };
   }
   // 交一个任务：image 是 base64（jpg / png），只在任务进行时留在调度中心
   async function start(dev, b = {}, pub = "") {
     const kind = b.kind === "make" ? "make" : b.kind === "draw" ? "draw" : null;
     if (!kind) throw new Error("kind 只能是 draw 或 make");
+    const no = allow(dev); if (no) throw new Error(no);
     if (!tc.ok()) throw new Error("服务器上还没开通云端做形象（管理员要先配腾讯云密钥）");
     if (b.consent !== true) throw new Error("要先勾选授权：照片会上传到捞捞的服务器和腾讯云处理");
     if (used(dev, kind) >= LIM[kind]) throw new Error(`今天${kind === "draw" ? "画立绘" : "做 3D"}的次数用完了（每天 ${LIM[kind]} 次），明天再来`);
@@ -173,4 +178,4 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
   return { info, start, image, job, file, sweep, usage, rigReady, DRAW_PROMPT };
 }
 
-module.exports = { create, unzipFind, DRAW_PROMPT };
+module.exports = { create, unzipFind, DRAW_PROMPT, TEACHER_ONLY };

@@ -383,18 +383,27 @@ function create(o) {
       return im.toJPEG(88);
     } catch (e) { return b; }
   }
+  // 云端做形象走哪个口令：捞捞课程表的老师账号（o.cloudApi，宿主管）；老的写法（测试里）用加入捞捞的口令
+  const capi = (p, b) => (o.cloudApi ? o.cloudApi(p, b) : o.api(p, b));
+  const cget = (p) => (o.cloudGet ? o.cloudGet(p) : o.apiGet(p));
+  const cloudReady = () => (o.cloudReady ? o.cloudReady() : keyed() && !!o.api);
   async function cloudInfo() {
-    if (!keyed() || !o.api) return { on: false, why: "加入捞捞（用邀请码登录）以后才能用云端做" };
-    try { const r = await o.api("/api/avatar/cloud/info", {}); return r.on ? r : { ...r, why: "服务器还没开通云端做形象（管理员要先配腾讯云密钥）" }; }
-    catch (e) { return { on: false, why: "连不上调度中心：" + e.message }; }
+    if (!cloudReady()) return { on: false, needLogin: true, why: "云端做形象只给老师用：用捞捞课程表的老师账号登录就能用" };
+    try {
+      const r = await capi("/api/avatar/cloud/info", {});
+      if (r.needLogin) return r;
+      return r.on ? { ...r, who: r.who || (o.cloudWho ? o.cloudWho() : null) } : { ...r, why: r.why || "服务器还没开通云端做形象（管理员要先配腾讯云密钥）" };
+    } catch (e) { return { on: false, why: "连不上调度中心：" + e.message, needLogin: /登录/.test(e.message) }; }
   }
+  async function calLogin(account, password) { need(o.calLogin, "这一版还不能用课程表账号登录"); const r = await o.calLogin(account, password); return { ...state(), cal: r, cloud: await cloudInfo() }; }
+  async function calLogout() { if (o.calLogout) await o.calLogout(); return { ...state(), cloud: await cloudInfo() }; }
   async function cloudRun(kind, file, keepPng, say, label) {
     const img = shrink(file, keepPng);
-    const { id } = await o.api("/api/avatar/cloud/start", { kind, consent: true, image: img.toString("base64") });
+    const { id } = await capi("/api/avatar/cloud/start", { kind, consent: true, image: img.toString("base64") });
     const t0 = Date.now();
     for (;;) {
       if (cancelled) throw new Error("已经停了");
-      const j = await o.api("/api/avatar/cloud/job", { id });
+      const j = await capi("/api/avatar/cloud/job", { id });
       if (j.status === "done") return j;
       if (j.status === "fail") throw new Error(label + "没成：" + (j.error || "腾讯云没做出来"));
       say(`${label}：${j.step || "处理中"}（${Math.round((Date.now() - t0) / 1000)} 秒）`, { p: kind === "draw" ? 0.2 : 0.6 });
@@ -402,12 +411,14 @@ function create(o) {
       await sleep(POLL);
     }
   }
-  const fetchFile = (id, name) => o.apiGet(`/api/avatar/cloud/file/${id}/${name}`);
+  const fetchFile = (id, name) => cget(`/api/avatar/cloud/file/${id}/${name}`);
   let cancelled = false;
   // 云端画立绘：一张（不满意再画）
-  async function cloudDraw(say = () => {}) {
+  // 授权：界面上勾的「云端」那一条（opt.consent.cloud）记下来；以前勾过的也算
+  function cloudConsent(opt) { const c = load(); if (opt && opt.consent && opt.consent.cloud) { c.consent = { ...(c.consent || { at: Date.now() }), cloud: Date.now() }; save(); } return !!(c.consent && c.consent.cloud); }
+  async function cloudDraw(say = () => {}, opt = {}) {
     need(photo(), "先选一张老师的照片");
-    const c0 = load(); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和腾讯云处理");
+    const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和腾讯云处理");
     cancelled = false;
     const j = await cloudRun("draw", photo(), false, say, "画 Q版立绘");
     fs.mkdirSync(F("cands"), { recursive: true });
@@ -420,7 +431,7 @@ function create(o) {
   // 云端做 3D：立绘 → 腾讯混元生3D → 调度中心绑骨骼 → 下载 avatar.glb，放进形象库换上
   async function cloudBuild(opt = {}, say = () => {}) {
     need(figure(), "先有一张 Q版立绘");
-    const c0 = load(); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和腾讯云处理");
+    const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和腾讯云处理");
     cancelled = false;
     const j = await cloudRun("make", figure(), true, say, "做 3D");
     let b;
@@ -460,7 +471,7 @@ function create(o) {
     if (opt.voice && r.added) { try { await setVoice(r.added.id, opt.voice); } catch (e) { log("配声音没成：" + e.message); } }
     return { ...state(), added: r.added, cands: urls, notes: r.notes || [] };
   }
-  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, voices, setVoice, share, unshare, sharedList, fetchShared, auto, cloudInfo, cloudDraw, cloudBuild, cancel: () => { cancelled = true; return ai.cancel(); }, cands: () => cands().map(dataUrl) };
+  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, voices, setVoice, share, unshare, sharedList, fetchShared, auto, cloudInfo, cloudDraw, cloudBuild, calLogin, calLogout, cancel: () => { cancelled = true; return ai.cancel(); }, cands: () => cands().map(dataUrl) };
 }
 
 // 界面用的几个功能（算力客户端、捞小智电脑版共用）：进度用 send({ type: "avatar", text, p }) 报给界面
@@ -492,7 +503,9 @@ function handlers(av, send) {
     showAvatarFetch: async (sid) => av.fetchShared(sid, say),
     showAvatarAuto: async (opt) => av.auto(opt || {}, say),
     showAvatarCloud: async () => av.cloudInfo(),
-    showAvatarCloudDraw: async () => av.cloudDraw(say),
+    showCalLogin: async (a, p) => av.calLogin(a, p),
+    showCalLogout: async () => av.calLogout(),
+    showAvatarCloudDraw: async (opt) => av.cloudDraw(say, opt || {}),
     showAvatarCloudBuild: async (opt) => av.cloudBuild(opt || {}, say),
   };
 }

@@ -35,10 +35,13 @@
     if (C) $("#avCloud").textContent = !C.on ? "云端做形象：还没开通（在服务器的 /etc/laolao-grid.env 里配 TC_SECRET_ID、TC_SECRET_KEY，重启调度中心）"
       : `云端做形象（腾讯混元）：今天画立绘 ${C.today.draw} 次、做 3D ${C.today.make} 次；最近 300 个任务一共扣了 ${C.credits} 积分（约 ¥${(C.credits * 0.1).toFixed(1)}）；每台电脑每天最多画 ${C.limit.draw} 次、做 ${C.limit.make} 次` +
         (C.recent && C.recent.some((x) => x.status === "fail") ? `；最近失败：${(C.recent.find((x) => x.status === "fail") || {}).error || ""}` : "");
+    const U = await api("/api/admin/cal-users").catch(() => null);
+    if (U) $("#calUsers").innerHTML = U.length ? "<tr><th>用课程表账号登录的人</th><th>账号</th><th>身份</th><th>最近认证</th><th></th></tr>" + U.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.account)}</td><td>${({ admin: "管理员", tester: "测试员" })[x.role] || "老师"}</td><td>${x.verified ? new Date(x.verified).toLocaleString() : ""}</td><td><button class="btn small" data-cal="${x.id}" data-off="${x.disabled ? 0 : 1}">${x.disabled ? "恢复" : "停用"}</button></td></tr>`).join("") : '<tr><td class="muted">还没有老师用课程表账号登录过</td></tr>';
     const L = await api("/api/admin/avatars").catch(() => null); if (!L) return;
     const fmt = (t) => (t ? new Date(t).toLocaleString() : "");
     $("#avatars").innerHTML = L.length ? "<tr><th>名字</th><th>谁分享的</th><th>配的声音</th><th>大小</th><th>授权时间</th><th>状态</th><th></th></tr>" + L.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.by)}</td><td>${esc(x.voice === "laolao-voice" ? "捞小智" : x.voice.replace(/^speaker-/, ""))}</td><td>${Math.max(1, Math.round(x.size / 1e6))}M</td><td>${fmt(x.consentAt)}</td><td>${esc(x.state)}</td><td>${x.state === "已分享" ? `<button class="btn small" data-av="${esc(x.id)}">下架</button>` : ""}</td></tr>`).join("") : '<tr><td class="muted">还没有人分享形象</td></tr>';
   }
+  $("#calUsers").onclick = guard(async (e) => { const b = e.target.closest("button[data-cal]"); if (!b) return; await api("/api/admin/cal-user", { id: +b.dataset.cal, disabled: b.dataset.off === "1" }); toast(b.dataset.off === "1" ? "停用了：这位老师用不了云端做形象" : "恢复了"); loadAvatars(); });
   $("#avatars").onclick = guard(async (e) => { const b = e.target.closest("button[data-av]"); if (!b) return; if (!confirm("下架这个形象？已经下载的电脑上还在，列表里不再出现")) return; await api("/api/admin/avatar/remove", { id: b.dataset.av }); toast("下架了"); loadAvatars(); });
   async function refresh() {
     try { ov = await api("/api/admin/overview"); } catch (e) { return; }

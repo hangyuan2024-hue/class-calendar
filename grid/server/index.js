@@ -175,7 +175,11 @@ function create(opt = {}) {
   // 大家分享的形象（avatars.js）：存储里看得到文件才算分享出去（说不准的时候也不算）
   const avatars = require("./avatars").create({ db: core.db, store, exists: async (k) => (await blobGone(k)) === false });
   // 云端做形象（avatarcloud.js）：腾讯混元画立绘、做 3D，调度中心绑骨骼
-  const avcloud = require("./avatarcloud").create({ db: core.db, dir: dataDir, tc: opt.tencent || require("./tencent").create(), fetchFn: opt.avFetch || fetch,
+  // 捞捞课程表账号（calacct.js）：老师用课程表账号登录就能用云端做形象，不用加入捞捞算力
+  const cal = require("./calacct").create({ db: core.db, env, fetchFn: opt.calFetch || fetch, log: (m) => console.log(m) });
+  const calPath = (p) => p.startsWith("/api/avatar/cloud/") || p.startsWith("/api/cal/");
+  const avcloud = require("./avatarcloud").create({ db: core.db, dir: dataDir,
+    ...(env.GRID_AV_TEACHER_ONLY === "0" ? { allow: () => null } : {}), tc: opt.tencent || require("./tencent").create(), fetchFn: opt.avFetch || fetch,
     python: env.GRID_PYTHON || "python3", lao3d: path.resolve(__dirname, "..", "..", "pptassist", "ai3d"), log: (m) => console.log(m) });
   if (!opt.noTick) { const t = setInterval(() => { try { avcloud.sweep(); } catch (e) {} }, 30 * 60e3); t.unref && t.unref(); }
   const pubOf = (req) => (env.GRID_PUBLIC_URL || `${String(req.headers["x-forwarded-proto"] || "https").split(",")[0]}://${req.headers["x-forwarded-host"] || req.headers.host}`).replace(/\/+$/, "");
@@ -190,6 +194,10 @@ function create(opt = {}) {
     "POST /api/avatar/cloud/start": (req, b, dev) => avcloud.start(dev, b, pubOf(req)),
     "POST /api/avatar/cloud/job": (req, b, dev) => avcloud.job(dev, b),
     "GET /api/admin/avatar/cloud": () => avcloud.usage(),
+    "POST /api/cal/login": (req, b) => cal.login(b),
+    "POST /api/cal/logout": (req, b, dev) => cal.logout(dev),
+    "GET /api/admin/cal-users": () => cal.list(),
+    "POST /api/admin/cal-user": (req, b) => cal.disable(b),
     "GET /api/admin/avatars": () => avatars.all(),
     "POST /api/admin/avatar/remove": (req, b) => avatars.unshare(null, b, true),
     // ---- 远程协助 ----
@@ -462,7 +470,7 @@ function create(opt = {}) {
         return fs.createReadStream(im.file).pipe(res);
       }
       if (req.method === "GET" && u.pathname.startsWith("/api/avatar/cloud/file/")) {
-        const d = core.auth(tokenOf(req));
+        const d = core.auth(tokenOf(req)) || cal.auth(tokenOf(req));
         if (!d) return json(res, 401, { error: "这台电脑还没加入" });
         const [id, name] = u.pathname.slice("/api/avatar/cloud/file/".length).split("/");
         const f = avcloud.file(d, id, name);
@@ -479,13 +487,13 @@ function create(opt = {}) {
       if (!route) return json(res, 404, { error: "没有这个接口" });
       const token = tokenOf(req);
       let dev = null;
-      const open = u.pathname === "/api/ping" || u.pathname === "/api/join";
+      const open = u.pathname === "/api/ping" || u.pathname === "/api/join" || u.pathname === "/api/cal/login";
       if (!open) {
         if (u.pathname.startsWith("/api/admin/")) {
           if (!core.isAdmin(token)) { dev = core.auth(token); if (!dev || dev.role !== "admin") return json(res, 401, { error: "要管理员口令" }); }
         } else {
-          dev = core.auth(token);
-          if (!dev) return json(res, 401, { error: "这台电脑还没加入，或者被管理员移出了" });
+          dev = core.auth(token) || (calPath(u.pathname) ? cal.auth(token) : null);
+          if (!dev) return json(res, 401, { error: String(token || "").startsWith("cal_") ? "课程表账号的登录过期了，重新登录一次" : "这台电脑还没加入，或者被管理员移出了" });
         }
       }
       const b = req.method === "POST" ? await body(req) : {};

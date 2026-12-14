@@ -813,6 +813,30 @@ function createService(o) {
     async showFullscreen(on) { if (o.fullscreen) o.fullscreen(!!on); return !!on; },
     ...(() => { const AV = require("./avatar"); const av = avRef = AV.create({ base: () => base(), pickFile: o.pickFile, keyed: () => !!cfg.token, api: (p, b) => api(p, b),
       apiGet: async (p) => { if (!cfg.token || !cfg.server) throw new Error("还没加入捞捞"); const r = await fetch(cfg.server + p, { headers: { authorization: "Bearer " + cfg.token }, signal: AbortSignal.timeout(600000) }); if (!r.ok) throw new Error("从调度中心下载没成（" + r.status + "）"); return Buffer.from(await r.arrayBuffer()); },
+      // 云端做形象：用捞捞课程表的老师账号登录（cfg.cal：调度中心发的口令）；没登录、但这台电脑是捞捞管理员加入的，也能用
+      cloudReady: () => !!((cfg.cal && cfg.cal.token) || cfg.token),
+      cloudWho: () => (cfg.cal && cfg.cal.token ? { name: cfg.cal.name, account: cfg.cal.account, role: cfg.cal.role } : null),
+      cloudApi: async (p, b) => {
+        const c = cfg.cal && cfg.cal.token ? cfg.cal : { server: cfg.server, token: cfg.token };
+        if (!c.token) throw new Error("先用捞捞课程表的老师账号登录");
+        const r = await (o.fetch || fetch)(c.server + p, { method: "POST", headers: { authorization: "Bearer " + c.token, "content-type": "application/json" }, body: JSON.stringify(b || {}), signal: AbortSignal.timeout(60000) });
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 401 && cfg.cal) { delete cfg.cal; save(); }
+        if (!r.ok) throw new Error(j.error || "调度中心出错 " + r.status);
+        return j;
+      },
+      cloudGet: async (p) => { const c = cfg.cal && cfg.cal.token ? cfg.cal : { server: cfg.server, token: cfg.token }; if (!c.token) throw new Error("还没登录"); const r = await (o.fetch || fetch)(c.server + p, { headers: { authorization: "Bearer " + c.token }, signal: AbortSignal.timeout(600000) }); if (!r.ok) throw new Error("从调度中心下载没成（" + r.status + "）"); return Buffer.from(await r.arrayBuffer()); },
+      calLogin: async (account, password) => {
+        const CAL = require("./calendar-auth");
+        const s = await CAL.signIn(account, password, { fetch: o.fetch });
+        const server = (cfg.server || o.calServer || "https://dl.laolaokechengbiao.cn").replace(/\/+$/, "");
+        const r = await (o.fetch || fetch)(server + "/api/cal/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ access_token: s.access_token }), signal: AbortSignal.timeout(30000) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || "调度中心出错 " + r.status);
+        cfg.cal = { server, token: j.token, account: j.account, name: j.name, role: j.role, at: Date.now() }; save();
+        return { account: j.account, name: j.name, role: j.role, roleName: j.roleName };
+      },
+      calLogout: async () => { const c = cfg.cal; delete cfg.cal; save(); if (c) { try { await (o.fetch || fetch)(c.server + "/api/cal/logout", { method: "POST", headers: { authorization: "Bearer " + c.token, "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(10000) }); } catch (e) {} } return true; },
       voices: () => { try { return show.voiceInfo().speakers || []; } catch (e) { return []; } },
       teacherVoice: () => { try { return show.teacherVoice(); } catch (e) { return null; } },
       applyVoice: async (v) => show.useVoice(v), gpuFree: async () => { try { await ai.stop(); } catch (e) {} try { llm.stop(); } catch (e) {} try { show.freeGpu(); } catch (e) {} await new Promise((r) => setTimeout(r, o.gpuSettleMs != null ? o.gpuSettleMs : 2000)); }, reveal: o.reveal, openPath: o.openPath, blenderLast: () => path.join(work(), "show", "blender", "avatar-from-blender.glb"), comfy: { ready: async () => (await ai.check()).ready, call: (op, x, ctx) => ai.call(op, x, ctx) } /* 画 Q版立绘优先用 AI 引擎（模型在国内存储） */, gpuName: () => (lastProbe && lastProbe.caps && lastProbe.caps.gpu) || "", mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "形象") }); return AV.handlers(av, (e) => send("show", e)); })(),

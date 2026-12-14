@@ -4,7 +4,9 @@
 #   2. 腾讯云控制台 → 这台服务器 → 防火墙：放行 80 和 443
 #   3. sudo bash /opt/laolao/grid/server/dl-https.sh            （默认域名 dl.laolaokechengbiao.cn）
 #      sudo DL_DOMAIN=别的域名 bash /opt/laolao/grid/server/dl-https.sh
-# 只把 https://域名/dl/…（下载）和 /api/llm/…（捞捞内置 DeepSeek）转给调度中心，别的路径一律 404（控制中心、接口还是原来的 http://IP:8787，不受影响）。
+# 只把 https://域名/dl/…（下载）、/api/llm/…（捞捞内置 DeepSeek）、/api/cal/…（捞捞课程表老师账号登录）、
+#   /api/avatar/cloud/…（云端做形象；腾讯云也从这里拿参考图）转给调度中心，别的路径一律 404（控制中心、接口还是原来的 http://IP:8787，不受影响）。
+#   以前配过的：再跑一次这个脚本就会加上新的路径（密钥不会再问）。
 set -euo pipefail
 DOMAIN="${DL_DOMAIN:-dl.laolaokechengbiao.cn}"
 PORT="${PORT:-8787}"
@@ -62,6 +64,21 @@ $DOMAIN {
 			flush_interval -1
 		}
 	}
+	# 捞捞课程表老师账号登录（账号凭证走 HTTPS）；云端做形象（老师电脑上传照片、下载做好的形象；腾讯云来拿一次性参考图）
+	handle /api/cal/* {
+		reverse_proxy 127.0.0.1:$PORT
+	}
+	handle /api/avatar/cloud/* {
+		request_body {
+			max_size 5MB
+		}
+		reverse_proxy 127.0.0.1:$PORT {
+			transport http {
+				read_timeout 10m
+				write_timeout 10m
+			}
+		}
+	}
 	handle {
 		respond "捞捞下载" 404
 	}
@@ -91,6 +108,10 @@ if ! grep -q "^DL_COS_KEY_ID=." "$ENVF" 2>/dev/null; then
     systemctl restart laolao-grid; sleep 2; echo "密钥存好了，调度中心重启了"
   else echo "没输入，跳过（以后再跑一次这个脚本就会再问）"; fi
 fi
+
+# 4.5 云端做形象：腾讯云画立绘时要从公网拿参考图，告诉调度中心自己的 HTTPS 地址
+touch "$ENVF"; chmod 600 "$ENVF"
+if ! grep -q "^GRID_PUBLIC_URL=" "$ENVF"; then printf '\n# 云端做形象：给腾讯云的参考图地址用这个域名\nGRID_PUBLIC_URL=https://%s\n' "$DOMAIN" >> "$ENVF"; systemctl restart laolao-grid; sleep 2; fi
 
 # 5. 试一下
 CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://$DOMAIN/dl/ai/__test__" || true)

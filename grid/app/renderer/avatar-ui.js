@@ -134,10 +134,25 @@
     if (!$("#avCloudBox")) return;
     const on = !!(CI && CI.on), c = A && A.consent;
     $("#avCloudAuto").disabled = busy || !on;
-    $("#avCloudRedraw").hidden = !(on && A.photo && c && c.cloud); $("#avCloudRedraw").disabled = busy;
-    $("#avCloudMake").hidden = !(on && A.figure && c && c.cloud); $("#avCloudMake").disabled = busy;
+    // 已经有照片 / 立绘（比如在这台电脑上画好的）：可以单独云端再画一张、或者直接拿这张立绘去云端做 3D
+    $("#avCloudRedraw").hidden = !(on && A.photo); $("#avCloudRedraw").disabled = busy;
+    $("#avCloudMake").hidden = !(on && A.figure); $("#avCloudMake").disabled = busy;
     $("#avCloudWhy").textContent = !CI ? "" : on ? `今天还能画 ${CI.left.draw} 次立绘、做 ${CI.left.make} 次 3D` : CI.why || "云端做现在用不了";
+    $("#avCalBox").hidden = !(CI && CI.needLogin); $("#avCalGo").disabled = busy;
+    const who = CI && CI.who;
+    $("#avCalWho").hidden = !who;
+    if (who) $("#avCalWho").innerHTML = `已登录捞捞课程表：<b>${esc(who.name)}</b>（${who.role === "admin" ? "管理员" : "老师"}）· <a href="#" id="avCalOut">退出</a>`;
     if (CI && !on && !$("#avLocal").dataset.auto) { $("#avLocal").open = true; $("#avLocal").dataset.auto = "1"; }
+  }
+  if ($("#avCalGo")) {
+    $("#avCalGo").onclick = run(async () => {
+      const r = await call("showCalLogin", $("#avCalAcct").value, $("#avCalPw").value);
+      $("#avCalPw").value = "";
+      toast(`登录好了：${r.cal.name}（${r.cal.roleName || "老师"}）`);
+      return r;
+    });
+    $("#avCalPw").onkeydown = (e) => { if (e.key === "Enter") $("#avCalGo").click(); };
+    $("#avCalWho").onclick = (e) => { if (e.target.id !== "avCalOut") return; e.preventDefault(); run(() => call("showCalLogout"), () => toast("退出了"))(); };
   }
   const cloudVoice = () => { const sel = $("#avVoiceSel"), tv = ((A.voices || []).find((x) => x.key === "teacher") || {}).ready; return sel && sel.value && !(sel.value === "teacher" && !tv) ? sel.value : null; };
   const refresh = async () => { try { A = await call("showAvatar"); V = await call("showTeacherVoice").catch(() => V); CI = await call("showAvatarCloud").catch(() => CI); paint(); } catch (e) {} };
@@ -194,8 +209,9 @@
       const v = cloudVoice();
       return call("showAvatarAuto", { cloud: true, consent: { ok: true, cloud: true }, newPhoto: true, ...(v ? { voice: v } : {}) });
     }, done3d);
-    $("#avCloudRedraw").onclick = run(() => call("showAvatarCloudDraw"), (u) => { if (u && u.length) { showCands(u); toast("又画了一张：点一张选它，再点「用这张立绘做 3D」"); } });
-    $("#avCloudMake").onclick = run(() => { const v = cloudVoice(); return call("showAvatarCloudBuild", v ? { voice: v } : {}); }, done3d);
+    const needConsent = () => { if (!$("#avCloudConsent").checked && !(A.consent && A.consent.cloud)) throw new Error("要先勾选上面的授权（图片会上传到云端处理）"); return { consent: { ok: true, cloud: true } }; };
+    $("#avCloudRedraw").onclick = run(() => call("showAvatarCloudDraw", needConsent()), (u) => { if (u && u.length) { showCands(u); toast("又画了一张：点一张选它，再点「用这张立绘做 3D」"); } });
+    $("#avCloudMake").onclick = run(() => { const v = cloudVoice(); return call("showAvatarCloudBuild", { ...needConsent(), ...(v ? { voice: v } : {}) }); }, done3d);
   }
   if ($("#avAuto")) $("#avAuto").onclick = run(async () => {
     if (!$("#avConsent").checked) throw new Error("要先勾选上面的授权");
