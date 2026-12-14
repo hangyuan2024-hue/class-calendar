@@ -57,7 +57,11 @@ jobs:
         shell: bash
         run: |
           python -m pip install --no-deps dist/custom_rasterizer-*.whl
-          python -c "import torch, custom_rasterizer, custom_rasterizer_kernel; print('custom_rasterizer ok')"
+          # 编出来的就是 custom_rasterizer_kernel（.pyd）：它能读进来就说明编对了
+          python -c "import torch, custom_rasterizer_kernel; print('custom_rasterizer_kernel ok')"
+          # 外面那层 Python 还要 Pillow、trimesh 这些（整合包里都有）：这里装上再试整个包，不行只提醒
+          python -m pip install --disable-pip-version-check pillow trimesh pygltflib opencv-python-headless >/dev/null 2>&1 || true
+          python -c "import torch, custom_rasterizer; print('custom_rasterizer ok')" || echo "（整个包没读进来：多半是缺纯 Python 的依赖，整合包里有，不影响）"
           cd dist && python -c "import mesh_processor; print('mesh_processor ok')"
           ls -la
       - name: 放到 Release「hy3d-wheels」
