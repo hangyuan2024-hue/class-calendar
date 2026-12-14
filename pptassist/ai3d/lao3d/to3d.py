@@ -42,6 +42,11 @@ def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=
     os.environ.setdefault("HY3DGEN_MODELS", os.path.join(os.path.expanduser("~"), ".cache", "hy3dgen"))
     import torch
     from PIL import Image
+    # 上色组件先查：没装就别先去下十几 G 的模型、做完造型才在上色那一步失败
+    try:
+        import custom_rasterizer  # noqa: F401
+    except ImportError:
+        raise RuntimeError("NO_TEXGEN：上色组件（custom_rasterizer）还没装")
     g, ram = gpu_info(), ram_gb()
     if not g.get("cuda"):
         raise RuntimeError("没找到 NVIDIA 显卡（或者装的 PyTorch 不带 CUDA），这一步要显卡")

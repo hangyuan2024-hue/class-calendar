@@ -113,7 +113,7 @@ function create(o) {
     const cur = c.use === "3d" ? L.find((x) => x.id === c.current) : null;
     return { use: cur ? "3d" : "robot", current: cur ? cur.id : null, currentName: cur ? cur.name : null, has3d: L.length > 0,
       lib: L.map((x) => ({ id: x.id, name: x.name, from: x.from, at: x.at, voice: x.voice || null, shared: x.shared || null, sharedFrom: x.sharedFrom || null })), keyed: keyed(), voices: voices(), voice: c.voice || null, lastBlender: (() => { try { const v = lastBlender(); return v ? { at: v.at } : null; } catch (e) { return null; } })(), bind: keyed() ? { ...(c.bind || {}) } : {}, locked: [...LOCKED],
-      engine: !!e, ready: !!(e && c.setupOk), consent: c.consent || null,
+      engine: !!e, ready: !!(e && setupDone()), consent: c.consent || null,
       photo: !!photo(), cands: cands().length, figure: !!figure(), busy: ai.state().busy, step: ai.state().cmd || null };
   }
   const need = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -143,6 +143,31 @@ function create(o) {
     return state();
   }
   // 装 3D 引擎：下整合包（国内存储优先）、解压，再装工坊要的 Python 包（画立绘的 4bit 引擎等）
+  // 组件版本：2 = 加了上色组件（custom_rasterizer、mesh_processor）。以前装好的（1）再跑一次 setup 补上
+  const SETUP_VER = 2;
+  const setupDone = () => { const c = load(); return !!c.setupOk && (c.setupVer || 1) >= SETUP_VER; };
+  // 上色组件在 GitHub Actions 里编好（.github/workflows/hy3d-wheels.yml → Release「hy3d-wheels」），这里下到 ai/hy3d-wheels
+  const REL = "hangyuan2024-hue/class-calendar", TAG = "hy3d-wheels";
+  const WHEELS = ["custom_rasterizer-0.1-cp312-cp312-win_amd64.whl", "mesh_processor.cp312-win_amd64.pyd"];
+  const GHX = ["https://ghfast.top/", "https://gh-proxy.com/", ""];
+  async function fetchWheels(say = () => {}) {
+    const dir = path.join(o.base(), "ai", "hy3d-wheels");
+    fs.mkdirSync(dir, { recursive: true });
+    let names = WHEELS;
+    try {
+      const r = await (o.fetch || fetch)(`https://api.github.com/repos/${REL}/releases/tags/${TAG}`, { headers: { accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(10000) });
+      if (r.ok) { const a = ((await r.json()).assets || []).map((x) => x.name).filter((n) => /^(custom_rasterizer-.*\.whl|mesh_processor.*\.pyd)$/.test(n)); if (a.length) names = a; }
+    } catch (e) { log("查上色组件的发布没成（用固定的文件名）：" + e.message); }
+    const DL = PPT("dl.js");
+    for (const n of names) {
+      const dest = path.join(dir, n);
+      if (fs.existsSync(dest)) continue;
+      say("下载上色组件 " + n + "…");
+      try { await (o.download || DL.download)(GHX.map((g) => `${g}https://github.com/${REL}/releases/download/${TAG}/${n}`), dest, {}); }
+      catch (e) { log("上色组件 " + n + " 没下来：" + e.message); }
+    }
+    return dir;
+  }
   async function install(say = () => {}) {
     let e = engine();
     if (!e) {
@@ -151,10 +176,11 @@ function create(o) {
       load().hyDir = r.dir; save();
       e = engine(); need(e, "3D 引擎装好了，但是找不到 Hunyuan3D-2 的代码：删掉 ai/LaolaoAI-Hunyuan3D 重新装");
     }
-    if (!load().setupOk) {
+    if (!setupDone()) {
       say("安装画立绘、做 3D 要用的组件（第一次要几分钟）…");
-      await ai.run(e, ["setup"], (m) => say(m.msg || "", m));
-      load().setupOk = Date.now(); save();
+      const wd = await fetchWheels(say);
+      await ai.run(e, ["setup"], (m) => say(m.msg || "", m), wd ? { LAO3D_WHEEL_DIR: wd } : {});
+      const c = load(); c.setupOk = Date.now(); c.setupVer = SETUP_VER; save();
     }
     say("3D 引擎准备好了", { done: true });
     return state();
@@ -193,7 +219,7 @@ function create(o) {
   }
   async function stylize(opt = {}, say = () => {}) {
     const viaComfy = await comfyReady(), e = engine();
-    if (!viaComfy) need(e && load().setupOk, "先装好 3D 引擎");
+    if (!viaComfy) need(e && load().setupOk, "先装好 3D 引擎");   // 画立绘只要第一版组件
     need(photo(), "先上传老师的照片");
     fs.rmSync(F("cands"), { recursive: true, force: true }); fs.mkdirSync(F("cands"), { recursive: true });
     if (viaComfy) { await stylizeComfy(opt, say); return cands().map(dataUrl); }
@@ -205,6 +231,7 @@ function create(o) {
   async function build(opt = {}, say = () => {}) {
     const e = engine(); need(e && load().setupOk, "先装好 3D 引擎");
     need(figure(), "先挑一张 Q版立绘");
+    if (!setupDone()) await install(say);   // 以前装的没有上色组件：先补上
     fs.mkdirSync(F("gen"), { recursive: true }); fs.mkdirSync(F("out"), { recursive: true });
     const raw = F("gen", "raw.glb"); fs.rmSync(raw, { force: true });
     // Hunyuan3D-2 的模型（造型约 5G、上色约 7G，第一次做才下）：捞捞国内存储里有就先从那里下（工坊 lao3d/fetch.py 读这份清单）
@@ -214,7 +241,15 @@ function create(o) {
       for (const x of await mir.list()) if (/^hy3d:/.test(x.model || "")) map[x.model.slice(5)] = { urls: mir.sources(x).filter((u) => typeof u === "string"), size: x.size || 0, sha256: x.sha256 || "" };
       if (Object.keys(map).length) { fs.writeFileSync(F("gen", "mirror.json"), JSON.stringify(map)); env.LAO3D_MIRROR = F("gen", "mirror.json"); }
     } catch (x) { log("读国内存储的清单没成：" + x.message); }
-    await ai.run(e, ["to3d", "--image", figure(), "--out", raw, "--quality", opt.quality === "fast" ? "fast" : "best"], (m) => say(m.msg || "", m), env);
+    const to3d = () => ai.run(e, ["to3d", "--image", figure(), "--out", raw, "--quality", opt.quality === "fast" ? "fast" : "best"], (m) => say(m.msg || "", m), env);
+    try { await to3d(); }
+    catch (x) {
+      // 上色组件不在（整合包换过、被杀毒软件删了……）：重装一次组件再做
+      if (!/NO_TEXGEN|custom_rasterizer|mesh_processor/.test(x.message || "")) throw x;
+      const c = load(); c.setupVer = 1; save();
+      await install(say);
+      await to3d();
+    }
     const r = await ai.run(e, ["build", "--src", raw, "--out", F("out")], (m) => say(m.msg || "", m));
     need(fs.existsSync(glb()), "3D 小人没做出来");
     const it = add(fs.readFileSync(glb()), { from: "build" });

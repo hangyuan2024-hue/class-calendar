@@ -50,6 +50,9 @@ def check(hy):
         need.append("Hunyuan3D-2 的代码（选对整合包文件夹）")
     if not info["mmgp"]:
         need.append("省显存组件 mmgp")
+    info["texgen"] = bool(info["hy3dgen"]) and all(texgen_state(info["hy3dgen"]))
+    if info["hy3dgen"] and not info["texgen"]:
+        need.append("上色组件（custom_rasterizer、mesh_processor）")
     info["need"] = need
     info["ok_build"] = all(info[m] for m in ("numpy", "scipy", "cv2", "PIL"))
     info["ok_stylize"] = info["gpu"].get("cuda") and info["qwen_edit_plus"] and info["nunchaku"]
@@ -64,6 +67,85 @@ def _pip(args, index):
     r = subprocess.run(cmd)
     if r.returncode != 0:
         raise RuntimeError("安装失败：" + " ".join(args))
+
+
+def _import_ok(code, cwd=None):
+    """在新的 Python 里试一下能不能 import（刚 pip 装上的、编译出来的 .pyd 要新进程才认得到）"""
+    try:
+        r = subprocess.run([sys.executable, "-c", code], cwd=cwd, capture_output=True, text=True, timeout=180)
+        if r.returncode != 0:
+            tail = (r.stderr or "").strip().splitlines()
+            log("试 import 没成：" + (tail[-1][:300] if tail else "（没有输出）"))
+        return r.returncode == 0
+    except Exception as e:
+        log("试 import 没成：%s" % e)
+        return False
+
+
+def _dr_dir(root):
+    return os.path.join(root, "hy3dgen", "texgen", "differentiable_renderer")
+
+
+def texgen_state(root):
+    """上色要的两个编译组件在不在：(custom_rasterizer 能 import, mesh_processor 在 differentiable_renderer 文件夹里)"""
+    r = _import_ok("import torch, custom_rasterizer")
+    d = _dr_dir(root)
+    m = os.path.isdir(d) and any(n.startswith("mesh_processor") and n.endswith((".pyd", ".so", ".py")) for n in os.listdir(d))
+    return r, m
+
+
+def _texgen(hy, index):
+    """装上色组件：先用捞小智下好的（LAO3D_WHEEL_DIR，GitHub Actions 编好的），再找整合包自己编过的，最后才在本机现编（要 Visual Studio + CUDA Toolkit）"""
+    import glob
+    import shutil
+    from .to3d import find_hy3dgen
+    root = find_hy3dgen(hy)
+    if not root:
+        return
+    r, m = texgen_state(root)
+    if r and m:
+        return
+    say(stage="setup", p=0.9, msg="安装上色组件（custom_rasterizer）")
+    wd = os.environ.get("LAO3D_WHEEL_DIR") or ""
+    py = "cp%d%d" % sys.version_info[:2]
+    if not r:
+        cands = sorted(glob.glob(os.path.join(wd, "custom_rasterizer-*%s*.whl" % py))) if wd else []
+        for base in (hy, root):
+            cands += sorted(glob.glob(os.path.join(base, "**", "custom_rasterizer-*%s*.whl" % py), recursive=True))[:4]
+        for w in cands:
+            try:
+                _pip(["--no-deps", "--force-reinstall", w], None)
+            except Exception as e:
+                log("装 %s 没成：%s" % (w, e))
+                continue
+            if _import_ok("import torch, custom_rasterizer"):
+                r = True
+                break
+        if not r and shutil.which("nvcc") and shutil.which("cl"):
+            say(stage="setup", p=0.92, msg="在这台电脑上编译上色组件（要几分钟）")
+            try:
+                _pip(["--no-build-isolation", "--no-deps", os.path.join(root, "hy3dgen", "texgen", "custom_rasterizer")], index)
+                r = _import_ok("import torch, custom_rasterizer")
+            except Exception as e:
+                log("编译 custom_rasterizer 没成：%s" % e)
+    if not m:
+        d = _dr_dir(root)
+        pyds = sorted(glob.glob(os.path.join(wd, "mesh_processor*%s*" % py))) if wd else []
+        for f in pyds:
+            shutil.copy2(f, d)
+            if _import_ok("import mesh_processor", cwd=d):
+                m = True
+                break
+        if not m and shutil.which("cl"):
+            try:
+                _pip(["pybind11"], index)
+                subprocess.run([sys.executable, "setup.py", "build_ext", "--inplace"], cwd=d, check=True)
+                m = _import_ok("import mesh_processor", cwd=d)
+            except Exception as e:
+                log("编译 mesh_processor 没成：%s" % e)
+    if not (r and m):
+        raise RuntimeError("NO_TEXGEN：上色组件没装上（%s）。捞小智会从 GitHub 下编好的；下不来的话检查网络后再点「装 3D 引擎」"
+                           % "、".join(n for n, ok in (("custom_rasterizer", r), ("mesh_processor", m)) if not ok))
 
 
 def _edit_plus_ok():
@@ -100,6 +182,7 @@ def setup(hy):
         except Exception as e:
             raise RuntimeError(f"没下到 {whl}（你的 PyTorch {tv}、Python {py} 可能还没有对应的版本）：{e}")
         _pip([f], index)
+    _texgen(hy, index)
     say(stage="setup", p=1.0, msg="组件都装好了", done=True)
     return check(hy)
 

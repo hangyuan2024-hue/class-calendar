@@ -215,5 +215,33 @@ const ok = (m) => console.log("✓", m);
     await app.close();
     ok("分享到捞捞：要勾授权；存储里有了才算分享出去；别的电脑一键下载、校验、换上，声音一起换；老师自己的录音不跟着走；分享的人能撤回，管理员能下架；没加入捞捞的不行");
   }
+  // ---------- 上色组件：以前装好的（没有上色组件）做 3D 前先补装；做的时候报缺 custom_rasterizer：重装一次组件再做 ----------
+  {
+    const bd = fs.mkdtempSync(path.join(os.tmpdir(), "lg-avtex-")), R = [], envs = [], dls = [];
+    let failOnce = true;
+    const fac = () => ({ state: () => ({ busy: false }), cancel: () => true, run: async (rt, args, onMsg, env) => {
+      R.push(args[0]); envs.push(env || {});
+      const at = (k) => args[args.indexOf(k) + 1];
+      if (args[0] === "to3d") { if (failOnce) { failOnce = false; throw new Error("NO_TEXGEN：上色组件（custom_rasterizer）还没装"); } fs.writeFileSync(at("--out"), "raw"); }
+      if (args[0] === "build") fs.writeFileSync(path.join(at("--out"), "avatar.glb"), Buffer.concat([Buffer.from("glTF"), Buffer.alloc(100)]));
+      return { done: true };
+    } });
+    fs.mkdirSync(path.join(bd, "ai", "LaolaoAI-Hunyuan3D", "hy3dgen"), { recursive: true });
+    fs.mkdirSync(path.join(bd, "avatar"), { recursive: true });
+    fs.writeFileSync(path.join(bd, "avatar", "figure.png"), "png");
+    const T = AV.create({ base: () => bd, ai3dMod, ai3dFactory: fac, install,
+      fetch: async (u) => ({ ok: true, json: async () => ({ assets: [{ name: "custom_rasterizer-0.1-cp312-cp312-win_amd64.whl" }, { name: "mesh_processor.cp312-win_amd64.pyd" }, { name: "README.md" }] }) }),
+      download: async (urls, dest) => { dls.push(urls[urls.length - 1]); fs.writeFileSync(dest, "x"); } });
+    // 模拟「以前装好的」：只有 setupOk，没有 setupVer
+    const cf = path.join(bd, "avatar", "avatar.json"); let c0 = {}; try { c0 = JSON.parse(fs.readFileSync(cf, "utf8")); } catch (e) {}
+    fs.writeFileSync(cf, JSON.stringify({ ...c0, setupOk: 1, hyDir: path.join(bd, "ai", "LaolaoAI-Hunyuan3D") }));
+    let s0 = T.state(); assert.equal(s0.ready, false, "以前装的没有上色组件：不算装好");
+    const r = await T.build({}, () => {});
+    assert.deepEqual(R, ["setup", "to3d", "setup", "to3d", "build"], "先补装；做的时候还说缺：再装一次、再做：" + R);
+    assert.ok(envs[0].LAO3D_WHEEL_DIR && fs.existsSync(path.join(envs[0].LAO3D_WHEEL_DIR, "custom_rasterizer-0.1-cp312-cp312-win_amd64.whl")), "编好的上色组件下到本机、告诉 setup 在哪");
+    assert.ok(dls.length === 2 && dls.every((u) => /^https:\/\/github\.com\/hangyuan2024-hue\/class-calendar\/releases\/download\/hy3d-wheels\//.test(u)) && !dls.some((u) => /README/.test(u)), dls);
+    assert.ok(r.added && T.state().ready);
+    ok("上色组件：以前装好的先补装（GitHub 上编好的 custom_rasterizer / mesh_processor 下到本机再装）；做 3D 时还说缺就重装一次再做");
+  }
   console.log("捞小智的形象：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });
