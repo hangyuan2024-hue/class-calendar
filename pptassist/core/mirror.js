@@ -15,7 +15,8 @@ const tzRegion = () => { try { return new Date().getTimezoneOffset() === -480 ||
 const httpsOk = (u) => typeof u === "string" && /^https:\/\//.test(u);
 function sourcesOf(x, region) {
   const gh = Array.isArray(x.gh) && x.gh.length ? (x.gh.length === 1 ? x.gh[0] : { parts: x.gh }) : null;
-  const src = httpsOk(x.src) && x.src !== x.url ? x.src : null;
+  // 原始出处只给整合包（pkg）加：模型、插件自己有 Hugging Face 镜像 / GitHub 加速镜像当后备，原始地址插在前面反而先去试国内常常连不上的 huggingface.co
+  const src = x.pkg && httpsOk(x.src) && x.src !== x.url ? x.src : null;
   return (region === "global" ? [gh, src, x.url] : [x.url, gh, src]).filter(Boolean);
 }
 
