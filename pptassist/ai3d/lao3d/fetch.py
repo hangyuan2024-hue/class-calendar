@@ -153,6 +153,27 @@ def _sha(f):
 OK = ".laolao-ok"     # 下全了、核对过的子文件夹里放这个记号
 
 
+def _prune(files):
+    """官方仓库里同一份权重常放两种格式，只下用得上的那一份（上色模型能少下 4G 多）：
+      · X.ckpt 和 X.safetensors 都有：要 safetensors（造型模型用 use_safetensors=True 读）
+      · X.bin 和 X.safetensors 都有：要 bin（上色模型的 unet 是自己写的读法，写死读 diffusion_pytorch_model.bin；diffusers 只有 bin 也能读）
+      · 说明文件（README、.gitattributes、图片）不下"""
+    names = {f["path"] for f in files}
+    out = []
+    for f in files:
+        p = f["path"]
+        stem, ext = os.path.splitext(p)
+        base = os.path.basename(p)
+        if base in (".gitattributes",) or base.lower().startswith("readme") or ext.lower() in (".png", ".jpg", ".jpeg", ".gif", ".mp4"):
+            continue
+        if ext == ".ckpt" and stem + ".safetensors" in names:
+            continue
+        if ext == ".safetensors" and stem + ".bin" in names:
+            continue
+        out.append(f)
+    return out
+
+
 def _have(d):
     return os.path.isdir(d) and any(os.scandir(d))
 
@@ -177,6 +198,7 @@ def ensure(repo, subs, label, p0=0.05, p1=0.1):
             continue
         dest, part = os.path.join(root, sub), os.path.join(root, sub + ".part")
         files = _list(repo, sub, mirror)
+        files = _prune(files) if files else files
         if not files:
             if _have(dest):
                 log("拿不到 %s 的文件列表，先用本机已有的" % sub)
