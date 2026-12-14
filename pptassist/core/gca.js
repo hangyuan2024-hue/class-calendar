@@ -1,9 +1,13 @@
-// GCA v2.0 · 总调度（gca）：看（gca-see）→ 想（云端规划 gca-plan / 记忆 gca-mem）→ 做（本机眼手 gca-actor 看着截图点 / 手）
+// GCA v3.0 · 总调度（gca）：看（gca-see）→ 想（云端规划 gca-plan / 记忆 gca-mem）→ 做（本机眼手 gca-actor 看着截图点 / 手）
 //   → 等画面稳 → 再看 → 核对 → 对不上马上停、带着新清单重新规划。
 //   v2 的分工（v1 真机测试的根因：决定点哪里的云端看不到屏幕，只能照文字清单猜；本机 2B 没学过认界面，指错了也不知道）：
 //     云端只说「做什么」——一小段一小段的子任务（ui），写人话；本机眼手（专门认界面的 GUI-Owl-1.5）看着截图决定点哪、怎么点；
 //     做没做到以【系统状态】（系统媒体正在放什么、窗口标题）和屏幕上的字为准，云端说做完要给证据，本机核对证据，眼手说完成不算数。
 //   本机眼手没装好（或严谨模式）：退回 v1 的编号方式（云端按清单编号点，每一下都有据可查）。
+//   v3（env.planVision 在：接上了能看图的云端模型）：云端看得到画面——看的是本机重绘的草图（gca-sketch），不是真截图；
+//     规划按草图上的编号点（有字的按认字的框、图标按检测到的框，最准），草图上看得到却没编号的才交给眼手（只看那一小块）；
+//     每做一下，草图「前后两帧」并行交给云端监工（不挡着手），监工看到弹窗、走错页这类大问题就叫停，本机停下、带着积压的画面重新规划；
+//     撤不回的那一下（发送、付钱、删除）等监工看过最新一帧才做。
 //   防打转：同一个页面同一下做到第 3 次换办法、第 4 次停；连着 4 下画面一点没变停；每件事的规划次数、步数、时间都有上限。
 //   和执行无关的东西（屏幕怎么认、手怎么动、云端怎么问）全在 env 里，测试里换成假的；pc.js 里换成真驱动和真的手。
 "use strict";
@@ -18,8 +22,11 @@ const DETECT = require("./gca-detect");
 const DELTA = require("./gca-delta");
 const TXT = require("./sight-text");
 const ACTOR = require("./gca-actor");
+const SK = require("./gca-sketch");
+const VIDEO = require("./gca-video");
+const fs = require("fs"), path = require("path");
 
-const VERSION = "2.0.0";
+const VERSION = "3.0.0";
 // 撤不回的动作：目标上写着这些字，规划没标风险也当有风险（倒数，老师能拦）
 const RISKY_TXT = /发送|提交|付款|支付|删除|移除|退出登录|注销|清空|转账|购买|下单|确认订单|开通|续费|充值|订阅|开会员|升级会员/;
 const REVIEW_NAME = `另外给这件事起一个通用的名字（把这次具体的歌名、人名、要打的字换掉，比如「放一首歌」「给某人发消息」），并列出这次目标里会变的部分在步骤里出现的值：slots 例如 [{"name":"歌名","value":"稻香"}]。`;
@@ -91,7 +98,36 @@ function create(o = {}) {
     const hist = [], trace = [], tm = { plans: 0, planMs: 0, seeMs: 0, actMs: 0, settleMs: 0, groundMs: 0, eyeMs: 0, eyes: 0 };
     // 眼手模式：有本机看图模型、能截窗口、不是严谨模式（严谨模式每一下都要有据可查：只点清单上的字 / 控件编号）
     let actorOn = !!(vfg && env.shot && !strict && P.actor !== false), eyesBad = 0;
-    try { if (env.setMode) env.setMode({ actor: actorOn }); } catch (e) {}
+    const videoSeen = [];
+    // 看草图模式：接上了能看图的云端模型、不是严谨模式（严谨模式只给云端文字清单，每一下按编号点）
+    let visionOn = !!(env.planVision && !strict && P.vision !== false);
+    try { if (env.setMode) env.setMode({ actor: actorOn, vision: visionOn }); } catch (e) {}
+    // 草图：同一屏只画一次；占位编号一件事里共用（同一个手机号编号不变）；交给云端的每一张在本机留底（最近 50 张，老师可以翻看云端看到了什么）
+    const book = SK.codebook(), skCache = new WeakMap(); let lastSk = null, skSeq = 0;
+    const sketchOf = (S1) => { if (!visionOn || !S1 || !S1.img) return null; if (skCache.has(S1)) return skCache.get(S1); let sk = null; try { sk = SK.render(S1, S1.img, { goal, book, policy: task.privacy || P.privacy || "pii" }); tm.sketchMs = (tm.sketchMs || 0) + sk.ms; tm.sketches = (tm.sketches || 0) + 1; } catch (e) { sk = null; } skCache.set(S1, sk); return sk; };
+    const keepSk = (sk, tag) => { if (!o.workdir || !sk || P.keepSketch === false) return; try { const dir = path.join(o.workdir, "gca", "sketch"); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `${tid}-${String(++skSeq).padStart(3, "0")}-${tag}.png`), require("./raster").png(sk.im)); const all = fs.readdirSync(dir).filter((f) => f.endsWith(".png")).sort(); for (const f of all.slice(0, Math.max(0, all.length - 50))) fs.rmSync(path.join(dir, f), { force: true }); } catch (e) {} };
+    // ---- 云端监工：做一下、并行看一下，不挡着手 ----
+    //   同一时间只问一个；在问的时候又做了几下：攒着，问完接着把攒下的一起看（从最早的「之前」到最新的「之后」——读完积压的画面）
+    //   看出大问题：记下 W.stop，手在下一下之前停；撤不回的那一下先 gate()：等在路上的问完，再看一眼最新的一帧
+    const W = { busy: null, queued: null, stop: null, n: 0, lastAfter: null };
+    function watchRun(job) {
+      const skA = sketchOf(job.after), skB = sketchOf(job.before); if (!skA) return;
+      W.n++; W.lastAfter = job.after; const pk = SK.packet(skB, skA); keepSk(skA, "watch"); tm.watchImgs = (tm.watchImgs || 0) + pk.imgs.length;
+      const a0 = now();
+      W.busy = (async () => {
+        try { const t = await env.watch(PLAN.watchMsgs({ goal, said: job.said, effect: job.effect, next: job.next, facts }), pk.imgs); const j = PLAN.firstJson(t); if (j && j.stop && !W.stop) W.stop = { why: String(j.why || "").slice(0, 80), hint: String(j.hint || "").slice(0, 80), at: job.said }; }
+        catch (e) {}
+        finally { tm.watches = (tm.watches || 0) + 1; tm.watchMs = (tm.watchMs || 0) + (now() - a0); W.busy = null; if (W.queued && !W.stop) { const q = W.queued; W.queued = null; watchRun(q); } else W.queued = null; }
+      })();
+    }
+    const watch = (job) => { if (!visionOn || !env.watch || W.n >= (P.watchMax || 12)) return; if (W.busy) { W.queued = W.queued ? { ...job, before: W.queued.before, said: W.queued.said + "；" + job.said } : job; return; } watchRun(job); };
+    async function gate(S1, said) {
+      if (!visionOn || !env.watch) return null;
+      while (W.busy) await W.busy;
+      if (!W.stop && W.lastAfter !== S1) { const job = { before: W.lastAfter || S1, after: S1, said: "（马上要做撤不回的一下，先再看一眼）", effect: "", next: said }; W.n--; watchRun(job); while (W.busy) await W.busy; }
+      return W.stop;
+    }
+    const takeStop = () => { const x = W.stop; W.stop = null; W.queued = null; return x; };
     // 系统状态：系统媒体在放什么、前台窗口标题……（客观、不靠认字）；开始时记一份，做完拿来比
     const factsOf = async () => { if (!env.facts) return []; try { return ((await env.facts()) || []).map(String).filter(Boolean).slice(0, 6); } catch (e) { return []; } };
     const facts0 = await factsOf(); let facts = facts0;
@@ -110,8 +146,9 @@ function create(o = {}) {
     const app = () => (S && S.win && (S.win.app || S.win.title)) || task.scope || "";
     const page = () => (S ? S.text({ max: 120 }) : "");
     const end = (r) => {
-      r.ms = now() - t0; r.acts = hist; r.trace = traceT; r.ticks = steps; r.timing = { ...tm }; r.gca = { v: VERSION, mode: actorOn ? "actor" : "ids", replans, src, shadow: sh, ground: ground.stats() };
+      r.ms = now() - t0; r.acts = hist; r.trace = traceT; r.ticks = steps; r.timing = { ...tm }; r.gca = { v: VERSION, mode: visionOn ? "vision" : actorOn ? "actor" : "ids", replans, src, shadow: sh, ground: ground.stats(), watch: W.n };
       if (facts.length) r.facts = facts.slice();
+      if (videoSeen.length) r.video = { text: videoSeen.join("\n"), frames: tm.videoFrames || 0, calls: tm.videoCalls || 0 };
       total.steps += steps; if (r.ok) total.ok++;
       try { learn.outcome(!!r.ok); } catch (e) {}
       // 做成了：哪些步骤是必需的、适不适合下次照搬，交给云端复盘（后台做，不让用户等）；照记忆做成的不用复盘
@@ -153,7 +190,10 @@ function create(o = {}) {
       for (let k = 0; k < max; k++) {
         if (env.stopped && env.stopped()) return { res: fail("INTERRUPTED", env.stopWhy ? env.stopWhy() : "停下了") };
         if (now() - t0 > maxMs) return { res: fail("TIMEOUT", `做了 ${Math.round((now() - t0) / 1000)} 秒还没做完`) };
-        let img = null; try { img = await env.shot(); } catch (e) { img = null; }
+        // 规划说了「在编号几旁边」：眼手只看那一小块（图小，本机看图快几倍）
+        const nb = a.near != null && S.byId ? S.byId.get(a.near) : null;
+        const region = nb ? (() => { const cx = nb.box.x + nb.box.w / 2, cy = nb.box.y + nb.box.h / 2, w = Math.min(S.win.w, 640), h = Math.min(S.win.h, 320); const x = Math.max(S.win.x, Math.min(S.win.x + S.win.w - w, cx - w / 2)), y = Math.max(S.win.y, Math.min(S.win.y + S.win.h - h, cy - h / 2)); return { x, y, w, h }; })() : null;
+        let img = null; try { img = await env.shot(region); } catch (e) { img = null; }
         if (!img) { note = "截不到窗口，眼手看不见"; hist.push({ said, effect: "没做：截不到窗口" }); return { ok: false }; }
         const ea = now(); let txt = "";
         try { txt = String((await vfg([img], ACTOR.prompt({ task: a.task, history: uh, note: uNote }), { system: ACTOR.SYSTEM, temperature: 0, maxTokens: 400, gui: true, actor: true })) || ""); }
@@ -181,7 +221,7 @@ function create(o = {}) {
           return { ok: true };
         }
         if (++steps > P.steps) return { res: fail("TIMEOUT", `做了 ${steps - 1} 下还没做完`) };
-        const p = pr.at ? ACTOR.toScreen(pr.at, S.win) : null;
+        const p = pr.at ? ACTOR.toScreen(pr.at, region || S.win) : null;
         const el = p ? ACTOR.under(S, p) : null, place = p ? ACTOR.where(S, p) : "";
         const verb = pr.do === "click" ? (pr.double ? "双击" : pr.button === "right" ? "右键点" : "点") : pr.do === "hover" ? "把鼠标放到" : pr.do === "type" ? "打字" : pr.do === "keys" ? "按 " + pr.keys : pr.do === "scroll" ? (pr.dir === "up" ? "往上滚" : "往下滚") : "等一下";
         const said2 = `${verb}${p && pr.do !== "scroll" ? place : ""}${pr.do === "type" ? `（${[...pr.text].length} 个字）` : ""}`;
@@ -256,15 +296,21 @@ function create(o = {}) {
         // 没认出是哪条做法：把这个软件里记过的做法列给规划认（说法不同也能认出来）；这个软件一条都没有：别的软件里做过的给它参考
         const catalog = !m && !memBad ? mem.catalog(app()) : [], others = !m && !catalog.length ? mem.others(app()) : [];
         facts = await factsOf();
-        const req = { goal, done, screen: S.text({ strict }), history: hist, note, memory: m && !m.trusted ? m.text : "", routes, catalog, others, hovers: mem.hovers(app()), budget: P.budget, actor: actorOn, facts };
+        // 监工叫停过：把它看到的写进提醒（规划这一次看的草图从上一次规划的样子到现在，积压的变化一起看）
+        { const st = takeStop(); if (st) note = `监工叫停了：${st.why}${st.hint ? "（建议：" + st.hint + "）" : ""}${note ? "。" + note : ""}`; }
+        const sk = sketchOf(S), useV = !!sk;
+        const req = { goal, done, screen: useV ? SK.redact(S, sk.masked, { strict }) : S.text({ strict }), history: hist, note, memory: m && !m.trusted ? m.text : "", routes, catalog, others, hovers: mem.hovers(app()), budget: P.budget, actor: actorOn, vision: useV, facts };
         const msgs0 = PLAN.messages(req); tm.promptChars = (tm.promptChars || 0) + msgs0[1].content.length; tm.prompts = (tm.prompts || 0) + 1;
+        let imgs = null;
+        if (useV) { const pk = lastSk && lastSk !== sk ? SK.packet(lastSk, sk) : { imgs: [sk.url()], kind: "full" }; imgs = pk.imgs; lastSk = sk; keepSk(sk, "plan"); tm.imgs = (tm.imgs || 0) + imgs.length; }
+        const ask = useV ? (m0, po) => env.planVision(m0, imgs, po) : env.plan;
         // 影子：和云端同时问 2B（不等它、不用它的结果动手）
         let shadowP = null;
-        if (o.vlm && P.shadow && env.grab && !actorOn) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img, { bg: true }); })().catch(() => null);
+        if (o.vlm && P.shadow && env.grab && !actorOn && !visionOn) shadowP = (async () => { const img = await env.grab(); return learn.propose({ goal, screen: req.screen, history: hist }, S, img, { bg: true }); })().catch(() => null);
         // 边收边做：云端第一下动作写完整就先做（后面几下接着收），省掉等它写完的时间
         const a0 = now(); let text = "", buf = "", early = null, firstRes = null;
         const firstP = new Promise((r) => { firstRes = r; });
-        const fullP = Promise.resolve().then(() => env.plan(msgs0, P.stream ? { onDelta: (x) => { buf += String(x || ""); if (!early) { const f = PLAN.streamFirst(buf); if (f) { early = f; firstRes(f); } } } } : {}));
+        const fullP = Promise.resolve().then(() => ask(msgs0, P.stream ? { onDelta: (x) => { buf += String(x || ""); if (!early) { const f = PLAN.streamFirst(buf); if (f) { early = f; firstRes(f); } } } } : {}));
         fullP.catch(() => {});
         const won = await Promise.race([firstP.then((f) => ({ f })), fullP.then((t) => ({ t }), (e) => ({ e }))]);
         if (won.f) {
@@ -272,6 +318,8 @@ function create(o = {}) {
           plan = { status: "go", why: "", actions: [won.f], pending: fullP.then((t) => { tm.planMs += now() - a0; return t; }) };
           if (shadowP) shadowRec = shadowOf(shadowP, won.f, S);
         }
+        // 云端看图模型用不了（没接、没开通）：这件事剩下的退回只看文字清单
+        if (!plan && won.e && useV && (won.e.code === "NOEYES" || /没有能看图|NOEYES/.test(String(won.e.message || "")))) { visionOn = false; try { if (env.setMode) env.setMode({ actor: actorOn, vision: false }); } catch (x) {} note = "（云端看不了图，这次改用文字清单）"; tm.planMs += now() - a0; continue; }
         if (!plan) try { if (won.e) throw won.e; text = won.t; } catch (e) { tm.planMs += now() - a0; tm.plans++; replans++; if (++bad >= 3) return fail("NO_PLANNER", "云端规划连着出错：" + String(e.message || e).slice(0, 80)); note = "（上一次没问到）"; await sleep(400); continue; }
         if (!plan) {
         tm.planMs += now() - a0; chunkThink = now() - a0; tm.plans++; replans++; total.plans++;
@@ -300,7 +348,7 @@ function create(o = {}) {
         note = `你说做完了，可是做完的样子里的「${lack.join("」「")}」现在屏幕上没有：再看看，没做完就接着做`; continue;
       }
       // 眼手模式：说做完要给证据（屏幕上的编号，或者【系统状态】），本机核对证据真的在、而且不是开始时就有的
-      if (plan.status === "done" && actorOn && !plan.value) {
+      if (plan.status === "done" && (actorOn || visionOn) && !plan.value) {
         const ids = (plan.evidence || []).filter((x) => typeof x === "number"), sysCited = (plan.evidence || []).some((x) => typeof x === "string" && /系统/.test(x));
         const evEls = ids.map((id) => S.byId.get(id)).filter(Boolean), lost = ids.filter((id) => !S.byId.get(id));
         const sysChanged = facts.join("|") !== facts0.join("|");
@@ -339,10 +387,26 @@ function create(o = {}) {
         if (i >= plan.actions.length) break;
         const a = plan.actions[i], said = PLAN.say(a, planS);
         if (env.stopped && env.stopped()) return fail("INTERRUPTED", env.stopWhy ? env.stopWhy() : "停下了");
+        // 监工看出了大问题：这一下不做，停下来带着新草图重新规划
+        if (W.stop) { hist.push({ said, effect: "没做：监工叫停（" + W.stop.why + "）" }); aud("step", { n: steps, said, effect: "监工叫停", why: W.stop.why }); break; }
         if (++steps > P.steps) return fail("TIMEOUT", `做了 ${steps - 1} 下还没做完`);
         // 只读：打字、会提交的键、有风险的点击一律不做
         if (readonly && (a.do === "type" || (a.do === "keys" && !NAV.test(String(a.keys).replace(/\s+/g, ""))) || a.risky)) { steps--; note = `只读模式：「${said}」不能做，只能看、翻页、点开查看`; hist.push({ said, effect: "没做（只读）" }); aud("step", { n: steps, said, effect: "只读拦下" }); if (++roBad >= 3) return fail("READONLY", "规划一直要做只读模式不允许的事"); break; }
         if (a.do === "wait") { await sleep(a.ms); S = await see() || S; hist.push({ said, effect: "等了一下" }); continue; }
+        // 视频那一股：任务要看懂页面里在放的视频才开（送的是真画面，严谨模式不开；用了在结果里写明）
+        if (a.do === "watch_video") {
+          steps--;
+          if (strict || !env.frame || !env.lookVideo) { note = strict ? "严谨模式不看视频画面" : "这里看不了视频（没接能看图的云端模型）"; hist.push({ said, effect: "没看：" + note }); break; }
+          const va = now();
+          const tb = S.els.filter((e) => e.src !== "icon" && e.box).map((e) => ({ x: e.box.x - S.win.x, y: e.box.y - S.win.y, w: e.box.w, h: e.box.h }));
+          const v = await VIDEO.watch({ frame: env.frame, lookVideo: env.lookVideo, stopped: env.stopped }, { secs: a.secs, ask: a.ask, textBoxes: tb, now, sleep });
+          tm.videoMs = (tm.videoMs || 0) + (now() - va); tm.videoFrames = (tm.videoFrames || 0) + (v.frames || 0); tm.videoCalls = (tm.videoCalls || 0) + (v.calls || 0);
+          if (v.ok) videoSeen.push(v.text);
+          hist.push({ said, effect: v.ok ? "看到的（按时间）：\n" + v.text.slice(0, 600) : "没看成：" + v.why });
+          aud("video", { secs: a.secs, frames: v.frames || 0, calls: v.calls || 0, ok: !!v.ok });
+          S = (await see()) || S;
+          continue;
+        }
         // 防打转：同一个页面同一下
         // 「同一个页面」不按指纹死比（轮换的热搜词、广告、时钟会让指纹一直变）：字有 85% 一样就算同一页
         const tset = [...new Set(S.els.map((e) => e.text))];
@@ -403,6 +467,8 @@ function create(o = {}) {
           else if (g.ambiguous) why2 = `屏幕上有 ${g.ambiguous} 处一样的「${String(a.find).slice(0, 16)}」：严谨模式不替你挑，用 near 或编号说清是哪一处`;
           if (why2) { steps--; rec.n--; note = why2; hist.push({ said, effect: "没做（严谨模式）" }); aud("step", { n: steps, said, effect: "严谨模式拦下", basis: g.basis }); if (++roBad >= 3) return fail("UNSURE", why2); break; }
         }
+        // 撤不回的那一下：等监工把在路上的看完、再看一眼最新一帧；它说有问题就不做
+        if ((risky || (a.do === "keys" && a.risky)) && visionOn && env.watch) { const st = await gate(S, said); if (st) { steps--; hist.push({ said, effect: "没做：监工叫停（" + st.why + "）" }); aud("step", { n: steps, said, effect: "撤不回的一下被监工拦下", why: st.why }); break; } }
         // 严谨模式：动手之前把要点的那一块存成小图（审计里记着当时凭什么点这里）
         let evid; if (strict && g && g.el && env.evidence) { try { evid = await env.evidence(g.el.box); } catch (e) {} }
         // 做
@@ -454,6 +520,8 @@ function create(o = {}) {
         aud("step", { n: steps, said, effect: eff.slice(0, 160), from, how: g ? g.how : "", basis: g ? g.basis : undefined, target: g && g.el ? String(g.el.text || "").slice(0, 40) : undefined, risky: risky || undefined, evidence: evid, miss: miss.length ? miss.join("，").slice(0, 120) : undefined });
         traceT.push({ n: steps, said, effect: eff.slice(0, 80), from, thinkMs: i === 0 ? chunkThink : 0, actMs: aMs, settleMs: sMs, seeMs, groundMs: needPt ? gMs || 0 : 0, how: g ? g.how : "", settleTimedOut: !!st.timedOut, miss: miss.length ? miss.join("，").slice(0, 60) : "" });
         if (env.onStep) try { env.onStep({ n: steps, said, effect: eff, from, miss, how: g ? g.how : "" }); } catch (e) {}
+        // 监工：这一下的前后两帧交给云端并行看（不等它）；最后一下不用（马上要重新规划，规划自己会看）
+        if (!miss.length && (i + 1 < plan.actions.length || plan.pending)) { const nx2 = plan.actions[i + 1]; watch({ before: S, after: S2, said, effect: eff.slice(0, 80), next: nx2 ? PLAN.say(nx2, planS) : "" }); }
         S = S2;
         noChange = moved ? 0 : noChange + 1;
         if (noChange >= 4) return fail("NO_PROGRESS", "连着 4 下画面一点没变");

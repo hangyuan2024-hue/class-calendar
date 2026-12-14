@@ -2126,6 +2126,9 @@ function create(o = {}) {
   //   想：云端大模型读文字清单规划 1～5 下（截图不出这台电脑）；本机 2B 只在没字的图标上指位置，旁边影子跟着学
   //   做：照旧走手（意图层亮出来、老师随时接手、有风险的倒数）；做完等画面稳、再认一遍、核对预期
   let gcaPlan = o.plan || null, gcaInst = null, gcaVlm = null;
+  const gcaVote = require("./gca-vote").create();
+  // v3：云端看草图规划、并行监工（宿主给：能看图的云端模型）；o.gcaVision === false 关掉（只给云端文字清单）
+  let gcaSee = o.planVision || null, gcaWatch = o.watch || null, gcaVideo = o.lookVideo || null;
   const deltaStat = { full: 0, part: 0, skip: 0 };
   const gcaOn = () => { if (o.gca === false || !gcaPlan || !(drv && drv.ocr)) return false; try { return gcaPlan.ok ? !!gcaPlan.ok() : true; } catch (e) { return false; } };
   function gcaOf() {
@@ -2138,7 +2141,7 @@ function create(o = {}) {
     let target = null, scrWH = null, lastKey = "", lastS = null, uiaBad = 0, pend = null, lastRaw = null, lastBase = null, lastGen = -1;
     // mode.actor：本机眼手在做（它看截图认图标，就不再让 2B 在后台给图标起名，省得抢显卡）
     // autoK：认字放大倍数按屏幕上字的实际高度定（高分屏上字本来就大，不放大，认一遍省一半时间）
-    let mode = { actor: false }, autoK = null;
+    let mode = { actor: false, vision: false }, autoK = null;
     const self = (w) => !!(w && (w.self || /捞小智|捞捞/.test(String(w.title || "")) && /electron|捞/i.test(String(w.app || ""))));
     const match = (w) => { const k = String(scope || "").toLowerCase(); return !!k && (String(w.title || "") + " " + String(w.app || "")).toLowerCase().includes(k); };
     const pxOf = (w) => { const S2 = scrWH || { w: 1920, h: 1080 }; return w.w != null && w.fw == null ? w : { x: (w.fx || 0) * S2.w, y: (w.fy || 0) * S2.h, w: (w.fw || 1) * S2.w, h: (w.fh || 1) * S2.h }; };
@@ -2221,8 +2224,13 @@ function create(o = {}) {
         // 没字的图标：找出来、新的问 2B 一句是什么（按样子记住，同一个图标不再问）
         const G0 = gcaOf(), P0 = G0.learn.params();
         lastBase = S2; lastGen = G0.icons.gen();
-        if (P0.icons && im && !mode.actor) { try { S2 = await G0.icons.add(S2, im, GCA.SEE, { ask: P0.iconAsk, detector: G0.detector }); } catch (e) { log("GCA 找图标出错：" + e.message); } }
+        // 图标：看草图的时候也要找（标上编号，云端看着样子按编号点），只是不问 2B 起名字（云端自己看）；眼手模式不找（眼手自己看图）
+        if ((P0.icons || mode.vision) && im && (!mode.actor || mode.vision)) { try { S2 = await G0.icons.add(S2, im, GCA.SEE, { ask: mode.vision ? 0 : P0.iconAsk, detector: G0.detector }); } catch (e) { log("GCA 找图标出错：" + e.message); } }
         if (mask.length) { const M = mask.map((m) => ({ x: m.x * scr().w, y: m.y * scr().h, w: m.w * scr().w, h: m.h * scr().h })); const keep = S2.els.filter((e) => !M.some((m) => e.box.x + e.box.w / 2 >= m.x && e.box.x + e.box.w / 2 <= m.x + m.w && e.box.y + e.box.h / 2 >= m.y && e.box.y + e.box.h / 2 <= m.y + m.h)); if (keep.length !== S2.els.length) { S2.els = keep; S2.byId = new Map(keep.map((e) => [e.id, e])); for (const z of Object.keys(S2.rows)) S2.rows[z] = S2.rows[z].map((r) => ({ ...r, els: r.els.filter((e) => keep.includes(e)) })).filter((r) => r.els.length); } }
+        // 窗口这一块的真截图跟着这一屏走：草图从它重绘（只在本机；交给云端的只有草图）
+        if (cur) Object.defineProperty(S2, "img", { value: cur, enumerable: false, configurable: true });
+        // 多帧投票：同一块像素没变、这次认出来的字和前几次不一样 → 按多数定，定不下来标不确定（gca-vote）
+        if (cur) try { gcaVote.apply(S2, String((target && (target.id || target.title)) || "")); } catch (e) {}
         lastKey = key; lastS = S2;
         try { flow({ k: "gca-see", n: S2.els.length, lists: S2.lists.length, win: String(T.title || "").slice(0, 30) }); } catch (e) {}
         return S2;
@@ -2254,11 +2262,20 @@ function create(o = {}) {
       },
       plan: async (msgs, po) => { busy("想下一步（云端规划）"); return String((await gcaPlan(msgs, po)) || ""); },
       setMode: (m) => { mode = { ...mode, ...(m || {}) }; },
+      // v3：云端看草图规划 + 并行监工（草图是本机重绘的，真截图不出这台电脑）
+      ...(gcaSee && o.gcaVision !== false && (!gcaSee.ok || gcaSee.ok()) ? {
+        planVision: async (msgs, imgs, po) => { busy("想下一步（云端看草图）"); return String((await gcaSee(msgs, imgs, po || {})) || ""); },
+        ...(gcaWatch ? { watch: async (msgs, imgs) => String((await gcaWatch(msgs, imgs)) || "") } : {}),
+        // 视频那一股：窗口那块的一帧（只在本机）；看懂由云端看图模型（任务要看视频时才用）
+        ...(gcaVideo ? { frame: async () => { if (!target) await pick(); if (!target) return null; const im = await grab(); if (!im) return null; const x0 = Math.max(0, Math.round(target.x)), y0 = Math.max(0, Math.round(target.y)); return RASTER.crop(im, x0, y0, Math.min(im.w - x0, Math.round(target.w)), Math.min(im.h - y0, Math.round(target.h))); }, lookVideo: async (imgs, prompt) => { busy("看视频（云端看图）"); return String((await gcaVideo(imgs, prompt)) || ""); } } : {}),
+      } : {}),
       // 本机眼手看的：锁定窗口那一块的截图（只在本机；交给本机看图引擎，不出这台电脑）
-      ...(o.gcaActor !== false ? { shot: async () => {
+      ...(o.gcaActor !== false ? { shot: async (region) => {
         if (!target) await pick(); if (!target) return null;
         const im = await grab(); if (!im) return null;
-        const x0 = Math.max(0, Math.round(target.x)), y0 = Math.max(0, Math.round(target.y)), w = Math.min(im.w - x0, Math.round(target.w)), h = Math.min(im.h - y0, Math.round(target.h));
+        // region：只看窗口里的一小块（规划说了「在编号几旁边」），图小、本机看图快几倍
+        const T0 = region || target;
+        const x0 = Math.max(0, Math.round(T0.x)), y0 = Math.max(0, Math.round(T0.y)), w = Math.min(im.w - x0, Math.round(T0.w)), h = Math.min(im.h - y0, Math.round(T0.h));
         if (w < 8 || h < 8) return null;
         const c = RASTER.crop(im, x0, y0, w, h);
         return (drv && drv.encode && drv.encode(c)) || RASTER.toDataUrl(c);
@@ -2410,6 +2427,26 @@ function create(o = {}) {
     const S2 = res.summary;
     return { ok: true, summary: S2, file: path.join(dir, `报告-${stamp}.md`), forModel: `离线测试「${name}」跑了 ${S2.repeat} 遍：做成 ${S2.success} 遍，误报完成 ${S2.falseDone} 遍，平均做错 ${S2.wrongAvg} 下，平均问云端 ${S2.plansAvg} 次，一遍平均 ${(S2.msAvg / 1000).toFixed(1)} 秒${S2.valueOk != null ? `，读出的结果对 ${S2.valueOk} 遍` : ""}。报告在 ${path.join(dir, "报告-" + stamp + ".md")}` };
   }
+  // 同一批录像几种规划后端并排比：文字清单 / 看草图（逐步调看图模型 + 并行监工）/ 实时流式（宿主给了 o.realtime 才有）
+  async function benchCompare(a) {
+    const names = (a.name ? String(a.name).split(/[,，、\s]+/) : []).map(benchName).filter(Boolean);
+    let all = []; try { all = fs.readdirSync(benchDir()).filter((n) => fs.existsSync(path.join(benchDir(), n, "case.json"))); } catch (e) {}
+    const pick2 = names.length ? names : all;
+    const cases = []; for (const n of pick2) { try { cases.push(BENCH.load(path.join(benchDir(), n))); } catch (e) {} }
+    if (!cases.length) return { ok: false, why: "没有录像可比（先用 action=record 录几条）" };
+    if (!gcaPlan || (gcaPlan.ok && !gcaPlan.ok())) return { ok: false, why: "要用云端规划，云端现在没开" };
+    const B = { "文字清单": { plan: (m, po) => gcaPlan(m, po), params: { vision: false } } };
+    if (gcaSee && (!gcaSee.ok || gcaSee.ok())) B["看草图（逐步）"] = { plan: (m, po) => gcaPlan(m, po), planVision: gcaSee, watch: gcaWatch || undefined };
+    let rt = null; if (o.realtime) { try { rt = o.realtime(); B["实时流式"] = { plan: (m, po) => gcaPlan(m, po), planVision: rt.planVision, watch: rt.watch }; } catch (e) { rt = null; } }
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gca-cmp-"));
+    let k = 0;
+    const res = await BENCH.compare(cases, B, { repeat: a.repeat || 2, now, log: (kk, d) => note("bench-" + kk, d), makeGca: () => GCA.create({ workdir: path.join(tmpRoot, String(++k)), vlm: vlmCall || null, encode: (im) => (drv && drv.encode ? drv.encode(im) : null), now }) });
+    try { if (rt) rt.close(); } catch (e) {}
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) {}
+    const md = BENCH.compareReport(res), stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15), file = path.join(benchDir(), `对比-${stamp}.md`);
+    try { fs.writeFileSync(file, md); } catch (e) {}
+    return { ok: true, best: res.best, rows: res.rows.map(({ per, ...x }) => x), file, forModel: md };
+  }
   function benchList() {
     let names = []; try { names = fs.readdirSync(benchDir()).filter((n) => fs.existsSync(path.join(benchDir(), n, "case.json"))); } catch (e) {}
     const items = names.map((n) => { try { const c = BENCH.load(path.join(benchDir(), n)); const reps = fs.readdirSync(path.join(benchDir(), n)).filter((f) => /^报告-.*\.json$/.test(f)).sort(); let last = null; if (reps.length) { try { last = JSON.parse(fs.readFileSync(path.join(benchDir(), n, reps[reps.length - 1]), "utf8")).summary; } catch (e) {} } return { name: n, goal: c.goal, steps: c.steps.length, last: last ? `${last.success}/${last.repeat} 做成，误报完成 ${last.falseDone}` : "还没跑过" }; } catch (e) { return { name: n, broken: true }; } });
@@ -2449,10 +2486,11 @@ function create(o = {}) {
       out.trace = tr.slice(-30).map((x) => ({ n: x.n, said: x.said, effect: x.effect + (x.miss ? "（不符：" + x.miss + "）" : ""), thinkMs: x.thinkMs, actMs: x.actMs, settleMs: x.settleMs,
         settleWhy: [x.settleTimedOut ? "画面一直在动，等满了" : "", "再认屏幕 " + sec(x.seeMs) + " 秒", x.groundMs > 50 ? "定位 " + sec(x.groundMs) + " 秒" : "", x.from === "memory" ? "照记忆" : x.from === "local" ? "本机 2B 出的" : x.from === "eyes" ? "本机眼手看着截图出的（想 " + sec(x.thinkMs) + " 秒）" : "", x.how ? "（" + x.how + "）" : ""].filter(Boolean).join(" · ") }));
       out.timing = { prepMs: 0, text: `GCA ${r.ok ? "做成了" : "没做成"}：${tr.length} 下，共 ${sec(r.ms)} 秒 ｜ 问云端 ${T.plans || 0} 次 ${sec((T.planMs || 0) + (T.firstMs || 0))} 秒${T.firstMs ? "（边收边做，出第一下平均 " + sec(T.firstMs / Math.max(1, T.plans)) + " 秒）" : ""} ｜ 认屏幕 ${sec(T.seeMs)} 秒 ｜ 本机 2B ${fg} 次 ${sec(fgMs)} 秒${bg ? "（后台另有 " + bg + " 次 " + sec(bgMs) + " 秒）" : ""} ｜ 等画面 ${sec(T.settleMs)} 秒 ｜ 手 ${sec(T.actMs)} 秒`,
-        foot: `${r.gca && r.gca.mode === "actor" ? `本机眼手看图出手 ${T.eyes || 0} 次 ${sec(T.eyeMs)} 秒 · ` : ""}交给云端的话平均 ${T.prompts ? Math.round(T.promptChars / T.prompts) : 0} 字 · 认字：整窗 ${D.full - d0.full} 次、只认变了的 ${D.part - d0.part} 次、没变跳过 ${D.skip - d0.skip} 次 · 来源：云端 ${r.gca ? r.gca.src.cloud : 0} 块、记忆 ${r.gca ? r.gca.src.memory : 0} 块` };
+        foot: `${r.gca && r.gca.mode === "vision" ? `云端看草图：规划送了 ${T.imgs || 0} 张、监工看了 ${T.watches || 0} 次（并行，${sec(T.watchMs)} 秒，不占手的时间）、本机画草图 ${T.sketches || 0} 张 ${sec(T.sketchMs)} 秒 · ` : ""}${T.eyes ? `本机眼手看图出手 ${T.eyes} 次 ${sec(T.eyeMs)} 秒 · ` : ""}交给云端的话平均 ${T.prompts ? Math.round(T.promptChars / T.prompts) : 0} 字 · 认字：整窗 ${D.full - d0.full} 次、只认变了的 ${D.part - d0.part} 次、没变跳过 ${D.skip - d0.skip} 次 · 来源：云端 ${r.gca ? r.gca.src.cloud : 0} 块、记忆 ${r.gca ? r.gca.src.memory : 0} 块` };
     } catch (e) { log("GCA 耗时表出错：" + e.message); }
     if (r.ok && r.goalMet) out.forModel = (r.goalMet === "planner" ? "做完了（看屏幕判断的：" + String(r.why || "").slice(0, 80) + "）。" : r.goalMet === "screen" ? "做完了：做完的样子里写的字都出现了。" : "做完了。") + out.forModel.replace(/^做完了[^\n]*/, "");
     // 核实过的事实（系统状态、证据）原样交给外面的模型：回老师的话只能照这些说，不能自己编原因、编结果
+    if (r.video) { out.video = r.video; out.forModel += `\n这次看了页面里在放的视频（${r.video.frames} 帧真画面交给了云端看图模型）：\n` + r.video.text.slice(0, 800); }
     if (r.facts && r.facts.length) { out.facts = r.facts; out.forModel += "\n系统状态（做完时查的，客观可靠）：" + r.facts.join("；"); }
     if (r.ok && r.evidence && r.evidence.length && !r.verified) out.forModel += "\n证据（屏幕上的字）：" + r.evidence.map((t) => "「" + t + "」").join("");
     out.forModel += "\n（回老师时只照上面这些说：做了什么、系统状态和屏幕显示什么。没写到的原因不要猜）";
@@ -2887,6 +2925,10 @@ function create(o = {}) {
   function tools(x = {}) {
     if (x.vlm) vlmCall = x.vlm;
     if (x.plan) gcaPlan = x.plan;
+    if (x.planVision) gcaSee = x.planVision;
+    if (x.watch) gcaWatch = x.watch;
+    if (x.lookVideo) gcaVideo = x.lookVideo;
+    if (x.realtime) o.realtime = x.realtime;
     if (x.vlmProfile) vlmProfile = x.vlmProfile;
     if (x.vlmWarm) vlmWarm = x.vlmWarm;
     const permit = x.permit || o.permit, auto = !!x.auto, look = x.look || o.look;
@@ -3415,14 +3457,29 @@ function create(o = {}) {
         { name: "pc_speed", desc: "调手的快慢：fast 快（意图在屏幕上只闪一下就做）、normal 正常（默认：每一步先亮约 0.2 秒再做）、slow 慢（演示、教学用：每一步先亮 0.6 秒以上，看得清清楚楚）", params: { speed: { type: "string", enum: ["fast", "normal", "slow"] } }, req: ["speed"],
           say: (a) => ({ fast: "手快一点", slow: "手慢一点（演示）", normal: "手正常速度" }[a.speed] || "调快慢"),
           run: async (a) => { if (!hand.setSpeed(a.speed)) throw new Error("speed 写 fast、normal 或 slow"); return { ok: true, speed: a.speed, note: { fast: "以后每一步意图只闪一下就做", normal: "每一步先亮约 0.2 秒再做", slow: "每一步先亮 0.6 秒以上再做，适合演示" }[a.speed] }; } },
-        { name: "pc_bench", desc: "GCA 离线测试台（不碰真软件、不用当场试）：action=record 开始录老师亲手做一遍（goal 这件事是什么、scope 哪个软件、done_condition 做完的样子、value 要读出的正确结果，可不写）；action=stop 停止录制；action=run 让 GCA 对着录像跑 repeat 遍（默认 3），出报告（做成几遍、误报完成几遍、做错几下、多少秒、结果对不对），strict/readonly 用严谨 / 只读模式跑；action=list 列出录像；action=delete 删掉 name（all=true 全删）。录像只存本机",
+        { name: "film_analyze", desc: "影片动作分析：给一段本机视频（file 路径；from 从第几秒、secs 看多少秒，默认 60，最多 600；ask 老师关心什么），说清楚每个镜头里谁在什么时候做了什么身体动作，带时间码。人只按出场顺序叫角色A、B…；只描述动作和位置变化，不认人、不判断情绪 / 意图 / 是否说谎。真画面不出本机：送云端的是重画的骨架草图（火柴人 + 没有五官的圆头 + 色块背景），strict=true 时完全不问云端、只出本机认出的动作",
+          params: { file: STR, from: { type: "number" }, secs: { type: "number" }, ask: STR, strict: { type: "boolean" } }, req: ["file"],
+          say: () => "分析视频里的动作",
+          run: async (a) => {
+            const FILM = require("./gca-film"), f = String(a.file || "");
+            if (!f || !fs.existsSync(f)) return { ok: false, why: "找不到这个视频文件" };
+            const poseModel = o.poseModel || (o.modelsDir ? path.join(o.modelsDir, "rtmo-s.onnx") : null);
+            if (!poseModel || !fs.existsSync(poseModel)) return { ok: false, why: "还没有人体姿态模型（rtmo-s.onnx），先在模型管理里下载" };
+            try {
+              const r = await FILM.analyze(f, { from: +a.from || 0, secs: Math.min(600, +a.secs || 60), ask: a.ask ? String(a.ask).slice(0, 80) : "", poseModel, gpuLock: o.gpuLock, strict: !!a.strict, look: gcaVideo && (!gcaVideo.ok || gcaVideo.ok()) ? (imgs, prompt) => gcaVideo(imgs, prompt) : null });
+              note("film", { secs: r.seconds, shots: r.shots, people: r.people.length, calls: r.calls, ms: r.ms });
+              return { ok: true, shots: r.shots, people: r.people, forModel: r.text + (r.calls ? `\n（送云端的是 ${r.sketches.length} 张骨架草图，没有真画面）` : "\n（没问云端，只是本机认出的动作）") + "\n只照上面这些说，不要补充身份、情绪或意图。" };
+            } catch (e) { return { ok: false, why: e.code === "NOPOSE" ? "人体姿态模型用不了：" + e.message : "视频读不了：" + e.message }; }
+          } },
+        { name: "pc_bench", desc: "GCA 离线测试台（不碰真软件、不用当场试）：action=record 开始录老师亲手做一遍（goal 这件事是什么、scope 哪个软件、done_condition 做完的样子、value 要读出的正确结果，可不写）；action=stop 停止录制；action=run 让 GCA 对着录像跑 repeat 遍（默认 3），出报告（做成几遍、误报完成几遍、做错几下、多少秒、结果对不对），strict/readonly 用严谨 / 只读模式跑；action=compare 同一批录像（name 可写几个，不写 = 全部）用几种规划后端并排跑（文字清单 / 看草图逐步 / 实时流式），比做成、误报完成、问几次、送几张图、多快、多少钱；action=list 列出录像；action=delete 删掉 name（all=true 全删）。录像只存本机",
           params: { action: STR, name: STR, goal: STR, scope: STR, done_condition: STR, value: STR, repeat: { type: "number" }, strict: { type: "boolean" }, readonly: { type: "boolean" }, all: { type: "boolean" } }, req: ["action"],
-          say: (a) => ({ record: "开始录离线测试", stop: "停止录制", run: "跑离线测试", list: "看离线测试录像", delete: "删离线测试录像" })[String(a.action)] || "离线测试台",
+          say: (a) => ({ record: "开始录离线测试", stop: "停止录制", run: "跑离线测试", compare: "比几种规划后端", list: "看离线测试录像", delete: "删离线测试录像" })[String(a.action)] || "离线测试台",
           run: async (a) => {
             const act = String(a.action || "").toLowerCase();
             if (act === "record") { if (!benchRec) await need(`录下你接下来在「${a.scope || "最前面的窗口"}」里的每一步（画面和你点的位置，只存在本机，随时可删）`); return benchRecord(a); }
             if (act === "stop") return benchStop(a);
             if (act === "run") return benchRun(a);
+            if (act === "compare") return benchCompare(a);
             if (act === "list") return benchList();
             if (act === "delete") return benchDelete(a);
             return { ok: false, why: "action 是 record / stop / run / list / delete 之一" };

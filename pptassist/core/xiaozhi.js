@@ -483,7 +483,29 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   const brainWarmUp = o.pcBrain && o.pcBrain.warm ? o.pcBrain.warm : o.llm && o.llm.eyesWarm ? () => (o.llm.eyesReady && !o.llm.eyesReady() ? null : o.llm.eyesWarm()) : null;
   // GCA v1.0 的规划：云端大模型只读本机认出来的文字清单（截图不出这台电脑）；云端没开就走原来的路线（ok() 说不能用）
   const pcPlan = Object.assign(async (msgs, po = {}) => { const m = rcloud(); if (!m) throw new Error("云端没开"); const r = await o.llm.chat(msgs, { model: m, think: false, temperature: 0.1, maxTokens: 900, ...(po.onDelta ? { onDelta: po.onDelta } : {}) }); return (r && r.content) || ""; }, { ok: () => o.pcGca !== false && !!rcloud() });
-  const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look: o.pcVision === true ? look : null, vlm: brainCall, vlmProfile: brainProfile, vlmWarm: brainWarmUp, plan: pcPlan }) : [];   // 老的找东西不再问看图模型（o.pcVision 才给）
+  // GCA v3：云端看草图（本机重绘的、去标识的草图，不是真截图）规划 + 并行监工：用接好的云端看图模型（GLM-4.6V 这类，cloud.eyesList 里的第一个能用的）
+  //   没接看图模型 / o.pcSketch === false：ok() 说不能用，GCA 照旧只给云端文字清单
+  const cl = () => (o.llm && o.llm.cloud) || null;
+  const eyesOk = () => { try { const c = cl(); return o.pcSketch !== false && !!(c && c.eyesList && c.eyesList().length); } catch (e) { return false; } };
+  const visionChat = async (msgs, imgs, po = {}, maxTokens = 900) => {
+    const c = cl(); const list = c && c.eyesList ? c.eyesList() : [];
+    if (!list.length) throw Object.assign(new Error("没有能看图的云端模型"), { code: "NOEYES" });
+    // 图放在最后一条（用户）消息前面；系统提示原样
+    const m2 = msgs.map((m, i) => (i === msgs.length - 1 && imgs && imgs.length ? { ...m, content: [...imgs.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: String(m.content) }] } : m));
+    let last;
+    for (const v of list.slice(0, 2)) {
+      try { const r = await c.chat(m2, { model: v, think: false, temperature: 0.1, maxTokens, ...(po.onDelta ? { onDelta: po.onDelta } : {}) }); if (r && r.content) return r.content; }
+      catch (e) { last = e; }
+    }
+    throw last || new Error("云端看草图没成功");
+  };
+  const pcSee = Object.assign((msgs, imgs, po) => visionChat(msgs, imgs, po, 900), { ok: () => eyesOk() && o.pcGca !== false && !!rcloud() });
+  const pcWatch = (msgs, imgs) => visionChat(msgs, imgs, {}, 120);
+  const pcVideo = (imgs, prompt) => visionChat([{ role: "user", content: prompt }], imgs, {}, 200);
+  // 实时流式模型（只在离线测试台上和逐步调用并排比）：宿主配了 o.pcRealtime = { url, headers, model } 才有（地址可以指向自家服务器的中转，Key 不进客户端）
+  const jpegOf = (u) => { try { const { nativeImage } = require("electron"); const im = nativeImage.createFromDataURL(u); return im.isEmpty() ? null : im.toJPEG(80).toString("base64"); } catch (e) { return null; } };
+  const pcRealtime = o.pcRealtime && o.pcRealtime.url ? () => require("./gca-realtime").create({ ...o.pcRealtime, toJpeg: jpegOf }) : null;
+  const pcAll = o.pc ? o.pc.tools({ permit: o.permit, auto: !!o.permitAuto, look: o.pcVision === true ? look : null, vlm: brainCall, vlmProfile: brainProfile, vlmWarm: brainWarmUp, plan: pcPlan, planVision: pcSee, watch: pcWatch, lookVideo: pcVideo, ...(pcRealtime ? { realtime: pcRealtime } : {}) }) : [];   // 老的找东西不再问看图模型（o.pcVision 才给）
   const pcTools = pcAll.filter((t) => t.name.startsWith("pc_")), cmdTools = pcAll.filter((t) => !t.name.startsWith("pc_"));
   // 和模型打交道的只有 pc_task：模型派任务（goal / scope / done_condition），本机（世界引擎 + 本机小模型 + 手）30 毫秒一拍看着做；pc_click、pc_find 这些是本机自己的手眼，模型不直接用
   //   另外几个是老师直接交代的事（不是一步一步点）：盯着微信发文件、快慢、看学会了什么、电脑卡了查一查

@@ -18,6 +18,7 @@
 //   · opt.scale（1.25 / 1.5，屏幕缩放）、opt.screen { w, h }（屏幕多大）、opt.winSize { w, h }（窗口多大）：界面照 100% 画，
 //     再像真软件那样换算——靠左 / 靠上的跟着左上角，靠右 / 靠下的跟着右下角，横跨的面板跟着拉宽，字和图标按比例放大
 //   · opt.settingsIn="info"：微信「改版」了——≡ 菜单里没有「设置」了，挪到了右上角 ⋯（聊天信息）那一栏的最下面
+//   · opt.promo：搜索框里打完字冒出「限时特惠」弹窗（罩住主区，× / Esc 关）
 //   · opt.adPopup：一打开就弹一个开屏广告，右上角「跳过 3」倒数；点跳过关掉，点广告本身进「会员活动页」
 "use strict";
 const R = require("../core/raster");
@@ -209,7 +210,7 @@ function create(opt = {}) {
       add({ kind: "text", text: "新歌首发 抢先听", x: qx + 120, y: qy + 236, size: 20, color: [255, 255, 255], click: goAd });
       add({ kind: "text", text: left ? "跳过 " + left : "跳过", x: qx + pw - 74, y: qy + 14, size: 14, color: [240, 240, 240], click: () => later(() => { st.adPop = false; st.adSkipped = (st.adSkipped || 0) + 1; }) });
     }
-    if (st.modal && st.page !== "results") st.modal = null;
+    if (st.modal && st.page !== "results" && !st.modal.any) st.modal = null;
     if (st.modal) {
       const sx = WIN.x + 180, sy = WIN.y + 60, sw = WIN.w - 180, sh = by - sy;
       const block = () => { st.blockedClicks++; };
@@ -425,6 +426,8 @@ function create(opt = {}) {
     const cur = WECHAT ? (st.focusIn === "search" ? st.wsearch : st.inputText) : st.search;
     const nv = f(st.sel ? "" : cur); st.sel = false;
     if (WECHAT) { if (st.focusIn === "search") { st.wsearch = nv.slice(0, 20); st.listScroll = 0; } else st.inputText = nv; } else st.search = nv.slice(0, 30);
+    // opt.promo：打完字冒出一个「限时特惠」弹窗（盖住主区，罩子底下点了没用；× 或 Esc 关，点「立即开通」进会员页）——测云端监工能不能半路叫停
+    if (opt.promo && !WECHAT && !st.promoShown && nv) { st.promoShown = true; later(() => { st.modal = { title: "限时特惠", sub: "开通豪华绿钻立享8折", btn: "立即开通", any: true }; st.modals++; }, 40); }
   }
   function key(vk) {
     if (NOTEPAD) {   // 记事本：回车换行、退格、Ctrl+V 贴字（点进正文区以后才有用）

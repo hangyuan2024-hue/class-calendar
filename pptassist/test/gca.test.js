@@ -668,6 +668,233 @@ async function rest() {
     assert.ok(r.gca && r.gca.mode === "ids" && eyes.seen.calls === 0, "严谨模式不用眼手（每一下都要按清单编号、有据可查）");
     ok("眼手用不了（看图模型没装好）、回答连着 3 次看不懂：当场退回编号方式（原话带给规划）；严谨模式不用眼手");
   }
+  {
+    // ---------- v3 素描层：真截图重绘成草图（界面字原样、敏感字占位、照片换色块、标编号），只传变化区 ----------
+    const SK = require("../core/gca-sketch"), RS = require("../core/raster");
+    const win = { x: 0, y: 0, w: 800, h: 600, title: "t" }, scr = { w: 800, h: 600 };
+    const im = RS.make(800, 600, [245, 245, 245]);
+    // 一块「照片」（杂色）、一行手机号、一行界面字
+    let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    for (let y = 300; y < 460; y++) for (let x = 400; x < 640; x++) RS.px(im, x, y, [rnd() * 255 | 0, rnd() * 255 | 0, rnd() * 255 | 0]);
+    RS.fill(im, 40, 40, 120, 20, [30, 30, 30]); RS.fill(im, 40, 100, 160, 20, [30, 30, 30]);
+    const L = (t, x, y, w) => ({ t, x, y, w, h: 20, ws: [[t, x, y, w, 20]] });
+    const S = SEE.build({ win, ocr: { lines: [L("搜索", 40, 40, 120), L("13812345678", 40, 100, 160), L("播放全部", 40, 160, 120)] }, k: 1, scr });
+    const book = SK.codebook();
+    const sk = SK.render(S, im, { goal: "放《晴天》", book });
+    const phone = S.els.find((e) => /138/.test(e.text));
+    assert.ok(sk.masked.get(phone.id) && sk.masked.get(phone.id).code === "PH1", "手机号换成占位 PH1");
+    assert.strictEqual(sk.photos, 1, "杂色的一块认成照片，换成色块");
+    assert.ok(sk.marks === S.els.length, "每个东西都标了编号");
+    const red = SK.redact(S, sk.masked, {});
+    assert.ok(/〈手机号#PH1〉/.test(red) && !/13812345678/.test(red) && /搜索/.test(red), "交给云端的文字清单里手机号也换成占位，界面字照旧：" + red);
+    assert.strictEqual(SK.render(S, im, { book }).masked.get(phone.id).code, "PH1", "同一件事里同一个值编号不变");
+    // 照片区的像素没有原样留下（取样几个点都是同一个平均色）
+    const pxl = (x, y) => { const q = (y * sk.im.w + x) * 4; return [sk.im.data[q], sk.im.data[q + 1], sk.im.data[q + 2]].join(); };
+    assert.ok(pxl(450, 350) === pxl(560, 420), "照片的内容不上传：一整块平均色");
+    // 严谨的隐私策略：主区里和目标无关的长段文字也换掉；含目标关键字的照样露
+    const S2 = SEE.build({ win, ocr: { lines: [L("顶部菜单", 40, 20, 120), L("张三：明天下午三点开会别忘了带材料", 40, 200, 400), L("晴天 周杰伦 叶惠美 04:29", 40, 260, 400)] }, k: 1, scr });
+    const sk2 = SK.render(S2, im, { goal: "放《晴天》", policy: "strict" });
+    assert.ok([...sk2.masked.values()].some((m) => m.code === "TX1") && ![...sk2.masked.keys()].some((id) => /晴天/.test(S2.byId.get(id).text)), "严谨策略：聊天内容换掉，和这件事有关的那一行（有「晴天」）照样露");
+    // 只传变化区：变化小 → 前后缩略图 + 变化那一块；变化大 → 整张
+    const im2 = RS.copy(im); RS.fill(im2, 40, 160, 120, 20, [200, 30, 30]);
+    const skB = SK.render(S, im, { book }), skA = SK.render(S, im2, { book });
+    const pk = SK.packet(skB, skA);
+    assert.ok(pk.kind === "delta" && pk.imgs.length === 3 && pk.crop.w < 300, "变化小：只传缩略图和变了的那一块：" + JSON.stringify({ kind: pk.kind, crop: pk.crop }));
+    const im3 = RS.make(800, 600, [20, 20, 20]); const pk2 = SK.packet(skB, SK.render(S, im3, { book }));
+    assert.strictEqual(pk2.kind, "full", "变化大（翻页、弹窗盖满）：整张草图");
+    ok(`素描层：界面字原样、手机号换 PH1（文字清单同步）、照片换色块、每个东西标编号（${sk.ms} 毫秒）；严谨策略连无关聊天内容也换掉；变化小只传缩略图 + 变化区`);
+  }
+  {
+    // ---------- v3 整条链路：云端看草图规划，半路冒出「限时特惠」弹窗，并行的监工叫停，规划先关弹窗再接着放歌 ----------
+    const calls = [], watches = [];
+    const sec2 = (u, k) => sec(u, k);
+    const planVision = Object.assign(async (msgs, imgs) => {
+      assert.ok(/你看得到当前窗口的草图/.test(msgs[0].content), "看草图的协议");
+      assert.ok(imgs && imgs.length >= 1 && imgs.every((u) => /^data:image\/png;base64,/.test(u)), "带着草图");
+      const u = msgs[1].content; calls.push({ u, n: imgs.length });
+      const scr = sec2(u, "现在的屏幕"), song = "晴天", facts = sec2(u, "系统状态");
+      if (/正在播放「晴天」/.test(facts)) return JSON.stringify({ status: "done", why: "系统媒体显示在放", evidence: ["系统状态"] });
+      if (/限时特惠/.test(scr)) { const x = idOf(scr, "×"); return JSON.stringify({ status: "go", why: "先关掉挡路的弹窗", actions: [x ? { do: "click", id: x } : { do: "keys", keys: "escape" }] }); }
+      if (/搜索结果/.test(scr)) { const row = scr.split("\n").find((l) => /第\d+行/.test(l) && new RegExp("\\]" + song + "(\\s|$)").test(l)) || ""; const id = Number((row.match(new RegExp("\\[(\\d+)\\]" + song)) || [])[1]); return JSON.stringify({ status: "go", actions: [{ do: "click", id, double: true }] }); }
+      const box = idOf(scr, "(搜|猜你喜欢|热搜|大家都在搜)");
+      return JSON.stringify({ status: "go", actions: [{ do: "click", id: box }, { do: "type", text: song }, { do: "keys", keys: "enter" }, { do: "click", text: song, double: true }] });
+    }, { ok: () => true });
+    const watch = async (msgs, imgs) => { watches.push({ u: msgs[1].content, n: imgs.length }); assert.ok(/你是电脑操作的监工/.test(msgs[0].content) && imgs.every((x) => /^data:image\/png/.test(x))); return /限时特惠/.test(msgs[1].content) ? '{"stop":true,"why":"冒出了限时特惠弹窗，挡住了列表","hint":"先关掉弹窗"}' : '{"ok":true}'; };
+    const d = FD.create({ mind: false, realSearch: true, glyphs: "line", rowHover: true, promo: true });
+    const pc = PC.create({ driver: d.drv, workdir: tmp(), rng: () => 0.5, sight: false, gcaActor: false });
+    const textPlan = Object.assign(async () => { throw new Error("看草图模式不该走文字规划"); }, { ok: () => true });
+    const T = pc.tools({ look: null, plan: textPlan, planVision, watch });
+    const r = await T.find((t) => t.name === "pc_task").run({ goal: "在酷狗里放《晴天》", scope: "酷狗", done_condition: "在放晴天" });
+    assert.ok(r.ok && d.st.playing && d.st.playing[0] === "晴天", "放起来了：" + JSON.stringify(r.acts));
+    assert.strictEqual(r.gca.mode, "vision");
+    assert.ok(watches.length >= 1 && watches.some((w) => /限时特惠/.test(w.u)), "监工并行看了每一下");
+    assert.ok(r.acts.some((a) => /没做：监工叫停/.test(a)) && !d.st.blockedClicks, "监工看到弹窗叫停：排在后面的那一下（双击歌名）没去点被罩住的列表：" + JSON.stringify(r.acts));
+    assert.ok(calls.some((c) => /监工叫停了：冒出了限时特惠弹窗/.test(sec(c.u, "本机提醒"))), "叫停的原因带给规划");
+    assert.ok(calls.slice(1).every((c) => c.n >= 2), "再规划时看两三帧（上一次的样子 + 现在，变化小时只多一块局部）");
+    assert.ok(!d.st.modal, "弹窗关掉了");
+    ok(`v3 整条链路：云端看草图按编号点；半路冒出「限时特惠」弹窗，并行的监工叫停、后面那一下没去点被罩住的列表；规划先关弹窗再接着放（规划 ${calls.length} 次、监工 ${watches.length} 次）`);
+  }
+  {
+    // ---------- 撤不回的一下：等监工看过最新一帧才做；监工说不对就不做 ----------
+    const RS = require("../core/raster");
+    const win = { x: 0, y: 0, w: 400, h: 300, title: "t", app: "T" };
+    const mkS = () => { const S = SEE.build({ win, ocr: { lines: [{ t: "发送", x: 300, y: 250, w: 40, h: 16, ws: [["发送", 300, 250, 40, 16]] }, { t: "给 张老师", x: 20, y: 20, w: 100, h: 16, ws: [["给 张老师", 20, 20, 100, 16]] }] }, k: 1, scr: { w: 400, h: 300 } }); Object.defineProperty(S, "img", { value: RS.make(400, 300, [250, 250, 250]) }); return S; };
+    const run3 = async (say) => {
+      const clicks = [], ws = []; let k = 0;
+      const env = { see: async () => mkS(), settle: async () => ({ changed: true }), act: { click: async (p, a) => { clicks.push(a.label); return { ok: true }; } },
+        plan: async () => { throw new Error("x"); }, planVision: async () => (k++ === 0 ? JSON.stringify({ status: "go", actions: [{ do: "click", id: 2, risky: true }] }) : '{"status":"fail","why":"停"}'),
+        watch: async (m) => { ws.push(m[1].content); return say; } };
+      const r = await GCA.create({ workdir: tmp() }).run({ goal: "把通知发给张老师" }, env, { params: { shadow: 0, stream: 0 } });
+      return { clicks, ws, r };
+    };
+    let x = await run3('{"stop":true,"why":"收件人不对：应该是王老师"}');
+    assert.ok(!x.clicks.length && x.ws.some((w) => /马上要做撤不回的一下/.test(w)) && /监工叫停（收件人不对/.test(JSON.stringify(x.r.acts)), "撤不回的「发送」先等监工看一眼：它说不对就没点：" + JSON.stringify(x.r.acts));
+    x = await run3('{"ok":true}');
+    assert.ok(x.clicks.length === 1 && x.ws.length === 1, "监工说没问题：照常点（只多看这一眼）");
+    ok("撤不回的那一下（发送 / 付钱 / 删除）等监工看过最新一帧才做：它说不对就不做");
+  }
+  {
+    // ---------- 眼手只看一小块（规划说了「在编号几旁边」）；云端看不了图 → 这件事退回文字清单 ----------
+    const RS = require("../core/raster");
+    const win = { x: 100, y: 100, w: 1200, h: 800, title: "t", app: "T" };
+    const mkS = () => { const S = SEE.build({ win, ocr: { lines: [{ t: "晴天", x: 600, y: 400, w: 40, h: 16, ws: [["晴天", 600, 400, 40, 16]] }] }, k: 1, scr: { w: 1600, h: 1000 } }); Object.defineProperty(S, "img", { value: RS.make(1200, 800, [250, 250, 250]) }); return S; };
+    const shots = [], clicks = []; let k = 0;
+    const env = { see: async () => mkS(), settle: async () => ({ changed: true }), shot: async (region) => { shots.push(region); return "data:image/png;base64,AAA"; },
+      act: { click: async (p) => { clicks.push(p); return { ok: true }; } }, plan: async () => '{"status":"fail","why":"文字"}',
+      planVision: async () => (k++ === 0 ? JSON.stringify({ status: "go", actions: [{ do: "ui", task: "点歌名右边那个绿色三角形", near: 1 }] }) : '{"status":"fail","why":"好了"}') };
+    const vlm = async () => '<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[500,500]}}</tool_call>';
+    await GCA.create({ workdir: tmp(), vlm }).run({ goal: "放晴天" }, env, { params: { shadow: 0, stream: 0 } });
+    const rg = shots[0];
+    assert.ok(rg && rg.w === 640 && rg.h === 320 && clicks.length === 1 && Math.abs(clicks[0].x - (rg.x + 320)) < 1 && Math.abs(clicks[0].y - (rg.y + 160)) < 1, "眼手只看编号 1 周围 640×320 那一块，点的坐标换回整屏：" + JSON.stringify({ rg, c: clicks[0] }));
+    // 云端没接看图模型
+    let textAsked = 0;
+    const env2 = { see: async () => mkS(), settle: async () => ({ changed: true }), act: {}, plan: async () => { textAsked++; return '{"status":"fail","why":"文字清单规划的"}'; }, planVision: async () => { throw Object.assign(new Error("没有能看图的云端模型"), { code: "NOEYES" }); } };
+    const r2 = await GCA.create({ workdir: tmp() }).run({ goal: "放晴天" }, env2, { params: { shadow: 0, stream: 0 } });
+    assert.ok(textAsked === 1 && r2.gca.mode !== "vision", "云端看不了图：这件事剩下的退回文字清单规划");
+    ok("眼手只看规划指的那一小块（640×320，本机看图快几倍），坐标换回整屏；云端看不了图当场退回文字清单");
+  }
+  {
+    // ---------- 草图后台校正：多帧投票（同一块像素、认出来的字不一样 → 按多数）+ 往返核对（露出来的字逐像素和原图一样、编号不压字、拆开的手机号拼起来也认得） ----------
+    const VOTE = require("../core/gca-vote"), SK = require("../core/gca-sketch"), RS = require("../core/raster");
+    const win = { x: 0, y: 0, w: 400, h: 200, title: "t" }, img = RS.make(400, 200, [250, 250, 250]); RS.fill(img, 20, 20, 60, 18, [30, 30, 30]);
+    const mk = (t) => { const S = SEE.build({ win, ocr: { lines: [{ t, x: 20, y: 20, w: 60, h: 18, ws: [[t, 20, 20, 60, 18]] }] }, k: 1, scr: { w: 400, h: 200 } }); Object.defineProperty(S, "img", { value: img }); return S; };
+    const V = VOTE.create();
+    V.apply(mk("晴天"), "w"); V.apply(mk("晴天"), "w");
+    const S3 = V.apply(mk("晴大"), "w");
+    assert.ok(S3.els[0].text === "晴天" && S3.els[0].voted === "晴大", "同一块像素没变，这次认成「晴大」：按前两次的多数改回「晴天」");
+    const V2 = VOTE.create(); V2.apply(mk("晴天"), "w"); const S4 = V2.apply(mk("晴大"), "w");
+    assert.ok(S4.els[0].uncertain, "一比一打平：标不确定（草图上画虚线框、编号加 ?）");
+    const sk4 = SK.render(S4, img, {}); assert.ok(sk4.uncertain.includes(S4.els[0].id));
+    // 像素变了（真的换了一首歌）：不投票
+    const img2 = RS.copy(img); RS.fill(img2, 20, 20, 60, 18, [200, 30, 30]);
+    const S5 = SEE.build({ win, ocr: { lines: [{ t: "稻香", x: 20, y: 20, w: 60, h: 18, ws: [["稻香", 20, 20, 60, 18]] }] }, k: 1, scr: { w: 400, h: 200 } }); Object.defineProperty(S5, "img", { value: img2 });
+    assert.strictEqual(V.apply(S5, "w").els[0].text, "稻香", "像素变了就是真变了，不投票");
+    // 拆成三段的手机号：拼起来认得，三段都换占位
+    const L = (t, x) => ({ t, x, y: 60, w: 40, h: 18, ws: [[t, x, 60, 40, 18]] });
+    const S6 = SEE.build({ win, ocr: { lines: [L("138", 20), L("1234", 70), L("5678", 120), L("搜索", 300)] }, k: 1, scr: { w: 400, h: 200 } });
+    const sk6 = SK.render(S6, img, {});
+    assert.strictEqual(sk6.masked.size, 3, "OCR 拆成三段的手机号：拼起来认出，三段都换成同一个占位：" + [...sk6.masked.values()].map((m) => m.code));
+    assert.ok([...sk6.masked.values()].every((m) => m.code === "PH1") && sk6.check.issues.length === 0 && sk6.check.repasted === 0, "核对：露出来的字和原图逐像素一样、没有漏网的敏感格式：" + JSON.stringify(sk6.check));
+    ok("草图后台校正：多帧投票（「晴天/晴天/晴大」改回晴天、打平标不确定、像素变了不投票）；拆成几段的手机号拼起来认、一起占位；露出来的字逐像素核对和原图一样");
+  }
+  {
+    // ---------- 视频那一股：找出在放的视频（在动、又不是字的一片）→ 1 帧/秒采样 → 三帧一组交云端看 → 时间线；规划要看视频才开 ----------
+    const VIDEO = require("../core/gca-video"), RS = require("../core/raster");
+    let tick = 0;
+    const frameAt = (t) => { const im = RS.make(800, 500, [245, 245, 245]); RS.fill(im, 100, 80, 400, 240, [20 + ((t * 70) % 200), 60, 120]); RS.fill(im, 120 + (t * 37) % 300, 150, 40, 80, [240, 220, 30]); RS.fill(im, 600, 400, 80, 20, [(t * 50) % 255, 30, 30]); return im; };
+    // 底部那个也在动，但它是「字」（滚动歌词、跳动的时间）→ 不算视频
+    const reg = VIDEO.detect(frameAt(1), frameAt(2), { textBoxes: [{ x: 600, y: 400, w: 80, h: 20 }] });
+    assert.ok(reg && reg.x >= 96 && reg.x <= 112 && reg.w >= 380 && reg.w <= 420 && reg.y >= 64 && reg.h <= 272, "视频区找对了（字那块不算）：" + JSON.stringify(reg));
+    assert.strictEqual(VIDEO.detect(frameAt(1), frameAt(1)), null, "没东西在动：没有视频");
+    const looks = [];
+    const env = { frame: async () => frameAt(++tick), lookVideo: async (imgs, p) => { looks.push({ n: imgs.length, p }); return looks.length === 1 ? "一个黄色方块从左往右移动" : "黄色方块继续向右，背景颜色变深"; } };
+    let tt = 0; const fakeNow = () => tt, fakeSleep = async (ms) => { tt += ms; };
+    const v = await VIDEO.watch(env, { secs: 6, fps: 1, ask: "画面里在发生什么", now: fakeNow, sleep: fakeSleep });
+    assert.ok(v.ok && v.frames === 6 && v.calls === 2 && looks.every((l) => l.n === 3), "6 帧、三帧一组、问 2 次：" + JSON.stringify({ f: v.frames, c: v.calls }));
+    assert.ok(/上一段的样子：一个黄色方块从左往右移动/.test(looks[1].p) && /不猜人物身份、情绪和意图/.test(looks[0].p), "第二组带着上一组的描述（连贯）；只写看得到的");
+    assert.ok(/^0:0\d～0:0\d 一个黄色方块/.test(v.text), "按时间合成：" + v.text);
+    // 接进规划：规划发 watch_video，看到的内容交回规划，结果里写明看了视频画面
+    const SEE2 = SEE; const win = { x: 0, y: 0, w: 800, h: 500, title: "视频网站" };
+    const mkS = () => { const S = SEE2.build({ win, ocr: { lines: [{ t: "播放中", x: 600, y: 400, w: 80, h: 20, ws: [["播放中", 600, 400, 80, 20]] }] }, k: 1, scr: { w: 800, h: 500 } }); Object.defineProperty(S, "img", { value: frameAt(tick) }); return S; };
+    let k = 0; const seenNotes = [];
+    const env2 = { see: async () => mkS(), settle: async () => ({}), act: {}, plan: async () => '{"status":"fail"}', frame: env.frame, lookVideo: async () => "一个黄色方块从左往右移动",
+      planVision: async (m) => { seenNotes.push(m[1].content); return k++ === 0 ? JSON.stringify({ status: "go", actions: [{ do: "watch_video", secs: 3, ask: "画面里在发生什么" }] }) : JSON.stringify({ status: "done", value: "视频里一个黄色方块从左往右移动", why: "看了视频" }); } };
+    const r = await GCA.create({ workdir: tmp() }).run({ goal: "看看这个视频在放什么" }, env2, { params: { shadow: 0, stream: 0 } });
+    assert.ok(r.ok && r.video && r.video.frames >= 2 && /黄色方块/.test(seenNotes[1]), "看到的内容交回了规划，结果里记着看了几帧视频：" + JSON.stringify(r.video));
+    const r2 = await GCA.create({ workdir: tmp() }).run({ goal: "看看这个视频在放什么", strict: true }, { ...env2, plan: async () => JSON.stringify({ status: "go", actions: [{ do: "watch_video", secs: 3 }] }) }, { params: { shadow: 0, stream: 0, replans: 1 } });
+    assert.ok(!r2.video, "严谨模式不看视频画面");
+    ok(`视频那一股：只认「在动、又不是字」的那一片；1 帧/秒采样、三帧一组交云端（第二组带着上一组的描述），合成带时间的描述；规划要看视频才开，结果里写明看了几帧真画面；严谨模式不开`);
+  }
+  {
+    // ---------- 实时流式模型适配（GLM-Realtime 的事件协议）+ 离线测试台并排比几种规划后端 ----------
+    const RT = require("../core/gca-realtime"), BENCH2 = require("../core/gca-bench");
+    // 照官方文档事件写的模拟服务：收 session.update / append_video_frame / conversation.item.create / response.create，回 response.text.delta… response.done
+    const sent = [];
+    class FakeWS {
+      constructor(url, init) { this.url = url; this.init = init; this.h = {}; setTimeout(() => this.emit("open"), 1); }
+      on(k, f) { this.h[k] = f; }
+      emit(k, d) { if (this.h[k]) this.h[k](d); }
+      send(s) { const m = JSON.parse(s); sent.push(m); if (m.type === "response.create") { const frames = sent.filter((x) => x.type === "input_audio_buffer.append_video_frame").length; setTimeout(() => { this.emit("message", JSON.stringify({ type: "response.text.delta", delta: '{"status":"go",' })); this.emit("message", JSON.stringify({ type: "response.text.delta", delta: `"why":"看了${frames}帧","actions":[]}` })); this.emit("message", JSON.stringify({ type: "response.done", response: { usage: { input_tokens: 1200, output_tokens: 30 } } })); }, 2); } }
+      close() {}
+    }
+    const rt = RT.create({ url: "wss://example/realtime", headers: { Authorization: "Bearer (服务器中转，不在客户端)" }, WS: FakeWS, model: "glm-realtime-flash" });
+    const t1 = await rt.planVision([{ role: "system", content: "规划的系统提示" }, { role: "user", content: "现在的屏幕…" }], ["data:image/png;base64,AAA", "data:image/png;base64,BBB"]);
+    assert.ok(/看了2帧/.test(t1), t1);
+    const types = sent.map((m) => m.type);
+    assert.deepStrictEqual(types, ["session.update", "input_audio_buffer.append_video_frame", "input_audio_buffer.append_video_frame", "conversation.item.create", "response.create"], "事件顺序照文档：先配会话、再推帧、再给文字、再要回答：" + types);
+    assert.ok(sent[0].session.modalities.join() === "text" && sent[0].session.beta_fields.chat_mode === "video_passive" && sent[1].video_frame === "AAA" && !/^data:/.test(sent[1].video_frame), "只要文字回答、视频模式、帧是去掉前缀的 base64");
+    await rt.watch([{ role: "system", content: "监工的系统提示" }, { role: "user", content: "这一步…" }], ["data:image/png;base64,CCC"]);
+    assert.strictEqual(sent.filter((m) => m.type === "session.update").length, 2, "规划和监工的系统提示不一样：同一个连接重新配一次会话");
+    assert.ok(rt.usage().asks === 2 && rt.usage().frames === 3 && rt.usage().inTok === 2400);
+    rt.close();
+    // 离线测试台：同一条录像，两种规划后端并排跑
+    const RS = require("../core/raster");
+    const L = (t, x, y) => ({ t, x, y, w: 60, h: 20, ws: [[t, x, y, 60, 20]] });
+    const win = { x: 0, y: 0, w: 600, h: 400, title: "t" }, scr = { w: 600, h: 400 };
+    const st0 = { inp: { win, scr, ocr: { lines: [L("搜索", 100, 20), L("首页", 20, 100)] } }, act: { do: "click", x: 130, y: 30 } };
+    const st1 = { inp: { win, scr, ocr: { lines: [L("搜索", 100, 20), L("晴天", 20, 100)] } }, act: { do: "click", x: 50, y: 110, double: true } };
+    const c = { name: "测试", goal: "放晴天", steps: [st0, st1], end: { inp: { win, scr, ocr: { lines: [L("正在播放", 20, 300)] } } } };
+    const planner = (msgs) => { const scr2 = sec(msgs[1].content, "现在的屏幕"); if (/正在播放/.test(scr2)) return '{"status":"done","why":"在放","evidence":[1]}'; const id = idOf(scr2, /晴天/.test(scr2) ? "晴天" : "搜索"); return JSON.stringify({ status: "go", actions: [{ do: "click", id, ...(/晴天/.test(scr2) ? { double: true } : {}) }] }); };
+    const res = await BENCH2.compare([c], { "文字清单": { plan: async (m) => planner(m) }, "看草图": { plan: async (m) => planner(m), planVision: async (m) => planner(m) } }, { repeat: 2, makeGca: () => GCA.create({ workdir: tmp() }), params: { stream: 0 } });
+    assert.ok(res.rows.length === 2 && res.rows.every((r) => r.success === 2), JSON.stringify(res.rows.map(({ per, ...x }) => x)));
+    const md = BENCH2.compareReport(res);
+    assert.ok(/\| 文字清单/.test(md) && /一遍云端费用（估）/.test(md) && /（最好）/.test(md), md);
+    ok("实时流式模型适配：照 GLM-Realtime 文档的事件（配会话 → 推 jpg 帧 → 文字 → 要回答 → 收 text.delta / done），规划和监工共用一个连接；离线测试台并排比几种规划后端（做成、误报、问几次、送几张图、时间、估算费用）");
+  }
+  {
+    // ---------- 影片动作分析分支：切镜头、跟踪、本机动作标签、骨架草图（真画面不出本机）、2～3 帧一组问云端 ----------
+    const FILM = require("../core/gca-film"), RS = require("../core/raster");
+    const W = 320, H = 240, fps = 4;
+    // 两个镜头：前 12 帧暖色背景、后 8 帧冷色背景；背景上画一块「真画面才有」的独特颜色（拿来查草图有没有漏真像素）
+    const F = [];
+    for (let i = 0; i < 20; i++) { const im = RS.make(W, H, i < 12 ? [200, 150, 90] : [60, 90, 170]); RS.fill(im, 140, 30, 30, 30, [13, 251, 7]); F.push({ t: (i + 0.5) / fps, im }); }
+    // 假姿态模型：镜头 1 里 A 从左往右走、B 站着举手；镜头 2 里一个人原地左右挥手
+    const person = (cx, top, h, o = {}) => { const k = (x, y) => [cx + x * h, top + y * h, 0.9]; const kp = [k(0, 0.06), k(-0.03, 0.04), k(0.03, 0.04), k(-0.06, 0.05), k(0.06, 0.05), k(-0.12, 0.2), k(0.12, 0.2), k(-0.16, 0.36), k(0.16, 0.36), o.lw || k(-0.18, 0.5), o.rw || k(0.18, 0.5), k(-0.08, 0.55), k(0.08, 0.55), k(-0.08, 0.77), k(0.08, 0.77), k(-0.08, 0.98), k(0.08, 0.98)]; return { box: { x: cx - 0.2 * h, y: top, w: 0.4 * h, h }, score: 0.9, kps: kp }; };
+    const pose = async (im) => { const i = F.findIndex((f) => f.im === im); if (i < 12) return [person(40 + i * 18, 60, 150), person(260, 70, 140, { rw: [260 + 0.2 * 140, 70 + 0.02 * 140, 0.9] })]; const s = i % 2 ? 1 : -1; return [person(160, 60, 150, { rw: [160 + 0.18 * 150 + s * 30, 60 + 0.1 * 150, 0.9] })]; };
+    const asked = [];
+    const look = async (imgs, prompt) => { asked.push({ n: imgs.length, prompt }); return "00:01 角色A：从左往右走\n00:02 角色B：右手举过头"; };
+    const r = await FILM.analyze(null, { frames: F, fps, pose, look });
+    assert.strictEqual(r.shots, 2, "颜色跳变处切成两个镜头");
+    assert.strictEqual(r.people.length, 3, "镜头 1 两个人 + 镜头 2 一个人（换镜头不硬接）：" + JSON.stringify(r.people));
+    const A = r.local.filter((x) => x.who === "角色A"), B = r.local.filter((x) => x.who === "角色B"), C = r.local.filter((x) => x.who === "角色C");
+    assert.ok(A.some((x) => /走动/.test(x.what)) && B.some((x) => /举手/.test(x.what) && /站着不动/.test(x.what)) && C.some((x) => /挥手/.test(x.what)), JSON.stringify(r.local));
+    assert.ok(asked.length === 2 && asked.every((a) => a.n >= 1 && a.n <= 3), "每个镜头一组、一组 ≤3 帧");
+    assert.ok(/不要猜这些人是谁/.test(asked[0].prompt) && /不要判断情绪、意图/.test(asked[0].prompt) && /上一组看到的/.test(asked[1].prompt), "提示里写死边界；第二组带上一组的结论");
+    // 草图里不能有真画面的像素：那块独特的颜色不该出现
+    for (const g of r.sketches) { let leak = 0; for (let p = 0; p < g.im.w * g.im.h; p++) if (g.im.data[p * 4] === 7 && g.im.data[p * 4 + 1] === 251 && g.im.data[p * 4 + 2] === 13) leak++; assert.strictEqual(leak, 0, "骨架草图里漏了真画面的像素"); }
+    assert.ok(/角色A/.test(r.text) && /镜头 2/.test(r.text) && /不认是谁/.test(r.text), r.text);
+    // 严谨模式：不问云端，只出本机标签
+    asked.length = 0; const r2 = await FILM.analyze(null, { frames: F, fps, pose, look, strict: true });
+    assert.ok(asked.length === 0 && r2.calls === 0 && /本机看得见的动作/.test(r2.text));
+    // 真用 ffmpeg 抽帧（有 ffmpeg 才测）：吐原始像素、不落盘
+    const cp = require("child_process"); let hasFf = false; try { cp.execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); hasFf = true; } catch (e) {}
+    if (hasFf) {
+      const mp4 = path.join(tmp(), "t.mp4"); cp.execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10:duration=2", "-pix_fmt", "yuv420p", mp4]);
+      const V = await FILM.frames(mp4, { fps: 4, edge: 160, ffmpeg: "ffmpeg", probe: async () => ({ w: 320, h: 240, seconds: 2 }) });
+      assert.ok(V.frames.length >= 7 && V.frames.length <= 9 && V.frames[0].im.w === 160 && V.frames[0].im.data.length === 160 * 120 * 4, V.frames.length);
+    }
+    ok("影片动作分析分支：切镜头、跨帧跟踪（换镜头不硬接）、本机动作标签（走动 / 举手 / 挥手）、骨架草图不漏真像素、2～3 帧一组问云端且边界写死、严谨模式不出本机、ffmpeg 直接吐原始像素");
+  }
   console.log("GCA 测试全部通过");
   process.exit(0);
 }

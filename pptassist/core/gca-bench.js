@@ -114,7 +114,8 @@ function replayEnv(c, o = {}) {
   const J = { state: 0, wrong: [], actions: 0, falseDone: false };
   const cache = new Map();
   const stOf = (i) => (i < n ? c.steps[i] : c.end);
-  const screen = (i) => { if (!cache.has(i)) cache.set(i, SEE.build({ ...stOf(i).inp, at: now() })); return cache.get(i); };
+  // 这一屏；录像里有窗口截图的，把它挂在 S.img 上（看草图的规划要拿它重绘草图）
+  const screen = (i) => { if (!cache.has(i)) { const s = stOf(i), S = SEE.build({ ...s.inp, at: now() }); if (s.img && c.dir) { try { const im = imgLoad(c.dir, s.img); if (im) Object.defineProperty(S, "img", { value: im, enumerable: false }); } catch (e) {} } cache.set(i, S); } return cache.get(i); };
   // 整屏大小的图（窗口那一块贴在原来的位置）：2B 指位置、认图标要
   const imgs = new Map();
   const grabAt = (i) => {
@@ -141,6 +142,8 @@ function replayEnv(c, o = {}) {
     grab: async () => grabAt(J.state),
     settle: async () => { const m = moved; moved = false; return { changed: m, ms: 0 }; },
     plan: o.plan,
+    ...(o.planVision ? { planVision: o.planVision } : {}),
+    ...(o.watch ? { watch: o.watch } : {}),
     act: {
       open: async () => ({ ok: true }),
       click: async (p, a = {}) => {
@@ -171,7 +174,7 @@ async function run(c, o) {
   const repeat = Math.max(1, Math.min(20, o.repeat || 3)), runs = [];
   const now = o.now || Date.now;
   for (let i = 0; i < repeat; i++) {
-    const g = o.makeGca(i), R = replayEnv(c, { plan: o.plan, now, log: o.log });
+    const g = o.makeGca(i), R = replayEnv(c, { plan: o.plan, planVision: o.planVision, watch: o.watch, now, log: o.log });
     const t0 = now();
     let r; try { r = await g.run({ goal: c.goal, done: c.done || "", scope: c.scope || "", strict: !!o.strict, readonly: !!o.readonly }, R.env, { maxMs: o.maxMs || 240000, params: { shadow: 0, ...(o.params || {}) } }); } catch (e) { r = { ok: false, failed: { code: "CRASH", why: String(e.message || e) } }; }
     const reached = R.J.state >= R.n;
@@ -181,6 +184,7 @@ async function run(c, o) {
       at: R.J.state, of: R.n, wrong: R.J.wrong.length, wrongs: R.J.wrong.slice(0, 10), actions: R.J.actions, plans: r.timing ? r.timing.plans : 0,
       ms: now() - t0, promptAvg: r.timing && r.timing.prompts ? Math.round(r.timing.promptChars / r.timing.prompts) : 0, planMs: r.timing ? r.timing.planMs : 0, firstMs: r.timing ? r.timing.firstMs || 0 : 0, localMs: r.timing ? r.timing.seeMs + r.timing.groundMs + r.timing.actMs + r.timing.settleMs : 0,
       value: r.value != null ? String(r.value) : undefined, valueOk, verified: r.verified,
+      promptChars: r.timing ? r.timing.promptChars || 0 : 0, imgs: r.timing ? r.timing.imgs || 0 : 0, watches: r.timing ? r.timing.watches || 0 : 0, watchImgs: r.timing ? r.timing.watchImgs || 0 : 0, mode: r.gca ? r.gca.mode : "",
     });
   }
   const k = runs.length, sum = (f) => runs.reduce((s, x) => s + (f(x) || 0), 0);
@@ -192,8 +196,40 @@ async function run(c, o) {
     promptAvg: Math.round(sum((x) => x.promptAvg) / k),
     firstMsAvg: Math.round(sum((x) => x.firstMs) / Math.max(1, sum((x) => x.plans))),
     valueOk: c.value ? sum((x) => x.valueOk) : null,
+    imgsAvg: +(sum((x) => x.imgs) / k).toFixed(1), watchesAvg: +(sum((x) => x.watches) / k).toFixed(1),
+    costAvg: +(sum((x) => cost(x, o.price)) / k).toFixed(4),
   };
   return { summary: S, runs };
+}
+
+// 一遍的云端费用（估算，元）：字按 1.6 个字一个 token、一张图按 o.imgTok（默认 1100）token、每次回答约 150 token；
+//   单价默认 GLM-4.6V 公布的输入 1 元 / 百万、输出 3 元 / 百万 token（price 可改）。只是估算，真机看云端账单为准
+function cost(x, price = {}) {
+  const pin = price.in != null ? price.in : 1, pout = price.out != null ? price.out : 3, it = price.imgTok || 1100;
+  const inTok = (x.promptChars || 0) / 1.6 + ((x.imgs || 0) + (x.watchImgs || 0)) * it + (x.watches || 0) * 250;
+  const outTok = ((x.plans || 0) + (x.watches || 0)) * 150;
+  return (inTok * pin + outTok * pout) / 1e6;
+}
+
+// 同一批录像、几种规划后端并排跑（文字清单 / 看草图逐步调 / 实时流式……），比成功率、误报完成、问几次、送几张图、多快、多少钱
+//   backends：{ 名字: { plan, planVision?, watch?, params? } }；每个后端每个录像跑 repeat 遍
+async function compare(cases, backends, o = {}) {
+  const rows = [];
+  for (const [name, b] of Object.entries(backends)) {
+    const per = [];
+    for (const c of cases) per.push((await run(c, { ...o, plan: b.plan, planVision: b.planVision, watch: b.watch, params: { ...(o.params || {}), ...(b.params || {}) } })).summary);
+    const n = per.reduce((s, x) => s + x.repeat, 0) || 1, avg = (f) => per.reduce((s, x) => s + f(x) * x.repeat, 0) / n;
+    rows.push({ name, cases: per.length, runs: n, success: per.reduce((s, x) => s + x.success, 0), falseDone: per.reduce((s, x) => s + x.falseDone, 0),
+      plans: +avg((x) => x.plansAvg).toFixed(2), imgs: +avg((x) => x.imgsAvg).toFixed(1), watches: +avg((x) => x.watchesAvg).toFixed(1), ms: Math.round(avg((x) => x.msAvg)), cost: +avg((x) => x.costAvg).toFixed(4), per });
+  }
+  const best = rows.slice().sort((a, b) => b.success / b.runs - a.success / a.runs || a.falseDone - b.falseDone || a.cost - b.cost || a.ms - b.ms)[0];
+  return { rows, best: best ? best.name : "" };
+}
+function compareReport(res) {
+  const L = ["# 规划后端对比（同一批录像）", "", "| 后端 | 做成 | 误报完成 | 平均问云端 | 平均送图 | 平均监工 | 一遍平均时间 | 一遍云端费用（估） |", "|---|---|---|---|---|---|---|---|"];
+  for (const r of res.rows) L.push(`| ${r.name}${r.name === res.best ? "（最好）" : ""} | ${r.success} / ${r.runs} | ${r.falseDone} | ${r.plans} | ${r.imgs} | ${r.watches} | ${(r.ms / 1000).toFixed(1)} 秒 | ¥${r.cost.toFixed(4)} |`);
+  L.push("", "排序：先比做成的比例，再比误报完成（越少越好），再比费用、时间。费用是按字数和图数估的，真机以云端账单为准。");
+  return L.join("\n");
 }
 
 function report(res) {
@@ -219,4 +255,4 @@ function report(res) {
   return L.join("\n");
 }
 
-module.exports = { floodBox, recorder, save, load, replayEnv, run, report, keyName, normKeys, imgLoad };
+module.exports = { floodBox, recorder, save, load, replayEnv, run, report, compare, compareReport, cost, keyName, normKeys, imgLoad };
