@@ -1,0 +1,71 @@
+# 3D 小人「上色」要的两个编译组件，在这里编好，放到 Release「hy3d-wheels」，捞小智装 3D 引擎时直接下来装：
+#   · custom_rasterizer（CUDA 扩展：把 3D 模型的面投到图上）——Hunyuan3D-2 WinPortable 新版（v4-cu129）没带编好的，
+#     要老师电脑上装 Visual Studio + CUDA Toolkit 现编；捞小智直接用它的 Python 跑，于是报「No module named 'custom_rasterizer'」
+#   · mesh_processor（C++ 扩展：补贴图的空洞）
+# 和 WinPortable v4-cu129 对齐：Python 3.12、PyTorch 2.8.0 + CUDA 12.9；显卡从 RTX 20（7.5）到 RTX 50（12.0）都编进去
+# 这个文件一上传就会自动跑一次（约 30～40 分钟）；以后要重编在 Actions 里手动点「Run workflow」
+name: 3D 上色组件（编译 custom_rasterizer）
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/hy3d-wheels.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 装 CUDA Toolkit 12.9
+        uses: Jimver/cuda-toolkit@master
+        with:
+          cuda: "12.9.1"
+          method: local
+      - name: 装 MSVC 编译环境
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: 装 PyTorch 2.8.0（CUDA 12.9 版，和 WinPortable 一样）
+        run: |
+          python -m pip install --disable-pip-version-check torch==2.8.0 --index-url https://download.pytorch.org/whl/cu129
+          python -m pip install --disable-pip-version-check setuptools wheel ninja numpy pybind11
+          python -c "import torch; print(torch.__version__, torch.version.cuda)"
+      - name: 拿 Hunyuan3D-2 的源码
+        run: git clone --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2 src
+      - name: 编 custom_rasterizer
+        env:
+          TORCH_CUDA_ARCH_LIST: "7.5;8.0;8.6;8.9;9.0;12.0+PTX"
+          DISTUTILS_USE_SDK: "1"
+          MAX_JOBS: "4"
+        run: |
+          python -m pip wheel --no-build-isolation --no-deps src/hy3dgen/texgen/custom_rasterizer -w dist
+          dir dist
+      - name: 编 mesh_processor（放进 differentiable_renderer 文件夹用的 .pyd）
+        env:
+          DISTUTILS_USE_SDK: "1"
+        working-directory: src/hy3dgen/texgen/differentiable_renderer
+        run: |
+          python setup.py build_ext --inplace
+          dir
+          copy mesh_processor*.pyd ..\..\..\..\dist\
+      - name: 装上试一下能不能 import（没有显卡，只看能不能读进来）
+        shell: bash
+        run: |
+          python -m pip install --no-deps dist/custom_rasterizer-*.whl
+          python -c "import torch, custom_rasterizer, custom_rasterizer_kernel; print('custom_rasterizer ok')"
+          cd dist && python -c "import mesh_processor; print('mesh_processor ok')"
+          ls -la
+      - name: 放到 Release「hy3d-wheels」
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view hy3d-wheels -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create hy3d-wheels -R "$GITHUB_REPOSITORY" --title "3D 上色组件（Python 3.12 · PyTorch 2.8 · CUDA 12.9）" --notes "捞小智装 3D 引擎时自动下载：custom_rasterizer（CUDA 扩展）和 mesh_processor（C++ 扩展），给 Hunyuan3D-2 WinPortable v4-cu129 用。"
+          # 文件名固定（捞小智按这个名字下）：custom_rasterizer-0.1-cp312-cp312-win_amd64.whl、mesh_processor.cp312-win_amd64.pyd
+          gh release upload hy3d-wheels dist/custom_rasterizer-*.whl dist/mesh_processor*.pyd -R "$GITHUB_REPOSITORY" --clobber
+          gh release view hy3d-wheels -R "$GITHUB_REPOSITORY"
