@@ -71,6 +71,30 @@ class FetchTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 F.ensure("tencent/Hunyuan3D-2", ["hunyuan3d-dit-v2-0"], "造型模型")
             self.assertEqual(len(HITS), n, "下好了再来：不联网")
+            # 半截的文件夹（以前从卡住的缓存拷过来的：有 config、缺大文件、没有完成记号）：认出来，只补缺的那个
+            os.remove(os.path.join(d, F.OK)); os.remove(os.path.join(d, "model.fp16.safetensors"))
+            n = len(HITS)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                F.ensure("tencent/Hunyuan3D-2", ["hunyuan3d-dit-v2-0"], "造型模型")
+            got = HITS[n:]
+            self.assertTrue(os.path.isfile(os.path.join(d, F.OK)) and os.path.getsize(os.path.join(d, "model.fp16.safetensors")) == len(BIG))
+            self.assertFalse(any("config.yaml" in h for h in got), "已经有的不重下：" + str(got))
+            # Hugging Face 缓存里有下全的：拷过来当底子，不联网下文件
+            import shutil
+            shutil.rmtree(d)
+            snap = os.path.join(tmp, "snap"); os.makedirs(os.path.join(snap, "hunyuan3d-dit-v2-0"))
+            for k, v in FILES.items():
+                with open(os.path.join(snap, k[len("tencent/Hunyuan3D-2/"):]), "wb") as fh:
+                    fh.write(v)
+            old_c = F._cached; F._cached = lambda repo, sub: snap
+            n = len(HITS)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    F.ensure("tencent/Hunyuan3D-2", ["hunyuan3d-dit-v2-0"], "造型模型")
+            finally:
+                F._cached = old_c
+            self.assertFalse(any("resolve" in h for h in HITS[n:]), "缓存里全有：不下文件")
+            self.assertTrue(os.path.isfile(os.path.join(d, F.OK)))
         finally:
             F.STALL, F._endpoints = stall, eps
             for k, v in old.items():

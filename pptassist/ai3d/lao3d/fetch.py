@@ -68,16 +68,14 @@ def _list(repo, sub, mirror):
     return None
 
 
-def _cached(repo, subs):
-    """以前 hy3dgen 自己下过（在 Hugging Face 的缓存里），而且要的几个子文件夹都在同一份里：直接用，不重下"""
+def _cached(repo, sub):
+    """以前 hy3dgen 自己下过的（Hugging Face 的缓存里）：返回那份快照的文件夹。可能没下全（下到一半卡住过），只拿来当底子"""
     try:
         from huggingface_hub import snapshot_download
-        p = snapshot_download(repo_id=repo, allow_patterns=[s + "/*" for s in subs], local_files_only=True)
-        if all(os.path.isdir(os.path.join(p, s)) and any(os.scandir(os.path.join(p, s))) for s in subs):
-            return p
+        p = snapshot_download(repo_id=repo, allow_patterns=[sub + "/*"], local_files_only=True)
+        return p if os.path.isdir(os.path.join(p, sub)) else None
     except Exception:
-        pass
-    return None
+        return None
 
 
 class _Prog:
@@ -152,46 +150,75 @@ def _sha(f):
     return h.hexdigest()
 
 
+OK = ".laolao-ok"     # 下全了、核对过的子文件夹里放这个记号
+
+
 def _have(d):
     return os.path.isdir(d) and any(os.scandir(d))
 
 
+def _size_ok(p, size):
+    return os.path.isfile(p) and (not size or os.path.getsize(p) == size)
+
+
 def ensure(repo, subs, label, p0=0.05, p1=0.1):
     """保证 HY3DGEN_MODELS/<repo>/ 下面这几个子文件夹都下全了（hy3dgen 按仓库名先找这里，找到就不联网），返回那个文件夹；
-    文件列表都拿不到时返回 None（交给 hy3dgen 自己下，和以前一样）"""
+    文件列表都拿不到、本机又没有时返回 None（交给 hy3dgen 自己下，和以前一样）。
+    「下全了」按文件列表一个个核对（名字、大小），不是看文件夹空不空：
+      以前 hy3dgen 自己下到一半卡住的缓存、上一版拷过来的半截文件夹，都会被认出来，缺什么补什么"""
     root = os.path.join(models_dir(), repo)
-    if all(_have(os.path.join(root, s)) for s in subs):
-        return root
-    # 以前 hy3dgen 自己下过（在 Hugging Face 的缓存里）：拷过来，不重下（hy3dgen 有的版本只认 HY3DGEN_MODELS 下面的文件夹）
-    old = _cached(repo, subs)
-    if old:
-        say(stage="to3d", msg="把以前下过的%s拷过来（不用重下）" % label)
-        for s_ in subs:
-            if not _have(os.path.join(root, s_)):
-                shutil.copytree(os.path.join(old, s_), os.path.join(root, s_ + ".part"), dirs_exist_ok=True)
-                os.replace(os.path.join(root, s_ + ".part"), os.path.join(root, s_))
+    marked = lambda sub: os.path.isfile(os.path.join(root, sub, OK))
+    if all(marked(s_) for s_ in subs):
         return root
     mirror = _mirror()
     todo = []
     for sub in subs:
-        if _have(os.path.join(root, sub)):
+        if marked(sub):
             continue
+        dest, part = os.path.join(root, sub), os.path.join(root, sub + ".part")
         files = _list(repo, sub, mirror)
         if not files:
+            if _have(dest):
+                log("拿不到 %s 的文件列表，先用本机已有的" % sub)
+                continue
             log("拿不到 %s 的文件列表：交给 hy3dgen 自己下" % sub)
             return None
+        rel = lambda f, sub=sub: f["path"][len(sub) + 1:].split("/")
+        if _have(dest):
+            missing = [f["path"] for f in files if not _size_ok(os.path.join(dest, *rel(f)), f["size"])]
+            if not missing:
+                open(os.path.join(dest, OK), "w").close()
+                continue
+            log("%s 缺 %d 个文件（比如 %s）：补下" % (sub, len(missing), missing[0]))
+            if os.path.isdir(part):
+                shutil.copytree(dest, part, dirs_exist_ok=True)
+                shutil.rmtree(dest, ignore_errors=True)
+            else:
+                os.replace(dest, part)
+        old = _cached(repo, sub)
+        if old:     # 以前下过的：大小对得上的拷过来当底子，省得重下
+            n = 0
+            for f in files:
+                src, dst = os.path.join(old, *f["path"].split("/")), os.path.join(part, *rel(f))
+                if not _size_ok(dst, f["size"]) and _size_ok(src, f["size"]):
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst)
+                    n += 1
+            if n:
+                say(stage="to3d", msg="把以前下过的 %d 个文件拷过来（不用重下）" % n)
         todo.append((sub, files))
     prog = _Prog(sum(f["size"] for _, fs in todo for f in fs), label, p0, p1)
     where = lambda sub, f: os.path.join(root, sub + ".part", *f["path"][len(sub) + 1:].split("/"))
-    for sub, files in todo:     # 上次下了一半的算进进度
+    for sub, files in todo:     # 已经有的算进进度
         for f in files:
             d = where(sub, f)
             prog.done += os.path.getsize(d) if os.path.exists(d) else os.path.getsize(d + ".part") if os.path.exists(d + ".part") else 0
-    prog.show("（只有第一次要下）")
+    if todo:
+        prog.show("（只有第一次要下）")
     for sub, files in todo:
         for f in files:
             d = where(sub, f)
-            if os.path.exists(d) and (not f["size"] or os.path.getsize(d) == f["size"]):
+            if _size_ok(d, f["size"]):
                 continue
             key = repo + "/" + f["path"]
             urls = list((mirror.get(key) or {}).get("urls") or [])
@@ -203,11 +230,13 @@ def ensure(repo, subs, label, p0=0.05, p1=0.1):
                 if _sha(d) != f["sha256"].lower():
                     os.remove(d)
                     raise RuntimeError("%s 有个文件下坏了（%s），已经删掉，再点一次会重下这一个" % (label, f["path"]))
-        dest = os.path.join(root, sub)
+        part, dest = os.path.join(root, sub + ".part"), os.path.join(root, sub)
+        open(os.path.join(part, OK), "w").close()
         if os.path.isdir(dest):
             shutil.rmtree(dest, ignore_errors=True)
-        os.replace(os.path.join(root, sub + ".part"), dest)
-    log("%s 下好了：%s" % (label, root))
+        os.replace(part, dest)
+    if todo:
+        log("%s 下好了：%s" % (label, root))
     return root
 
 
