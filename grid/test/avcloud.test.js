@@ -14,8 +14,8 @@ const ok = (m) => console.log("✓ " + m);
   // 假腾讯云：记下收到的请求，按调用次数推进状态
   // 服务器（Linux）上用 python3 绑骨骼；测试机没有带 numpy / scipy / opencv 的 Python 就只测到「做好了、没绑骨骼」
   const PY = process.platform === "win32" ? "python" : "python3";
-  const pyOk = cp.spawnSync(PY, ["-c", "import numpy, scipy, cv2, PIL"]).status === 0;
-  const doll = path.join(os.tmpdir(), "lg-avc-doll.glb");
+  const pyOk = !process.env.LG_NO_PY && cp.spawnSync(PY, ["-c", "import numpy, scipy, cv2, PIL"]).status === 0;
+  const doll = path.join(os.tmpdir(), pyOk ? "lg-avc-doll.glb" : "lg-avc-fake.glb");
   if (!pyOk) fs.writeFileSync(doll, Buffer.concat([Buffer.from("glTF"), Buffer.alloc(2000)]));
   else if (!fs.existsSync(doll)) cp.execFileSync(PY, ["-c", `import sys; sys.path.insert(0, ${JSON.stringify(path.resolve(__dirname, "../../pptassist/ai3d/tests"))}); import fake_doll; fake_doll.make(${JSON.stringify(doll)})`]);
   const glb = fs.readFileSync(doll);
@@ -42,7 +42,7 @@ const ok = (m) => console.log("✓ " + m);
   await new Promise((k) => fake.listen(0, "127.0.0.1", k)); const FB = `http://127.0.0.1:${fake.address().port}`;
   const tc = TC.create({ id: "AKIDtest", key: "secret", base: FB });
   const st = fs.mkdtempSync(path.join(os.tmpdir(), "lg-avc-"));
-  const app = Server.create({ data: path.join(st, "server"), noTick: true, tencent: tc, env: { ...process.env, GRID_PUBLIC_URL: "https://grid.example", GRID_PYTHON: PY } });
+  const app = Server.create({ data: path.join(st, "server"), noTick: true, tencent: tc, env: { ...process.env, GRID_PUBLIC_URL: "https://grid.example", GRID_PYTHON: pyOk ? PY : "lg-no-python" } });
   const port = await app.listen(0, "127.0.0.1"), url = `http://127.0.0.1:${port}`;
   const inv = app.core.invite({ maxUses: 5 });
   const tA = app.core.join({ code: inv.code, name: "赵老师", device: { name: "A" } }).token, tB = app.core.join({ code: inv.code, name: "李老师", device: { name: "B" } }).token;
@@ -104,7 +104,12 @@ const ok = (m) => console.log("✓ " + m);
     const apiGet = async (p) => { const r = await fetch(url + p, { headers: { authorization: "Bearer " + tB } }); if (!r.ok) throw new Error("下载没成 " + r.status); return Buffer.from(await r.arrayBuffer()); };
     const C = AV.create({ base: () => bd, keyed: () => true, api: B, apiGet, pickFile: async () => photoF, pollMs: 200, shrink: (b) => b,
       voices: () => [{ key: "laolao-voice", ready: true }, { key: "speaker-zhao", label: "赵老师", ready: true }], applyVoice: async (v) => { applied.push(v); return {}; },
-      ai3dMod: { inspect: () => ({ ok: false }) }, ai3dFactory: () => ({ state: () => ({ busy: false }), cancel: () => true, run: async () => { throw new Error("不该在本机跑"); } }) });
+      // 服务器能绑骨骼：本机什么都不跑；绑不了（测试机没有 numpy 那些）：本机的 3D 工坊绑（这里用假的）
+      ai3dMod: { inspect: () => (pyOk ? { ok: false } : { ok: true, hy: bd, python: "py" }) },
+      ai3dFactory: () => ({ state: () => ({ busy: false }), cancel: () => true, run: async (rt, args) => {
+        if (pyOk || args[0] !== "build") throw new Error("不该在本机跑");
+        const out = args[args.indexOf("--out") + 1]; fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, "avatar.glb"), Buffer.concat([Buffer.from("glTF"), Buffer.alloc(100)])); return { done: true };
+      } }) });
     const HC = AV.handlers(C, () => {});
     let ci = await HC.showAvatarCloud(); assert.ok(ci.on && ci.left.make === 3, JSON.stringify(ci));
     await assert.rejects(HC.showAvatarAuto({ cloud: true, consent: { ok: true } }), /授权/, "要勾云端那一条");
