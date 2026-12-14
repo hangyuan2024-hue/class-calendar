@@ -207,7 +207,14 @@ function create(o) {
     need(figure(), "先挑一张 Q版立绘");
     fs.mkdirSync(F("gen"), { recursive: true }); fs.mkdirSync(F("out"), { recursive: true });
     const raw = F("gen", "raw.glb"); fs.rmSync(raw, { force: true });
-    await ai.run(e, ["to3d", "--image", figure(), "--out", raw, "--quality", opt.quality === "fast" ? "fast" : "best"], (m) => say(m.msg || "", m));
+    // Hunyuan3D-2 的模型（造型约 5G、上色约 7G，第一次做才下）：捞捞国内存储里有就先从那里下（工坊 lao3d/fetch.py 读这份清单）
+    const env = {};
+    try {
+      const MIRROR = PPT("mirror.js"), mir = MIRROR.create(o.mirrorOpt || {}), map = {};
+      for (const x of await mir.list()) if (/^hy3d:/.test(x.model || "")) map[x.model.slice(5)] = { urls: mir.sources(x).filter((u) => typeof u === "string"), size: x.size || 0, sha256: x.sha256 || "" };
+      if (Object.keys(map).length) { fs.writeFileSync(F("gen", "mirror.json"), JSON.stringify(map)); env.LAO3D_MIRROR = F("gen", "mirror.json"); }
+    } catch (x) { log("读国内存储的清单没成：" + x.message); }
+    await ai.run(e, ["to3d", "--image", figure(), "--out", raw, "--quality", opt.quality === "fast" ? "fast" : "best"], (m) => say(m.msg || "", m), env);
     const r = await ai.run(e, ["build", "--src", raw, "--out", F("out")], (m) => say(m.msg || "", m));
     need(fs.existsSync(glb()), "3D 小人没做出来");
     const it = add(fs.readFileSync(glb()), { from: "build" });

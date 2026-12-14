@@ -66,15 +66,21 @@ def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=
         b.save(os.path.join(os.path.dirname(out_glb) or ".", "input_back_rgba.png"))
         view = {"front": img, "back": b}
 
-    say(stage="to3d", p=0.05, msg="准备造型模型（第一次要下载约 5G）")
+    say(stage="to3d", p=0.03, msg="准备造型模型（只有第一次要下载，约 5G）")
     if isinstance(view, dict):
         repo, sub = "tencent/Hunyuan3D-2mv", ("hunyuan3d-dit-v2-mv" if best else "hunyuan3d-dit-v2-mv-turbo")
     else:
         repo, sub = "tencent/Hunyuan3D-2", ("hunyuan3d-dit-v2-0" if best else "hunyuan3d-dit-v2-0-turbo")
+    # 模型先自己下好（看得到进度、卡住会换地址），再从本机文件夹读；下不了才交给 hy3dgen 自己下（以前的做法）
+    from .fetch import ensure, paint_subfolder
+    psub = paint_subfolder(Hunyuan3DPaintPipeline)
+    ensure(repo, [sub], "造型模型", 0.03, 0.06)
+    ensure("tencent/Hunyuan3D-2", ["hunyuan3d-delight-v2-0", psub], "上色模型", 0.06, 0.1)
+    # 还是按仓库名读：hy3dgen 先找 HY3DGEN_MODELS/<仓库>/<子文件夹>（上面刚下好的就在这里），找到就不联网
     shape = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(repo, subfolder=sub, use_safetensors=True, device="cuda")
     if not best:
         shape.enable_flashvdm(mc_algo="mc")
-    say(stage="to3d", p=0.1, msg="准备上色模型（第一次要下载约 7G）")
+    say(stage="to3d", p=0.1, msg="读上色模型")
     tex = Hunyuan3DPaintPipeline.from_pretrained("tencent/Hunyuan3D-2")
     try:
         from mmgp import offload

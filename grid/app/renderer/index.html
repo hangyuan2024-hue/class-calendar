@@ -468,11 +468,11 @@
             <div class="av-name" id="avName" hidden><span class="small" id="avNameQ">给这个形象起个名字：</span><input id="avNameIn" maxlength="24" placeholder="比如：赵老师（写实）"><button class="btn small primary" id="avNameOk">好</button><button class="btn small" id="avNameNo">不改</button></div>
             <div class="av-lib" id="avLib"></div>
             <div class="av-steps" id="avSteps" hidden>
-              <div class="av-st av-auto"><b>一键做老师的 3D 小人</b><span class="muted small">选一张照片，剩下的自动做：第一次会先装 3D 引擎（约 3.5G 下载，要 NVIDIA 显卡），再画 Q版立绘、做成 3D、换上。大约 10～20 分钟，做的时候可以干别的。</span>
+              <div class="av-st av-auto"><b>一键做老师的 3D 小人</b><span class="muted small">选一张照片，剩下的自动做：第一次要下 3D 引擎（约 3.5G）和它的模型（约 12G，只下一次），要 NVIDIA 显卡；之后画 Q版立绘、做成 3D、换上，大约 10～20 分钟，做的时候可以干别的。</span>
                 <label class="check small"><input type="checkbox" id="avConsent"> 照片里是我本人，或者我已经得到照片里的人同意，只用来做捞小智的形象（只在这台电脑上处理，不上传）</label>
                 <div class="btns"><button class="btn small primary" id="avAuto">选照片，一键做好</button><span class="muted small">做好以后用上面选的声音</span></div></div>
               <details class="av-more" id="avMore"><summary class="small">分步做（换一张立绘、只重做某一步）</summary>
-              <div class="av-st" data-s="engine"><b>① 装 3D 引擎</b><span class="muted small">Hunyuan3D-2，约 10G，要 NVIDIA 显卡（8G 以上显存更稳）</span><button class="btn small" id="avInstall">装 3D 引擎</button></div>
+              <div class="av-st" data-s="engine"><b>① 装 3D 引擎</b><span class="muted small">Hunyuan3D-2 程序约 3.5G；第一次做 3D 时还要下它的模型（造型约 5G、上色约 7G，界面上看得到进度）。要 NVIDIA 显卡（8G 以上显存更稳）</span><button class="btn small" id="avInstall">装 3D 引擎</button></div>
               <div class="av-st" data-s="photo"><b>② 上传老师的照片</b><span class="muted small">用上面勾的授权</span><button class="btn small" id="avPhoto">选照片</button></div>
               <div class="av-st" data-s="draw"><b>③ 画 Q版立绘，挑一张</b><span class="muted small">几分钟</span><button class="btn small" id="avDraw">画 3 张</button><div class="av-cands" id="avCands"></div></div>
               <div class="av-st" data-s="build"><b>④ 做成 3D 小人</b><span class="muted small">几分钟，做好自动换上；会眨眼、会张嘴说话、会做动作</span><button class="btn small primary" id="avBuild">做成 3D</button></div>

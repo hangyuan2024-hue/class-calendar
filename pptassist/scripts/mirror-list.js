@@ -105,6 +105,18 @@ const GROUPS = {
     if (!files.some((x) => x.path.endsWith(".safetensors"))) throw new Error(repo + " 里没有 safetensors");
     return files.map((x) => ({ id: "qabase-" + x.path.replace(/[^\w.-]/g, "_"), url: `${HF}/${repo}/resolve/main/${x.path}`, key: `ai/qabase/Qwen3-VL-4B-Instruct/${x.path}`, name: x.path, size: sizeOf(x), model: "qaBase" }));
   },
+  // Hunyuan3D-2 的模型（做 3D 小人时才下）：造型（dit-v2-0 和 turbo）、上色（delight + paint 两种）。软件里 lao3d/fetch.py 按「仓库/路径」认
+  async hy3dm() {
+    const out = [];
+    for (const [repo, subs] of [["tencent/Hunyuan3D-2", ["hunyuan3d-dit-v2-0", "hunyuan3d-dit-v2-0-turbo", "hunyuan3d-delight-v2-0", "hunyuan3d-paint-v2-0", "hunyuan3d-paint-v2-0-turbo"]]]) {
+      for (const sub of subs) {
+        const r = await fetch(`${HF}/api/models/${repo}/tree/main/${sub}?recursive=true`);
+        if (!r.ok) throw new Error(`HF ${repo}/${sub} → ${r.status}`);
+        for (const x of (await r.json()).filter((y) => y.type === "file")) out.push({ id: "hy3dm-" + x.path.replace(/[^\w.-]/g, "_"), url: `${HF}/${repo}/resolve/main/${x.path}`, key: `ai/hy3dm/${repo}/${x.path}`, name: base(x.path), size: sizeOf(x), model: `hy3d:${repo}/${x.path}` });
+      }
+    }
+    return out;
+  },
   // Hunyuan3D-2 WinPortable（可能分成好几卷：.7z.001、.7z.002……）
   async hy3d() {
     const rel = await gh("/repos/YanWenKun/Hunyuan3D-2-WinPortable/releases/latest");
