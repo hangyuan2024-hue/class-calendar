@@ -229,7 +229,7 @@ const ok = (m) => console.log("✓", m);
     fs.mkdirSync(path.join(bd, "ai", "LaolaoAI-Hunyuan3D", "hy3dgen"), { recursive: true });
     fs.mkdirSync(path.join(bd, "avatar"), { recursive: true });
     fs.writeFileSync(path.join(bd, "avatar", "figure.png"), "png");
-    const T = AV.create({ base: () => bd, ai3dMod, ai3dFactory: fac, install,
+    const T = AV.create({ base: () => bd, ai3dMod, ai3dFactory: fac, install, gpuFree: async () => { R.push("腾显卡"); },
       fetch: async (u) => ({ ok: true, json: async () => ({ assets: [{ name: "custom_rasterizer-0.1-cp312-cp312-win_amd64.whl" }, { name: "mesh_processor.cp312-win_amd64.pyd" }, { name: "README.md" }] }) }),
       download: async (urls, dest) => { dls.push(urls[urls.length - 1]); fs.writeFileSync(dest, "x"); } });
     // 模拟「以前装好的」：只有 setupOk，没有 setupVer
@@ -237,7 +237,7 @@ const ok = (m) => console.log("✓", m);
     fs.writeFileSync(cf, JSON.stringify({ ...c0, setupOk: 1, hyDir: path.join(bd, "ai", "LaolaoAI-Hunyuan3D") }));
     let s0 = T.state(); assert.equal(s0.ready, false, "以前装的没有上色组件：不算装好");
     const r = await T.build({}, () => {});
-    assert.deepEqual(R, ["setup", "to3d", "setup", "to3d", "build"], "先补装；做的时候还说缺：再装一次、再做：" + R);
+    assert.deepEqual(R, ["setup", "腾显卡", "to3d", "setup", "to3d", "build"], "先补装；做之前腾出显卡；做的时候还说缺：再装一次、再做：" + R);
     assert.ok(envs[0].LAO3D_WHEEL_DIR && fs.existsSync(path.join(envs[0].LAO3D_WHEEL_DIR, "custom_rasterizer-0.1-cp312-cp312-win_amd64.whl")), "编好的上色组件下到本机、告诉 setup 在哪");
     assert.ok(dls.length === 2 && dls.every((u) => /^https:\/\/github\.com\/hangyuan2024-hue\/class-calendar\/releases\/download\/hy3d-wheels\//.test(u)) && !dls.some((u) => /README/.test(u)), dls);
     assert.ok(r.added && T.state().ready);

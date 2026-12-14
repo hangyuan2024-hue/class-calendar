@@ -241,6 +241,8 @@ function create(o) {
       for (const x of await mir.list()) if (/^hy3d:/.test(x.model || "")) map[x.model.slice(5)] = { urls: mir.sources(x).filter((u) => typeof u === "string"), size: x.size || 0, sha256: x.sha256 || "" };
       if (Object.keys(map).length) { fs.writeFileSync(F("gen", "mirror.json"), JSON.stringify(map)); env.LAO3D_MIRROR = F("gen", "mirror.json"); }
     } catch (x) { log("读国内存储的清单没成：" + x.message); }
+    // 做 3D 要整块显卡：画立绘用的 AI 引擎（ComfyUI）、本地大模型、看图引擎都先关掉（6G 的卡上它们占着 1～3G，上色就不够了）
+    if (o.gpuFree) { say("先腾出显卡…"); try { await o.gpuFree(); } catch (x) { log("腾显卡没成：" + x.message); } }
     const to3d = () => ai.run(e, ["to3d", "--image", figure(), "--out", raw, "--quality", opt.quality === "fast" ? "fast" : "best"], (m) => say(m.msg || "", m), env);
     try { await to3d(); }
     catch (x) {

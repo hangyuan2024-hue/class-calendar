@@ -993,7 +993,7 @@ function create(o) {
         claudeDesktop: { mcpServers: { "laolao-blender": { command: exe, args: [stdio, o.dir()], env: { ELECTRON_RUN_AS_NODE: "1" } } } } };
     },
     apiConnect: async () => { if (!mm()) throw new Error("没有带思维导图的接入"); return api.connect(mm()); }, apiDisconnect: async () => api.disconnect(mm()),
-    state, send, speak, fuse, product, setActive, hear, setCall, prepStatus, prepRun, setVoicePref, setSpeaker, useVoice, voiceInfo, personaGlb, voiceTest, voiceExam,
+    state, send, speak, fuse, product, setActive, hear, setCall, prepStatus, prepRun, setVoicePref, setSpeaker, useVoice, voiceInfo, freeGpu: () => { if (eyesE) eyesE.stop(); }, personaGlb, voiceTest, voiceExam,
     // 知识库：捞小智「先核对再回答」查的本机资料（一个文件夹，放 .txt / .md）
     kb: async () => { const x = S().xz, k = x.kb; fs.mkdirSync(k.dir, { recursive: true }); let maps = null; try { maps = x.mindmap ? (await x.mindmap.list()).maps.map((m) => m.title) : null; } catch (e) {}
       let r = null; try { r = await k.refresh({}); } catch (e) {}

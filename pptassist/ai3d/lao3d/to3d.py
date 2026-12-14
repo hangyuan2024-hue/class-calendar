@@ -35,6 +35,8 @@ def find_hy3dgen(root):
 def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=1, back=None):
     """cands > 1：用不同的随机种子做几个，每个都自己查一遍硬伤（lao3d/qc.py：断成几块、破洞、左右歪、比例），留最好的那个"""
     use_mirror()
+    # 显存碎片：6G 的卡上「还剩 2G、要 24M 却分不出来」就是它。要在第一次用显卡之前设
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     root = find_hy3dgen(hy_root)
     if not root:
         raise RuntimeError("没找到 Hunyuan3D-2 的代码（hy3dgen 文件夹）。请选 Hunyuan3D-2GP 或 Hunyuan3D-2 WinPortable 整合包解压出来的文件夹")
@@ -93,14 +95,19 @@ def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=
         pipe = offload.extract_models("i23d_worker", shape)
         pipe.update(offload.extract_models("texgen_worker", tex))
         tex.models["multiview_model"].pipeline.vae.use_slicing = True
-        prof = profile or (3 if ram >= 32 else 4)   # 3：内存够；4：内存小（16G）
+        vram = float(g.get("vram") or 0)
+        low = 0 < vram < 9
+        # 3：内存够；4：内存小（16G）；5：显存小（6～8G 的卡）——模型放内存里、一小块一小块挪上显卡
+        prof = profile or (5 if low else 3 if ram >= 32 else 4)
         kw = {}
         if prof < 5:
             kw["pinnedMemory"] = "i23d_worker/model"
         if prof not in (1, 3):
-            kw["budgets"] = {"*": 2200}
+            kw["budgets"] = {"*": 800 if vram < 7 else 1500 if vram < 9 else 2200}
         offload.profile(pipe, profile_no=prof, verboseLevel=1, **kw)
-        log("mmgp 省显存：profile", prof)
+        log("mmgp 省显存：profile", prof, kw.get("budgets"), "显存", vram, "G")
+        if low:
+            _small_render(tex, 1024)
     except ImportError:
         log("没装 mmgp：用原版（上色要 16G 以上显存，12G 可能不够）")
         if hasattr(tex, "enable_model_cpu_offload"):
@@ -128,6 +135,24 @@ def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=
     return out_glb
 
 
+def _small_render(tex, size):
+    """贴图画小一点（默认 2048）：显存小的卡上上色那一步省一大块"""
+    try:
+        from hy3dgen.texgen.differentiable_renderer.mesh_render import MeshRender
+        tex.config.render_size = size
+        tex.config.texture_size = size
+        tex.render = MeshRender(default_resolution=size, texture_size=size)
+        log("贴图改成 %d（省显存）" % size)
+        return True
+    except Exception as e:
+        log("改不了贴图大小：%s" % e)
+        return False
+
+
+def _oom(e):
+    return "out of memory" in str(e).lower() or type(e).__name__ == "OutOfMemoryError"
+
+
 def _one(shape, tex, view, img, out_glb, seed, best, P, torch, export_to_trimesh, FloaterRemover, DegenerateFaceRemover, FaceReducer, free_gpu, tag=""):
     """用一个随机种子做一个：长出造型 → 整理网格 → 上色"""
     say(stage="to3d", p=P(0.15), msg="长出造型" + tag + ("（50 步，细节最多）" if best else ""))
@@ -153,6 +178,16 @@ def _one(shape, tex, view, img, out_glb, seed, best, P, torch, export_to_trimesh
     mesh.export(os.path.join(os.path.dirname(out_glb) or ".", "shape.glb"))
     free_gpu()
     say(stage="to3d", p=P(0.58), msg="上色：从几个角度画贴图（要几分钟）" + tag)
-    textured = tex(mesh, image=img)
+    try:
+        textured = tex(mesh, image=img)
+    except Exception as e:
+        if not _oom(e):
+            raise
+        # 显存不够：清一下显存、贴图再画小一点，再试一次（造型已经做好了，不用重来）
+        free_gpu()
+        say(stage="to3d", p=P(0.6), msg="显存紧，贴图画小一点再试" + tag)
+        if not _small_render(tex, 768):
+            raise
+        textured = tex(mesh, image=img)
     textured.export(out_glb)
     return out_glb

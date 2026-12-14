@@ -814,7 +814,7 @@ function createService(o) {
     ...(() => { const AV = require("./avatar"); const av = avRef = AV.create({ base: () => base(), pickFile: o.pickFile, keyed: () => !!cfg.token, api: (p, b) => api(p, b),
       voices: () => { try { return show.voiceInfo().speakers || []; } catch (e) { return []; } },
       teacherVoice: () => { try { return show.teacherVoice(); } catch (e) { return null; } },
-      applyVoice: async (v) => show.useVoice(v), reveal: o.reveal, openPath: o.openPath, blenderLast: () => path.join(work(), "show", "blender", "avatar-from-blender.glb"), comfy: { ready: async () => (await ai.check()).ready, call: (op, x, ctx) => ai.call(op, x, ctx) } /* 画 Q版立绘优先用 AI 引擎（模型在国内存储） */, gpuName: () => (lastProbe && lastProbe.caps && lastProbe.caps.gpu) || "", mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "形象") }); return AV.handlers(av, (e) => send("show", e)); })(),
+      applyVoice: async (v) => show.useVoice(v), gpuFree: async () => { try { await ai.stop(); } catch (e) {} try { llm.stop(); } catch (e) {} try { show.freeGpu(); } catch (e) {} await new Promise((r) => setTimeout(r, o.gpuSettleMs != null ? o.gpuSettleMs : 2000)); }, reveal: o.reveal, openPath: o.openPath, blenderLast: () => path.join(work(), "show", "blender", "avatar-from-blender.glb"), comfy: { ready: async () => (await ai.check()).ready, call: (op, x, ctx) => ai.call(op, x, ctx) } /* 画 Q版立绘优先用 AI 引擎（模型在国内存储） */, gpuName: () => (lastProbe && lastProbe.caps && lastProbe.caps.gpu) || "", mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "形象") }); return AV.handlers(av, (e) => send("show", e)); })(),
     showPrep: async () => show.prepStatus(),
     showPrepRun: async (opt) => show.prepRun(opt || {}),
     showEyesWarm: async () => show.eyesWarm(),
