@@ -5,6 +5,7 @@
 #   nodes     ComfyUI 插件（固定版本的 zip，很小）
 #   gsv       GPT-SoVITS 官方 Windows 整合包（声音克隆，约 8G）
 #   hy3d      Hunyuan3D-2 WinPortable（AI 3D 形象）
+#   hy3dm     Hunyuan3D-2 的模型（做 3D 小人时用：造型、上色，约 20G）
 #   llm       AI 助手（对话改 PPT）的本地大模型 Qwen3-VL-4B（约 3.3G）
 #   grid      捞捞算力的训练环境：Python 3.11 安装包 + PyTorch（CUDA 12.8 版）和要用的 Python 包（Windows 版，约 3.5G）
 #             + 给 Q版打分用的 CLIP ViT-L/14（openai/clip-vit-large-patch14，MIT，约 1.7G），放在 ai/grid/clip-vit-large-patch14/
@@ -26,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "搬哪些（逗号隔开）：grid,gridllm,qabase,voicedata,asr,tts,llm,eyes,comfyui,portrait,talk,nodes,gsv,hy3d"
+        description: "搬哪些（逗号隔开）：grid,gridllm,qabase,voicedata,asr,tts,llm,eyes,comfyui,portrait,talk,nodes,gsv,hy3d,hy3dm（hy3dm = 3D 小人的模型，约 20G）"
         default: "grid,gridllm,qabase,voicedata,asr,tts,llm,eyes,comfyui,portrait,nodes,gsv"
         required: true
       github:
