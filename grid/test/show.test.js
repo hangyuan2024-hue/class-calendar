@@ -147,6 +147,12 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
     assert.throws(() => show.setSpeaker("qa-lora"), /没有这个演说人/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "work", "show", "voice-pref.json"), "utf8")).speaker, "speaker-zhao", "记住选的演说人");
     show.setSpeaker("laolao-voice"); assert.match((await show.state()).voice.label, /捞捞的声音（第 1 版）/);
+    // 形象卡片的「用谁的声音」：老师录音还没传不让选；选了演说人就把「老师的声音」那个偏好放下
+    assert.throws(() => show.useVoice("teacher"), /还没有老师的录音/);
+    show.setVoicePref("teacher");
+    vi = show.useVoice("speaker-zhao"); assert.ok(vi.pref !== "teacher" && vi.speaker === "speaker-zhao", JSON.stringify({ pref: vi.pref, sp: vi.speaker }));
+    assert.equal(show.voiceInfo().speaker, "speaker-zhao");
+    show.useVoice("laolao-voice");
     ok("演说人：发布了赵老师的声音就能选；选了才下载，下好前先用捞捞的；记住选择；能换回捞捞");
   }
 

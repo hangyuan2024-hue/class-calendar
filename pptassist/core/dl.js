@@ -24,7 +24,11 @@ async function download(urls, dest, { fetch: doFetch = fetch, onProg, signal, lo
         if (want.size && have === want.size) { fs.renameSync(part, dest); break; }
         const r = await doFetch(u, { headers: have ? { Range: `bytes=${have}-` } : {}, signal, redirect: "follow" });
         if (r.status === 416) { fs.renameSync(part, dest); break; }
-        if (!r.ok) throw new Error(`${r.status}`);
+        if (!r.ok) {
+          // 下载门口会说为什么不给（只对中国大陆开放、今天的流量用完了……）：读出来，别只报一个数字
+          let why = ""; try { why = String(await r.text()).split("\n")[0].trim().slice(0, 120); } catch (x) {}
+          throw Object.assign(new Error(`${r.status}${why && !/^</.test(why) ? "（" + why + "）" : ""}`), { status: r.status });
+        }
         if (have && r.status !== 206) have = 0;   // 不支持续传：从头下
         const total = have + (+r.headers.get("content-length") || 0);
         const out = fs.createWriteStream(part, { flags: have ? "a" : "w" });
@@ -45,6 +49,7 @@ async function download(urls, dest, { fetch: doFetch = fetch, onProg, signal, lo
         lastErr = e;
         if (signal && signal.aborted) throw new Error("已经停了");
         log && log(`下载出错（${u.replace(/^https?:\/\/([^/]+).*/, "$1")}）：${e.message}`);
+        if ([401, 403, 404, 410, 429].includes(e.status)) break;   // 这个地址明确不给：再试两遍也一样，直接换下一个地址
         await new Promise((ok) => setTimeout(ok, 1500 * (attempt + 1)));
       }
     }
@@ -58,7 +63,10 @@ async function download(urls, dest, { fetch: doFetch = fetch, onProg, signal, lo
       return dest;
     }
   }
-  throw new Error("下载失败：" + (lastErr ? lastErr.message : "") + "（网络不好可以过一会儿再点，已经下的部分不会丢）");
+  const st = lastErr && lastErr.status;
+  const hint = st === 403 ? "（国内下载线路只对中国大陆的网络开放：这台电脑如果开着代理 / VPN，关掉再点；在海外的话会自动走 GitHub，GitHub 也不通就要换个网络）"
+    : st === 429 ? "（今天下得太多了，明天再来；已经下的部分不会丢）" : "（网络不好可以过一会儿再点，已经下的部分不会丢）";
+  throw Object.assign(new Error("下载失败：" + (lastErr ? lastErr.message : "") + hint), { status: st });
 }
 
 async function downloadParts(parts, dest, { fetch: doFetch, onProg, signal, log, total = 0 }) {

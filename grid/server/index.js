@@ -172,7 +172,17 @@ function create(opt = {}) {
     }
     return { ok: true, took };
   }
+  // 大家分享的形象（avatars.js）：存储里看得到文件才算分享出去（说不准的时候也不算）
+  const avatars = require("./avatars").create({ db: core.db, store, exists: async (k) => (await blobGone(k)) === false });
   const routes = {
+    // ---- 大家分享的形象 ----
+    "POST /api/avatar/share": (req, b, dev) => avatars.share(dev, b),
+    "POST /api/avatar/shared": (req, b, dev) => avatars.done(dev, b),
+    "POST /api/avatar/list": (req, b, dev) => ({ items: avatars.list(dev) }),
+    "POST /api/avatar/get": (req, b, dev) => avatars.get(dev, b),
+    "POST /api/avatar/unshare": (req, b, dev) => avatars.unshare(dev, b),
+    "GET /api/admin/avatars": () => avatars.all(),
+    "POST /api/admin/avatar/remove": (req, b) => avatars.unshare(null, b, true),
     // ---- 远程协助 ----
     "POST /api/admin/device/assist": (req, b) => {
       const d = core.db.prepare("select d.id, d.name, d.last_seen, m.name as member from devices d left join members m on m.id=d.member_id where d.id=? and d.disabled=0").get(+b.id);

@@ -455,17 +455,28 @@
           </div>
           <div class="glass sh-card" id="avCard">
             <div class="sh-card-h"><b>捞小智的形象</b><span class="grow"></span><span class="muted small" id="avNow">机器人捞小智</span></div>
-            <div class="btns"><button class="btn small primary" id="avMake">做老师的分身（3D 小人 + 声音）</button><button class="btn small" id="avImport" title="导入做好的 avatar.glb（比如捞捞PPT助手里做的）">导入 3D 形象</button><button class="btn small" id="avBlender" title="Blender 开着、连着：先在 Blender 里选中人物（所有部件），点这里。自动认出头、胳膊、手、腿，绑上骨骼，就能挥手、点头、说话">从 Blender 导入</button><button class="btn small" id="avRobot" hidden>换回机器人</button></div>
+            <div class="btns"><button class="btn small primary" id="avMake">做老师的分身（3D 小人 + 声音）</button><button class="btn small" id="avImport" title="导入做好的 avatar.glb（比如捞捞PPT助手里做的）">导入 3D 形象</button><button class="btn small" id="avBlender" title="Blender 开着、连着：先在 Blender 里选中人物（所有部件），点这里。自动认出头、胳膊、手、腿，绑上骨骼，就能挥手、点头、说话">从 Blender 导入</button><button class="btn small" id="avSharedBtn" title="捞捞里其他老师分享的形象：点一下下载，直接换上（连同配好的声音）">大家分享的形象</button><button class="btn small" id="avRobot" hidden>换回机器人</button></div>
+            <div class="av-voicebar"><span class="small">用谁的声音</span><select id="avVoiceSel" title="给现在用的形象配声音：换形象时声音跟着换"></select><span class="muted small" id="avVoiceNow"></span></div>
+            <div class="av-teacher" id="avTeacherBox" hidden>
+              <span class="muted small">传一段老师的录音（手机录音机录的就行，自然说几句话），自动挑一段当参考，捞小智就照着说；不用训练。要先装声音组件（约 8G，第一次自动装）。只在这台电脑上用，分享形象时不会带上录音。</span>
+              <label class="check small"><input type="checkbox" id="avVoiceConsent"> 录音里是我本人，或者我已经得到本人同意，只用来做捞小智的声音（只在这台电脑上处理，不上传）</label><button class="btn small" id="avVoice">选录音</button>
+              <div class="av-voice" id="avVoiceBox" hidden><span class="muted small" id="avVoiceInfo"></span><input id="avVoiceText" maxlength="120" placeholder="截出来的这段录音里说的话（要一字不差）"><div class="btns"><button class="btn small" id="avVoicePlay">听截出来的那段</button><button class="btn small" id="avVoiceSave">保存文字</button><button class="btn small primary" id="avVoiceTry">用老师的声音说一句</button><button class="btn small" id="avVoiceDel">删除录音</button></div></div>
+            </div>
+            <div class="av-shared" id="avShared" hidden></div>
+            <div class="av-share" id="avShareBox" hidden><b class="small" id="avShareQ">分享到捞捞</b><label class="check small"><input type="checkbox" id="avShareConsent"> 形象里的人是我本人，或者我已经得到本人同意：可以给捞捞里的其他老师下载使用</label><div class="btns"><button class="btn small primary" id="avShareOk">分享</button><button class="btn small" id="avShareNo">取消</button></div></div>
             <div class="muted small av-blmsg" id="avBlMsg" hidden></div>
             <div class="av-name" id="avName" hidden><span class="small" id="avNameQ">给这个形象起个名字：</span><input id="avNameIn" maxlength="24" placeholder="比如：赵老师（写实）"><button class="btn small primary" id="avNameOk">好</button><button class="btn small" id="avNameNo">不改</button></div>
             <div class="av-lib" id="avLib"></div>
             <div class="av-steps" id="avSteps" hidden>
+              <div class="av-st av-auto"><b>一键做老师的 3D 小人</b><span class="muted small">选一张照片，剩下的自动做：第一次会先装 3D 引擎（约 3.5G 下载，要 NVIDIA 显卡），再画 Q版立绘、做成 3D、换上。大约 10～20 分钟，做的时候可以干别的。</span>
+                <label class="check small"><input type="checkbox" id="avConsent"> 照片里是我本人，或者我已经得到照片里的人同意，只用来做捞小智的形象（只在这台电脑上处理，不上传）</label>
+                <div class="btns"><button class="btn small primary" id="avAuto">选照片，一键做好</button><span class="muted small">做好以后用上面选的声音</span></div></div>
+              <details class="av-more" id="avMore"><summary class="small">分步做（换一张立绘、只重做某一步）</summary>
               <div class="av-st" data-s="engine"><b>① 装 3D 引擎</b><span class="muted small">Hunyuan3D-2，约 10G，要 NVIDIA 显卡（8G 以上显存更稳）</span><button class="btn small" id="avInstall">装 3D 引擎</button></div>
-              <div class="av-st" data-s="photo"><b>② 上传老师的照片</b><label class="check small"><input type="checkbox" id="avConsent"> 照片里是我本人，或者我已经得到照片里的人同意，只用来做捞小智的形象（只在这台电脑上处理，不上传）</label><button class="btn small" id="avPhoto">选照片</button></div>
+              <div class="av-st" data-s="photo"><b>② 上传老师的照片</b><span class="muted small">用上面勾的授权</span><button class="btn small" id="avPhoto">选照片</button></div>
               <div class="av-st" data-s="draw"><b>③ 画 Q版立绘，挑一张</b><span class="muted small">几分钟</span><button class="btn small" id="avDraw">画 3 张</button><div class="av-cands" id="avCands"></div></div>
               <div class="av-st" data-s="build"><b>④ 做成 3D 小人</b><span class="muted small">几分钟，做好自动换上；会眨眼、会张嘴说话、会做动作</span><button class="btn small primary" id="avBuild">做成 3D</button></div>
-              <div class="av-st" data-s="voice"><b>⑤ 老师的声音</b><span class="muted small">传一段老师的录音（手机录音机录的就行，自然说几句话，几十秒到几分钟都行），自动挑一段当参考，捞小智就用老师的声音说话；不用训练。要先装声音组件（约 8G，没装会自动装）</span><label class="check small"><input type="checkbox" id="avVoiceConsent"> 录音里是我本人，或者我已经得到本人同意，只用来做捞小智的声音（只在这台电脑上处理，不上传）</label><button class="btn small" id="avVoice">选录音</button>
-                <div class="av-voice" id="avVoiceBox" hidden><span class="muted small" id="avVoiceInfo"></span><input id="avVoiceText" maxlength="120" placeholder="截出来的这段录音里说的话（要一字不差）"><div class="btns"><button class="btn small" id="avVoicePlay">听截出来的那段</button><button class="btn small" id="avVoiceSave">保存文字</button><button class="btn small primary" id="avVoiceTry">用老师的声音说一句</button><button class="btn small" id="avVoiceDel">删除录音</button></div></div></div>
+              </details>
               <div class="muted small av-msg" id="avMsg"></div>
               <div class="btns"><button class="btn small" id="avStop" hidden>停下</button><span class="grow"></span><button class="btn small" id="avWipe" title="照片、立绘、3D 模型全部删掉，授权也撤回">删除照片和模型</button></div>
             </div>

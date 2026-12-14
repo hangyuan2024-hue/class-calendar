@@ -112,6 +112,21 @@ const ok = (m) => console.log("✓ " + m);
   svc.shutdown();
   ok("软件里一键装 GPT-SoVITS：装好自动选上；国内存储里没有的给出提示");
   ok("国内存储里还没有：提示先运行「AI 组件搬到国内存储」");
+  {
+    // 国内下载线路对这台电脑回 403（开着代理 / 在海外）、自己 GitHub 上又没放一份：换原始出处（src）接着下；403 不白重试三遍；报错里写清原因
+    const body = crypto.randomBytes(5000); let gateHits = 0;
+    const s2 = http.createServer((q, r) => { if (q.url.startsWith("/dl/")) { gateHits++; r.writeHead(403, { "content-type": "text/plain; charset=utf-8" }); return r.end("这个下载线路只对中国大陆开放。海外请从 GitHub 下载"); } if (q.url === "/up/x.7z") { r.writeHead(200, { "content-length": body.length }); return r.end(body); } r.writeHead(404); r.end(); });
+    await new Promise((k) => s2.listen(0, "127.0.0.1", k)); const B2 = `http://127.0.0.1:${s2.address().port}`;
+    const it = { url: B2 + "/dl/x.7z", src: "https://example.invalid/x.7z", size: body.length };
+    assert.deepStrictEqual(MIRROR.sourcesOf(it, "cn"), [it.url, it.src]);
+    assert.deepStrictEqual(MIRROR.sourcesOf({ ...it, gh: ["https://g/1"] }, "global"), ["https://g/1", it.src, it.url]);
+    const dest = path.join(tmp, "403", "x.7z");
+    await DL.download([B2 + "/dl/x.7z", B2 + "/up/x.7z"], dest, { want: { size: body.length } });
+    assert.ok(fs.readFileSync(dest).equals(body) && gateHits === 1, "403 只问一次就换下一个地址：" + gateHits);
+    await assert.rejects(DL.download([B2 + "/dl/y.7z"], path.join(tmp, "403", "y.7z")), (e) => /403（这个下载线路只对中国大陆开放/.test(e.message) && /代理 \/ VPN/.test(e.message));
+    s2.close();
+    ok("国内线路回 403：换原始出处接着下、不白重试；报错带上门口给的原因和「关掉代理 / VPN」");
+  }
   srv.close();
   console.log("一键下载安装：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

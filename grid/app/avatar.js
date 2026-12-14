@@ -5,6 +5,8 @@
 //   随时可以一键删掉照片、立绘和模型。
 //   形象库：做好的、导入的（avatar.glb、从 Blender 导入的）都放进库里，各起一个名字，随时换；捞小智用哪个（或者机器人）记在 avatar.json。
 //   加入了捞捞（有邀请码登录过）的：还能把库里的形象给某个演说人用（比如赵老师换成导入的写实形象）；捞捞（机器人捞小智）的形象不让换。
+//   每个形象记住配哪个声音（捞小智 / 赵老师这些捞捞里公开的演说人，或者老师自己的录音）：换上这个形象，声音跟着换。
+//   分享：库里的形象一键分享到捞捞（要勾授权），加入了捞捞的其他电脑在「大家分享的形象」里一键下载、直接换上（连同配的声音）。
 "use strict";
 const fs = require("fs");
 const crypto = require("crypto");
@@ -70,7 +72,7 @@ function create(o) {
     const base = cleanName(meta.name) || { blender: "Blender 形象", import: "导入的形象", build: "照片做的 3D 小人" }[meta.from] || "形象";
     let name = base, k = 2;
     while (L.some((x) => x.name === name)) name = base + " " + k++;
-    const it = { id: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, from: meta.from || "import", at: Date.now() };
+    const it = { id: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, from: meta.from || "import", at: Date.now(), ...(meta.voice ? { voice: meta.voice } : {}), ...(meta.sharedFrom ? { sharedFrom: meta.sharedFrom } : {}) };
     fs.mkdirSync(F("lib"), { recursive: true }); fs.writeFileSync(libF(it.id), b);
     L.push(it); c.current = it.id; c.use = "3d"; save();
     return it;
@@ -110,11 +112,36 @@ function create(o) {
     const c = load(), e = engine(), L = lib();
     const cur = c.use === "3d" ? L.find((x) => x.id === c.current) : null;
     return { use: cur ? "3d" : "robot", current: cur ? cur.id : null, currentName: cur ? cur.name : null, has3d: L.length > 0,
-      lib: L.map((x) => ({ id: x.id, name: x.name, from: x.from, at: x.at })), keyed: keyed(), lastBlender: (() => { try { const v = lastBlender(); return v ? { at: v.at } : null; } catch (e) { return null; } })(), bind: keyed() ? { ...(c.bind || {}) } : {}, locked: [...LOCKED],
+      lib: L.map((x) => ({ id: x.id, name: x.name, from: x.from, at: x.at, voice: x.voice || null, shared: x.shared || null, sharedFrom: x.sharedFrom || null })), keyed: keyed(), voices: voices(), voice: c.voice || null, lastBlender: (() => { try { const v = lastBlender(); return v ? { at: v.at } : null; } catch (e) { return null; } })(), bind: keyed() ? { ...(c.bind || {}) } : {}, locked: [...LOCKED],
       engine: !!e, ready: !!(e && c.setupOk), consent: c.consent || null,
       photo: !!photo(), cands: cands().length, figure: !!figure(), busy: ai.state().busy, step: ai.state().cmd || null };
   }
   const need = (cond, msg) => { if (!cond) throw new Error(msg); };
+  // ---- 声音：能选的（捞捞里公开的演说人 + 老师自己的录音），每个形象记一个；换上形象时把声音也换上
+  function voices() {
+    let sp = []; try { sp = (o.voices && o.voices()) || []; } catch (e) {}
+    const out = sp.map((x) => ({ key: x.key, label: x.key === "laolao-voice" ? "捞小智的声音" : (x.label || x.key.replace(/^speaker-/, "")) + "的声音", ready: !!x.ready, lite: !!x.lite }));
+    if (!out.some((x) => x.key === "laolao-voice")) out.unshift({ key: "laolao-voice", label: "捞小智的声音", ready: true, lite: false });
+    let t = null; try { t = o.teacherVoice ? o.teacherVoice() : null; } catch (e) {}
+    out.push({ key: "teacher", label: "老师自己的录音", ready: !!(t && t.ready), local: true });
+    return out;
+  }
+  async function applyVoice(v) {
+    if (!v || !o.applyVoice) return null;
+    try { return await o.applyVoice(v); } catch (e) { log("换声音没成：" + e.message); return null; }
+  }
+  // 给一个形象（或者机器人：id = "robot"）配声音；正在用的就马上换
+  async function setVoice(id, v) {
+    v = String(v || "");
+    need(voices().some((x) => x.key === v), "没有这个声音");
+    const c = load();
+    if (id === "robot") c.robotVoice = v;
+    else { const it = lib().find((x) => x.id === id); need(it, "库里没有这个形象"); it.voice = v; }
+    save();
+    const s = state();
+    if ((id === "robot" && s.use !== "3d") || s.current === id) { await applyVoice(v); c.voice = v; save(); }
+    return state();
+  }
   // 装 3D 引擎：下整合包（国内存储优先）、解压，再装工坊要的 Python 包（画立绘的 4bit 引擎等）
   async function install(say = () => {}) {
     let e = engine();
@@ -203,13 +230,17 @@ function create(o) {
     const it = add(b, { from: "blender", name: guessName(meta) });
     return { ...state(), added: it };
   }
-  // 用哪个：库里的 id；"3d" = 最近用的那个（老的叫法）；别的 = 机器人
-  function use(kind) {
+  // 用哪个：库里的 id；"3d" = 最近用的那个（老的叫法）；别的 = 机器人。这个形象配了声音的，声音一起换
+  async function use(kind) {
     const L = lib(), c = load();
     if (kind && kind !== "robot" && kind !== "3d") { need(L.some((x) => x.id === kind), "库里没有这个形象"); c.current = kind; c.use = "3d"; }
     else if (kind === "3d" && L.length) { if (!L.some((x) => x.id === c.current)) c.current = L[L.length - 1].id; c.use = "3d"; }
     else c.use = "robot";
-    save(); return state();
+    save();
+    // 机器人没单独配过声音：从配了别的声音的形象换回机器人时，用回捞小智的声音
+    const it = c.use === "3d" ? L.find((x) => x.id === c.current) : null, v = it ? it.voice : c.robotVoice || (c.voice ? "laolao-voice" : null);
+    if (v && v !== c.voice) { const ok = await applyVoice(v); if (ok !== null) { c.voice = v; save(); } }
+    return state();
   }
   function rename(id, name) {
     const it = lib().find((x) => x.id === id); need(it, "库里没有这个形象");
@@ -251,7 +282,61 @@ function create(o) {
     lib(); if (c.use !== "3d" || !c.current) c.use = "robot"; save();
     return state();
   }
-  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, cancel: () => ai.cancel(), cands: () => cands().map(dataUrl) };
+  // ---- 分享到捞捞 / 下载别人分享的（要加入捞捞）
+  const api = (p, b) => { need(keyed() && o.api, "加入捞捞（用邀请码登录）以后才能分享、下载形象"); return o.api(p, b); };
+  const http = () => o.fetch || fetch;
+  const sha256 = (b) => crypto.createHash("sha256").update(b).digest("hex");
+  async function share(id, opt = {}) {
+    need(opt.consent === true, "要先勾选授权：形象里的人是我本人，或者我已经得到本人同意给捞捞里的其他人用");
+    const it = lib().find((x) => x.id === id); need(it, "库里没有这个形象");
+    const b = fs.readFileSync(libF(id)), voice = it.voice && it.voice !== "teacher" ? it.voice : "laolao-voice";   // 老师自己的录音只在本机，不跟着分享
+    const r = await api("/api/avatar/share", { name: it.name, voice, size: b.length, sha256: sha256(b), consent: true });
+    if (r.url) {
+      const up = await http()(r.url, { method: "PUT", body: b });
+      need(up.ok, "上传没成（" + up.status + "）：过一会儿再点");
+      await api("/api/avatar/shared", { id: r.id });
+    }
+    it.shared = { id: r.id, at: Date.now(), voice }; save();
+    return { ...state(), sharedId: r.id, voiceNote: it.voice === "teacher" ? "老师自己的录音不会分享出去：别人下载以后用捞小智的声音" : "" };
+  }
+  async function unshare(id) {
+    const it = lib().find((x) => x.id === id); need(it && it.shared, "这个形象没有分享过");
+    await api("/api/avatar/unshare", { id: it.shared.id });
+    delete it.shared; save(); return state();
+  }
+  async function sharedList() {
+    const r = await api("/api/avatar/list", {});
+    const have = new Set(lib().map((x) => x.sharedFrom).filter(Boolean)), mine = new Set(lib().map((x) => x.shared && x.shared.id).filter(Boolean));
+    const vl = Object.fromEntries(voices().map((v) => [v.key, v.label]));
+    return (r.items || []).map((x) => ({ ...x, have: have.has(x.id) || mine.has(x.id), voiceLabel: vl[x.voice] || "捞小智的声音" }));
+  }
+  async function fetchShared(sid, say = () => {}) {
+    const ex = lib().find((x) => x.sharedFrom === sid);
+    if (ex) { await use(ex.id); return { ...state(), added: ex, again: true }; }
+    const g = await api("/api/avatar/get", { id: sid });
+    say(`下载「${g.name}」（${Math.max(1, Math.round(g.size / 1e6))}M）…`);
+    const r = await http()(g.url); need(r.ok, "下载没成（" + r.status + "）：过一会儿再点");
+    const b = Buffer.from(await r.arrayBuffer());
+    need(sha256(b) === g.sha256, "下载的文件不完整：再点一次");
+    const it = add(b, { from: "shared", name: g.name, voice: g.voice, sharedFrom: sid });
+    await use(it.id);   // 换上，声音一起换
+    say("换上了「" + it.name + "」", { done: true });
+    return { ...state(), added: it };
+  }
+  // ---- 一键做：选照片（要授权）→ 没装 3D 引擎就装 → 画 3 张 Q版立绘 → 用第 1 张做 3D → 换上；配好声音。中间哪一步不满意都能在「分步做」里单独重来
+  async function auto(opt = {}, say = () => {}) {
+    if (!photo() || opt.newPhoto) { const s = await setPhoto(opt.consent); if (!s) return null; }
+    if (!state().ready) { say("第一次要先装 3D 引擎（约 3.5G 下载，只装这一次）…", { p: 0.02 }); await install(say); }
+    say("画 Q版立绘…", { p: 0.3 });
+    const urls = await stylize({ n: opt.n || 3 }, say);
+    need(urls.length, "立绘没画出来");
+    choose(0);
+    say("做成 3D 小人…", { p: 0.6 });
+    const r = await build(opt, say);
+    if (opt.voice && r.added) { try { await setVoice(r.added.id, opt.voice); } catch (e) { log("配声音没成：" + e.message); } }
+    return { ...state(), added: r.added, cands: urls, notes: r.notes || [] };
+  }
+  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, voices, setVoice, share, unshare, sharedList, fetchShared, auto, cancel: () => ai.cancel(), cands: () => cands().map(dataUrl) };
 }
 
 // 界面用的几个功能（算力客户端、捞小智电脑版共用）：进度用 send({ type: "avatar", text, p }) 报给界面
@@ -276,6 +361,12 @@ function handlers(av, send) {
     showAvatarExport: async (id) => av.exportItem(id),
     showAvatarWipe: async () => av.wipe(),
     showAvatarCancel: async () => av.cancel(),
+    showAvatarVoice: async (id, v) => av.setVoice(id, v),
+    showAvatarShare: async (id, opt) => av.share(id, opt || {}),
+    showAvatarUnshare: async (id) => av.unshare(id),
+    showAvatarShared: async () => av.sharedList(),
+    showAvatarFetch: async (sid) => av.fetchShared(sid, say),
+    showAvatarAuto: async (opt) => av.auto(opt || {}, say),
   };
 }
 module.exports = { create, handlers };

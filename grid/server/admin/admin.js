@@ -29,6 +29,13 @@
   $("#tok").onkeydown = (e) => e.key === "Enter" && $("#loginGo").click();
 
   let ov = null, open = null;
+  // 大家分享的形象：列表、下架
+  async function loadAvatars() {
+    const L = await api("/api/admin/avatars").catch(() => null); if (!L) return;
+    const fmt = (t) => (t ? new Date(t).toLocaleString() : "");
+    $("#avatars").innerHTML = L.length ? "<tr><th>名字</th><th>谁分享的</th><th>配的声音</th><th>大小</th><th>授权时间</th><th>状态</th><th></th></tr>" + L.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.by)}</td><td>${esc(x.voice === "laolao-voice" ? "捞小智" : x.voice.replace(/^speaker-/, ""))}</td><td>${Math.max(1, Math.round(x.size / 1e6))}M</td><td>${fmt(x.consentAt)}</td><td>${esc(x.state)}</td><td>${x.state === "已分享" ? `<button class="btn small" data-av="${esc(x.id)}">下架</button>` : ""}</td></tr>`).join("") : '<tr><td class="muted">还没有人分享形象</td></tr>';
+  }
+  $("#avatars").onclick = guard(async (e) => { const b = e.target.closest("button[data-av]"); if (!b) return; if (!confirm("下架这个形象？已经下载的电脑上还在，列表里不再出现")) return; await api("/api/admin/avatar/remove", { id: b.dataset.av }); toast("下架了"); loadAvatars(); });
   async function refresh() {
     try { ov = await api("/api/admin/overview"); } catch (e) { return; }
     const pct = Math.round(ov.total * 100);
@@ -349,7 +356,7 @@
       await api("/api/admin/rollout", { version: b.dataset.rv, stage: b.dataset.rs }); toast(b.dataset.rs === "all" ? "推给所有电脑了（退回过的电脑也会再装）" : "停推了"); loadRollouts();
     })));
   }
-  function start() { $("#login").hidden = true; $("#app").hidden = false; refresh(); loadInvites(); loadCycle(); loadVoices(); loadStats(); loadDl(); loadRollouts(); clearInterval(loadStats.t); loadStats.t = setInterval(() => { loadStats(); loadDl(); }, 60000); clearInterval(loadCycle.t); loadCycle.t = setInterval(() => { loadCycle(); loadVoices(); loadRollouts(); }, 10000); clearInterval(start.t); start.t = setInterval(refresh, 2500); }
+  function start() { $("#login").hidden = true; $("#app").hidden = false; refresh(); loadInvites(); loadCycle(); loadVoices(); loadStats(); loadDl(); loadRollouts(); loadAvatars(); clearInterval(loadStats.t); loadStats.t = setInterval(() => { loadStats(); loadDl(); }, 60000); clearInterval(loadCycle.t); loadCycle.t = setInterval(() => { loadCycle(); loadVoices(); loadRollouts(); }, 10000); clearInterval(start.t); start.t = setInterval(refresh, 2500); }
   if (token) api("/api/admin/overview").then(start, () => {}); else showLogin();
   window.__ready = true;
 })();

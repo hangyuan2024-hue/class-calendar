@@ -154,5 +154,66 @@ const ok = (m) => console.log("✓", m);
     assert.ok(/赵老师_写实\.glb$/.test(ex.file) && fs.readFileSync(ex.file).equals(fs.readFileSync(last))); assert.deepEqual(revealed, [ex.file]);
     ok("搞丢了也能找回：上次从 Blender 导入的还在就能「找回来」；导出成普通 .glb（名字就是形象名），拿去 Blender 接着改");
   }
+  // ---------- 声音跟着形象走；一键做；分享到捞捞、别的电脑一键下载换上 ----------
+  {
+    const Server = require("../server/index");
+    const st0 = fs.mkdtempSync(path.join(os.tmpdir(), "lg-avs-"));
+    const app = Server.create({ data: path.join(st0, "server"), noTick: true });
+    const port = await app.listen(0, "127.0.0.1"), url = `http://127.0.0.1:${port}`;
+    const inv = app.core.invite({ maxUses: 5 });
+    const tA = app.core.join({ code: inv.code, name: "赵老师", device: { name: "办公室" } }).token, tB = app.core.join({ code: inv.code, name: "李老师", device: { name: "教室" } }).token;
+    const apiOf = (tok) => async (p, b) => { const r = await fetch(url + p, { method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: JSON.stringify(b || {}) }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
+    const SPK = [{ key: "laolao-voice", label: "捞捞", ready: true, lite: true }, { key: "speaker-zhao", label: "赵老师", ready: true, lite: true }];
+    const mk = (tok, applied, tvReady) => { const bd = fs.mkdtempSync(path.join(st0, "c-")); return AV.create({ base: () => bd, keyed: () => true, api: apiOf(tok), voices: () => SPK, teacherVoice: () => ({ ready: tvReady }), applyVoice: async (v) => { applied.push(v); return {}; }, pickFile: async () => pick, ai3dMod, ai3dFactory, install }); };
+    // A：一键做（选照片 → 装引擎 → 立绘 → 第 1 张做 3D → 换上），配赵老师的声音
+    const appA = [], A = mk(tA, appA, false), HA = AV.handlers(A, () => {});
+    pick = photo; runs.length = 0;
+    await assert.rejects(() => HA.showAvatarAuto({ consent: {} }), /授权|同意/);
+    let s = await HA.showAvatarAuto({ consent: { ok: true }, voice: "speaker-zhao" });
+    assert.deepEqual(runs, ["setup", "stylize", "to3d", "build"], "一键做：装引擎 → 画 → 3D → 绑好：" + runs);
+    assert.ok(s.use === "3d" && s.lib.length === 1 && s.lib[0].voice === "speaker-zhao" && appA.includes("speaker-zhao") && s.cands.length === 3, JSON.stringify(s).slice(0, 300));
+    assert.deepEqual(s.voices.map((v) => v.key), ["laolao-voice", "speaker-zhao", "teacher"]);
+    assert.equal(s.voices[0].label, "捞小智的声音"); assert.equal(s.voices[2].ready, false);
+    const mine = s.lib[0].id;
+    s = await HA.showAvatarUse("robot"); assert.equal(appA[appA.length - 1], "laolao-voice", "换回机器人：用回捞小智的声音");
+    s = await HA.showAvatarUse(mine); assert.equal(appA[appA.length - 1], "speaker-zhao", "换回这个形象：声音跟着换回赵老师");
+    await assert.rejects(() => HA.showAvatarVoice(mine, "speaker-nobody"), /没有这个声音/);
+    s = await HA.showAvatarVoice("robot", "speaker-zhao"); assert.equal(appA[appA.length - 1], "speaker-zhao", "现在用的是形象：给机器人配声音不打断现在的");
+    ok("每个形象记住配的声音（捞小智 / 赵老师 / 老师录音），换形象声音跟着换；一键做：选照片以后自动装引擎、画立绘、做 3D、换上、配好声音");
+    // 分享：不勾授权不行；勾了 → 传到存储 → B 的列表里有，下载换上，声音一起换
+    await assert.rejects(() => HA.showAvatarShare(mine, {}), /授权/);
+    s = await HA.showAvatarShare(mine, { consent: true });
+    assert.ok(s.lib[0].shared && s.lib[0].shared.voice === "speaker-zhao");
+    const again = await HA.showAvatarShare(mine, { consent: true }); assert.equal(again.sharedId, s.sharedId, "同一个模型再分享不重复");
+    const appB = [], B = mk(tB, appB, false), HB = AV.handlers(B, () => {});
+    let L = await HB.showAvatarShared();
+    assert.ok(L.length === 1 && L[0].name === "照片做的 3D 小人" && L[0].by === "赵老师" && L[0].voiceLabel === "赵老师的声音" && !L[0].mine && !L[0].have, JSON.stringify(L));
+    s = await HB.showAvatarFetch(L[0].id);
+    assert.ok(s.use === "3d" && s.lib[0].from === "shared" && s.lib[0].voice === "speaker-zhao" && appB.includes("speaker-zhao"), JSON.stringify(s.lib));
+    assert.equal(Buffer.from(await HB.showAvatarModel(), "base64").toString("ascii", 0, 4), "glTF", "下载的就是那个模型");
+    L = await HB.showAvatarShared(); assert.ok(L[0].have, "下过的标出来，再点只是换上");
+    s = await HB.showAvatarFetch(L[0].id); assert.equal(s.lib.length, 1, "不重复下");
+    const LA = await HA.showAvatarShared(); assert.ok(LA[0].mine);
+    // 老师自己的录音不跟着分享
+    const appC = [], C = mk(tB, appC, true), HC = AV.handlers(C, () => {});
+    pick = glb; s = await HC.showAvatarImport(); await HC.showAvatarVoice(s.current, "teacher");
+    const r2 = await HC.showAvatarShare(s.current, { consent: true }); assert.ok(/录音不会分享/.test(r2.voiceNote));
+    L = await HB.showAvatarShared(); assert.equal(L.find((x) => x.id === r2.sharedId).voice, "laolao-voice");
+    // 撤回：只有分享的那台能撤；撤了列表里没有、也拿不到下载地址；管理员能下架
+    await assert.rejects(() => apiOf(tA)("/api/avatar/unshare", { id: r2.sharedId }), /只有分享的那台电脑/);
+    await HA.showAvatarUnshare(mine);
+    L = await HB.showAvatarShared(); assert.ok(!L.some((x) => x.id === LA[0].id));
+    await assert.rejects(() => apiOf(tB)("/api/avatar/get", { id: LA[0].id }), /撤回/);
+    const adm = app.core.adminToken();
+    const all = await fetch(url + "/api/admin/avatars", { headers: { authorization: "Bearer " + adm } }).then((r) => r.json());
+    assert.ok(all.length === 2 && all.some((x) => x.state === "已撤回") && all.every((x) => x.consentAt), JSON.stringify(all));
+    await fetch(url + "/api/admin/avatar/remove", { method: "POST", headers: { authorization: "Bearer " + adm, "content-type": "application/json" }, body: JSON.stringify({ id: r2.sharedId }) });
+    L = await HB.showAvatarShared(); assert.equal(L.length, 0, "管理员下架了");
+    // 没加入捞捞：分享、下载都不行
+    const bdD = fs.mkdtempSync(path.join(st0, "d-")), D = AV.create({ base: () => bdD, keyed: () => false, ai3dMod, ai3dFactory, install });
+    await assert.rejects(() => D.sharedList(), /加入捞捞/);
+    await app.close();
+    ok("分享到捞捞：要勾授权；存储里有了才算分享出去；别的电脑一键下载、校验、换上，声音一起换；老师自己的录音不跟着走；分享的人能撤回，管理员能下架；没加入捞捞的不行");
+  }
   console.log("捞小智的形象：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

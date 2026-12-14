@@ -9,10 +9,14 @@ const SOURCES = [
 
 // 没告诉在哪：看电脑的时区（中国时区算国内）
 const tzRegion = () => { try { return new Date().getTimezoneOffset() === -480 || /^Asia\/(Shanghai|Chongqing|Harbin|Urumqi|Hong_Kong|Macau|Taipei)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone) ? "cn" : "global"; } catch (e) { return "cn"; } };
-// 一个文件的下载地址：国内存储（url）和自己 GitHub 的 Release（gh：一个地址，或者切成几块）按地区排
+// 一个文件的下载地址：国内存储（url）和自己 GitHub 的 Release（gh：一个地址，或者切成几块）按地区排；
+//   最后再加上原始出处（src：比如 Hunyuan3D-2 整合包作者在 GitHub 上发的那份）——国内线路只对中国大陆的 IP 开放，
+//   开着代理 / VPN 或者在海外，国内线路回 403；自己 GitHub 上又没放一份（hy3d 就没放）时，以前就只剩「下载失败：403」
+const httpsOk = (u) => typeof u === "string" && /^https:\/\//.test(u);
 function sourcesOf(x, region) {
   const gh = Array.isArray(x.gh) && x.gh.length ? (x.gh.length === 1 ? x.gh[0] : { parts: x.gh }) : null;
-  return (region === "global" ? [gh, x.url] : [x.url, gh]).filter(Boolean);
+  const src = httpsOk(x.src) && x.src !== x.url ? x.src : null;
+  return (region === "global" ? [gh, src, x.url] : [x.url, gh, src]).filter(Boolean);
 }
 
 function create(opt = {}) {

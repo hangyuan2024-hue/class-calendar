@@ -1,4 +1,6 @@
-// 捞小智的形象卡片：照片 → Q版立绘 → 3D 小人（全部在这台电脑上做）；导入做好的 avatar.glb；换回机器人；一键删除
+// 捞小智的形象卡片：照片 → Q版立绘 → 3D 小人（全部在这台电脑上做，可以一键做完）；导入做好的 avatar.glb；换回机器人；一键删除
+//   声音：每个形象配一个（捞小智 / 赵老师这些捞捞里的声音，或者老师自己的录音），换形象声音跟着换
+//   分享：库里的形象分享到捞捞；「大家分享的形象」里点一下就下载、换上
 //   做好 / 换了以后发 lg-avatar 事件，show.js 把舞台上的形象换掉
 (function () {
   "use strict";
@@ -19,12 +21,26 @@
     on("engine", A.ready, true); on("photo", A.photo, A.ready); on("draw", A.figure, A.ready && A.photo); on("build", A.has3d && A.use === "3d", A.ready && A.figure);
     $("#avInstall").textContent = A.ready ? "✓ 装好了" : "装 3D 引擎"; $("#avInstall").disabled = A.ready || busy;
     $("#avPhoto").textContent = A.photo ? "换一张照片" : "选照片";
-    for (const id of ["avPhoto", "avDraw", "avBuild", "avWipe", "avVoice"]) $("#" + id).disabled = busy;
+    for (const id of ["avPhoto", "avDraw", "avBuild", "avWipe", "avVoice", "avAuto"]) $("#" + id).disabled = busy;
+    paintVoiceSel();
     paintVoice();
     $("#avStop").hidden = !busy;
   }
   // 形象库：每个一行（名字、用这个、改名、删除）；加入了捞捞的多一个「给谁用」（演说人，捞捞的不能换）
-  const FROM = { blender: "从 Blender 导入", import: "导入的", build: "照片做的" };
+  const FROM = { blender: "从 Blender 导入", import: "导入的", build: "照片做的", shared: "大家分享的" };
+  const vLabel = (k) => { const v = (A.voices || []).find((x) => x.key === k); return v ? v.label : ""; };
+  // 「用谁的声音」：给现在用的形象（或者机器人）配；选了老师自己的录音、还没传录音：先把传录音的地方打开
+  function curVoice() { const it = A.use === "3d" ? (A.lib || []).find((x) => x.id === A.current) : null; return (it && it.voice) || A.voice || "laolao-voice"; }
+  let wantTeacher = false;
+  function paintVoiceSel() {
+    const sel = $("#avVoiceSel"); if (!sel) return;
+    const vs = A.voices || [], cur = wantTeacher ? "teacher" : curVoice();
+    sel.innerHTML = vs.map((v) => `<option value="${esc(v.key)}"${v.key === cur ? " selected" : ""}>${esc(v.label)}${v.key === "teacher" && !v.ready ? "（先传录音）" : ""}</option>`).join("");
+    sel.disabled = busy;
+    const v = vs.find((x) => x.key === cur);
+    $("#avVoiceNow").textContent = !v ? "" : v.key === "teacher" ? (v.ready ? "照着老师的录音说（要声音组件）" : "") : v.ready || v.key === "laolao-voice" ? (v.lite ? "这台电脑就能念，不用装声音组件" : "") : "第一次用要先下载这个声音（几十 M），下好之前先用捞小智的";
+    $("#avTeacherBox").hidden = !(cur === "teacher");
+  }
   let naming = null, delArm = null;
   function personasFree() {
     const lk = A.locked || [];
@@ -43,9 +59,9 @@
     let h = row("robot", "机器人捞小智", "默认", A.use !== "3d", A.use !== "3d" ? "" : `<button class="btn small" data-act="use">用这个</button>`);
     for (const it of L) {
       const cur = A.use === "3d" && A.current === it.id, w = who(it.id);
-      let extra = (cur ? "" : `<button class="btn small" data-act="use">用这个</button>`) + `<button class="btn small" data-act="ren">改名</button><button class="btn small" data-act="exp" title="存成普通的 .glb 文件（名字就是形象的名字），打开所在的文件夹：拿去 Blender 里「文件 → 导入 → glTF 2.0」接着改">导出</button><button class="btn small" data-act="del">${delArm === it.id ? "确定删除？" : "删除"}</button>`;
+      let extra = (cur ? "" : `<button class="btn small" data-act="use">用这个</button>`) + (A.keyed ? (it.shared ? `<button class="btn small" data-act="unshare" title="别人已经下载的还在他们电脑上，只是列表里不再出现">已分享 · 撤回</button>` : it.from === "shared" ? "" : `<button class="btn small" data-act="share" title="分享到捞捞：其他老师在「大家分享的形象」里一键下载">分享</button>`) : "") + `<button class="btn small" data-act="ren">改名</button><button class="btn small" data-act="exp" title="存成普通的 .glb 文件（名字就是形象的名字），打开所在的文件夹：拿去 Blender 里「文件 → 导入 → glTF 2.0」接着改">导出</button><button class="btn small" data-act="del">${delArm === it.id ? "确定删除？" : "删除"}</button>`;
       if (ps.length) extra += `<select class="av-bind" data-act="bind" title="给演说人用：选了谁，换成那个人时就是这个形象（捞捞的不能换）"><option value="">给谁用…</option>${ps.map((p) => `<option value="${esc(p.key)}"${bind[p.key] === it.id ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`;
-      h += row(it.id, it.name, (FROM[it.from] || "") + (w.length ? " · " + w.map((p) => p.name).join("、") + "在用" : ""), cur, extra);
+      h += row(it.id, it.name, (FROM[it.from] || "") + (it.voice ? " · " + vLabel(it.voice) : "") + (w.length ? " · " + w.map((p) => p.name).join("、") + "在用" : ""), cur, extra);
     }
     if (A.keyed && ps.length) h += `<div class="muted small av-li-tip">你加入了捞捞：形象能给演说人用（选「给谁用」），换成那个人时就是这个形象。捞捞的形象不能换。</div>`;
     box.innerHTML = back + h;
@@ -74,6 +90,8 @@
       try {
         if (act === "use") { A = await call("showAvatarUse", id === "robot" ? "robot" : id); toast(id === "robot" ? "换回机器人了" : "换成「" + A.currentName + "」了"); changed(); }
         else if (act === "restore") { A = await call("showAvatarRestoreBlender"); toast("找回来了，已经换上"); changed(); paint(); askName(A.added, "找回来了，起个名字："); return; }
+        else if (act === "share") { sharing = id; const it = (A.lib || []).find((x) => x.id === id); $("#avShareQ").textContent = `把「${it ? it.name : ""}」分享到捞捞（配的声音一起，老师自己的录音不会带上）`; $("#avShareConsent").checked = false; $("#avShareBox").hidden = false; return; }
+        else if (act === "unshare") { A = await call("showAvatarUnshare", id); toast("撤回了：列表里不再出现"); }
         else if (act === "exp") { const r = await call("showAvatarExport", id); toast("导出了：" + r.file + "（在 Blender 里「文件 → 导入 → glTF 2.0」就能打开）"); return; }
         else if (act === "ren") { const it = (A.lib || []).find((x) => x.id === id); askName(it, "改个名字："); return; }
         else if (act === "del") {
@@ -96,11 +114,9 @@
       } catch (x) { toast(msgOf(x), true); refresh(); }
     };
   }
-  // 老师的声音（第 ⑤ 步）：有录音就显示截出来的那段说的话（能改）、能试听、能删
+  // 老师自己的录音：有录音就显示截出来的那段说的话（能改）、能试听、能删
   function paintVoice() {
-    const el = document.querySelector('.av-st[data-s="voice"]'); if (!el) return;
     const v = V || {};
-    el.classList.toggle("done", !!v.ready);
     $("#avVoice").textContent = v.has ? "换一段录音" : "选录音";
     $("#avVoiceBox").hidden = !v.has;
     if (v.has) {
@@ -118,10 +134,51 @@
     try { const r = await fn(); if (ok) ok(r); } catch (e) { toast(msgOf(e), true); $("#avMsg").textContent = "没成：" + msgOf(e); }
     finally { busy = false; await refresh(); }
   };
+  // 分享：先勾授权
+  let sharing = null;
+  if ($("#avShareOk")) {
+    $("#avShareNo").onclick = () => { sharing = null; $("#avShareBox").hidden = true; };
+    $("#avShareOk").onclick = run(async () => {
+      if (!$("#avShareConsent").checked) throw new Error("要先勾选授权");
+      const r = await call("showAvatarShare", sharing, { consent: true }); sharing = null; $("#avShareBox").hidden = true;
+      toast("分享好了：捞捞里的老师在「大家分享的形象」里就能下载" + (r.voiceNote ? "（" + r.voiceNote + "）" : "")); return r;
+    });
+  }
+  // 大家分享的形象：点开列表，一键下载换上
+  async function paintShared() {
+    const box = $("#avShared");
+    box.hidden = false; box.innerHTML = '<span class="muted small">加载中…</span>';
+    try {
+      const L = await call("showAvatarShared");
+      box.innerHTML = L.length ? L.map((x) => `<div class="av-li" data-sid="${esc(x.id)}"><span class="av-li-n"><b>${esc(x.name)}</b><span class="muted small">${esc(x.by || "")}${x.by ? " · " : ""}${esc(x.voiceLabel)} · ${Math.max(1, Math.round(x.size / 1e6))}M${x.mine ? " · 我分享的" : ""}</span></span><span class="grow"></span>${x.mine ? "" : `<button class="btn small${x.have ? "" : " primary"}" data-act="fetch">${x.have ? "换上" : "下载并换上"}</button>`}</div>`).join("")
+        : '<span class="muted small">还没有人分享形象。做好的形象在上面的列表里点「分享」，大家就能下载</span>';
+    } catch (e) { box.innerHTML = `<span class="muted small">${esc(msgOf(e))}</span>`; }
+  }
+  if ($("#avSharedBtn")) {
+    $("#avSharedBtn").onclick = () => { if (!$("#avShared").hidden) { $("#avShared").hidden = true; return; } paintShared(); };
+    $("#avShared").onclick = async (e) => {
+      const b = e.target.closest("button[data-act=fetch]"); if (!b || busy) return;
+      const sid = b.closest(".av-li").dataset.sid;
+      await run(() => call("showAvatarFetch", sid), (r) => { toast("换上了「" + r.added.name + "」" + (r.added.voice ? "，声音是" + vLabel(r.added.voice) : "")); changed(); voiceChanged(); })();
+      paintShared();
+    };
+  }
+  if ($("#avVoiceSel")) $("#avVoiceSel").onchange = async () => {
+    const v = $("#avVoiceSel").value, vv = (A.voices || []).find((x) => x.key === v);
+    if (v === "teacher" && !(vv && vv.ready)) { wantTeacher = true; paintVoiceSel(); toast("先传一段老师的录音，传好了就用它"); return; }
+    wantTeacher = false;
+    await run(() => call("showAvatarVoice", A.use === "3d" ? A.current : "robot", v), () => { voiceChanged(); toast("换成" + (vv ? vv.label : "") + "了"); window.dispatchEvent(new CustomEvent("lg-say", { detail: "大家好，我现在用这个声音和你们说话。" })); })();
+  };
   $("#avMake").onclick = () => { $("#avSteps").hidden = !$("#avSteps").hidden; refresh(); };
   $("#avInstall").onclick = run(() => call("showAvatarInstall"), () => toast("3D 引擎装好了"));
   $("#avPhoto").onclick = run(async () => { if (!$("#avConsent").checked) throw new Error("要先勾选上面的授权"); return call("showAvatarPhoto", { ok: true }); });
   $("#avDraw").onclick = run(() => call("showAvatarStylize", { n: 3 }), (urls) => showCands(urls || []));
+  // 一键做：授权 → 选照片 → 装引擎（第一次）→ 立绘 → 3D → 换上，用上面选的声音
+  if ($("#avAuto")) $("#avAuto").onclick = run(async () => {
+    if (!$("#avConsent").checked) throw new Error("要先勾选上面的授权");
+    const sel = $("#avVoiceSel"), v = sel && sel.value && !(sel.value === "teacher" && !((A.voices || []).find((x) => x.key === "teacher") || {}).ready) ? sel.value : null;
+    return call("showAvatarAuto", { consent: { ok: true }, newPhoto: true, ...(v ? { voice: v } : {}) });
+  }, (r) => { if (!r) return; toast("3D 小人做好了，已经换上"); if (r.cands) showCands(r.cands); if (r.notes && r.notes.length) $("#avMsg").textContent = r.notes.join("；"); changed(); voiceChanged(); askName(r.added); });
   $("#avBuild").onclick = run(() => call("showAvatarBuild", {}), (r) => { toast("3D 小人做好了，已经换上"); if (r && r.notes && r.notes.length) $("#avMsg").textContent = r.notes.join("；"); changed(); if (r) askName(r.added); });
   $("#avImport").onclick = run(() => call("showAvatarImport"), (r) => { if (r) { toast("换上了导入的 3D 形象"); changed(); askName(r.added); } });
   // Blender 里做好的人物一键导入：认部位、绑骨骼、换上（Blender 要开着、连着；先在 Blender 里选中人物）
@@ -153,12 +210,14 @@
   $("#avVoice").onclick = run(async () => {
     if (!$("#avVoiceConsent").checked) throw new Error("要先勾选上面的授权（录音里是本人，或者已经得到本人同意）");
     const r = await call("showTeacherVoicePick", { ok: true }); if (!r) return null;
-    V = r; voiceChanged();
+    V = r;
+    if (r.ready) { wantTeacher = false; try { A = await call("showAvatarVoice", A.use === "3d" ? A.current : "robot", "teacher"); } catch (e) {} }
+    voiceChanged();
     toast(r.ready ? "老师的声音准备好了：捞小智现在用老师的声音说话" : "截好了：填上录音里说的话就能用", !r.ready);
     if (r.ready) window.dispatchEvent(new CustomEvent("lg-say", { detail: "大家好，现在我用老师的声音和你们说话。" }));
     return r;
   });
-  $("#avVoiceSave").onclick = run(async () => { const r = await call("showTeacherVoiceText", $("#avVoiceText").value); V = r; voiceChanged(); toast("保存好了：捞小智现在用老师的声音说话"); return r; });
+  $("#avVoiceSave").onclick = run(async () => { const r = await call("showTeacherVoiceText", $("#avVoiceText").value); V = r; if (r.ready) { wantTeacher = false; try { A = await call("showAvatarVoice", A.use === "3d" ? A.current : "robot", "teacher"); } catch (e) {} } voiceChanged(); toast("保存好了：捞小智现在用老师的声音说话"); return r; });
   $("#avVoicePlay").onclick = run(async () => { const b64 = await call("showTeacherVoicePreview"); if (!b64) throw new Error("还没有录音"); const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); const u = URL.createObjectURL(new Blob([u8], { type: "audio/wav" })), a = new Audio(u); a.onended = () => URL.revokeObjectURL(u); await a.play(); });
   $("#avVoiceTry").onclick = () => window.dispatchEvent(new CustomEvent("lg-say", { detail: "同学们好，今天这节课我们一步一步来，有不懂的地方随时问我。" }));
   $("#avVoiceDel").onclick = run(async () => { if (!confirm("删掉老师的录音？捞小智会换回原来的声音。")) return null; const r = await call("showTeacherVoiceWipe"); V = r; voiceChanged(); toast("录音删掉了"); return r; });
