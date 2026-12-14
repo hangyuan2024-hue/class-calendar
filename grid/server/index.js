@@ -174,6 +174,11 @@ function create(opt = {}) {
   }
   // 大家分享的形象（avatars.js）：存储里看得到文件才算分享出去（说不准的时候也不算）
   const avatars = require("./avatars").create({ db: core.db, store, exists: async (k) => (await blobGone(k)) === false });
+  // 云端做形象（avatarcloud.js）：腾讯混元画立绘、做 3D，调度中心绑骨骼
+  const avcloud = require("./avatarcloud").create({ db: core.db, dir: dataDir, tc: opt.tencent || require("./tencent").create(), fetchFn: opt.avFetch || fetch,
+    python: env.GRID_PYTHON || "python3", lao3d: path.resolve(__dirname, "..", "..", "pptassist", "ai3d"), log: (m) => console.log(m) });
+  if (!opt.noTick) { const t = setInterval(() => { try { avcloud.sweep(); } catch (e) {} }, 30 * 60e3); t.unref && t.unref(); }
+  const pubOf = (req) => (env.GRID_PUBLIC_URL || `${String(req.headers["x-forwarded-proto"] || "https").split(",")[0]}://${req.headers["x-forwarded-host"] || req.headers.host}`).replace(/\/+$/, "");
   const routes = {
     // ---- 大家分享的形象 ----
     "POST /api/avatar/share": (req, b, dev) => avatars.share(dev, b),
@@ -181,6 +186,10 @@ function create(opt = {}) {
     "POST /api/avatar/list": (req, b, dev) => ({ items: avatars.list(dev) }),
     "POST /api/avatar/get": (req, b, dev) => avatars.get(dev, b),
     "POST /api/avatar/unshare": (req, b, dev) => avatars.unshare(dev, b),
+    "POST /api/avatar/cloud/info": (req, b, dev) => avcloud.info(dev),
+    "POST /api/avatar/cloud/start": (req, b, dev) => avcloud.start(dev, b, pubOf(req)),
+    "POST /api/avatar/cloud/job": (req, b, dev) => avcloud.job(dev, b),
+    "GET /api/admin/avatar/cloud": () => avcloud.usage(),
     "GET /api/admin/avatars": () => avatars.all(),
     "POST /api/admin/avatar/remove": (req, b) => avatars.unshare(null, b, true),
     // ---- 远程协助 ----
@@ -444,6 +453,22 @@ function create(opt = {}) {
         res.writeHead(200, { "content-type": "application/octet-stream", ...(r.headers.get("content-length") ? { "content-length": r.headers.get("content-length") } : {}) });
         for await (const ch of r.body) res.write(ch);
         return res.end();
+      }
+      // 云端做形象：给腾讯云的一次性参考图（不要登录，地址本身就是钥匙，任务结束就失效）；老师电脑拿结果（要登录）
+      if (req.method === "GET" && u.pathname.startsWith("/api/avatar/cloud/img/")) {
+        const im = avcloud.image(u.pathname.slice("/api/avatar/cloud/img/".length));
+        if (!im) return json(res, 404, { error: "没有这张图" });
+        res.writeHead(200, { "content-type": im.type, "cache-control": "no-store" });
+        return fs.createReadStream(im.file).pipe(res);
+      }
+      if (req.method === "GET" && u.pathname.startsWith("/api/avatar/cloud/file/")) {
+        const d = core.auth(tokenOf(req));
+        if (!d) return json(res, 401, { error: "这台电脑还没加入" });
+        const [id, name] = u.pathname.slice("/api/avatar/cloud/file/".length).split("/");
+        const f = avcloud.file(d, id, name);
+        if (!f) return json(res, 404, { error: "没有这个文件" });
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": fs.statSync(f).size });
+        return fs.createReadStream(f).pipe(res);
       }
       if (u.pathname.startsWith("/api/llm/")) {
         const d = core.auth(tokenOf(req));

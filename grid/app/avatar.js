@@ -193,7 +193,7 @@ function create(o) {
     need(fs.statSync(f).size <= 20e6, "照片太大了（超过 20MB）");
     for (const e of IMG) fs.rmSync(F("photo." + e), { force: true });
     fs.copyFileSync(f, F("photo." + path.extname(f).slice(1).toLowerCase().replace("jpeg", "jpg")));
-    load().consent = { at: Date.now(), by: String(consent.by || "").slice(0, 40) }; save();
+    load().consent = { at: Date.now(), by: String(consent.by || "").slice(0, 40), ...(consent.cloud ? { cloud: Date.now() } : {}) }; save();
     return state();
   }
   // AI 画 3 张 Q版立绘（要 NVIDIA 显卡，几分钟）
@@ -367,8 +367,88 @@ function create(o) {
     say("换上了「" + it.name + "」", { done: true });
     return { ...state(), added: it };
   }
+  // ---- 云端做（默认）：普通老师的电脑没有大显卡，画立绘、做 3D 交给腾讯混元，绑骨骼在调度中心做；这台电脑只上传一张图、下载做好的形象
+  //   要加入捞捞；照片上传前要勾「云端」那一条授权；每天有次数限制（调度中心定）
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const POLL = o.pollMs || 4000;
+  // 图压小：长边 1600、jpg（立绘是 png 透明底，保持 png；太大才转 jpg）
+  function shrink(file, keepPng) {
+    const b = fs.readFileSync(file);
+    if (o.shrink) return o.shrink(b, keepPng);
+    try {
+      const { nativeImage } = require("electron");
+      let im = nativeImage.createFromBuffer(b); const sz = im.getSize(), k = 1600 / Math.max(sz.width, sz.height);
+      if (k < 1) im = im.resize({ width: Math.round(sz.width * k), height: Math.round(sz.height * k), quality: "best" });
+      if (keepPng) { const p = im.toPNG(); if (p.length < 2.8e6) return p; }
+      return im.toJPEG(88);
+    } catch (e) { return b; }
+  }
+  async function cloudInfo() {
+    if (!keyed() || !o.api) return { on: false, why: "加入捞捞（用邀请码登录）以后才能用云端做" };
+    try { const r = await o.api("/api/avatar/cloud/info", {}); return r.on ? r : { ...r, why: "服务器还没开通云端做形象（管理员要先配腾讯云密钥）" }; }
+    catch (e) { return { on: false, why: "连不上调度中心：" + e.message }; }
+  }
+  async function cloudRun(kind, file, keepPng, say, label) {
+    const img = shrink(file, keepPng);
+    const { id } = await o.api("/api/avatar/cloud/start", { kind, consent: true, image: img.toString("base64") });
+    const t0 = Date.now();
+    for (;;) {
+      if (cancelled) throw new Error("已经停了");
+      const j = await o.api("/api/avatar/cloud/job", { id });
+      if (j.status === "done") return j;
+      if (j.status === "fail") throw new Error(label + "没成：" + (j.error || "腾讯云没做出来"));
+      say(`${label}：${j.step || "处理中"}（${Math.round((Date.now() - t0) / 1000)} 秒）`, { p: kind === "draw" ? 0.2 : 0.6 });
+      if (Date.now() - t0 > (kind === "draw" ? 10 : 20) * 60e3) throw new Error(label + "太久没做完，过一会儿再试");
+      await sleep(POLL);
+    }
+  }
+  const fetchFile = (id, name) => o.apiGet(`/api/avatar/cloud/file/${id}/${name}`);
+  let cancelled = false;
+  // 云端画立绘：一张（不满意再画）
+  async function cloudDraw(say = () => {}) {
+    need(photo(), "先选一张老师的照片");
+    const c0 = load(); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和腾讯云处理");
+    cancelled = false;
+    const j = await cloudRun("draw", photo(), false, say, "画 Q版立绘");
+    fs.mkdirSync(F("cands"), { recursive: true });
+    const n = cands().length, to = F("cands", `cand_${String(n).padStart(2, "0")}.png`);
+    fs.writeFileSync(to, await fetchFile(j.id, j.files[0]));
+    fs.copyFileSync(to, F("figure.png"));
+    say("立绘画好了", { p: 0.4 });
+    return cands().map(dataUrl);
+  }
+  // 云端做 3D：立绘 → 腾讯混元生3D → 调度中心绑骨骼 → 下载 avatar.glb，放进形象库换上
+  async function cloudBuild(opt = {}, say = () => {}) {
+    need(figure(), "先有一张 Q版立绘");
+    const c0 = load(); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和腾讯云处理");
+    cancelled = false;
+    const j = await cloudRun("make", figure(), true, say, "做 3D");
+    let b;
+    if (j.rigged) b = await fetchFile(j.id, "avatar.glb");
+    else {
+      // 服务器没法绑骨骼：这台电脑装了 3D 工坊就在这里绑；没有就说清楚
+      const e = engine(); need(e, "云端做好了 3D，但服务器还不能绑骨骼（管理员要在服务器上装 numpy、scipy、opencv）");
+      fs.mkdirSync(F("gen"), { recursive: true }); fs.mkdirSync(F("out"), { recursive: true });
+      fs.writeFileSync(F("gen", "raw.glb"), await fetchFile(j.id, "raw.glb"));
+      await ai.run(e, ["build", "--src", F("gen", "raw.glb"), "--out", F("out")], (m) => say(m.msg || "", m));
+      b = fs.readFileSync(glb());
+    }
+    const it = add(b, { from: "build", ...(opt.voice ? { voice: opt.voice } : {}) });
+    if (opt.voice) { try { await setVoice(it.id, opt.voice); } catch (e) {} }
+    say("3D 小人做好了，已经换上", { done: true });
+    return { ...state(), added: it };
+  }
   // ---- 一键做：选照片（要授权）→ 没装 3D 引擎就装 → 画 3 张 Q版立绘 → 用第 1 张做 3D → 换上；配好声音。中间哪一步不满意都能在「分步做」里单独重来
   async function auto(opt = {}, say = () => {}) {
+    if (opt.cloud) {
+      // 云端：选照片 → 云端画立绘 → 云端做 3D、调度中心绑骨骼 → 换上
+      const ci = await cloudInfo(); need(ci.on, ci.why || "云端做形象现在用不了");
+      need(opt.consent && opt.consent.ok && opt.consent.cloud, "要先勾选授权：照片会上传到捞捞的服务器和腾讯云处理");
+      if (!photo() || opt.newPhoto) { const s = await setPhoto(opt.consent); if (!s) return null; }
+      const urls = await cloudDraw(say);
+      const r = await cloudBuild({ voice: opt.voice }, say);
+      return { ...r, cands: urls };
+    }
     if (!photo() || opt.newPhoto) { const s = await setPhoto(opt.consent); if (!s) return null; }
     if (!state().ready) { say("第一次要先装 3D 引擎（约 3.5G 下载，只装这一次）…", { p: 0.02 }); await install(say); }
     say("画 Q版立绘…", { p: 0.3 });
@@ -380,7 +460,7 @@ function create(o) {
     if (opt.voice && r.added) { try { await setVoice(r.added.id, opt.voice); } catch (e) { log("配声音没成：" + e.message); } }
     return { ...state(), added: r.added, cands: urls, notes: r.notes || [] };
   }
-  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, voices, setVoice, share, unshare, sharedList, fetchShared, auto, cancel: () => ai.cancel(), cands: () => cands().map(dataUrl) };
+  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, voices, setVoice, share, unshare, sharedList, fetchShared, auto, cloudInfo, cloudDraw, cloudBuild, cancel: () => { cancelled = true; return ai.cancel(); }, cands: () => cands().map(dataUrl) };
 }
 
 // 界面用的几个功能（算力客户端、捞小智电脑版共用）：进度用 send({ type: "avatar", text, p }) 报给界面
@@ -411,6 +491,9 @@ function handlers(av, send) {
     showAvatarShared: async () => av.sharedList(),
     showAvatarFetch: async (sid) => av.fetchShared(sid, say),
     showAvatarAuto: async (opt) => av.auto(opt || {}, say),
+    showAvatarCloud: async () => av.cloudInfo(),
+    showAvatarCloudDraw: async () => av.cloudDraw(say),
+    showAvatarCloudBuild: async (opt) => av.cloudBuild(opt || {}, say),
   };
 }
 module.exports = { create, handlers };

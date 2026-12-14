@@ -31,6 +31,10 @@
   let ov = null, open = null;
   // 大家分享的形象：列表、下架
   async function loadAvatars() {
+    const C = await api("/api/admin/avatar/cloud").catch(() => null);
+    if (C) $("#avCloud").textContent = !C.on ? "云端做形象：还没开通（在服务器的 /etc/laolao-grid.env 里配 TC_SECRET_ID、TC_SECRET_KEY，重启调度中心）"
+      : `云端做形象（腾讯混元）：今天画立绘 ${C.today.draw} 次、做 3D ${C.today.make} 次；最近 300 个任务一共扣了 ${C.credits} 积分（约 ¥${(C.credits * 0.1).toFixed(1)}）；每台电脑每天最多画 ${C.limit.draw} 次、做 ${C.limit.make} 次` +
+        (C.recent && C.recent.some((x) => x.status === "fail") ? `；最近失败：${(C.recent.find((x) => x.status === "fail") || {}).error || ""}` : "");
     const L = await api("/api/admin/avatars").catch(() => null); if (!L) return;
     const fmt = (t) => (t ? new Date(t).toLocaleString() : "");
     $("#avatars").innerHTML = L.length ? "<tr><th>名字</th><th>谁分享的</th><th>配的声音</th><th>大小</th><th>授权时间</th><th>状态</th><th></th></tr>" + L.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.by)}</td><td>${esc(x.voice === "laolao-voice" ? "捞小智" : x.voice.replace(/^speaker-/, ""))}</td><td>${Math.max(1, Math.round(x.size / 1e6))}M</td><td>${fmt(x.consentAt)}</td><td>${esc(x.state)}</td><td>${x.state === "已分享" ? `<button class="btn small" data-av="${esc(x.id)}">下架</button>` : ""}</td></tr>`).join("") : '<tr><td class="muted">还没有人分享形象</td></tr>';

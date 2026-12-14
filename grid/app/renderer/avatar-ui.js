@@ -22,6 +22,7 @@
     $("#avInstall").textContent = A.ready ? "✓ 装好了" : "装 3D 引擎"; $("#avInstall").disabled = A.ready || busy;
     $("#avPhoto").textContent = A.photo ? "换一张照片" : "选照片";
     for (const id of ["avPhoto", "avDraw", "avBuild", "avWipe", "avVoice", "avAuto"]) $("#" + id).disabled = busy;
+    paintCloud();
     paintVoiceSel();
     paintVoice();
     $("#avStop").hidden = !busy;
@@ -127,7 +128,19 @@
     $("#avVoiceTry").disabled = busy || !v.ready;
   }
   const voiceChanged = () => window.dispatchEvent(new CustomEvent("lg-voice"));
-  const refresh = async () => { try { A = await call("showAvatar"); V = await call("showTeacherVoice").catch(() => V); paint(); } catch (e) {} };
+  // 云端做（默认）：任何电脑都能用；用不了（没加入捞捞 / 服务器没开通）就说为什么，并把「在这台电脑上做」打开
+  let CI = null;
+  function paintCloud() {
+    if (!$("#avCloudBox")) return;
+    const on = !!(CI && CI.on), c = A && A.consent;
+    $("#avCloudAuto").disabled = busy || !on;
+    $("#avCloudRedraw").hidden = !(on && A.photo && c && c.cloud); $("#avCloudRedraw").disabled = busy;
+    $("#avCloudMake").hidden = !(on && A.figure && c && c.cloud); $("#avCloudMake").disabled = busy;
+    $("#avCloudWhy").textContent = !CI ? "" : on ? `今天还能画 ${CI.left.draw} 次立绘、做 ${CI.left.make} 次 3D` : CI.why || "云端做现在用不了";
+    if (CI && !on && !$("#avLocal").dataset.auto) { $("#avLocal").open = true; $("#avLocal").dataset.auto = "1"; }
+  }
+  const cloudVoice = () => { const sel = $("#avVoiceSel"), tv = ((A.voices || []).find((x) => x.key === "teacher") || {}).ready; return sel && sel.value && !(sel.value === "teacher" && !tv) ? sel.value : null; };
+  const refresh = async () => { try { A = await call("showAvatar"); V = await call("showTeacherVoice").catch(() => V); CI = await call("showAvatarCloud").catch(() => CI); paint(); } catch (e) {} };
   const run = (fn, ok) => async () => {
     if (busy) return;
     busy = true; paint(); $("#avMsg").textContent = "";
@@ -174,6 +187,16 @@
   $("#avPhoto").onclick = run(async () => { if (!$("#avConsent").checked) throw new Error("要先勾选上面的授权"); return call("showAvatarPhoto", { ok: true }); });
   $("#avDraw").onclick = run(() => call("showAvatarStylize", { n: 3 }), (urls) => showCands(urls || []));
   // 一键做：授权 → 选照片 → 装引擎（第一次）→ 立绘 → 3D → 换上，用上面选的声音
+  if ($("#avCloudAuto")) {
+    const done3d = (r) => { if (!r) return; toast("3D 小人做好了，已经换上"); if (r.cands) showCands(r.cands); changed(); voiceChanged(); askName(r.added); };
+    $("#avCloudAuto").onclick = run(async () => {
+      if (!$("#avCloudConsent").checked) throw new Error("要先勾选上面的授权（照片会上传到云端处理）");
+      const v = cloudVoice();
+      return call("showAvatarAuto", { cloud: true, consent: { ok: true, cloud: true }, newPhoto: true, ...(v ? { voice: v } : {}) });
+    }, done3d);
+    $("#avCloudRedraw").onclick = run(() => call("showAvatarCloudDraw"), (u) => { if (u && u.length) { showCands(u); toast("又画了一张：点一张选它，再点「用这张立绘做 3D」"); } });
+    $("#avCloudMake").onclick = run(() => { const v = cloudVoice(); return call("showAvatarCloudBuild", v ? { voice: v } : {}); }, done3d);
+  }
   if ($("#avAuto")) $("#avAuto").onclick = run(async () => {
     if (!$("#avConsent").checked) throw new Error("要先勾选上面的授权");
     const sel = $("#avVoiceSel"), v = sel && sel.value && !(sel.value === "teacher" && !((A.voices || []).find((x) => x.key === "teacher") || {}).ready) ? sel.value : null;
@@ -223,10 +246,12 @@
   $("#avVoiceDel").onclick = run(async () => { if (!confirm("删掉老师的录音？捞小智会换回原来的声音。")) return null; const r = await call("showTeacherVoiceWipe"); V = r; voiceChanged(); toast("录音删掉了"); return r; });
   $("#avStop").onclick = () => call("showAvatarCancel").catch(() => {});
   function showCands(urls) {
-    $("#avCands").innerHTML = urls.map((u, i) => `<img src="${esc(u)}" data-i="${i}" title="用这一张做 3D">`).join("");
-    $("#avCands").querySelectorAll("img").forEach((im) => (im.onclick = async () => {
-      try { await call("showAvatarChoose", +im.dataset.i); $("#avCands").querySelectorAll("img").forEach((x) => x.classList.toggle("on", x === im)); await refresh(); toast("选好了：点「做成 3D」"); } catch (e) { toast(msgOf(e), true); }
+    for (const box of [$("#avCands"), $("#avCloudCands")].filter(Boolean)) {
+    box.innerHTML = urls.map((u, i) => `<img src="${esc(u)}" data-i="${i}" title="用这一张做 3D">`).join("");
+    box.querySelectorAll("img").forEach((im) => (im.onclick = async () => {
+      try { await call("showAvatarChoose", +im.dataset.i); box.querySelectorAll("img").forEach((x) => x.classList.toggle("on", x === im)); await refresh(); toast("选好了：点「用这张立绘做 3D」（在这台电脑上做的点「做成 3D」）"); } catch (e) { toast(msgOf(e), true); }
     }));
+    }
   }
   window.lg.on("show", (e) => { if (e && e.type === "avatar") { $("#avMsg").textContent = e.text + (e.p != null ? `（${Math.round(e.p * 100)}%）` : ""); } });
   refresh(); call("showAvatarCands").then((u) => { if (u && u.length) showCands(u); }).catch(() => {});

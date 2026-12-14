@@ -469,7 +469,13 @@
             <div class="av-name" id="avName" hidden><span class="small" id="avNameQ">给这个形象起个名字：</span><input id="avNameIn" maxlength="24" placeholder="比如：赵老师（写实）"><button class="btn small primary" id="avNameOk">好</button><button class="btn small" id="avNameNo">不改</button></div>
             <div class="av-lib" id="avLib"></div>
             <div class="av-steps" id="avSteps" hidden>
-              <div class="av-st av-auto"><b>一键做老师的 3D 小人</b><span class="muted small">选一张照片，剩下的自动做：第一次要下 3D 引擎（约 3.5G）和它的模型（约 12G，只下一次），要 NVIDIA 显卡；之后画 Q版立绘、做成 3D、换上，大约 10～20 分钟，做的时候可以干别的。</span>
+              <div class="av-st av-auto av-cloud" id="avCloudBox"><b>一键做老师的 3D 小人</b><span class="muted small" id="avCloudDesc">选一张老师的照片（正脸、光线好、只有一个人），云端画 Q版立绘、做成 3D、绑好骨骼，大约 5～10 分钟，做好自动换上。任何电脑都能用，不用显卡。</span>
+                <label class="check small"><input type="checkbox" id="avCloudConsent"> 照片里是我本人，或者我已经得到照片里的人同意；照片会上传到捞捞的服务器和腾讯云（腾讯混元）处理，只用来做捞小智的形象，做完就删</label>
+                <div class="btns"><button class="btn small primary" id="avCloudAuto">选照片，一键做好</button><button class="btn small" id="avCloudRedraw" hidden title="立绘不满意：用同一张照片再画一张">再画一张立绘</button><button class="btn small" id="avCloudMake" hidden title="用选中的那张立绘做 3D">用这张立绘做 3D</button></div>
+                <div class="av-cands" id="avCloudCands"></div>
+                <span class="muted small" id="avCloudWhy"></span></div>
+              <details class="av-more av-local" id="avLocal"><summary class="small">在这台电脑上做（要 NVIDIA 显卡 12G、内存 32G 以上；照片不离开这台电脑）</summary>
+              <div class="av-st av-auto"><b>在这台电脑上一键做</b><span class="muted small">选一张照片，剩下的自动做：第一次要下 3D 引擎（约 3.5G）和它的模型（约 12G，只下一次），要 NVIDIA 显卡；之后画 Q版立绘、做成 3D、换上，大约 10～20 分钟，做的时候可以干别的。</span>
                 <label class="check small"><input type="checkbox" id="avConsent"> 照片里是我本人，或者我已经得到照片里的人同意，只用来做捞小智的形象（只在这台电脑上处理，不上传）</label>
                 <div class="btns"><button class="btn small primary" id="avAuto">选照片，一键做好</button><span class="muted small">做好以后用上面选的声音</span></div></div>
               <details class="av-more" id="avMore"><summary class="small">分步做（换一张立绘、只重做某一步）</summary>
@@ -477,6 +483,7 @@
               <div class="av-st" data-s="photo"><b>② 上传老师的照片</b><span class="muted small">用上面勾的授权</span><button class="btn small" id="avPhoto">选照片</button></div>
               <div class="av-st" data-s="draw"><b>③ 画 Q版立绘，挑一张</b><span class="muted small">几分钟</span><button class="btn small" id="avDraw">画 3 张</button><div class="av-cands" id="avCands"></div></div>
               <div class="av-st" data-s="build"><b>④ 做成 3D 小人</b><span class="muted small">几分钟，做好自动换上；会眨眼、会张嘴说话、会做动作</span><button class="btn small primary" id="avBuild">做成 3D</button></div>
+              </details>
               </details>
               <div class="muted small av-msg" id="avMsg"></div>
               <div class="btns"><button class="btn small" id="avStop" hidden>停下</button><span class="grow"></span><button class="btn small" id="avWipe" title="照片、立绘、3D 模型全部删掉，授权也撤回">删除照片和模型</button></div>
