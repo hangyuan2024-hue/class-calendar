@@ -76,6 +76,10 @@ function create(opt = {}) {
         if (j.killed) return reject(new Error("已经停了"));
         if (j.done && !j.err) return resolve(j.done);
         const tail = log.slice(-6).join("\n");
+        // 3221225477 = 0xC0000005（访问冲突）、3221225725 = 0xC00000FD、3221226505 = 0xC0000409：Python 自己崩了，
+        //   做 3D 时几乎都是内存不够（Windows 分不出内存时 PyTorch 直接崩，来不及报错）
+        const crash = [3221225477, 3221225725, 3221226505, -1073741819, -1073741571, -1073740791].includes(code);
+        if (crash && !j.err) return reject(Object.assign(new Error("3D 引擎崩了，多半是内存不够（做 3D 上色要 24G 内存，16G 的电脑很紧）。可以：① 关掉浏览器、微信这些占内存的程序再试；② 把 Windows 的虚拟内存调大（系统设置 → 高级系统设置 → 性能 → 高级 → 虚拟内存，设成 32768MB），重启电脑再试"), { code: "CRASH", exit: code }));
         reject(new Error((j.err || `工坊没做完（退出码 ${code}）`) + (tail && !j.err ? "\n" + tail : "")));
       });
     });

@@ -81,6 +81,13 @@ def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=
     # 模型先自己下好（看得到进度、卡住会换地址），再从本机文件夹读；下不了才交给 hy3dgen 自己下（以前的做法）
     from .fetch import ensure, paint_subfolder
     psub = paint_subfolder(Hunyuan3DPaintPipeline)
+    # 内存小（< 24G）或显存小（< 9G）：上色用 hunyuan3d-paint-v2-0（unet 是半精度，3.7G），不用 turbo 版（全精度，7.3G）——
+    #   16G 内存的电脑读 turbo 版时内存先翻倍，Python 直接崩掉（退出码 3221225477），连报错都来不及说
+    can_pick = psub != "hunyuan3d-paint-v2-0" and _has_subfolder_arg(Hunyuan3DPaintPipeline)
+    vram0 = float(g.get("vram") or 0)
+    if can_pick and (ram < 24 or 0 < vram0 < 9):
+        log("内存 %sG、显存 %sG：上色用 hunyuan3d-paint-v2-0（省一半内存）" % (ram, vram0))
+        psub = "hunyuan3d-paint-v2-0"
     ensure(repo, [sub], "造型模型", 0.03, 0.06)
     ensure("tencent/Hunyuan3D-2", ["hunyuan3d-delight-v2-0", psub], "上色模型", 0.06, 0.1)
     # 还是按仓库名读：hy3dgen 先找 HY3DGEN_MODELS/<仓库>/<子文件夹>（上面刚下好的就在这里），找到就不联网
@@ -88,7 +95,7 @@ def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=
     if not best:
         shape.enable_flashvdm(mc_algo="mc")
     say(stage="to3d", p=0.1, msg="读上色模型")
-    tex = Hunyuan3DPaintPipeline.from_pretrained("tencent/Hunyuan3D-2")
+    tex = Hunyuan3DPaintPipeline.from_pretrained("tencent/Hunyuan3D-2", subfolder=psub) if _has_subfolder_arg(Hunyuan3DPaintPipeline) else Hunyuan3DPaintPipeline.from_pretrained("tencent/Hunyuan3D-2")
     try:
         from mmgp import offload
         _patch_device(shape, "_execution_device", lambda self: "cuda")
@@ -133,6 +140,14 @@ def run(image, out_glb, hy_root, quality="best", seed=1234, profile=None, cands=
     good = sum(1 for _, r in ranked if r["ok"])
     say(stage="to3d", p=1.0, msg="做了 %d 个，%d 个没有硬伤，留了最好的那个" % (cands, good), qc=[{"file": os.path.basename(f), **r} for f, r in ranked])
     return out_glb
+
+
+def _has_subfolder_arg(cls):
+    try:
+        import inspect
+        return "subfolder" in inspect.signature(cls.from_pretrained).parameters
+    except Exception:
+        return False
 
 
 def _small_render(tex, size):
