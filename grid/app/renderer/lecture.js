@@ -247,7 +247,8 @@
           onP((f + 1) / n, f > 10 ? (left >= 60 ? `还要约 ${Math.ceil(left / 60)} 分钟` : `还要约 ${Math.max(1, left)} 秒`) : "");
         }
       }
-      return await within(P("videoEnd", id), 120000, "合成视频的程序没反应（画面都画好了）：再点一次「开始生成」");
+      onP(1, "画好了，正在合成 mp4");
+      return await within(P("videoEnd", id), 900000, "合成视频太久没好（画面都画好了）：再点一次「开始生成」");
     } catch (e) { P("videoCancel", id).catch(() => {}); throw e; }
     finally { if (st) st.dispose(); host.innerHTML = ""; }
   }

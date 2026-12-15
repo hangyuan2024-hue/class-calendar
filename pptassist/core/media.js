@@ -62,7 +62,8 @@ function lipLevels(samples, rate, fps = 25) {
 // ---------- ffmpeg ----------
 function run(args, { input } = {}) {
   return new Promise((resolve, reject) => {
-    const p = spawn(ffmpegPath(), ["-hide_banner", "-loglevel", "error", "-y", ...args], { windowsHide: true });
+    // 没有要从标准输入送的东西：-nostdin，免得 ffmpeg 等键盘输入
+    const p = spawn(ffmpegPath(), ["-hide_banner", "-loglevel", "error", ...(input ? [] : ["-nostdin"]), "-y", ...args], { windowsHide: true, stdio: [input ? "pipe" : "ignore", "ignore", "pipe"] });
     let err = "";
     p.stderr.on("data", (d) => { err = (err + d).slice(-4000); });
     p.on("error", (e) => reject(new Error("ffmpeg 启动不了：" + e.message)));
@@ -120,6 +121,34 @@ function encoder(out, { fps = 25, wav, codec = "png", label = LABEL, meta = null
   };
 }
 
+// 讲课视频用这个：一帧帧先存成图片（临时文件夹），画完了再一次合成 mp4。
+//   不边画边往 ffmpeg 的管道里塞：有的 Windows 电脑上管道会卡死（画到第 50 帧左右就不动了），存文件不会；还能看清卡在哪一步
+function frameEncoder(out, { fps = 25, wav, codec = "png", label = LABEL, meta = null } = {}) {
+  const dir = out + ".frames", ext = codec === "mjpeg" ? "jpg" : "png";
+  fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+  let n = 0, dead = false;
+  const clean = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {} };
+  return {
+    async write(img) {
+      if (dead) throw new Error("合成视频已经停了");
+      await fs.promises.writeFile(path.join(dir, `f${String(n).padStart(6, "0")}.${ext}`), Buffer.from(img)); n++;
+    },
+    async end() {
+      if (dead) throw new Error("合成视频已经停了");
+      if (!n) { clean(); throw new Error("一帧画面都没有"); }
+      const args = ["-framerate", String(fps), "-i", path.join(dir, `f%06d.${ext}`)];
+      if (wav) args.push("-i", wav);
+      if (label) args.push("-i", label, "-filter_complex", `[0:v][${wav ? 2 : 1}:v]overlay=24:24:format=auto[v]`, "-map", "[v]", ...(wav ? ["-map", "1:a"] : []));
+      args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", ...metaArgs(meta));
+      if (wav) args.push("-c:a", "aac", "-b:a", "128k", "-af", "apad");
+      args.push("-shortest", out);
+      try { await run(args); } catch (e) { throw new Error("合成视频出错：" + String(e.message || e).split("\n").pop()); } finally { clean(); }
+      return { out, frames: n };
+    },
+    kill() { dead = true; clean(); },
+  };
+}
+
 // 已经有画面的视频（真人数字人对好口型的）+ 配音 → 叠标识、写元数据，出 PowerPoint 能放的 mp4
 // size：[宽, 高] 时先缩放到这么大（AI 出的 480×832 放大成 720×1280，标识的大小才对）
 async function finalize(video, wav, out, { label = LABEL, meta = null, size = null } = {}) {
@@ -171,4 +200,4 @@ function makeTemplate(src, t0, t1, out, { cx = 0.5, cy = 0.45, w = 0.6 } = {}) {
   return run(["-ss", String(t0), "-to", String(t1), "-i", src, "-an", "-vf", `${crop},scale=720:1280,fps=25`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", out]);
 }
 
-module.exports = { ffmpegPath, readWav, writeWav, lipLevels, toWav, encoder, run, LABEL, aigc, finalize, poster, toPng, probe, extractVideo, frameAt, cutWav, makeTemplate };
+module.exports = { ffmpegPath, readWav, writeWav, lipLevels, toWav, encoder, frameEncoder, run, LABEL, aigc, finalize, poster, toPng, probe, extractVideo, frameAt, cutWav, makeTemplate };

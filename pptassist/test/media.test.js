@@ -33,5 +33,18 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(Date.now() - t0 < 10000, "很快就报错");
   }
   ok("合成视频的程序中途退出：送帧马上报错，不会卡住");
+  // 讲课视频：一帧帧先存成图片，画完再合成（不走管道，Windows 上不会卡在第 50 帧）
+  {
+    const jpg = require("child_process").execFileSync(M.ffmpegPath(), ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=72x128", "-frames:v", "1", "-f", "mjpeg", "pipe:1"]);
+    const wav = path.join(dir, "fe.wav"); fs.writeFileSync(wav, M.writeWav(new Float32Array(16000).map((_, i) => 0.2 * Math.sin(i / 5)), 16000));
+    const out = path.join(dir, "fe.mp4"), e = M.frameEncoder(out, { fps: 25, wav, codec: "mjpeg", meta: M.aigc("t") });
+    for (let i = 0; i < 40; i++) await e.write(jpg);
+    assert.ok(fs.existsSync(out + ".frames"), "先存成图片");
+    const r = await e.end();
+    assert.ok(r.frames === 40 && fs.statSync(out).size > 1000 && !fs.existsSync(out + ".frames"), "合成好了、临时图片删了");
+    const e2 = M.frameEncoder(path.join(dir, "fe2.mp4"), { codec: "mjpeg" }); await e2.write(jpg); e2.kill();
+    assert.ok(!fs.existsSync(path.join(dir, "fe2.mp4.frames"))); await assert.rejects(e2.end(), /停了/);
+  }
+  ok("讲课视频：先把每一帧存成图片、画完一次合成（不会卡在半路）；停下就删掉临时图片");
   console.log("声音和视频：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -835,7 +835,7 @@ function createService(env) {
       if (!keyOk(key)) throw new Error("编号不对");
       const s = segWav(key); if (!s) throw new Error("这一段还没有声音");
       const id = ++jobN, out = P("cache", `vid-${key}.mp4`);
-      jobs.set(id, { key, enc: MEDIA.encoder(out, { fps: 25, wav: s.wav, codec: opt && opt.jpeg ? "mjpeg" : "png", meta: MEDIA.aigc(aigcId()) }), out, poster: P("cache", `vid-${key}.png`), first: true });
+      jobs.set(id, { key, enc: MEDIA.frameEncoder(out, { fps: 25, wav: s.wav, codec: opt && opt.jpeg ? "mjpeg" : "png", meta: MEDIA.aigc(aigcId()) }), out, poster: P("cache", `vid-${key}.png`), first: true });
       return id;
     },
     async videoFrame(id, png, isPoster) {
