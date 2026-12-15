@@ -188,7 +188,7 @@ const ok = (m) => console.log("✓ " + m);
       const subs = seen.filter((x) => x.act === "SubmitTextToImageJob").slice(n0);
       assert.equal(subs.length, 2, "画了 2 张"); assert.equal(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").length, m0);
       assert.ok(/3D 动画电影/.test(subs[0].b.Prompt) && /开心地笑/.test(subs[0].b.Prompt) && /白衬衫 藏青色西装外套/.test(subs[0].b.Prompt) && /A 字站姿/.test(subs[0].b.Prompt), subs[0].b.Prompt);
-      assert.ok(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").every((x) => x.b.EnablePBR === true && x.b.Model === "3.1"), "做 3D 开 PBR 材质");
+      assert.ok(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").every((x) => x.b.EnablePBR === true && x.b.Model === "3.1" && x.b.FaceCount === 40000), "做 3D 开 PBR 材质");
       await HC.showAvatarStyle({ ...st, extra: "" });
     }
     ok("捞小智一键做（云端）：中途关了服务器自己做完、下次打开自动取回来；要勾云端授权；选照片 → 云端画立绘 → 云端做 3D、绑骨骼 → 下载换上、配好声音；能再画一张；没加入捞捞说清楚");

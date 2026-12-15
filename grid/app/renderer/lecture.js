@@ -187,26 +187,41 @@
     return P("segFromWav", job.key, unb64(r.wav));
   }
   const VW = 720, VH = 1280;
+  // 一段视频：一帧帧画好送去合成。看门狗：一帧超过 FRAME_MAX 还没画完 / 显卡丢了画布，就停下说清楚，不让界面一直卡在百分之几
+  const FRAME_MAX = 30000;
+  const within = (p, ms, what) => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error(what)), ms); p.then((v) => { clearTimeout(t); res(v); }, (e) => { clearTimeout(t); rej(e); }); });
+  const triCount = (ai) => { let n = 0; try { ai.gltf.scene.traverse((o) => { if (o.isMesh && o.geometry) { const g = o.geometry; n += (g.index ? g.index.count : g.attributes.position.count) / 3; } }); } catch (e) {} return n | 0; };
   async function renderVideo(job, seg, first, onP) {
     const id = await P("videoBegin", job.key, { jpeg: true });
     const host = $("#lvOff"); host.innerHTML = "";
-    let st = null;
+    let st = null, lost = false;
     try {
       const ai = glb ? await window.LaoAvatar.loadAi(glb.slice().buffer) : null;
-      st = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(ai ? { faceStyle: "ai3d" } : {}), { manual: true, capture: true, pixelRatio: window.__lvRatio || 2, bg: parseInt(String(job.bg).slice(1), 16) || 0xffffff, width: VW, height: VH, ai });
+      // 面数很多的形象（云端做的老版本有几十万个面）：按 1 倍画，省一半以上的显卡活；画质靠 720×1280 本身够用
+      const tris = ai ? triCount(ai) : 0, heavy = tris > 150000;
+      st = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(ai ? { faceStyle: "ai3d" } : {}), { manual: true, capture: true, pixelRatio: window.__lvRatio || (heavy ? 1 : 2), bg: parseInt(String(job.bg).slice(1), 16) || 0xffffff, width: VW, height: VH, ai });
       if (!st) throw new Error("这台电脑画不了 3D（显卡驱动太旧？）");
+      const cv = host.querySelector("canvas");
+      if (cv) cv.addEventListener("webglcontextlost", (e) => { e.preventDefault(); lost = true; });
       const out = document.createElement("canvas"); out.width = VW; out.height = VH;
       const og = out.getContext("2d"); og.imageSmoothingQuality = "high";
-      const fps = 25, n = Math.ceil(seg.ms / (1000 / fps)) + 15, dur = n / fps;
+      const fps = 25, n = Math.ceil(seg.ms / (1000 / fps)) + 15, dur = n / fps, t0 = performance.now();
+      const stuck = (f) => `画到第 ${f + 1} / ${n} 帧卡住了：` + (heavy ? `这个形象有 ${Math.round(tris / 10000)} 万个面，显卡画不动——在「捞小智的形象」里重新做一次（新做的只有 4 万个面），或者先换成机器人捞小智` : "显卡太忙或者驱动出了问题：关掉别的占显卡的程序（游戏、视频剪辑）再试");
       for (let f = 0; f < n; f++) {
+        if (lost) throw new Error(stuck(f).replace("卡住了", "显卡把画布丢了"));
         const t = f / fps;
         og.drawImage(st.frame(1 / fps, seg.levels[f] || 0, t > dur - 0.6 ? "idle" : moodAt(job, first, t, dur)), 0, 0, VW, VH);
-        if (f === 0) { const pb = await new Promise((r) => out.toBlob(r, "image/png")); await P("videoFrame", id, new Uint8Array(await pb.arrayBuffer()), true); }
-        const blob = await new Promise((r) => out.toBlob(r, "image/jpeg", 0.93));
-        await P("videoFrame", id, new Uint8Array(await blob.arrayBuffer()));
-        if (f % 5 === 0) onP(f / n);
+        if (f === 0) { const pb = await within(new Promise((r) => out.toBlob(r, "image/png")), FRAME_MAX, stuck(f)); await within(P("videoFrame", id, new Uint8Array(await pb.arrayBuffer()), true), FRAME_MAX, stuck(f)); }
+        const blob = await within(new Promise((r) => out.toBlob(r, "image/jpeg", 0.93)), FRAME_MAX, stuck(f));
+        if (!blob) throw new Error(stuck(f));
+        await within(P("videoFrame", id, new Uint8Array(await blob.arrayBuffer())), FRAME_MAX, stuck(f).replace("显卡太忙或者驱动出了问题", "合成视频的程序没反应"));
+        if (f % 5 === 0 || f === n - 1) {
+          // 进度带上还要多久：慢但在动 ≠ 卡死
+          const per = (performance.now() - t0) / (f + 1), left = Math.round((per * (n - f - 1)) / 1000);
+          onP((f + 1) / n, f > 10 ? (left >= 60 ? `还要约 ${Math.ceil(left / 60)} 分钟` : `还要约 ${Math.max(1, left)} 秒`) : "");
+        }
       }
-      return await P("videoEnd", id);
+      return await within(P("videoEnd", id), 120000, "合成视频的程序没反应（画面都画好了）：再点一次「开始生成」");
     } catch (e) { P("videoCancel", id).catch(() => {}); throw e; }
     finally { if (st) st.dispose(); host.innerHTML = ""; }
   }
@@ -224,7 +239,7 @@
           status(j.key, "配音…", "", 0.05);
           const seg = await voiceFor(j);
           status(j.key, "画视频…", "", 0.15);
-          await renderVideo(j, seg, firstKey && firstKey.key === j.key, (p) => status(j.key, `画视频 ${Math.round(p * 100)}%`, "", 0.15 + p * 0.85));
+          await renderVideo(j, seg, firstKey && firstKey.key === j.key, (p, eta) => status(j.key, `画视频 ${Math.round(p * 100)}%${eta ? " · " + eta : ""}`, "", 0.15 + p * 0.85));
           status(j.key, `好了 · ${(seg.ms / 1000).toFixed(1)} 秒`, "ok", 1);
         } catch (e) { failed++; status(j.key, msg(e), "err"); }
       }

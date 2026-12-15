@@ -23,5 +23,15 @@ const ok = (m) => console.log("✓ " + m);
   ok("mp3 → wav（32k 单声道），参考录音只要前 10 秒");
   assert.throws(() => M.readWav(Buffer.from("hello world, not a wav file at all.......")), /不是 wav/);
   ok("不是 wav 的文件会说清楚");
+  // 合成视频的 ffmpeg 中途退出了：送帧要报错，不能一直等着（讲课视频卡在「画视频 10%」）
+  {
+    const e = M.encoder(path.join(dir, "o.mp4"), { fps: 25, codec: "mjpeg", label: null });
+    e.kill();
+    const big = Buffer.alloc(4 << 20, 0xff);
+    const t0 = Date.now();
+    await assert.rejects((async () => { for (let i = 0; i < 50; i++) await e.write(big); })(), /合成视频出错/);
+    assert.ok(Date.now() - t0 < 10000, "很快就报错");
+  }
+  ok("合成视频的程序中途退出：送帧马上报错，不会卡住");
   console.log("声音和视频：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

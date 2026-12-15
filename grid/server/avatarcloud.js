@@ -21,6 +21,8 @@ const STYLES = {
   clay: "黏土质感的 3D 小人，约 3 头身，手工捏制的柔和质感",
   real: "写实风格的 3D 卡通人物，约 5 头身，五官更像本人",
 };
+// 做 3D 的面数：腾讯云默认 50 万个面，捞小智实时画（上课、讲课视频一秒 25 帧）画不动；4 万个面和本机做的一样，Q版足够细
+const FACES_3D = 40000;
 const FACES = { smile: "温和的微笑", natural: "自然放松的表情", laugh: "开心地笑，露出牙齿" };
 const clean = (t, n) => String(t || "").replace(/[\r\n\t<>{}\[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 function drawPrompt(st = {}) {
@@ -117,7 +119,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
         if (!pub) throw new Error("服务器不知道自己的网址（设 GRID_PUBLIC_URL）");
         R = await tc.call("aiart", "SubmitTextToImageJob", "2022-12-29", { Prompt: drawPrompt(b.style || {}), Images: [`${pub}/api/avatar/cloud/img/${token}`], Resolution: "1024:1024", LogoAdd: 0, Revise: 0 }).catch((e) => { throw tcErr("aiart", e); });
       } else {
-        R = await tc.call("ai3d", "SubmitHunyuanTo3DProJob", "2025-05-13", { ImageBase64: img.toString("base64"), GenerateType: "Normal", Model: "3.1", ...(b.pbr === false ? {} : { EnablePBR: true }) }).catch((e) => { throw tcErr("ai3d", e); });
+        R = await tc.call("ai3d", "SubmitHunyuanTo3DProJob", "2025-05-13", { ImageBase64: img.toString("base64"), GenerateType: "Normal", Model: "3.1", FaceCount: FACES_3D, ...(b.pbr === false ? {} : { EnablePBR: true }) }).catch((e) => { throw tcErr("ai3d", e); });
         dropInput(id);   // 做 3D 是直接把图发给腾讯的：发完就删
       }
       set(id, { tc_job: String(R.JobId), status: "run", step: kind === "draw" ? "腾讯云在画" : "腾讯云在做 3D" });

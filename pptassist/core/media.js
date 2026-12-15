@@ -107,7 +107,13 @@ function encoder(out, { fps = 25, wav, codec = "png", label = LABEL, meta = null
     write(png) {
       if (dead) return Promise.reject(new Error("合成视频出错：" + (err.trim() || dead.message)));
       frames++;
-      return new Promise((r) => { if (p.stdin.write(Buffer.from(png))) r(); else p.stdin.once("drain", r); });
+      // 等 ffmpeg 读走：它中途退出了（出错）就别一直等下去
+      return new Promise((r, j) => {
+        if (p.stdin.write(Buffer.from(png))) return r();
+        const ok = () => { p.removeListener("close", bad); r(); };
+        const bad = () => { p.stdin.removeListener("drain", ok); j(new Error("合成视频出错：" + (err.trim().split("\n").pop() || "ffmpeg 中途退出了"))); };
+        p.stdin.once("drain", ok); p.once("close", bad);
+      });
     },
     end() { p.stdin.end(); return done; },
     kill() { try { p.kill(); } catch (e) {} },
