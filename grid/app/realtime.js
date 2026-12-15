@@ -22,7 +22,7 @@ function create(o) {
   // 学生模式：学生问作业，捞小智一步步引着想（不直接给答案），不碰电脑；聊的几句只记在内存里，关了就清
   let mode = "teacher", tutorHist = [], tutorQ = null, lookAt = 0;
   // 说完就念：大脑的回答出来第一句就念（spoke = 念过的那句）；seg = 最后一次动手以后说的话（做完的结果在这里）
-  let spoke = "", seg = "";
+  let spoke = "", seg = "", lastHands = "";
   // 打断：大脑、直驱（看着屏幕动手的那个）、等着老师说「确定」的，全停
   function abortAll() {
     try { o.abort && o.abort(); } catch (e) {}
@@ -102,6 +102,7 @@ function create(o) {
         .catch((e) => note("✗ " + (e.message || e), "err"));
       return;
     }
+    if (a.name === "unlearn") { if (o.cua && o.cua.forget && lastHands) { o.cua.forget(lastHands); note(`好，「${lastHands.slice(0, 12)}」下次重新看着屏幕做`); } else note("没有要忘掉的"); return; }
     if (a.name === "abort") { if (busyLLM) abortAll(); return; }
     if (a.name === "rollcall") {
       let names = []; try { names = (o.roster && o.roster()) || []; } catch (e) {}
@@ -185,7 +186,7 @@ function create(o) {
         await mine;   // 这句里认得的先做完，再交给大脑
         // 让电脑去做件事（打开、搜、点、发……）：交给直驱，看着屏幕一步步做；问问题、做课件还是交给大脑
         if (o.cua && (o.wantsHands || require("./cua").wantsHands)(rest)) {
-          busyLLM = true; step = "看一下屏幕"; note("→ 动手：" + rest.slice(0, 30), "llm");
+          busyLLM = true; step = "看一下屏幕"; lastHands = rest; note("→ 动手：" + rest.slice(0, 30), "llm");
           let r = null;
           try { r = await o.cua.run(rest, { onStep: (t) => { step = String(t || "").slice(0, 24); caption(); }, confirm: askConfirm }); }
           catch (e) { r = { ok: false, say: String(e.message || e).slice(0, 60), noModel: !!e.noModel }; }

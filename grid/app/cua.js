@@ -160,6 +160,63 @@ function parseTars(text) {
   }
 }
 
+// ---------- 先想后做：能直接做的直接做（打开网址 / 程序、站内搜索、快捷键），剩下非看屏幕不可的才一步步点 ----------
+// 站内搜索：模型只说「哪个网站、搜什么」，网址这边拼（不让模型自己编网址）
+const SITES = {
+  bilibili: (q) => "https://search.bilibili.com/all?keyword=" + encodeURIComponent(q),
+  baidu: (q) => "https://www.baidu.com/s?wd=" + encodeURIComponent(q),
+  bing: (q) => "https://cn.bing.com/search?q=" + encodeURIComponent(q),
+  zhihu: (q) => "https://www.zhihu.com/search?type=content&q=" + encodeURIComponent(q),
+  baike: (q) => "https://baike.baidu.com/item/" + encodeURIComponent(q),
+  douyin: (q) => "https://www.douyin.com/search/" + encodeURIComponent(q),
+  xiaohongshu: (q) => "https://www.xiaohongshu.com/search_result?keyword=" + encodeURIComponent(q),
+  taobao: (q) => "https://s.taobao.com/search?q=" + encodeURIComponent(q),
+  jd: (q) => "https://search.jd.com/Search?keyword=" + encodeURIComponent(q),
+  music163: (q) => "https://music.163.com/#/search/m/?s=" + encodeURIComponent(q),
+  amap: (q) => "https://www.amap.com/search?query=" + encodeURIComponent(q),
+  smartedu: (q) => "https://basic.smartedu.cn/search?keyword=" + encodeURIComponent(q),
+};
+const PLAN_SYS = `你帮「捞小智」安排怎么在老师的 Windows 电脑上最快办成一件事。能直接做的直接做，非看屏幕不可的才交给「看着屏幕点」的那一步。
+只回一个 JSON：{"steps":[...],"then":"剩下要看着屏幕做的事（没有就空字符串）","say":"做完后对老师说的一句话（口语、简短）"}
+steps 里每一步是下面之一：
+- {"do":"search","site":"bilibili|baidu|bing|zhihu|baike|douyin|xiaohongshu|taobao|jd|music163|amap|smartedu","q":"搜什么"}：在这个网站搜（直接打开搜索结果页）
+- {"do":"open_url","url":"https://..."}：打开一个网站首页（只用你确定的官方网址）
+- {"do":"open_app","app":"记事本 / 计算器 / 画图 / Word / Excel / PowerPoint / 微信 / QQ / 网易云音乐 / 浏览器 / 文件资源管理器 ..."}：打开电脑上的程序
+- {"do":"type","text":"..."}：打字（只能紧跟在 open_app 后面，往刚打开的程序里打）
+- {"do":"keys","keys":"ctrl+n"}：快捷键（不准关窗口、关程序、删东西）
+- {"do":"wait","s":2}
+规矩：
+1. 没把握的不要编：不知道网址就别 open_url；不确定能不能一步做完，就把剩下的写进 then
+2. 发消息、发文件、删除、付款、提交这类事不要放进 steps，写进 then（看屏幕那一步会先问老师）
+3. 要点开具体某一个（第一个视频、某首歌、某个人的聊天）写进 then
+4. 老师说的话可能有听错的字，照意思办
+例子：「去B站搜光合作用的视频」→ {"steps":[{"do":"search","site":"bilibili","q":"光合作用"}],"then":"","say":"B站上光合作用的视频搜出来了"}
+「打开记事本写一句你好」→ {"steps":[{"do":"open_app","app":"记事本"},{"do":"wait","s":1},{"do":"type","text":"你好"}],"then":"","say":"写好了"}
+「在网易云里放晴天」→ {"steps":[{"do":"open_app","app":"网易云音乐"},{"do":"wait","s":2}],"then":"在网易云音乐里搜「晴天」并播放第一首","say":""}
+「给文件传输助手发一句你好」→ {"steps":[{"do":"open_app","app":"微信"},{"do":"wait","s":2}],"then":"在微信里找到文件传输助手，发一句你好","say":""}`;
+const BAD_KEYS = /alt\+f4|ctrl\+w\b|ctrl\+q\b|ctrl\+shift\+w|(?:^|\+)delete$|shift\+delete|ctrl\+d\b|win\+l\b/i;
+function parsePlan(text) {
+  const t = String(text || "").replace(/```(?:json)?/g, ""), i = t.indexOf("{"), j = t.lastIndexOf("}");
+  if (i < 0 || j <= i) return null;
+  let p; try { p = JSON.parse(t.slice(i, j + 1)); } catch (e) { return null; }
+  if (!p || !Array.isArray(p.steps)) return null;
+  const steps = [];
+  let lastOpen = false;
+  for (const s of p.steps.slice(0, 8)) {
+    if (!s || typeof s !== "object") continue;
+    if (s.do === "search" && SITES[s.site] && String(s.q || "").trim()) { steps.push({ do: "open_url", url: SITES[s.site](String(s.q).trim().slice(0, 60)), say: `在${s.site}搜「${clip(s.q, 20)}」` }); lastOpen = false; }
+    else if (s.do === "open_url" && /^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(\/[^\s]*)?$/i.test(String(s.url || ""))) { steps.push({ do: "open_url", url: String(s.url).slice(0, 300), say: "打开 " + clip(String(s.url).replace(/^https:\/\//, ""), 30) }); lastOpen = false; }
+    else if (s.do === "open_app" && String(s.app || "").trim()) { steps.push({ do: "open_app", app: clip(String(s.app).trim(), 30) }); lastOpen = true; }
+    else if (s.do === "type" && lastOpen && String(s.text || "")) steps.push({ do: "type", text: clip(String(s.text), 500) });
+    else if (s.do === "keys" && /^[a-z0-9+]{1,30}$/i.test(String(s.keys || "")) && !BAD_KEYS.test(s.keys)) steps.push({ do: "keys", keys: String(s.keys).toLowerCase() });
+    else if (s.do === "wait") steps.push({ do: "wait", s: Math.max(0.5, Math.min(5, +s.s || 1)) });
+    else if (s.do !== "wait" && s.do !== "type") break;   // 认不得的一步：后面的不做了，交给看屏幕
+  }
+  return { steps, then: clip(String(p.then || "").trim(), 200), say: clip(String(p.say || "").trim(), 80) };
+}
+// 学会的事：同一句话（去掉语气词、标点）下次直接照着做
+const normGoal = (g) => String(g || "").replace(/[\s，。,.!！?？、「」“”"'：:]/g, "").replace(/^(请|麻烦|帮我|给我|你|捞小智|小智)+/, "").replace(/(一下|吧|啊|呀|了|哈)+$/, "").slice(0, 60);
+const normLabel = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
 // 一张缩略图的「样子」：比两次截屏变没变
 function thumbOf(R, im) { try { const s = R.scale(im, 64, 36), out = new Uint8Array(64 * 36); for (let i = 0; i < 64 * 36; i++) out[i] = (s.data[i * 4] + s.data[i * 4 + 1] + s.data[i * 4 + 2]) / 3; return out; } catch (e) { return null; } }
 function diff(a, b) { if (!a || !b || a.length !== b.length) return 1; let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length / 255; }
@@ -185,6 +242,58 @@ function create(o = {}) {
   // 缩图：有电脑版的高质量缩放就用它（字缩小了还看得清），没有用自己的
   const sc = (im, w, h) => { if (o.scale) { try { const r = o.scale(im, w, h); if (r && r.w === w && r.h === h && r.data && r.data.length >= w * h * 4) return r; } catch (e) {} } return R.scale(im, w, h); };
   const STOP = Symbol("stop");
+  // 学会的事（这台电脑上）：{ 说法: { steps, say, n, at } }，最多记 200 件
+  let skills = null;
+  const skLoad = () => { if (skills) return skills; skills = {}; if (o.skillsFile) { try { skills = JSON.parse(require("fs").readFileSync(o.skillsFile, "utf8")) || {}; } catch (e) { skills = {}; } } return skills; };
+  const skSave = () => {
+    const ks = Object.keys(skills || {}); if (ks.length > 200) ks.sort((a, b) => (skills[a].at || 0) - (skills[b].at || 0)).slice(0, ks.length - 200).forEach((k) => delete skills[k]);
+    if (!o.skillsFile) return; try { const fs = require("fs"); fs.writeFileSync(o.skillsFile + ".tmp", JSON.stringify(skills)); fs.renameSync(o.skillsFile + ".tmp", o.skillsFile); } catch (e) {}
+  };
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, no) => { const t = setTimeout(() => no(new Error("太久没回")), ms); if (t.unref) t.unref(); })]);
+  // 现在屏幕上认出来的东西（世界之眼）：照着上次的做法点的时候，按按钮上的字找
+  async function marksNow() { const im = await o.grab(); let v = null; try { v = o.view ? o.view() : null; } catch (e) {} return { im, marks: marksOf(v, im) }; }
+  // 先想好的一步（打开网址 / 程序、快捷键、打字、等）
+  async function planStep(p) {
+    alive();
+    if (p.do === "open_url" || p.do === "open_app") {
+      const t = p.do === "open_url" ? p.url : p.app;
+      if (o.open) { const r = await o.open(t); if (r && (r.ok === false || r.found === false)) throw new Error(clip(r.note || r.error || "没打开", 40)); }
+      else if (p.do === "open_app") { await keys("win"); await wait(500); await send([{ t: "text", s: t }]); await wait(700); await keys("enter"); }
+      else throw new Error("打不开网址");
+      await settle(p.do === "open_url" ? 1500 : 1200); return p.do === "open_url" ? p.say || "打开了网页" : `打开了「${p.app}」`;
+    }
+    if (p.do === "type") { await send([{ t: "text", s: p.text }]); await settle(300); return `打了「${clip(p.text, 20)}」`; }
+    if (p.do === "keys") { await keys(p.keys); await settle(400); return `按了 ${p.keys}`; }
+    if (p.do === "wait") { await wait(p.s * 1000); return "等了一会儿"; }
+    throw new Error("不认识的一步");
+  }
+  // 照上次的做法做一遍：每一步都核对（点的按钮按字找，找不到就不照做了，交给看屏幕）
+  async function replay(steps, x, done) {
+    for (let i = 0; i < steps.length; i++) {
+      alive();
+      const st = steps[i];
+      if (st.do) { done.push(await planStep(st)); continue; }
+      if (st.act === "confirm") { const yes = x.confirm ? await x.confirm(st.say) : false; if (!yes) return { ok: false, declined: st.say }; done.push(`问了老师「${st.say}」，老师同意了`); continue; }
+      if (st.act === "click") {
+        let hit = null;
+        for (let k = 0; k < 5 && !hit; k++) {
+          const s = await marksNow(), want = normLabel(st.label);
+          const c = s.marks.filter((m) => normLabel(m.label) === want);
+          if (c.length) { hit = { s, m: c.sort((a, b) => Math.hypot(center(s.im, a).x - st.pos.x, center(s.im, a).y - st.pos.y) - Math.hypot(center(s.im, b).x - st.pos.x, center(s.im, b).y - st.pos.y))[0] }; break; }
+          await wait(600); alive();
+        }
+        if (!hit) return { ok: false, at: i, why: `没找到「${st.label}」` };
+        if (RISKY_RE.test(st.label) && !(steps[i - 1] && steps[i - 1].act === "confirm")) { const yes = x.confirm ? await x.confirm(st.label) : false; if (!yes) return { ok: false, declined: st.label }; }
+        await click(center(hit.s.im, hit.m), st); await settle(); done.push(`点了「${st.label}」`); continue;
+      }
+      if (st.act === "type") { await send([{ t: "text", s: st.text }]); if (st.enter) { await wait(80); await keys("enter"); } await settle(st.enter ? 600 : 250); done.push(`打了「${clip(st.text, 20)}」`); continue; }
+      if (st.act === "key") { await keys(st.keys); await settle(400); done.push(`按了 ${st.keys}`); continue; }
+      if (st.act === "scroll") { await send([{ t: "wheel", d: st.dir === "up" ? 600 : -600 }]); await settle(350); done.push("滚了一下"); continue; }
+      if (st.act === "wait") { await wait(Math.min(5, st.s || 1) * 1000); continue; }
+      return { ok: false, at: i };
+    }
+    return { ok: true };
+  }
   const alive = () => { if (!cur || cur.stop) throw STOP; };
   async function shoot(proto) {
     const im = await o.grab();
@@ -314,7 +423,38 @@ function create(o = {}) {
     let backs = [{ model: null, protocol: "json" }];
     try { const b = o.backends ? await o.backends() : null; if (Array.isArray(b) && b.length) backs = b; } catch (e) {}
     let bi = 0, lastSig = "", same = 0, okConfirm = null, bad = 0, used = "";
+    const key = normGoal(goal), rec = []; let goalNow = goal, recBad = false;
+    const learn = (say) => { if (recBad || !rec.length || rec.length > 20 || !key) return; const sk = skLoad(); sk[key] = { steps: rec, say: clip(say, 80), n: ((sk[key] && sk[key].n) || 0) + 1, at: now() }; skSave(); };
     try {
+      // 1. 学会了的：照上次的做法做（快）；对不上就忘掉这个做法，接着看屏幕做
+      const sk = o.learned === false ? null : skLoad()[key];
+      if (sk && Array.isArray(sk.steps) && sk.steps.length) {
+        step("照上次的做法做");
+        const done = [], r = await replay(sk.steps, x, done);
+        if (r.ok) { sk.n = (sk.n || 0) + 1; sk.at = now(); skSave(); return { ok: true, say: sk.say || "好了", steps: sk.steps.length, ms: now() - t0, learned: true }; }
+        if (r.declined) return { ok: false, say: `没有${r.declined}（老师没说确定）` };
+        delete skills[key]; skSave();
+        for (const d of done) hist.push(d);
+        if (done.length) hist.push(`（照上次的做法做到一半对不上：${r.why || "屏幕不一样了"}，接着看屏幕做）`);
+        recBad = true;   // 这次是半路接上的，不记
+      } else if (o.plan) {
+        // 2. 先想后做：能直接做的直接做
+        step("想一下怎么做最快");
+        let plan = null;
+        try {
+          let wins = ""; try { const w = o.windows ? await o.windows() : []; wins = (w || []).slice(0, 12).map((q) => `${q.active ? "（最前面）" : ""}${q.app || ""} · ${clip(q.title, 40)}`).join("\n"); } catch (e) {}
+          plan = parsePlan(await withTimeout(o.plan([{ role: "system", content: PLAN_SYS }, { role: "user", content: `老师说：「${clip(goal, 200)}」\n电脑上开着的窗口：\n${wins || "（不知道）"}` }]), 15000));
+        } catch (e) { log("直驱：先想没成（" + clip(e.message, 40) + "），直接看屏幕做"); }
+        if (me.stop) return stopped();
+        if (plan && plan.steps.length) {
+          const done = [];
+          try { for (const p of plan.steps) { step(p.do === "open_url" ? p.say || "打开网页" : p.do === "open_app" ? `打开「${p.app}」` : p.do === "type" ? "打字" : p.do === "keys" ? `按 ${p.keys}` : "等一下"); done.push(await planStep(p)); rec.push(p); } }
+          catch (e) { if (e === STOP) return stopped(); hist.push(...done); hist.push(`（想直接做但没成：${clip(e.message, 40)}）`); recBad = true; plan = { ...plan, then: plan.then || goal }; }
+          hist.push(...done.filter((d) => !hist.includes(d)));
+          if (!plan.then) { const say = plan.say || "好了"; learn(say); return { ok: true, say, steps: plan.steps.length, ms: now() - t0, planned: true }; }
+          goalNow = `${goal}（已经做了：${done.join("；") || "无"}。现在接着做：${plan.then}）`;
+        } else if (plan && plan.then) goalNow = `${goal}（${plan.then}）`;
+      }
       for (let i = 1; i <= max; i++) {
         if (me.stop) return stopped();
         const B = backs[bi], proto = B.protocol || "json";
@@ -322,7 +462,7 @@ function create(o = {}) {
         const s = await shoot(proto);
         if (me.stop) return stopped();
         let text = "";
-        try { text = await o.ask(msgsFor(proto, s, goal, hist, okConfirm), B.model); used = B.model || used; }
+        try { text = await o.ask(msgsFor(proto, s, goalNow, hist, okConfirm), B.model); used = B.model || used; }
         catch (e) {
           if (bi < backs.length - 1) { log(`直驱：${B.model} 用不了（${clip(e.message, 40)}），换 ${backs[bi + 1].model}`); bi++; i--; continue; }
           if (i === 1 || !used) throw Object.assign(new Error("看图模型用不了：" + (e.message || e)), { noModel: true });
@@ -332,7 +472,7 @@ function create(o = {}) {
         const a = parseBy(proto, text);
         if (!a) { if (++bad >= 3) return { ok: false, say: "看图模型的回答看不懂" }; hist.push("（上一步没按格式回答）"); continue; }
         log(`直驱 ${i}（${B.model || proto}）：${clip(a.think, 60)} → ${a.act}`);
-        if (a.act === "done") return { ok: true, say: clip(a.say || "好了", 120), steps: i, ms: now() - t0, model: used };
+        if (a.act === "done") { const say = clip(a.say || "好了", 120); learn(say); return { ok: true, say, steps: i, ms: now() - t0, model: used }; }
         if (a.act === "fail") return { ok: false, say: clip(a.say || "做不了", 120), steps: i, model: used };
         let tg = null; try { tg = target(a, s); } catch (e) { hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
         // 收不回来的事先问老师：模型自己要问的；或者这一步像是在发 / 删 / 付（点的按钮上的字、模型说的打算、带回车的打字）
@@ -343,7 +483,7 @@ function create(o = {}) {
           const yes = x.confirm ? await x.confirm(what) : false;
           if (me.stop) return stopped();
           if (!yes) return { ok: false, say: `没有${what}（老师没说确定）`, steps: i, model: used };
-          okConfirm = what;
+          okConfirm = what; rec.push({ act: "confirm", say: what });
           if (a.act === "confirm") { hist.push(`问了老师「${what}」，老师同意了`); continue; }
         }
         const sig = JSON.stringify([a.act, a.n, a.pt && [Math.round(a.pt.x * 100), Math.round(a.pt.y * 100)], a.text, a.keys, a.dir]);
@@ -354,9 +494,17 @@ function create(o = {}) {
         else if (a.act !== "wait") { spot = 0; lastPt = null; }
         try { said = await act(a, s, tg); } catch (e) { if (e === STOP) return stopped(); hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
         if (me.stop) return stopped();
+        // 记下这一步（下次照着做）：点的要知道按钮上的字，不知道的这次就不记
+        if (a.act === "click") { if (tg && tg.label) rec.push({ act: "click", label: tg.label, pos: tg.p, ...(a.double ? { double: true } : {}), ...(a.right ? { right: true } : {}) }); else recBad = true; }
+        else if (a.act === "type") { if (tg) recBad = true; else rec.push({ act: "type", text: clip(a.text, 500), enter: !!a.enter }); }
+        else if (a.act === "key") rec.push({ act: "key", keys: a.keys });
+        else if (a.act === "scroll") rec.push({ act: "scroll", dir: a.dir });
+        else if (a.act === "wait") rec.push({ act: "wait", s: a.s || 1 });
+        else if (a.act === "open") rec.push({ do: "open_app", app: a.app });
+        else recBad = true;
         const after = thumbOf(R, (await o.grab().catch(() => null)) || s.im), changed = diff(s.thumb, after) >= 0.004;
         same = sig === lastSig && !changed ? same + 1 : 0; lastSig = sig;
-        hist.push(`${said}${changed ? "，屏幕变了" : "，屏幕没变化"}${same >= 2 || spot >= 2 ? "（同一个地方点了好几次都没用，换个办法：比如按 win 键搜、用快捷键、换一个按钮）" : ""}`);
+        hist.push(`${a.think ? "（想：" + clip(a.think, 30) + "）" : ""}${said}${changed ? "，屏幕变了" : "，屏幕没变化"}${same >= 2 || spot >= 2 ? "（同一个地方点了好几次都没用，换个办法：比如按 win 键搜、用快捷键、换一个按钮）" : ""}`);
         if (same >= 4) return { ok: false, say: "试了好几次都没反应，我先停下了", steps: i, model: used };
         if (okConfirm && a.act !== "wait") okConfirm = null;
       }
@@ -364,7 +512,10 @@ function create(o = {}) {
     } catch (e) { if (e === STOP) return stopped(); throw e; }
     finally { clearTimeout(lateT); if (off) { try { off(); } catch (e) {} } if (cur === me) cur = null; }
   }
-  return { run, stop: () => { if (cur) cur.stop = true; }, busy: () => !!cur };
+  return { run, stop: () => { if (cur) cur.stop = true; }, busy: () => !!cur,
+    // 学会的事：看 / 忘掉（老师说「忘掉刚才学的」，或者设置里清空）
+    learned: () => Object.entries(skLoad()).map(([k, v]) => ({ say: k, steps: v.steps.length, n: v.n || 0, at: v.at || 0 })),
+    forget: (k) => { skLoad(); if (k == null) skills = {}; else delete skills[normGoal(k)]; skSave(); return true; } };
 }
 
 // 老师这句话是不是「让电脑去做件事」（交给直驱），而不是问问题、做课件（交给大脑）
@@ -372,4 +523,4 @@ const DO_RE = /打开|点(?:一下|开|进)?|搜(?:一下|索)?|查一下|发(?:
 const THINK_RE = /^(?:什么|为什么|怎么|如何|是不是|有没有|谁|哪|多少|几)|(?:是什么|为什么|怎么样|吗|呢)$|做(?:一份|一个|个|份)?(?:PPT|ppt|课件|幻灯片|教案|试卷|思维导图)|生成|写(?:一篇|一段|个|一份)|出(?:几道|道|一套)题|讲(?:解|一下)|总结|翻译|润色|批改|改成|改一下|变成/;
 function wantsHands(t) { const s = String(t || "").trim(); return DO_RE.test(s) && !THINK_RE.test(s); }
 
-module.exports = { create, wantsHands, parseAct, parseJson, parseQwen, parseTars, marksOf, RISKY_RE, SYS_JSON, SYS_QWEN };
+module.exports = { create, wantsHands, parseAct, parseJson, parseQwen, parseTars, parsePlan, normGoal, marksOf, RISKY_RE, SYS_JSON, SYS_QWEN, SITES };

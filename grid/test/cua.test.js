@@ -148,5 +148,60 @@ const ok = (m) => console.log("✓ " + m);
     const p7 = C7.run("点那里", { maxMs: 50 }); r = await p7; assert.ok(!r.ok && /太久/.test(r.say), JSON.stringify(r));
     ok("老师自己点鼠标 / 按键 / 大幅度动鼠标：马上停、后面一下都不点、关掉钩子；同一个地方点 4 次就停；做太久停");
   }
+  // 11. 先想后做：能直接做的直接做（站内搜索拼网址、打开程序、跟着打字），不用一步步点；剩下的才看屏幕
+  {
+    const P = CUA.parsePlan('```json\n{"steps":[{"do":"search","site":"bilibili","q":"光合作用 视频"},{"do":"keys","keys":"alt+f4"},{"do":"open_url","url":"javascript:alert(1)"}],"then":"","say":"搜出来了"}\n```');
+    assert.deepEqual(P.steps, [{ do: "open_url", url: "https://search.bilibili.com/all?keyword=%E5%85%89%E5%90%88%E4%BD%9C%E7%94%A8%20%E8%A7%86%E9%A2%91", say: "在bilibili搜「光合作用 视频」" }], "网址这边拼；关窗口的快捷键、乱写的网址不做（后面的也不做了）：" + JSON.stringify(P.steps));
+    assert.equal(CUA.parsePlan('{"steps":[{"do":"type","text":"乱打"}],"then":"x"}').steps.length, 0, "没先打开程序不准打字");
+    const opened = [], ins = [], asked = [];
+    const C = CUA.create({ raster: R, grab: async () => shot(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      input: async (ev) => { ins.push(ev); return { sent: 1 }; }, keyEvents: () => [], open: async (t) => { opened.push(t); return { ok: true }; },
+      plan: async (m) => { assert.ok(/去B站搜光合作用/.test(m[1].content)); return '{"steps":[{"do":"search","site":"bilibili","q":"光合作用"}],"then":"","say":"B站上光合作用的视频搜出来了"}'; },
+      ask: async (m) => { asked.push(m); return ""; } });
+    let r = await C.run("去B站搜光合作用");
+    assert.ok(r.ok && r.planned && r.say === "B站上光合作用的视频搜出来了", JSON.stringify(r));
+    assert.deepEqual(opened, ["https://search.bilibili.com/all?keyword=%E5%85%89%E5%90%88%E4%BD%9C%E7%94%A8"]); assert.equal(asked.length, 0, "直接做完了，不用看屏幕");
+    // 打开程序以后剩下的交给看屏幕：看屏幕那一步知道已经做了什么、要接着做什么
+    const C2 = CUA.create({ raster: R, grab: async () => shot(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      input: async (ev) => { ins.push(ev); return { sent: 1 }; }, keyEvents: () => [], open: async (t) => { opened.push(t); return { ok: true }; },
+      plan: async () => '{"steps":[{"do":"open_app","app":"网易云音乐"},{"do":"wait","s":2}],"then":"搜晴天并播放第一首","say":""}',
+      ask: async (m) => { asked.push(m); return 'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"answer","text":"在放晴天了"}}</tool_call>'; } });
+    r = await C2.run("在网易云里放晴天");
+    assert.ok(r.ok && r.say === "在放晴天了"); assert.equal(opened[opened.length - 1], "网易云音乐");
+    assert.ok(/打开了「网易云音乐」/.test(asked[0][1].content[0].text) && /搜晴天并播放第一首/.test(asked[0][1].content[0].text), asked[0][1].content[0].text);
+    // 想不出来（大脑用不了）：照样看屏幕做
+    const C3 = CUA.create({ raster: R, grab: async () => shot(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      input: async () => ({ sent: 1 }), keyEvents: () => [], plan: async () => { throw new Error("没网"); },
+      ask: async () => 'Action: 好\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>' });
+    assert.ok((await C3.run("点一下")).ok);
+    ok("先想后做：「去B站搜…」直接打开搜索结果页（网址这边拼，关窗口的快捷键、乱写的网址不做）；打开程序后剩下的交给看屏幕、带上已经做了什么；想不出来照样看屏幕做");
+  }
+
+  // 12. 做成一次就学会：下次同样的话照着做（按按钮上的字找、不问看图模型）；屏幕对不上就忘掉、接着看屏幕做
+  {
+    const tmpf = require("path").join(require("os").tmpdir(), "lg-cua-skill-" + process.pid + ".json");
+    let ents = [{ id: 9, kind: "control", box: { x: 100, y: 100, w: 120, h: 40 }, text: { value: "新建" } }];
+    const view = () => ({ screen: { w: 1920, h: 1080 }, entities: ents });
+    const ins = []; let asks = 0;
+    const script = ['Action: 点新建\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[83,63]}}</tool_call>',
+      'Action: 打字\n<tool_call>{"name":"computer_use","arguments":{"action":"type","text":"你好"}}</tool_call>',
+      'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"answer","text":"写好了"}}</tool_call>'];
+    const mk = () => CUA.create({ raster: R, grab: async () => shot(), view, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }], skillsFile: tmpf,
+      input: async (ev) => { ins.push(ev); screen++; return { sent: 1 }; }, keyEvents: () => [], ask: async () => { asks++; return script.shift(); } });
+    let r = await mk().run("请新建一个写你好");
+    assert.ok(r.ok && asks === 3, JSON.stringify(r));
+    ents = [{ id: 9, kind: "control", box: { x: 400, y: 300, w: 120, h: 40 }, text: { value: "新建" } }];   // 窗口挪了地方
+    ins.length = 0; asks = 0;
+    r = await mk().run("新建一个写你好吧");
+    assert.ok(r.ok && r.learned && r.say === "写好了" && asks === 0, "学会了：不问看图模型 " + JSON.stringify(r));
+    const c = ins.find((e) => e[0].t === "move"); assert.deepEqual([Math.round(c[0].x * 1920), Math.round(c[0].y * 1080)], [460, 320], "按「新建」这两个字找到它现在的位置点");
+    assert.ok(ins.some((e) => e[0].t === "text" && e[0].s === "你好"));
+    // 屏幕上没有「新建」了：忘掉这个做法，接着看屏幕做
+    ents = []; asks = 0; script.push('Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>');
+    const C = mk(); r = await C.run("新建一个写你好");
+    assert.ok(r.ok && !r.learned && asks === 1, JSON.stringify(r)); assert.equal(C.learned().length, 0, "对不上的做法忘掉了");
+    require("fs").rmSync(tmpf, { force: true });
+    ok("做成一次就学会：同样的话（语气词、标点不算）照着做，按按钮上的字找到它现在在哪、不问看图模型；屏幕对不上就忘掉、接着看屏幕做");
+  }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

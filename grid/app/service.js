@@ -815,6 +815,8 @@ function createService(o) {
         scale: (im, w, h) => { const { nativeImage } = require("electron"); const ni = nativeImage.createFromBitmap(im.data, { width: im.w, height: im.h }).resize({ width: w, height: h, quality: "best" }); const z = ni.getSize(); return { w: z.width, h: z.height, data: ni.toBitmap() }; },
         // 老师接手：做的时候开着「老师的手」钩子（只报真人的鼠标键盘，模拟的不报），老师一动就停；做完关掉
         watchUser: (fn) => { cuaUser = fn; try { D.watch && Promise.resolve(D.watch(true)).catch(() => {}); } catch (e) {} return () => { if (cuaUser === fn) cuaUser = null; try { D.watch && Promise.resolve(D.watch(false)).catch(() => {}); } catch (e) {} }; },
+        plan: (m) => show.quick(m), skillsFile: require("path").join(o.user || base(), "cua-skills.json"),
+        windows: async () => { try { return (await D.windows()) || []; } catch (e) { return []; } },
         ask: guiAsk, backends: guiBackends, open: (app) => show.pcDo("pc_open", { target: app }), log: (m) => L(m, "info", "直驱") });
     } catch (e) { L("直驱没建起来：" + e.message, "warn", "实时"); return null; }
   })();

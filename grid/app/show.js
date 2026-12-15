@@ -980,6 +980,8 @@ function create(o) {
       } catch (e) { return null; }
     },
     // 学生模式的家教：直接问大脑（不带工具、不碰电脑），不进老师的对话记录
+    // 直驱「先想后做」：问一句大脑（不带工具、不进对话记录），要的是一段 JSON
+    quick: (msgs) => { const q = S().llm.chat(msgs, { think: false, maxTokens: 500, temperature: 0.1 }); return Promise.resolve(q).then((r) => String((r && r.content) || "")); },
     tutor: (msgs) => { const q = S().llm.chat(msgs, { think: false, maxTokens: 400, temperature: 0.6 }); const p = Promise.resolve(q).then((r) => String((r && r.content) || "")); p.abort = () => { try { q.abort && q.abort(); } catch (e) {} }; return p; },
     pcDo: async (name, args) => {
       const T = pc().tools({ permit: permit(), auto: false }), t = T.find((x) => x.name === name);
