@@ -157,7 +157,7 @@
                 <label class="chip" title="用哪种声音：Kokoro 女声不用装别的；真人感、老师的声音要先装好声音组件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><select id="shVoicePick" aria-label="声音"><option value="kokoro">Kokoro 女声</option><option value="real">真人感</option><option value="teacher">老师的声音</option></select></label>
               </div>
               <span class="tok" id="shTok" title="云端模型今天的用量（估算）"></span>
-              <div class="rt-ok" id="rtOk" hidden><b>打开实时模式</b><span class="muted small">捞小智会一直听麦克风（声音只在这台电脑上识别，不录、不存、不上传），听到「下一页」「暂停」「回桌面」这类话直接按键；别的话说完一停交给捞小智去做。屏幕下方有字幕条，随时点「停」或连按两下 Esc。快捷键 Ctrl+Alt+空格。</span><div class="btns"><button class="btn small primary" id="rtOkGo">同意并打开</button><button class="btn small ghost" id="rtOkNo">先不用</button></div></div>
+              <div class="rt-ok" id="rtOk" hidden><b>打开实时模式</b><span class="muted small">捞小智会一直听麦克风（声音只在这台电脑上识别，不录、不存、不上传），听到「下一页」「暂停」「回桌面」这类话直接按键；别的事说完一停，捞小智看着屏幕一步步帮你做（发消息、删东西之前会问你「确定」）。屏幕上方有灵动条，指到上面点「停」，或者说「停」、连按两下 Esc。快捷键 Ctrl+Alt+空格。</span><div class="btns"><button class="btn small primary" id="rtOkGo">同意并打开</button><button class="btn small ghost" id="rtOkNo">先不用</button></div></div>
               <div class="sh-acts">
                 <button class="btn icon rt-btn" id="shRt" title="实时模式（Ctrl+Alt+空格）：一边说一边做——「下一页」「暂停」「回桌面」听到就做，别的话说完交给捞小智" aria-label="实时模式"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button>
                 <button class="btn icon" id="shCall" title="打电话：一直听着，你说完一停它就回答；它说话的时候你一开口就能打断" aria-label="打电话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4h3.2l1.8 4.6-2.3 1.4a11 11 0 0 0 5.8 5.8l1.4-2.3 4.6 1.8v3.2a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 3.5 6.2 2 2 0 0 1 5.5 4z"/></svg></button>
@@ -207,7 +207,7 @@
           <h3 class="st-sec">实时模式</h3>
           <div class="glass sh-card wide" id="stRt">
             <div class="sh-card-h"><b>⚡ 实时模式：一边说一边做</b><span class="grow"></span><span class="muted small">对话框旁边的 ⚡，或者 Ctrl+Alt+空格</span></div>
-            <div class="muted small">听到就做（不经过大模型）：下一页 / 上一页 / 第 5 页 / 开始放映 / 结束放映 / 黑屏 · 暂停 / 继续 / 下一首 / 音量大一点 / 静音 · 回桌面 / 切换窗口 / 往下翻 · 「左 下 左 上」方向键 · 点「发送」/ 打开计算器 / 输入…… · 随机点名 / 计时五分钟 / 停止计时。别的话说完一停交给捞小智去做。</div>
+            <div class="muted small">听到就做（不经过大模型）：下一页 / 上一页 / 第 5 页 / 开始放映 / 结束放映 / 黑屏 · 暂停 / 继续 / 下一首 / 音量大一点 / 静音 · 回桌面 / 切换窗口 / 往下翻 · 「左 下 左 上」方向键 · 点「发送」/ 打开计算器 / 输入…… · 随机点名 / 计时五分钟 / 停止计时。别的事（「去 B 站搜光合作用的视频」「把桌面上的第三课发到班级群」）捞小智看着屏幕一步步帮你做，发消息、删东西之前会问你「确定」；问问题、做课件交给大脑。屏幕上方的灵动条可以拖走，双击回到正中。</div>
             <label class="small"><input type="checkbox" id="rtStudent"> 学生模式：给学生用的。学生用语音问作业，捞小智一步步引导他自己想（不直接给答案），不动电脑；说「换一题」重新开始</label>
             <div class="muted small">老师模式下还能说：「关掉这个弹窗」「点刚才弹出来的那个」「点第二个」——捞小智记着屏幕上刚冒出来的东西，直接点。</div>
             <label class="small">我的口令（一行一条「口令 = 要做的事」；也可以直接说「记住，以后说『上课』就打开第三课的 PPT 并开始放映」，说「忘掉口令上课」删掉）<textarea id="rtCmds" rows="4" placeholder="上课 = 打开桌面上的第三课.pptx 并开始放映&#10;下课 = 结束放映，回桌面&#10;安静 = 计时一分钟"></textarea></label>

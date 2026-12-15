@@ -1,40 +1,38 @@
-// 实时模式的「小精灵」：跟着鼠标的一个会呼吸的小球 + 旁边一条胶囊（在听 / 听到的话 / 在做什么 / 计时 / 点名）
+// 实时模式的「灵动条」：固定在屏幕上方正中的一颗黑色胶囊（在听 / 听到的话 / 在做什么 / 计时 / 点名），有事就长开
 //   · 透明、始终在最上面、不抢焦点（按键要落到老师正在用的软件上）
-//   · 跟着鼠标：每 33 毫秒看一眼光标，平滑地追过去（停在光标右下方，不挡住要点的地方）；靠近屏幕边缘就翻到另一边
-//   · 平时鼠标穿透（点不到它），只有指到胶囊上的「停」按钮时才能点
+//   · 不跟着鼠标：老师可以拖到别处（记住位置），双击回到正中
+//   · 平时鼠标穿透（点不到它），指到胶囊上才能拖、能点「停」
 //   orb(state) 显示 / 更新；orb(null) 收起；level(0～1) 麦克风音量（小球跟着声音动）
 "use strict";
 const path = require("path");
-const W = 440, H = 220, OX = 16, OY = 14;   // 窗口大小；小球中心相对光标的偏移
-let win = null, last = null, onStop = null, follow = null, pos = null, flip = { x: false, y: false }, hold = false;
+const fs = require("fs");
+const W = 620, H = 150;   // 窗口大小：灵动条在里面顶部正中，长开也够放
+let win = null, last = null, onStop = null, hold = false, dragAt = null;
 function E() { try { return require("electron"); } catch (e) { return null; } }
 function put(k, v) { if (win && !win.isDestroyed()) win.webContents.executeJavaScript(`window.${k} && window.${k}(${JSON.stringify(v)})`).catch(() => {}); }
-function place(first) {
-  const e = E(); if (!e || !win || win.isDestroyed()) return;
-  const c = e.screen.getCursorScreenPoint(), d = e.screen.getDisplayNearestPoint(c).workArea;
-  // 靠右 / 靠下边缘：胶囊放到小球左边 / 上边
-  const fx = c.x + OX + W - 40 > d.x + d.width, fy = c.y + OY + H - 20 > d.y + d.height;
-  if (fx !== flip.x || fy !== flip.y) { flip = { x: fx, y: fy }; put("setFlip", flip); }
-  const tx = fx ? c.x - W + 60 - OX : c.x + OX - 30, ty = fy ? c.y - H + 50 - OY : c.y + OY - 30;
-  if (!pos || first) pos = { x: tx, y: ty };
-  else { pos.x += (tx - pos.x) * 0.35; pos.y += (ty - pos.y) * 0.35; }
-  const nx = Math.round(pos.x), ny = Math.round(pos.y), b = win.getBounds();
-  if (Math.abs(b.x - nx) + Math.abs(b.y - ny) >= 1) win.setBounds({ x: nx, y: ny, width: W, height: H });
+// 位置：拖过就记住（这台电脑上），没拖过就在主屏幕上方正中
+const posFile = () => { try { return path.join(E().app.getPath("userData"), "rtorb.json"); } catch (e) { return null; } };
+function home() { const e = E(), d = e.screen.getPrimaryDisplay().workArea; return { x: Math.round(d.x + (d.width - W) / 2), y: d.y + 2 }; }
+function savedPos() {
+  const e = E();
+  try { const p = JSON.parse(fs.readFileSync(posFile(), "utf8")); const d = e.screen.getDisplayNearestPoint({ x: p.x + W / 2, y: p.y + 20 }).workArea;
+    // 换了显示器、分辨率变了：拉回屏幕里
+    return { x: Math.max(d.x - W / 2 + 80, Math.min(d.x + d.width - W / 2 - 80, p.x)), y: Math.max(d.y, Math.min(d.y + d.height - 80, p.y)) }; } catch (e2) { return home(); }
 }
+function savePos(p) { try { if (p) fs.writeFileSync(posFile(), JSON.stringify(p)); else fs.rmSync(posFile(), { force: true }); } catch (e) {} }
 function orb(st) {
   const e = E(); if (!e) return;
-  if (st == null) { last = null; clearInterval(follow); follow = null; if (win && !win.isDestroyed()) win.destroy(); win = null; pos = null; return; }
+  if (st == null) { last = null; hold = false; dragAt = null; if (win && !win.isDestroyed()) win.destroy(); win = null; return; }
   last = st;
   if (win && !win.isDestroyed()) return put("setState", st);
-  win = new e.BrowserWindow({ width: W, height: H, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+  const p = savedPos();
+  win = new e.BrowserWindow({ x: p.x, y: p.y, width: W, height: H, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
     alwaysOnTop: true, skipTaskbar: true, focusable: false, show: false, hasShadow: false, backgroundColor: "#00000000",
     webPreferences: { preload: path.join(__dirname, "rtorb-preload.js"), contextIsolation: true, sandbox: true, backgroundThrottling: false } });
   win.setAlwaysOnTop(true, "screen-saver");
   win.setIgnoreMouseEvents(true, { forward: true });
   try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (x) {}
-  place(true);
-  win.loadFile(path.join(__dirname, "renderer", "rt-orb.html")).then(() => { put("setState", last); put("setFlip", flip); if (win && !win.isDestroyed()) win.showInactive(); }).catch(() => {});
-  follow = setInterval(() => { if (!hold) place(false); }, 33);
+  win.loadFile(path.join(__dirname, "renderer", "rt-orb.html")).then(() => { put("setState", last); if (win && !win.isDestroyed()) win.showInactive(); }).catch(() => {});
 }
 // 学生模式的答题卡：屏幕下方正中一张大字卡片（问的什么、捞小智的提示），后排也看得清；不跟着鼠标、点不到（不挡学生用电脑）
 //   card({ q, a, thinking }) 显示 / 更新；card(null) 收起
@@ -62,5 +60,14 @@ try {
   ipcMain.on("rt-stop", (ev) => { if (win && !win.isDestroyed() && ev.sender === win.webContents && onStop) { try { onStop(); } catch (e) {} } });
   // 指到「停」按钮上：能点；移开：又穿透。指着的时候小球别跑（不然按钮从手底下溜走）
   ipcMain.on("rt-hover", (ev, on) => { if (win && !win.isDestroyed() && ev.sender === win.webContents) { hold = !!on; win.setIgnoreMouseEvents(!on, { forward: true }); } });
+  // 拖动灵动条：按住拖到哪就在哪，松手记住；双击回到屏幕上方正中
+  ipcMain.on("rt-drag", (ev, kind, x, y) => {
+    if (!win || win.isDestroyed() || ev.sender !== win.webContents) return;
+    const b = win.getBounds();
+    if (kind === "start") dragAt = { x: +x, y: +y, bx: b.x, by: b.y };
+    else if (kind === "move" && dragAt) win.setBounds({ x: Math.round(dragAt.bx + (+x - dragAt.x)), y: Math.round(dragAt.by + (+y - dragAt.y)), width: W, height: H });
+    else if (kind === "end" && dragAt) { dragAt = null; const n = win.getBounds(); savePos({ x: n.x, y: n.y }); }
+    else if (kind === "home") { const h = home(); win.setBounds({ ...h, width: W, height: H }); savePos(null); }
+  });
 } catch (e) {}
 module.exports = { orb, level, card, setOnStop: (f) => { onStop = f; } };

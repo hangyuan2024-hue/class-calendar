@@ -782,6 +782,27 @@ function createService(o) {
     used: () => !!cfg.showUsed,
     llmName: async () => { const hit = (await llmMirror.model("llmMain"))[0]; return hit && hit.name; },
     gsvEnsure: (say) => gsv.ensure((m) => say(m)), base: () => base(), vram: () => (lastProbe && lastProbe.caps && lastProbe.caps.vram) || 0, ...(o.showOpt || {}) });
+  // 直驱用的看图模型：经捞捞调度中心转给智谱 GLM-4.6V（加入了捞捞，或者登录了课程表老师账号就能用；密钥只在服务器上）
+  async function guiAsk(messages) {
+    const tk = cfg.token || (cfg.cal && cfg.cal.token);
+    if (!tk) throw new Error("要先登录：左下角「账号」里用捞捞课程表的老师账号登录");
+    const base = cfg.token ? CAL_HTTPS : cfg.cal.server;
+    const r = await (o.fetch || fetch)(base + "/api/llm/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer " + tk, "content-type": "application/json" }, signal: AbortSignal.timeout(60000),
+      body: JSON.stringify({ model: cfg.guiModel || "glm-4.6v", temperature: 0.1, max_tokens: 600, thinking: { type: "disabled" }, messages }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((j.error && (j.error.message || j.error)) || "看图模型出错 " + r.status);
+    return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
+  }
+  const cuaInst = (() => {
+    if (o.cua !== undefined) return o.cua;
+    const D = o.pcDriver; if (!D || !D.grab || !D.input) return null;
+    try {
+      const PPTX = (f) => require(require("path").join(__dirname, "ppt", f)), PC = PPTX("pc.js");
+      return require("./cua").create({ raster: PPTX("raster.js"), grab: () => D.grab(), encode: (im) => (D.encode ? D.encode(im) : null), view: () => show.pcView(),
+        input: (ev) => D.input(ev), keyEvents: (c) => { const v = PC.parseKeys(c), ev = []; for (const k of v) ev.push({ t: "key", vk: k, down: true }); for (const k of v.slice().reverse()) ev.push({ t: "key", vk: k, down: false }); return ev; },
+        ask: guiAsk, open: (app) => show.pcDo("pc_open", { target: app }), log: (m) => L(m, "info", "直驱") });
+    } catch (e) { L("直驱没建起来：" + e.message, "warn", "实时"); return null; }
+  })();
   // 口令：一个口令最多 12 个字、要做的事最多 120 个字、最多 50 条；同一个口令再教一次就换成新的
   function rtCmdsPut(c) {
     const say = String((c && c.say) || "").replace(/[\s。，,.!！?？「」“”"']/g, "").slice(0, 12);
@@ -794,7 +815,7 @@ function createService(o) {
   const rt = () => rtInst || (rtInst = (o.realtimeFactory || require("./realtime").create)({
     asr: o.rtAsr || require("./rtasr").create({ base: () => base(), mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "实时") }),
     driver: o.pcDriver, send: (t) => show.send(t, [], {}), pcDo: (n, a) => show.pcDo(n, a), warm: () => show.pcWarm(), front: () => show.pcFront(),
-    screen: require("./screenmem").create({ view: () => show.pcView() }), tutor: (m) => show.tutor(m),
+    screen: require("./screenmem").create({ view: () => show.pcView() }), tutor: (m) => show.tutor(m), cua: cuaInst,
     abort: () => show.stop("老师说不用了"), speak: async (t) => { try { const r = await show.speak(String(t).slice(0, 300), { force: true }); if (r && r.wav) send("show", { type: "rt-say", wav: r.wav }); } catch (e) {} },
     roster: () => (Array.isArray(cfg.rtRoster) ? cfg.rtRoster : []),
     // 老师自己教的口令（存在这台电脑的设置里）

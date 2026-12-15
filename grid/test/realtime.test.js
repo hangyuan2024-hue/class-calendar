@@ -203,6 +203,36 @@ const ok = (m) => console.log("✓ " + m);
     RS.stop(); assert.equal(cards[cards.length - 1], null, "关了收起");
     ok("第五期：用语音教口令 / 删口令、口令里认得的直接按、认不出的交给大脑；大脑第一句出来就念、做完念结果；学生答题卡");
   }
+  // 2.9 直驱：让电脑做事的话交给直驱（看着屏幕动手），收不回来的事说「确定」才做；用不了就交回大脑
+  {
+    let cb, t = 0; const sent = [], said = [], bars = [], steps = [];
+    let noModel = false;
+    const cua = { stop: () => steps.push("stop"), run: async (goal, x) => {
+      if (noModel) throw Object.assign(new Error("没登录"), { noModel: true });
+      x.onStep("点搜索框"); steps.push(bars[bars.length - 1].step);
+      const yes = await x.confirm("发到班级群"); steps.push(yes);
+      return yes ? { ok: true, say: "发好了" } : { ok: false, say: "没发" };
+    } };
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async () => ({ sent: 1 }) },
+      send: async (x) => sent.push(x), cua, speak: async (x) => said.push(x), bar: (x) => bars.push(x), now: () => t, stable: 0 });
+    await RT.start({ consent: true });
+    const p = cb({ text: "把光合作用的视频发到班级群", final: true }); await new Promise((r) => setTimeout(r, 5));
+    assert.equal(steps[0], "点搜索框", "灵动条上显示直驱在做哪一步");
+    assert.ok(/发到班级群/.test(bars[bars.length - 1].risky), "要发之前问一句");
+    await cb({ text: "确定", final: true }); await p;
+    assert.deepEqual(steps.slice(1), [true]); assert.deepEqual(said.slice(-1), ["发好了"]); assert.equal(sent.length, 0, "没交给大脑");
+    // 8 秒没说确定：不做
+    const p2 = cb({ text: "把这个文件发给王老师", final: true }); await new Promise((r) => setTimeout(r, 5));
+    t = 9000; await new Promise((r) => setTimeout(r, 120)); await p2;
+    assert.equal(steps[steps.length - 1], false, "没说确定就不做");
+    // 看图模型用不了：交回大脑
+    noModel = true; await cb({ text: "去B站搜光合作用", final: true });
+    assert.ok(/^去B站搜光合作用/.test(sent[0] || ""), "交回大脑");
+    // 问问题还是交给大脑
+    noModel = false; await cb({ text: "光合作用是什么", final: true }); assert.equal(sent.length, 2);
+    RT.stop();
+    ok("直驱：让电脑做事的话交给直驱、灵动条显示步骤、发之前说「确定」才做（8 秒不说就算了）；看图模型用不了交回大脑；问问题还交给大脑");
+  }
   // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
   {
     const { createService } = require("../app/service");

@@ -3,87 +3,131 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
 <title>捞小智 · 实时模式</title>
 <style>
-  :root { --a: #ff8a3d; --b: #ff5e62; --c: #ffb347; --ink: #1d2330; }
-  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; font: 14px/1.4 "Microsoft YaHei UI", "PingFang SC", sans-serif; color: var(--ink); }
-  .wrap { position: absolute; left: 30px; top: 30px; display: flex; align-items: flex-start; gap: 10px; }
-  .flipx .wrap { left: auto; right: 30px; flex-direction: row-reverse; }
-  .flipy .wrap { top: auto; bottom: 30px; align-items: flex-end; }
-  /* 小球：会呼吸、跟着声音鼓起来；软软的、边缘在慢慢变形 */
-  .orb { position: relative; width: 52px; height: 52px; flex: none; transform: scale(calc(1 + var(--lv, 0) * .22)); transition: transform 90ms linear; }
-  .orb .blob { position: absolute; inset: 0; background: radial-gradient(circle at 32% 28%, #fff6 0 12%, transparent 13%), linear-gradient(140deg, var(--c), var(--a) 45%, var(--b));
-    border-radius: 46% 54% 52% 48% / 52% 44% 56% 48%; animation: morph 5.5s ease-in-out infinite; box-shadow: 0 6px 18px rgba(255,94,98,.35), inset 0 -6px 12px rgba(160,30,40,.18); }
-  .orb .halo { position: absolute; inset: -8px; border-radius: 50%; background: radial-gradient(circle, rgba(255,138,61,.28), transparent 68%); opacity: calc(.4 + var(--lv, 0) * .6); }
-  .orb .face { position: absolute; inset: 0; display: grid; place-items: center; }
-  .orb .bars { display: flex; gap: 3px; align-items: center; height: 18px; }
-  .orb .bars i { width: 4px; border-radius: 2px; background: #fff; height: calc(5px + var(--lv, 0) * 13px); transition: height 90ms linear; }
-  .orb .bars i:nth-child(2) { height: calc(7px + var(--lv, 0) * 11px * 1.3); }
-  @keyframes morph { 0%,100% { border-radius: 46% 54% 52% 48% / 52% 44% 56% 48%; transform: rotate(0); } 33% { border-radius: 58% 42% 46% 54% / 44% 56% 44% 56%; } 66% { border-radius: 44% 56% 58% 42% / 56% 46% 54% 44%; transform: rotate(18deg); } }
-  .think .orb .blob { animation: morph 1.4s ease-in-out infinite, glow 1.2s ease-in-out infinite; }
-  @keyframes glow { 50% { filter: brightness(1.18) saturate(1.2); box-shadow: 0 0 0 6px rgba(255,138,61,.22), 0 6px 18px rgba(255,94,98,.35); } }
-  .pop .orb { animation: pop .38s ease-out; }
-  @keyframes pop { 40% { transform: scale(1.28); } }
-  /* 计时：小球外面一圈进度 */
-  .ring { position: absolute; inset: -6px; width: 64px; height: 64px; transform: rotate(-90deg); display: none; }
-  .timer .ring { display: block; }
-  .ring circle { fill: none; stroke-width: 4; }
-  .ring .bg { stroke: rgba(255,255,255,.55); } .ring .fg { stroke: #2b8a3e; stroke-linecap: round; transition: stroke-dashoffset .9s linear; }
-  /* 胶囊 */
-  .pill { margin-top: 8px; max-width: 330px; display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 14px; border-radius: 20px; background: rgba(255,255,255,.94); box-shadow: 0 6px 22px rgba(20,24,40,.18); backdrop-filter: blur(8px); transition: background .2s; }
-  .flipy .pill { margin-top: 0; margin-bottom: 8px; }
-  .pill .t { min-width: 0; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-  .pill .t.idle { font-weight: 500; color: #5a6478; }
-  .pill .t.big { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .5px; }
-  .pill .s { font-size: 12px; color: #2b8a3e; white-space: nowrap; }
-  .pill .s.err { color: #c92a2a; } .pill .s.llm { color: #1c7ed6; }
-  .risky .pill { background: #fff3bf; }
-  .call .pill { background: #fff0e6; }
-  .done .pill { background: #ebfbee; }
-  .risky .s, .timer .s, .call .s { display: none; }
-  .stop { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 0; background: var(--ink); cursor: pointer; display: grid; place-items: center; padding: 0; }
-  .stop i { width: 9px; height: 9px; border-radius: 2px; background: #fff; display: block; }
-  .stop:hover { background: #c92a2a; }
-  .dots i { display: inline-block; width: 4px; height: 4px; margin-left: 3px; border-radius: 50%; background: #1c7ed6; animation: d 1s infinite; }
-  .dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
-  @keyframes d { 50% { opacity: .2; transform: translateY(-2px); } }
-  @media (prefers-reduced-motion: reduce) { .orb .blob, .think .orb .blob, .pop .orb, .dots i { animation: none; } }
+  /* 灵动条：固定在屏幕上方正中（可以拖走），平时是一颗小小的胶囊，有事就平滑地长开 */
+  :root { --lv: 0; --w: 132px; --h: 44px; --ink: #f4f4f6; --mute: #9d9da6; --ember1: #ffb347; --ember2: #ff7a3d; --ember3: #ff4f5e; --ok: #5ee08a; --bad: #ff6b6b; --warn: #ffc24b; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none;
+    font: 15px/1.35 "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "PingFang SC", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+  .island { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); width: var(--w); min-height: var(--h); box-sizing: border-box;
+    border-radius: 24px; background: #000; box-shadow: 0 0 0 1px rgba(255,255,255,.07) inset, 0 12px 34px rgba(0,0,0,.38), 0 2px 6px rgba(0,0,0,.3);
+    overflow: hidden; transition: width .42s cubic-bezier(.32,1.25,.42,1), border-radius .42s, min-height .3s; cursor: grab; }
+  .island.grab { cursor: grabbing; }
+  .row { position: relative; display: flex; align-items: center; gap: 11px; padding: 9px 12px 9px 11px; width: max-content; max-width: 560px; box-sizing: border-box; }
+  /* 捞小智的小火苗：跟着声音鼓起来，想事情的时候外面转一圈 */
+  .ember { position: relative; flex: none; width: 26px; height: 26px; }
+  .ember .core { position: absolute; inset: 3px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff8 0 14%, transparent 16%), linear-gradient(150deg, var(--ember1), var(--ember2) 50%, var(--ember3));
+    transform: scale(calc(.86 + var(--lv) * .3)); transition: transform 90ms linear, filter .3s; box-shadow: 0 0 calc(6px + var(--lv) * 14px) rgba(255,122,61,.55); }
+  .ember .spin { position: absolute; inset: 0; border-radius: 50%; opacity: 0; background: conic-gradient(from 0deg, transparent 0 55%, var(--ember1) 80%, #fff 100%);
+    -webkit-mask: radial-gradient(circle, transparent 10.5px, #000 11px); transition: opacity .3s; }
+  .think .ember .spin { opacity: 1; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .risky .ember .core { background: linear-gradient(150deg, #ffe08a, var(--warn)); box-shadow: 0 0 12px rgba(255,194,75,.6); }
+  .bad .ember .core { filter: saturate(.6) hue-rotate(-18deg); }
+  .txt { min-width: 0; display: flex; flex-direction: column; }
+  .txt:has(.main:empty):has(.sub:empty) { display: none; }
+  .main { font-weight: 600; letter-spacing: .2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 430px; }
+  .main:empty { display: none; }
+  .sub { font-size: 12px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 430px; }
+  .sub:empty { display: none; }
+  .heard .main { font-weight: 500; }
+  .think .main { background: linear-gradient(90deg, var(--mute) 0 30%, #fff 45%, var(--mute) 60%) 0 0 / 300% 100%; -webkit-background-clip: text; color: transparent; animation: shine 1.6s linear infinite; }
+  @keyframes shine { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+  .big .main { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .5px; line-height: 1.15; }
+  /* 结果：右边一个小记号 */
+  .mark { flex: none; width: 18px; height: 18px; border-radius: 50%; display: none; place-items: center; }
+  .ok .mark { display: grid; background: var(--ok); } .bad .mark { display: grid; background: var(--bad); }
+  .ok .mark::after { content: ""; width: 7px; height: 4px; border: 2px solid #000; border-top: 0; border-right: 0; transform: translateY(-1px) rotate(-45deg); }
+  .bad .mark::after { content: "!"; color: #000; font: 800 12px/1 sans-serif; }
+  /* 声音的样子：五根细条 */
+  .wave { flex: none; display: flex; align-items: center; gap: 3px; height: 22px; padding-right: 2px; }
+  .wave i { width: 3px; border-radius: 2px; background: rgba(255,255,255,.82); height: calc(4px + var(--lv) * var(--k) * 18px); transition: height 90ms linear; }
+  .big .wave, .think .wave, .risky .wave, .ok .wave, .bad .wave { display: none; }
+  /* 停：指到灵动条上才出来 */
+  .stop { flex: none; width: 0; height: 26px; margin-left: -11px; border: 0; padding: 0; border-radius: 13px; background: #2a2a2e; color: #fff; cursor: pointer; overflow: hidden; opacity: 0;
+    display: grid; place-items: center; transition: width .25s, margin .25s, opacity .2s, background .15s; }
+  .stop i { width: 9px; height: 9px; border-radius: 2px; background: currentColor; }
+  .hover .stop { width: 26px; margin-left: 0; opacity: 1; }
+  .stop:hover { background: var(--bad); }
+  /* 计时、确认：底下一条细细的进度 */
+  .bar { position: absolute; left: 14px; right: 14px; bottom: 5px; height: 2px; border-radius: 1px; background: rgba(255,255,255,.12); overflow: hidden; display: none; }
+  .bar b { display: block; height: 100%; background: linear-gradient(90deg, var(--ember1), var(--ember3)); transform-origin: 0 50%; transform: scaleX(var(--k, 1)); transition: transform .9s linear; }
+  .timer .bar, .risky .bar { display: block; } .risky .bar b { background: var(--warn); }
+  .rang .island { animation: ring .5s ease-in-out 3; }
+  @keyframes ring { 30% { transform: translateX(-50%) scale(1.06); } }
+  .pop .island { animation: pop .36s cubic-bezier(.3,1.6,.5,1); }
+  @keyframes pop { 45% { transform: translateX(-50%) scale(1.04); } }
+  @media (prefers-reduced-motion: reduce) { .island, .think .ember .spin, .think .main, .pop .island, .rang .island { animation: none; transition: none; } }
 </style></head>
-<body><div class="wrap" id="w">
-  <div class="orb" aria-hidden="true"><div class="halo"></div><div class="blob"></div><svg class="ring" viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="29"/><circle class="fg" id="rg" cx="32" cy="32" r="29" stroke-dasharray="182.2" stroke-dashoffset="0"/></svg><div class="face"><span class="bars"><i></i><i></i><i></i></span></div></div>
-  <div class="pill" id="p" role="status" aria-live="polite"><span class="t idle" id="t">在听</span><span class="s" id="s"></span><button class="stop" id="x" type="button" title="关掉实时模式"><i></i></button></div>
+<body>
+<div class="island" id="is" role="status" aria-live="polite">
+  <div class="row" id="row">
+    <div class="ember" aria-hidden="true"><div class="spin"></div><div class="core"></div></div>
+    <div class="txt"><div class="main" id="t"></div><div class="sub" id="s"></div></div>
+    <div class="mark" aria-hidden="true"></div>
+    <div class="wave" aria-hidden="true"><i style="--k:.55"></i><i style="--k:.85"></i><i style="--k:1"></i><i style="--k:.75"></i><i style="--k:.5"></i></div>
+    <button class="stop" id="x" type="button" title="关掉实时模式"><i></i></button>
+  </div>
+  <div class="bar"><b id="bk"></b></div>
 </div>
 <script>
-  const $ = (s) => document.getElementById(s), body = document.body;
-  let popT = 0, lastDone = "", ac = null;
-  function beep(f, ms) { try { ac = ac || new AudioContext(); const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.0001, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.25, ac.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + ms / 1000); o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + ms / 1000); } catch (e) {} }
+  const $ = (s) => document.getElementById(s), body = document.body, root = document.documentElement;
+  let ac = null, flash = null, flashT = 0, lastDone = "", st0 = null, riskyAt = 0;
+  function beep(f, ms) { try { ac = ac || new AudioContext(); const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.0001, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.22, ac.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + ms / 1000); o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + ms / 1000 + 0.05); } catch (e) {} }
   const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-  window.setFlip = (f) => { body.classList.toggle("flipx", !!f.x); body.classList.toggle("flipy", !!f.y); };
-  window.setLevel = (l) => { document.documentElement.style.setProperty("--lv", Math.min(1, l * 2.2).toFixed(3)); };
+  // 记录里的字前面带着小符号（✓ ✗ → 💬 🔑 ■ ⏰ 🙋），灵动条上换成右边的记号，字里不要
+  const clean = (t) => String(t || "").replace(/^[^\p{L}\p{N}「]+/u, "").trim();
+  // 宽度跟着内容走（CSS 过渡不了 auto，量一下再设）
+  function fit() { const r = $("row"); root.style.setProperty("--w", Math.min(580, Math.ceil(r.scrollWidth)) + "px"); }
+  window.setLevel = (l) => root.style.setProperty("--lv", Math.min(1, l * 2.2).toFixed(3));
+  window.setFlip = () => {};
+  function paint() {
+    const st = st0 || {}, t = $("t"), s = $("s");
+    body.className = (body.classList.contains("hover") ? "hover " : "");
+    let main = "", sub = "", cls = [];
+    if (st.call) { cls.push("big"); main = String(st.call).replace(/^请\s*/, "").replace(/\s*回答$/, ""); sub = "请这位同学回答"; }
+    else if (st.risky) { cls.push("risky"); main = String(st.risky).replace(/？?说「确定」$/, ""); sub = "说「确定」继续，不说就算了"; const k = Math.max(0, 1 - (Date.now() - riskyAt) / 5000); root.style.setProperty("--k", k.toFixed(3)); }
+    else if (st.timer && st.timer.left != null) {
+      cls.push("big", "timer"); main = st.timer.left > 0 ? mmss(st.timer.left) : "时间到"; sub = st.timer.left > 0 ? "计时中" : "";
+      root.style.setProperty("--k", (st.timer.total ? st.timer.left / st.timer.total : 0).toFixed(3));
+      if (st.timer.left <= 0 && !st.timer.rang) { beep(880, 300); setTimeout(() => beep(660, 420), 350); body.classList.add("rang"); }
+    }
+    else if (st.heard) { cls.push("heard"); main = st.heard; }
+    else if (st.thinking) { cls.push("think"); main = st.step ? "正在" + String(st.step).replace(/^正?在/, "") : "正在想"; sub = st.mode === "student" ? "" : "说「停」可以打断"; }
+    else if (flash) { cls.push(flash.bad ? "bad" : "ok"); main = flash.t; }
+    else if (st.mode === "student") { main = ""; sub = ""; }
+    for (const c of cls) body.classList.add(c);
+    if (t.textContent !== main) t.textContent = main;
+    if (s.textContent !== sub) s.textContent = sub;
+    fit();
+  }
   window.setState = (st) => {
     if (!st) return;
-    const t = $("t"), s = $("s"), last = (st.done || [])[st.done ? st.done.length - 1 : 0];
-    for (const c of ["think", "risky", "timer", "call", "done"]) body.classList.remove(c);
-    t.className = "t";
-    if (st.call) { body.classList.add("call"); t.textContent = st.call; }
-    else if (st.risky) { body.classList.add("risky"); t.textContent = st.risky; }
-    else if (st.timer && st.timer.left != null) {
-      body.classList.add("timer"); t.className = "t big"; t.textContent = st.timer.left > 0 ? mmss(st.timer.left) : "时间到！";
-      const k = st.timer.total ? st.timer.left / st.timer.total : 0; $("rg").style.strokeDashoffset = String(182.2 * (1 - k));
-      if (st.timer.left <= 0 && !st.timer.rang) { beep(880, 300); setTimeout(() => beep(660, 400), 350); }
-    }
-    else if (st.heard) t.textContent = st.heard;
-    else if (st.thinking) { body.classList.add("think"); t.innerHTML = ""; t.append(document.createTextNode(st.step ? "正在" + (/^(在|正在)/.test(st.step) ? st.step.replace(/^正?在/, "") : st.step) : "捞小智在做")); const d = document.createElement("span"); d.className = "dots"; d.innerHTML = "<i></i><i></i><i></i>"; t.append(d); }
-    else { t.className = "t idle"; t.textContent = "在听"; }
-    // 刚做了的：右边一个小字、小球弹一下
+    if (st.risky && !(st0 && st0.risky)) riskyAt = Date.now();
+    st0 = st;
+    // 刚做完的一件：亮 2.4 秒
+    const last = (st.done || [])[st.done ? st.done.length - 1 : 0];
     if (last && last.t !== lastDone) {
-      lastDone = last.t; s.textContent = last.t.slice(0, 18); s.className = "s " + (last.kind || "");
-      body.classList.remove("pop"); void body.offsetWidth; body.classList.add("pop"); clearTimeout(popT); popT = setTimeout(() => { body.classList.remove("pop"); s.textContent = ""; }, 2400);
-      if (last.kind === "ok") body.classList.add("done");
+      lastDone = last.t;
+      const tx = clean(last.t);
+      if (tx && last.kind !== "tip") {
+        flash = { t: tx.slice(0, 40), bad: last.kind === "err" }; clearTimeout(flashT); flashT = setTimeout(() => { flash = null; paint(); }, 2400);
+        body.classList.remove("pop"); void body.offsetWidth; setTimeout(() => body.classList.add("pop"), 0);
+      }
     }
+    paint();
   };
-  // 指到「停」上才能点（平时鼠标穿透）
-  const x = $("x");
-  x.addEventListener("mouseenter", () => window.rtorb && window.rtorb.hover(true));
-  x.addEventListener("mouseleave", () => window.rtorb && window.rtorb.hover(false));
-  x.onclick = () => window.rtorb && window.rtorb.stop();
+  // 确认的倒计时条要动起来
+  setInterval(() => { if (st0 && st0.risky) paint(); }, 200);
+  // 指到灵动条上：能点、能拖（平时鼠标穿透，不挡老师点东西）
+  const is = $("is");
+  is.addEventListener("mouseenter", () => { body.classList.add("hover"); fit(); window.rtorb && window.rtorb.hover(true); });
+  is.addEventListener("mouseleave", () => { if (drag) return; body.classList.remove("hover"); fit(); window.rtorb && window.rtorb.hover(false); });
+  $("x").onclick = (e) => { e.stopPropagation(); window.rtorb && window.rtorb.stop(); };
+  let drag = null;
+  is.addEventListener("pointerdown", (e) => { if (e.button !== 0 || e.target.closest(".stop")) return; drag = { x: e.screenX, y: e.screenY }; is.setPointerCapture(e.pointerId); is.classList.add("grab"); window.rtorb && window.rtorb.drag && window.rtorb.drag("start", e.screenX, e.screenY); });
+  is.addEventListener("pointermove", (e) => { if (drag && window.rtorb && window.rtorb.drag) window.rtorb.drag("move", e.screenX, e.screenY); });
+  const end = (e) => { if (!drag) return; drag = null; is.classList.remove("grab"); window.rtorb && window.rtorb.drag && window.rtorb.drag("end", e.screenX, e.screenY); if (!is.matches(":hover")) { body.classList.remove("hover"); window.rtorb && window.rtorb.hover(false); } };
+  is.addEventListener("pointerup", end); is.addEventListener("pointercancel", end);
+  is.addEventListener("dblclick", () => window.rtorb && window.rtorb.drag && window.rtorb.drag("home", 0, 0));
+  paint();
 </script>
 </body></html>
