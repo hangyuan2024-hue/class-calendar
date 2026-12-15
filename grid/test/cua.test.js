@@ -41,7 +41,7 @@ const ok = (m) => console.log("✓ " + m);
     ask: async (m) => { asked.push(m); return script.shift(); } });
   const r = await C.run("在班级群里发光合作用的视频", { onStep: (t) => steps.push(t), confirm: async (w) => { confirms.push(w); return true; } });
   assert.ok(r.ok && r.say === "发好了", JSON.stringify(r));
-  const clicks = inputs.filter((e) => e[0].t === "move" && e.length >= 3).map((e) => [Math.round(e[1].x * 1920), Math.round(e[1].y * 1080)]);
+  const clicks = inputs.filter((e) => e[0].t === "move" && e.length >= 3).map((e) => [Math.round(e[0].x * 1920), Math.round(e[0].y * 1080)]);
   assert.deepEqual(clicks[0], [1000, 70], "点 2 号框（「搜索」）的正中");
   assert.deepEqual(clicks[1], [Math.round(0.93 * 1920), Math.round(0.97 * 1080)], "没框住的按 0～1000 坐标点");
   assert.ok(inputs.some((e) => e[0].t === "text" && e[0].s === "光合作用 视频"), "打字");
@@ -64,7 +64,7 @@ const ok = (m) => console.log("✓ " + m);
   // 5. 同一步一直没用：停下
   screen = 0; const stuck = CUA.create({ raster: R, grab: async () => shot(), view, sleep: async () => {}, input: async () => ({ sent: 1 }), keyEvents: () => [], ask: async () => '{"act":"click","n":1}' });
   const r3 = await stuck.run("点返回");
-  assert.ok(!r3.ok && /好几次都没反应/.test(r3.say), JSON.stringify(r3));
+  assert.ok(!r3.ok && /好几次/.test(r3.say), JSON.stringify(r3));
   ok("同一步点了好几次屏幕都没变：停下来，不瞎点");
 
   // 6. 老师说停：马上停；看图模型用不了：告诉上面（交回大脑）
@@ -95,7 +95,7 @@ const ok = (m) => console.log("✓ " + m);
   {
     screen = 0; const ins = [], cf = [], used = [];
     const view2 = () => ({ screen: { w: 1920, h: 1080 }, entities: [{ id: 9, kind: "control", box: { x: 1700, y: 1000, w: 120, h: 40 }, text: { value: "发送" } }] });
-    const say = ['Action: 点发送\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[900,940]}}</tool_call>',
+    const say = ['Action: 点发送\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[916,540]}}</tool_call>',
       'Action: 完成\n<tool_call>{"name":"computer_use","arguments":{"action":"answer","text":"发好了"}}</tool_call>'];
     const C2 = CUA.create({ raster: R, grab: async () => shot(), view: view2, sleep: async () => {}, backends: async () => [{ model: "doubao-x", protocol: "tars" }, { model: "gui-plus", protocol: "qwen" }],
       input: async (ev) => { ins.push(ev); screen++; return { sent: 1 }; }, keyEvents: () => [],
@@ -106,6 +106,47 @@ const ok = (m) => console.log("✓ " + m);
     assert.deepEqual(cf, ["发送"], "点「发送」之前本机先问老师");
     const c = ins.find((e) => e[0].t === "move"); assert.deepEqual([Math.round(c[0].x * 1920), Math.round(c[0].y * 1080)], [1760, 1020], "落在「发送」按钮里：对准按钮正中");
     ok("专门模型：一个用不了换下一个；点的落在本机认出的按钮里就对准正中；点「发送」之前先问老师");
+  }
+  // 9. 专门模型看的是一张正好 1000×1000 的图（屏幕等比缩进去、左上对齐），坐标不会因为「相对 / 像素」两种说法点偏；点到下面黑的空白处不点
+  {
+    const pics = [], ins = [];
+    const C3 = CUA.create({ raster: R, grab: async () => shot(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      encode: (im) => { pics.push([im.w, im.h]); return "data:image/jpeg;base64,AA=="; }, input: async (ev) => { ins.push(ev); return { sent: 1 }; }, keyEvents: () => [],
+      ask: (() => { const q = ['Action: 点任务栏\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[500,800]}}</tool_call>',
+        'Action: 点任务栏上的记事本\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[500,550]}}</tool_call>',
+        'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>']; return async (m) => { asked2.push(m); return q.shift(); }; })() });
+    const asked2 = [];
+    const r = await C3.run("打开记事本");
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.ok(pics.every((p) => p[0] === 1000 && p[1] === 1000), "给模型的图正好 1000×1000：" + JSON.stringify(pics));
+    const clicks = ins.filter((e) => e[0].t === "move" && e.some((x) => x.t === "down"));
+    assert.equal(clicks.length, 1, "点到黑色空白处的那一步不点");
+    assert.deepEqual([Math.round(clicks[0][0].x * 1920), Math.round(clicks[0][0].y * 1080)], [960, Math.round((550 / 563) * 1080)], "1000 格 → 屏幕：横着按 1000、竖着按图里屏幕那一块的高");
+    assert.ok(/截图外面/.test(asked2[1][1].content[0].text), "告诉模型点歪了");
+    ok("专门模型：屏幕等比缩进 1000×1000 的图，相对坐标、像素坐标是同一个数，不会点偏；点到图下面的空白处不点、告诉它点歪了");
+  }
+
+  // 10. 喊停、老师接手、太久、一直点同一个地方：都马上停，不再动鼠标
+  {
+    let userCb = null, offed = 0; const ins = [];
+    const mk = (ask, extra = {}) => CUA.create({ raster: R, grab: async () => shot(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      input: async (ev) => { ins.push(ev); return { sent: 1 }; }, keyEvents: () => [], watchUser: (fn) => { userCb = fn; return () => { offed++; userCb = null; }; }, ask, ...extra });
+    const click = 'Action: 点\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[300,300]}}</tool_call>';
+    // 老师自己点了一下鼠标：停，之后一个都不发
+    let n = 0; const C4 = mk(async () => { n++; if (n === 2) userCb({ k: "d", b: 0, x: 0.5, y: 0.5 }); return click; });
+    let r = await C4.run("随便点点");
+    assert.ok(r.stopped && /你动了鼠标/.test(r.say), JSON.stringify(r)); assert.equal(ins.length, 1, "老师一动，后面那一下就不点了"); assert.equal(offed, 1, "做完关掉钩子");
+    // 鼠标一秒内大幅度动好几次也算接手；一点点抖不算
+    ins.length = 0; n = 0; const C5 = mk(async () => { n++; if (n === 2) for (let i = 0; i < 6; i++) userCb({ k: "m", x: 0.1 * i, y: 0.5 }); return click; });
+    r = await C5.run("随便点点"); assert.ok(r.stopped && ins.length === 1);
+    // 同一个地方一直点（屏幕每次都有一点变化也算）：第 5 次停
+    ins.length = 0; screen = 0; const C6 = CUA.create({ raster: R, grab: async () => shot(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      input: async (ev) => { ins.push(ev); screen++; return { sent: 1 }; }, keyEvents: () => [], ask: async () => click });
+    r = await C6.run("点那里"); assert.ok(!r.ok && /同一个地方点了好几次/.test(r.say), JSON.stringify(r)); assert.equal(ins.length, 4, "点 4 次就停");
+    // 太久：停
+    ins.length = 0; let t = 0; const C7 = mk(async () => { await new Promise((q) => setTimeout(q, 30)); return click; });
+    const p7 = C7.run("点那里", { maxMs: 50 }); r = await p7; assert.ok(!r.ok && /太久/.test(r.say), JSON.stringify(r));
+    ok("老师自己点鼠标 / 按键 / 大幅度动鼠标：马上停、后面一下都不点、关掉钩子；同一个地方点 4 次就停；做太久停");
   }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

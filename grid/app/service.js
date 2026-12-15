@@ -802,13 +802,19 @@ function createService(o) {
     if (!r.ok) throw new Error((j.error && (j.error.message || j.error)) || "看图模型出错 " + r.status);
     return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
   }
+  let cuaUser = null;
   const cuaInst = (() => {
     if (o.cua !== undefined) return o.cua;
     const D = o.pcDriver; if (!D || !D.grab || !D.input) return null;
+    try { D.onUser && D.onUser((e) => { if (cuaUser) { try { cuaUser(e); } catch (x) {} } }); } catch (e) {}
     try {
       const PPTX = (f) => require(require("path").join(__dirname, "ppt", f)), PC = PPTX("pc.js");
       return require("./cua").create({ raster: PPTX("raster.js"), grab: () => D.grab(), encode: (im) => (D.encode ? D.encode(im) : null), view: () => show.pcView(),
         input: (ev) => D.input(ev), keyEvents: (c) => { const v = PC.parseKeys(c), ev = []; for (const k of v) ev.push({ t: "key", vk: k, down: true }); for (const k of v.slice().reverse()) ev.push({ t: "key", vk: k, down: false }); return ev; },
+        // 高质量缩图（电脑版的 nativeImage）：屏幕缩小以后字还看得清
+        scale: (im, w, h) => { const { nativeImage } = require("electron"); const ni = nativeImage.createFromBitmap(im.data, { width: im.w, height: im.h }).resize({ width: w, height: h, quality: "best" }); const z = ni.getSize(); return { w: z.width, h: z.height, data: ni.toBitmap() }; },
+        // 老师接手：做的时候开着「老师的手」钩子（只报真人的鼠标键盘，模拟的不报），老师一动就停；做完关掉
+        watchUser: (fn) => { cuaUser = fn; try { D.watch && Promise.resolve(D.watch(true)).catch(() => {}); } catch (e) {} return () => { if (cuaUser === fn) cuaUser = null; try { D.watch && Promise.resolve(D.watch(false)).catch(() => {}); } catch (e) {} }; },
         ask: guiAsk, backends: guiBackends, open: (app) => show.pcDo("pc_open", { target: app }), log: (m) => L(m, "info", "直驱") });
     } catch (e) { L("直驱没建起来：" + e.message, "warn", "实时"); return null; }
   })();

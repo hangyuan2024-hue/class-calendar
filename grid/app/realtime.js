@@ -250,6 +250,11 @@ function create(o) {
     },
     stop(why) {
       if (!on) return this.state();
+      // 关实时模式：正在看着屏幕动手的（直驱）、大脑在做的、等「确定」的，全部停下（以前关了它还在后台接着点）
+      try { o.cua && o.cua.stop(); } catch (e) {}
+      if (busyLLM) { try { o.abort && o.abort(); } catch (e) {} }
+      if (risky && risky.res) { try { risky.res(false); } catch (e) {} }
+      risky = null;
       on = false; clearInterval(timer); timer = null; tutorHist = [];
       try { tutorQ && tutorQ.abort && tutorQ.abort(); } catch (e) {} try { o.screen && o.screen.clear(); } catch (e) {} cardSet(null);
       try { o.asr.stop(); } catch (e) {}

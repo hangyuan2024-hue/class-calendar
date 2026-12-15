@@ -231,6 +231,7 @@ const ok = (m) => console.log("✓ " + m);
     // 问问题还是交给大脑
     noModel = false; await cb({ text: "光合作用是什么", final: true }); assert.equal(sent.length, 2);
     RT.stop();
+    assert.ok(steps.includes("stop"), "关实时模式：直驱也跟着停（以前关了它还在后台接着点）");
     ok("直驱：让电脑做事的话交给直驱、灵动条显示步骤、发之前说「确定」才做（8 秒不说就算了）；看图模型用不了交回大脑；问问题还交给大脑");
   }
   // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
