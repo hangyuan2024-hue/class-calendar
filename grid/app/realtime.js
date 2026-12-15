@@ -15,12 +15,17 @@ function create(o) {
   const PC = o.pcLib || PPT("pc.js");
   const now = o.now || Date.now;
   let on = false, s = null, timer = null, risky = null, hist = [], heard = "", busyLLM = false, startedAt = 0;
+  // 上课的技能：计时（小精灵上倒数、外圈进度）、随机点名（不连着点到最近点过的）
+  let clock = null, call = null, picked = [], lvAt = 0;
   const stats = { utt: 0, acts: 0, llm: 0, lat: [] };
   const emit = (ev) => { try { o.emit && o.emit(ev); } catch (e) {} };
   // 字幕条：听到的、做了的（最近 3 条）
   function caption() {
     if (!on) return;
-    const st = { on: true, heard, done: hist.slice(-3), risky: risky ? risky.say : null, thinking: busyLLM };
+    const t = now();
+    if (call && t > call.until) call = null;
+    const timerSt = clock ? { left: Math.max(0, Math.ceil((clock.end - t) / 1000)), total: clock.total, rang: !!clock.rang } : null;
+    const st = { on: true, heard, done: hist.slice(-3), risky: risky ? risky.say : null, thinking: busyLLM, ...(timerSt ? { timer: timerSt } : {}), ...(call ? { call: call.text } : {}) };
     try { o.bar && o.bar(st); } catch (e) {}
     emit({ type: "rt", ...st });
   }
@@ -42,13 +47,33 @@ function create(o) {
     else if (a.kind === "goto") { for (const c of String(a.n)) ev.push({ t: "key", vk: 48 + +c, down: true }, { t: "key", vk: 48 + +c, down: false }); ev.push(...keyEvents("enter")); }
     else if (a.kind === "wheel") ev.push({ t: "wheel", d: a.d });
     else if (a.kind === "type") ev.push({ t: "text", s: a.s });
+    else if (a.kind === "tool") {
+      // 直接用手：和大模型用的是同一套（先问老师、意图层、找不到会说）
+      if (!o.pcDo) throw new Error("这里用不了");
+      const r = await o.pcDo(a.name, a.args);
+      if (r && (r.found === false || r.ok === false || r.clicked === false)) throw new Error(String(r.note || r.error || "没找到").slice(0, 40));
+      stats.acts++; if (heardAt) stats.lat.push(now() - heardAt); return;
+    }
+    else if (a.kind === "skill") { skill(a); return; }
     const r = await D.input(ev);
     if (r && r.failed && !r.sent) throw new Error("按键被系统拦下了（前面的软件是管理员身份打开的？）");
     stats.acts++; if (heardAt) stats.lat.push(now() - heardAt); if (stats.lat.length > 50) stats.lat.shift();
   }
+  function skill(a) {
+    if (a.name === "timer") { clock = { end: now() + a.sec * 1000, total: a.sec, rang: false }; return; }
+    if (a.name === "timerStop") { clock = null; return; }
+    if (a.name === "rollcall") {
+      let names = []; try { names = (o.roster && o.roster()) || []; } catch (e) {}
+      const pool = names.length ? names.slice() : Array.from({ length: Math.max(2, +(o.seats && o.seats()) || 40) }, (_, i) => `${i + 1} 号`);
+      const fresh = pool.filter((x) => !picked.includes(x)), from = fresh.length ? fresh : pool;
+      const who = from[Math.floor((o.random || Math.random)() * from.length)];
+      picked.push(who); if (picked.length > Math.min(8, pool.length - 1)) picked.shift();
+      call = { text: `请 ${who} 回答`, until: now() + 8000 };
+    }
+  }
   async function doActs(acts, heardAt) {
     for (const a of acts) {
-      if (a.risky) { risky = { a, at: now(), say: `要${a.say}？说「确定」，或者别管它（5 秒后取消）` }; caption(); continue; }
+      if (a.risky) { risky = { a, at: now(), say: `${a.say}？说「确定」` }; caption(); continue; }
       // 等着确认的危险操作：说了「确定」（反射成 enter）就做那个危险操作，不按回车
       if (risky && a.kind === "keys" && a.combo === "enter" && now() - risky.at < 5000) { const x = risky.a; risky = null; try { await run(x, heardAt); note("✓ " + x.say); } catch (e) { note("✗ " + e.message, "err"); } continue; }
       try { await run(a, heardAt); note("✓ " + a.say); } catch (e) { note("✗ " + a.say + "：" + e.message, "err"); }
@@ -87,13 +112,19 @@ function create(o) {
       if (!opt.consent) throw new Error("要先勾选同意：实时模式会一直听麦克风（声音不录、不存、不上传），听到命令直接按键操作电脑");
       if (!o.driver || !o.driver.input) throw new Error("实时模式现在只能在 Windows 电脑上用（要模拟按键）");
       s = RF.stream({ stable: o.stable });
-      hist = []; heard = ""; risky = null; startedAt = now();
+      hist = []; heard = ""; risky = null; startedAt = now(); clock = null; call = null;
       on = true; caption();
       try {
         await o.asr.start((m) => onText(m).catch((e) => log("实时模式：" + e.message)), (t, x) => emit({ type: "rt-prep", text: t, ...(x || {}) }));
       } catch (e) { on = false; try { o.bar && o.bar(null); } catch (x) {} throw e; }
       // 句尾的命令：字没再变也要叫一下，稳住了就做
-      timer = setInterval(() => { if (!on || !s) return; const acts = s.tick(now()); if (acts.length) enqueue(acts, firstAt); if (risky && now() - risky.at > 5000) { risky = null; caption(); } }, 60);
+      let lastSec = -1;
+      timer = setInterval(() => {
+        if (!on || !s) return;
+        const acts = s.tick(now()); if (acts.length) enqueue(acts, firstAt);
+        // 计时：每秒刷新一下小精灵；到点响一下、留着「时间到」8 秒
+        if (clock) { const left = Math.ceil((clock.end - now()) / 1000); if (left !== lastSec) { lastSec = left; if (left <= 0 && !clock.rang) { caption(); clock.rang = true; note("⏰ 时间到"); } else caption(); } if (left < -8) { clock = null; caption(); } }
+        if (call && now() > call.until) { call = null; caption(); } if (risky && now() - risky.at > 5000) { risky = null; caption(); } }, 60);
       timer.unref && timer.unref();
       note("实时模式开了：说「下一页」「暂停」「回桌面」试试", "tip");
       return this.state();
@@ -107,7 +138,12 @@ function create(o) {
       return this.state();
     },
     // 麦克风来的一小段（16k 单声道 Float32Array）
-    audio(f32) { if (on) o.asr.feed(f32); },
+    audio(f32) {
+      if (!on) return;
+      o.asr.feed(f32);
+      // 小精灵跟着声音动：大约 15 次一秒
+      if (o.level && now() - lvAt > 66) { lvAt = now(); let e = 0; for (let i = 0; i < f32.length; i++) e += f32[i] * f32[i]; try { o.level(Math.min(1, Math.sqrt(e / Math.max(1, f32.length)) * 6)); } catch (x) {} }
+    },
     // 测试 / 打字：直接当成听写出来的字
     text: (t, final) => onText({ text: t, final }),
     state() { const lat = stats.lat.slice().sort((a, b) => a - b); return { on, heard, done: hist.slice(-5), stats: { ...stats, lat: undefined, p50: lat.length ? lat[lat.length >> 1] : null }, model: o.asr.modelOk ? o.asr.modelOk() : null }; },

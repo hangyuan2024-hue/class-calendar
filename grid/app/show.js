@@ -964,6 +964,12 @@ function create(o) {
     browserClear: async () => (o.browserAdapter ? o.browserAdapter.clear() : { ok: true }),
     blenderPreview: async (view) => { if (view) blPvView = view; const p = await blender().preview(blPvView); return p; },
     // 安全：确认框的回答、每一类「每次问 / 始终允许 / 不允许」
+    // 实时模式直接用手（不经过大模型）：「点发送」「打开计算器」「打字……」——和大模型用的是同一套工具、同一个「先问老师」
+    pcDo: async (name, args) => {
+      const T = pc().tools({ permit: permit(), auto: false }), t = T.find((x) => x.name === name);
+      if (!t) throw new Error("这台电脑上用不了：" + name);
+      return t.run(args || {});
+    },
     permitAnswer: (id, choice) => permit().answer(id, choice),
     // 经验地图（shared/exp-map.html）：在各个软件里学到了什么、每条的证据、老师判对错、分享开关、在真窗口上对照
     expMap: async (op, a) => { if (!["list", "summary", "audit", "skills", "verdict", "share", "ghost", "lang", "icons", "redraw"].includes(op)) throw new Error("不支持"); return pc().expMap(op, a || {}); },

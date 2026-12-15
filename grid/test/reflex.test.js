@@ -43,6 +43,21 @@ assert.equal(kinds(P("下")), "down", "单独一个方向（句子说完了）�
 assert.equal(kinds(P("下滑")), "wheel:-600", "下滑不是方向键");
 ok("方向键：「左 下 左 上」一串按出来；「下滑」「下一页」不当方向");
 
+// 直接用手、上课技能
+const one = (t) => { const r = P(t); return r.all.map((a) => [a.kind, a.name || a.combo || a.action, (a.args ? JSON.stringify(a.args) : a.sec || "")].join(":")).join(" ") + (r.rest ? " | " + r.rest : ""); };
+assert.equal(one("点发送"), 'tool:pc_find:{"what":"发送"}');
+assert.equal(one("点一下那个蓝色的登录按钮"), 'tool:pc_find:{"what":"蓝色的登录按钮"}');
+assert.equal(one("打开计算器"), 'tool:pc_open:{"target":"计算器"}');
+assert.equal(one("打开上次那个PPT"), " | 打开上次那个PPT", "说不清是哪个的交给大模型");
+assert.equal(one("打开网易云音乐放晴天"), " | 打开网易云音乐放晴天");
+assert.equal(one("输入你好世界"), 'tool:pc_type:{"text":"你好世界"}');
+assert.equal(one("随机点名"), "skill:rollcall:");
+assert.equal(one("点名"), "skill:rollcall:", "「点名」不是点「名」");
+assert.equal(one("计时五分钟"), "skill:timer:300"); assert.equal(one("3分钟倒计时"), "skill:timer:180"); assert.equal(one("倒计时30秒"), "skill:timer:30");
+assert.equal(one("停止计时"), "skill:timerStop:");
+{ const s = RF.stream({ stable: 0 }); assert.equal(s.feed("点发", false, 0).acts.length, 0); assert.equal(s.feed("点发送", false, 1000).acts.length, 0, "点什么要等说完"); assert.equal(s.feed("点发送", true, 1100).acts.length, 1); }
+ok("直接用手：点「发送」「蓝色的登录按钮」、打开计算器、打字（说完才做）；说不清的「打开上次那个 PPT」交给大模型；上课技能：随机点名、计时几分钟 / 几秒、停止计时");
+
 // 2. 流式：边听边做
 {
   const s = RF.stream({ stable: 300 });

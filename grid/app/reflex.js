@@ -28,7 +28,19 @@ function cnNum(s) {
 const NUM = "(\\d{1,3}|[零〇一二两三四五六七八九十]{1,4})";
 const R = (src) => new RegExp("^" + FILL + "(?:" + src + ")" + TAIL);
 // 每条：正则（从这句当前位置开始匹配）、做什么、屏幕上怎么说
+// final：要等这句话说完才做（后面跟的是开放的内容：点什么、打开什么、打什么字）；act 返回 null = 不归反射管，整句交给大模型
+const cut = (x) => String(x || "").split(/然后|接着|再|并且|，|,|。/)[0].replace(/(一下|吧|啊|呀|了)+$/, "").trim();
 const RULES = [
+  // 上课的技能（小精灵上显示）
+  { re: R("随机点名|点个名|点一个名|点名|抽(?:一)?个(?:同学|人)|抽人|随机抽(?:一)?个"), act: () => ({ kind: "skill", name: "rollcall" }), say: () => "随机点名" },
+  { re: R(`(?:计时|倒计时|定时)${NUM}(分钟|分|秒钟|秒)|${NUM}(分钟|分|秒钟|秒)(?:的)?(?:倒计时|计时)`), act: (m) => { const n = cnNum(m[1] || m[3]), u = m[2] || m[4]; const sec = /秒/.test(u) ? n : n * 60; return sec > 0 && sec <= 3 * 3600 ? { kind: "skill", name: "timer", sec } : null; }, say: (a) => (a.sec >= 60 && a.sec % 60 === 0 ? `计时 ${a.sec / 60} 分钟` : `计时 ${a.sec} 秒`) },
+  { re: R("停止计时|取消计时|不计时了|计时结束|关掉计时"), act: () => ({ kind: "skill", name: "timerStop" }), say: () => "停止计时" },
+  // 直接用手（说完再做）：点什么、打开什么、打什么字——不经过大模型，捞小智的眼睛（本机认字 + 控件）找到就点
+  { final: true, re: R("(?:点击|点一下|单击|双击|点)(?:一下)?(?:那个|这个|上面的|下面的|右边的|左边的)?([^\\s，。,]{1,24})"),
+    act: (m) => { const w = cut(m[1]); return w.length >= 1 && !/^(名|个名|头|赞)$/.test(w) ? { kind: "tool", name: "pc_find", args: { what: w, ...(/^双击/.test(m[0].replace(new RegExp("^" + FILL), "")) ? { double: true } : {}) } } : null; }, say: (a) => `点「${a.args.what}」` },
+  { final: true, re: R("(?:打开|启动|运行)([^\\s，。,]{1,16})"),
+    act: (m) => { const w = cut(m[1]); return w && w.length <= 10 && !/上次|刚才|那个|这个|昨天|最近|的|给|发|找|搜|里|并|放|播|听|看|写|做|改|查/.test(w) ? { kind: "tool", name: "pc_open", args: { target: w } } : null; }, say: (a) => `打开「${a.args.target}」` },
+  { final: true, re: R("(?:输入|打字|打上|写上)[：:]?([^。]{1,60})"), act: (m) => { const w = String(m[1] || "").trim(); return w ? { kind: "tool", name: "pc_type", args: { text: w } } : null; }, say: (a) => `打字「${a.args.text.slice(0, 12)}」` },
   { re: R(`(?:翻|跳|切|转|去|到)?(?:到)?第${NUM}(?:页|张)|(?:翻|跳|切|转)(?:到)?${NUM}(?:页|张)`), act: (m) => { const n = cnNum(m.slice(1).find((x) => x)); return n > 0 && n < 1000 ? { kind: "goto", n } : null; }, say: (a) => `翻到第 ${a.n} 页` },
   { re: R("(?:翻|翻到|到|去|切到|换到)?(?:下一页|下页|下一张|后一页)|往后翻一页|往后一页|翻页|翻一页|next"), act: () => ({ kind: "keys", combo: "pagedown" }), say: () => "下一页" },
   { re: R("(?:翻|翻到|到|回到|回|去|切到|返回)?(?:上一页|上页|上一张|前一页)|往前翻一页|往回翻一页|往前一页"), act: () => ({ kind: "keys", combo: "pageup" }), say: () => "上一页" },
@@ -94,7 +106,8 @@ function stream(o = {}) {
         if (atEnd || rest.length >= 6 || pos > 0) { llm = true; break; }
         break;
       }
-      const end = pos + hit.m[0].length, after = s.slice(end);
+      if (hit.r.final && !atEnd) break;   // 开放内容（点什么、打开什么）：等这句说完
+      const end = hit.r.final ? s.length : pos + hit.m[0].length, after = s.slice(end);
       if (!after.length && !atEnd) {
         // 在句尾：等字稳住
         const key = pos + ":" + hit.m[0];
@@ -106,8 +119,9 @@ function stream(o = {}) {
         llm = true; break;
       }
       const a = hit.r.act(hit.m);
+      if (!a) { llm = true; break; }   // 不归反射管：整句交给大模型
       pos = end; pend = null;
-      if (a) { a.say = hit.r.say(a); out.push(a); }
+      a.say = hit.r.say(a); out.push(a);
     }
     return out;
   }

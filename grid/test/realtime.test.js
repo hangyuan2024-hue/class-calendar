@@ -77,6 +77,24 @@ const ok = (m) => console.log("✓ " + m);
     assert.deepEqual(inputs.slice(k0).map((ev) => ev[0].vk), [37, 40, 37], "左 下 左 边说边按");
     await say("左下左上", true, 10);
     const st = RT.state(); assert.ok(st.stats.acts >= 9 && st.stats.llm === 2 && st.done.length, JSON.stringify(st.stats));
+    // 直接用手（不经过大模型）、上课技能
+    const done = []; RT2: {
+      let t2 = 0, cb2 = null; const bars2 = [];
+      const RT2 = require("../app/realtime").create({ asr: { start: async (f) => { cb2 = f; }, feed: () => {}, stop: () => {} }, driver, send: async () => {}, bar: (x) => bars2.push(x), now: () => t2, stable: 0,
+        pcDo: async (n, a) => { done.push([n, a]); return n === "pc_find" && a.what === "不存在的按钮" ? { found: false, note: "屏幕上没找到「不存在的按钮」" } : { ok: true }; },
+        roster: () => ["张三", "李四", "王五"], random: () => 0, level: (l) => done.push(["level", l]) });
+      await RT2.start({ consent: true });
+      await cb2({ text: "点发送", final: true }); assert.deepEqual(done.shift(), ["pc_find", { what: "发送" }]);
+      await cb2({ text: "点不存在的按钮", final: true }); done.shift(); assert.ok(/没找到/.test(bars2[bars2.length - 1].done.slice(-1)[0].t), "找不到说清楚");
+      await cb2({ text: "随机点名", final: true }); assert.equal(bars2[bars2.length - 1].call, "请 张三 回答");
+      await cb2({ text: "再点一个名", final: true }); assert.equal(bars2[bars2.length - 1].call, "请 李四 回答", "不连着点同一个人");
+      await cb2({ text: "计时两分钟", final: true }); let b = bars2[bars2.length - 1]; assert.ok(b.timer && b.timer.left === 120 && b.timer.total === 120, JSON.stringify(b));
+      t2 = 60000; await new Promise((r) => setTimeout(r, 120)); b = bars2[bars2.length - 1]; assert.equal(b.timer.left, 60, "小精灵上每秒倒数");
+      t2 = 121000; await new Promise((r) => setTimeout(r, 120)); assert.ok(bars2.some((x) => x && x.done && x.done.some((d) => /时间到/.test(d.t))), "到点了");
+      RT2.audio(new Float32Array(1024).fill(0.1)); assert.ok(done.some((d) => d[0] === "level" && d[1] > 0.3), "小精灵跟着声音动");
+      RT2.stop();
+    }
+    ok("直接用手：「点发送」不经过大模型直接找、直接点；找不到说清楚；随机点名（不连着点同一个）；计时两分钟每秒倒数、到点提醒；小精灵跟着声音动");
     RT.stop("测试"); assert.ok(!RT.on && bars[bars.length - 1] === null && sent.some((e) => e.type === "rt" && e.on === false), "关了：字幕条收起，界面收到");
     ok("实时模式：句尾命令稳住就按（PageDown）、跳页按数字加回车、音量 3 下、先暂停再把剩下的话交给大脑、关窗口要说「确定」（5 秒没说就取消）、方向键边说边按；没同意不开；关了字幕条收起");
   }

@@ -45,6 +45,14 @@
   $("#shRt").onclick = () => (mic.on ? stop() : start(false));
   $("#rtOkGo").onclick = () => start(true);
   $("#rtOkNo").onclick = () => { $("#rtOk").hidden = true; };
+  // 设置里的点名名单：打开设置页时读，改了就存
+  if ($("#rtRoster")) {
+    let t = 0;
+    const load = () => call("rtRoster").then((v) => { if (document.activeElement !== $("#rtRoster")) $("#rtRoster").value = v || ""; }).catch(() => {});
+    $("#rtRoster").addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => call("rtRoster", $("#rtRoster").value).catch(() => {}), 500); });
+    window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
+    load();
+  }
   window.lg.on("show", (e) => {
     if (!e) return;
     if (e.type === "rt" && e.on === false) { micOff(); paint(false); if (e.why) toast("实时模式关了：" + e.why); }

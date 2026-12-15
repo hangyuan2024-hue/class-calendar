@@ -784,8 +784,12 @@ function createService(o) {
   let rtInst = null;
   const rt = () => rtInst || (rtInst = (o.realtimeFactory || require("./realtime").create)({
     asr: o.rtAsr || require("./rtasr").create({ base: () => base(), mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "实时") }),
-    driver: o.pcDriver, send: (t) => show.send(t, [], {}), bar: o.rtBar !== undefined ? o.rtBar : (() => { try { return require("./rtbar").bar; } catch (e) { return null; } })(),
-    emit: (e) => send("show", e), log: (m) => L(m, "info", "实时") }), (() => { try { require("./rtbar").setOnStop(() => { try { rtInst.stop("点了字幕条上的「停」"); } catch (e) {} }); } catch (e) {} })(), rtInst);
+    driver: o.pcDriver, send: (t) => show.send(t, [], {}), pcDo: (n, a) => show.pcDo(n, a),
+    roster: () => (Array.isArray(cfg.rtRoster) ? cfg.rtRoster : []),
+    // 小精灵：跟着鼠标的小球 + 胶囊（rtorb.js）
+    bar: o.rtBar !== undefined ? o.rtBar : (() => { try { return require("./rtorb").orb; } catch (e) { return null; } })(),
+    level: o.rtBar !== undefined ? null : (() => { try { return require("./rtorb").level; } catch (e) { return null; } })(),
+    emit: (e) => send("show", e), log: (m) => L(m, "info", "实时") }), (() => { try { require("./rtorb").setOnStop(() => { try { rtInst.stop("点了字幕条上的「停」"); } catch (e) {} }); } catch (e) {} })(), rtInst);
   const showSt = async () => ({ ...(await show.state()), paused: cfg.manual === "off", joined: !!cfg.token, fullscreen: o.isFullscreen ? !!o.isFullscreen() : false });
   if (show) Object.assign(H, {
     showState: showSt,
@@ -814,6 +818,8 @@ function createService(o) {
     rtStop: async () => rt().stop("老师关了"),
     rtAudio: async (f32) => { rt().audio(f32 instanceof Float32Array ? f32 : new Float32Array(f32 || [])); return true; },
     rtState: async () => ({ ...rt().state(), consent: !!cfg.rtConsent, win: !!(o.pcDriver && o.pcDriver.available && o.pcDriver.available()) }),
+    // 随机点名的名单（一行一个，或者空格、逗号隔开）；没有就按座号 1～40
+    rtRoster: async (txt) => { if (txt != null) { cfg.rtRoster = String(txt).split(/[\s,，、;；]+/).map((x) => x.trim()).filter(Boolean).slice(0, 200); save(); } return (cfg.rtRoster || []).join("\n"); },
     rtText: async (t, final) => { await rt().text(String(t || ""), final !== false); return rt().state(); },
     // 控制大屏（app/dash.js）：上面点的「还给它 / 借走」；开不开大屏（设置里的开关，默认开；Windows 10 2004 以前的电脑开不了）
     showDashAct: async (op) => show.dashAct(op),
