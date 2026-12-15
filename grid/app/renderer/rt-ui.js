@@ -30,20 +30,26 @@
   async function start(consent) {
     if (starting || mic.on) return;
     const st = await call("rtState").catch(() => ({}));
-    if (!st.win) return toast("实时模式现在只能在 Windows 电脑上用（要模拟按键）", true);
+    const student = !!($("#rtStudent") && $("#rtStudent").checked);
+    if (!st.win && !student) return toast("实时模式现在只能在 Windows 电脑上用（要模拟按键）", true);
     if (!st.consent && !consent) { $("#rtOk").hidden = false; return; }
     starting = true; $("#rtOk").hidden = true;
     try {
       try { await micOn(); } catch (e) { throw new Error("用不了麦克风：" + (e.name === "NotAllowedError" ? "没有允许用麦克风" : e.name === "NotFoundError" ? "这台电脑没有麦克风" : msgOf(e))); }
       toast("实时模式准备中…（第一次要下载本机听写模型）");
-      await call("rtStart", { consent: !!consent });
-      paint(true); toast("实时模式开了：说「下一页」「暂停」「回桌面」，或者直接说要做什么");
+      await call("rtStart", { consent: !!consent, mode: student ? "student" : "teacher" });
+      paint(true); toast(student ? "学生模式开了：直接说哪道题不会，捞小智一步步引着想" : "实时模式开了：说「下一页」「暂停」「回桌面」，或者直接说要做什么");
     } catch (e) { micOff(); paint(false); toast(msgOf(e), true); }
     finally { starting = false; }
   }
   async function stop() { micOff(); paint(false); try { await call("rtStop"); } catch (e) {} }
   $("#shRt").onclick = () => (mic.on ? stop() : start(false));
   $("#rtOkGo").onclick = () => start(true);
+  // 学生模式：这台电脑记住选的是哪个（开着的时候改了，下次开才算）
+  if ($("#rtStudent")) {
+    try { $("#rtStudent").checked = localStorage.getItem("rtStudent") === "1"; } catch (e) {}
+    $("#rtStudent").addEventListener("change", () => { try { localStorage.setItem("rtStudent", $("#rtStudent").checked ? "1" : "0"); } catch (e) {} if (mic.on) toast("关掉再开 ⚡ 就换过去了"); });
+  }
   $("#rtOkNo").onclick = () => { $("#rtOk").hidden = true; };
   // 设置里的点名名单：打开设置页时读，改了就存
   if ($("#rtRoster")) {

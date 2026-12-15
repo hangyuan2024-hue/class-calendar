@@ -93,5 +93,13 @@ ok("直接用手：点「发送」「蓝色的登录按钮」、打开计算器�
   assert.deepEqual(got.slice(-1), ["right"], "8 秒没说方向：退出方向模式，「左边那个按钮」不按左");
   ok("流式方向键：「左 下 左 上」边说边按（不等句子说完），下一句接着按");
 }
+{
+  const one = (t) => { const x = RF.stream({ stable: 0 }).feed(t, true, 0); return x.acts.map((a) => a.kind + ":" + (a.what || a.name || a.combo || "") + (a.n != null ? "#" + a.n : "")).join(","); };
+  assert.equal(one("关掉这个弹窗"), "screen:close"); assert.equal(one("把弹出来的广告关了") === "screen:close" || one("关掉广告"), "screen:close");
+  assert.equal(one("点刚才弹出来的那个"), "screen:pop"); assert.equal(one("点它"), "screen:pop");
+  assert.equal(one("点第二个"), "screen:nth#2"); assert.equal(one("打开第三个"), "screen:nth#3"); assert.equal(one("选最后一个"), "screen:nth#-1");
+  assert.equal(one("第二页"), "goto:#2", "第几页还是翻页"); assert.equal(one("点发送"), "tool:pc_find", "点别的还是找着点");
+  ok("屏幕记忆的说法：关掉弹窗、点刚弹出来的 / 点它、点第几个 / 最后一个（「第二页」「点发送」不受影响）");
+}
 assert.equal(RF.cnNum("十五"), 15); assert.equal(RF.cnNum("二十"), 20); assert.equal(RF.cnNum("三"), 3); assert.equal(RF.cnNum("12"), 12);
 console.log("实时模式的反射层：全部通过");

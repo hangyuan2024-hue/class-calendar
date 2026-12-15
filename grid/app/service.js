@@ -785,6 +785,7 @@ function createService(o) {
   const rt = () => rtInst || (rtInst = (o.realtimeFactory || require("./realtime").create)({
     asr: o.rtAsr || require("./rtasr").create({ base: () => base(), mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "实时") }),
     driver: o.pcDriver, send: (t) => show.send(t, [], {}), pcDo: (n, a) => show.pcDo(n, a), warm: () => show.pcWarm(), front: () => show.pcFront(),
+    screen: require("./screenmem").create({ view: () => show.pcView() }), tutor: (m) => show.tutor(m),
     abort: () => show.stop("老师说不用了"), speak: async (t) => { try { const r = await show.speak(String(t).slice(0, 300), { force: true }); if (r && r.wav) send("show", { type: "rt-say", wav: r.wav }); } catch (e) {} },
     roster: () => (Array.isArray(cfg.rtRoster) ? cfg.rtRoster : []),
     // 小精灵：跟着鼠标的小球 + 胶囊（rtorb.js）
@@ -814,7 +815,9 @@ function createService(o) {
     // ---- 实时模式（像 Skydive：一边说一边做）：耳朵 rtasr.js、反射 reflex.js、大脑 show.send、字幕条 rtbar.js ----
     async rtStart(opt = {}) {
       if (opt.consent) { cfg.rtConsent = true; save(); }
-      return rt().start({ consent: !!cfg.rtConsent });
+      const mode = opt.mode === "student" ? "student" : "teacher";
+      if (rt().on && (rt().state().mode || "teacher") !== mode) rt().stop("换成" + (mode === "student" ? "学生模式" : "老师模式"));
+      return rt().start({ consent: !!cfg.rtConsent, mode });
     },
     rtStop: async () => rt().stop("老师关了"),
     rtAudio: async (f32) => { rt().audio(f32 instanceof Float32Array ? f32 : new Float32Array(f32 || [])); return true; },

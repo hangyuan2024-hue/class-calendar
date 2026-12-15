@@ -800,6 +800,7 @@ function create(o) {
 
   // 捞小智手上有没有活（说着话、做着定时任务）：有活的时候捞捞算力不自动开始
   let activeN = 0;
+  let wakeAt = 0;   // 实时模式的屏幕记忆：上次叫醒世界之眼的时候
   async function send(text, ids, opt = {}) {
     // 同一时间只开一边：捞捞算力在算的时候在这里说话 = 打开捞小智（算力先停下、清掉它的进程）
     if (o.side && o.side() === "grid" && o.toXiaozhi) await o.toXiaozhi("你在捞小智里说了一句话");
@@ -969,6 +970,17 @@ function create(o) {
     pcWarm: async () => { try { await pc().screenText({}); } catch (e) {} return true; },
     // 现在最前面的窗口（实时模式交给大脑时带上：老师说「这个」「这页」指的是哪儿）
     pcFront: async () => { try { const D = o.pcDriver; if (!D || !D.windows) return null; const w = (await D.windows()).find((x) => x.active); return w ? { app: w.app || "", title: w.title || "" } : null; } catch (e) { return null; } },
+    // 世界之眼现在看到的（实时模式的屏幕记忆每秒看一眼）：眼睛没睁开就是 null，不去开它
+    pcView: () => {
+      try {
+        const E = pc().eye && pc().eye(); if (E && E.live()) return E.view();
+        // 眼睛歇了（很久没人问会自己停）：叫醒它，最多 10 秒叫一次
+        if (Date.now() - wakeAt > 10000) { wakeAt = Date.now(); pc().screenText({}).catch(() => {}); }
+        return null;
+      } catch (e) { return null; }
+    },
+    // 学生模式的家教：直接问大脑（不带工具、不碰电脑），不进老师的对话记录
+    tutor: (msgs) => { const q = S().llm.chat(msgs, { think: false, maxTokens: 400, temperature: 0.6 }); const p = Promise.resolve(q).then((r) => String((r && r.content) || "")); p.abort = () => { try { q.abort && q.abort(); } catch (e) {} }; return p; },
     pcDo: async (name, args) => {
       const T = pc().tools({ permit: permit(), auto: false }), t = T.find((x) => x.name === name);
       if (!t) throw new Error("这台电脑上用不了：" + name);

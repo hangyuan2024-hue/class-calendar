@@ -121,6 +121,56 @@ const ok = (m) => console.log("✓ " + m);
     RT.stop();
     ok("第三期：小精灵上显示大脑做到哪一步、做完念一句结果、「算了」「停」打断、带上现在用的软件、开的时候先睁眼");
   }
+  // 2.6 第四期：屏幕记忆（刚弹出来的那个、关掉弹窗、第几个）
+  {
+    let t = 10000;
+    const P = (id, x, y, w, h, extra = {}) => ({ id, kind: "panel", box: { x, y, w, h }, ...extra });
+    const T = (id, x, y, s, kind = "text") => ({ id, kind, box: { x, y, w: 60, h: 20 }, text: { value: s } });
+    const win = { id: 1, kind: "window", box: { x: 0, y: 0, w: 1920, h: 1080 }, state: { focused: true } };
+    let ents = [win, P(10, 100, 200, 1200, 100, { parent: 1, born: 0 }), T(11, 110, 210, "结果一"), P(20, 100, 320, 1200, 100, { parent: 1, born: 0 }), T(21, 110, 330, "结果二"), P(30, 100, 440, 1200, 100, { parent: 1, born: 0 }), T(31, 110, 450, "结果三")];
+    const SM = require("../app/screenmem").create({ view: () => ({ entities: ents, win, screen: { w: 1920, h: 1080 } }), now: () => t });
+    const clicks = [], keys = []; SM.look();
+    const io = { click: async (x, y) => clicks.push([Math.round(x * 1920), Math.round(y * 1080)]), keys: async (c) => keys.push(c) };
+    let r = await SM.run({ what: "nth", n: 2 }, io); assert.deepEqual(clicks.pop(), [140, 340], "第二个：点列表第二行的标题"); assert.ok(/结果二/.test(r));
+    r = await SM.run({ what: "nth", n: -1 }, io); assert.deepEqual(clicks.pop(), [140, 460], "最后一个");
+    await assert.rejects(SM.run({ what: "pop" }, io), /没看到/, "没弹过东西就说清楚");
+    r = await SM.run({ what: "close" }, io); assert.deepEqual(keys.pop(), "esc", "没弹窗时「关掉弹窗」按 Esc");
+    // 弹出来一个对话框：上面「确定」「取消」
+    t = 20000; ents = ents.concat([P(50, 700, 400, 500, 260, { born: 19500, z: 9 }), T(51, 720, 420, "要保存修改吗？"), T(52, 900, 600, "确定", "control"), T(53, 1000, 600, "取消", "control")]);
+    SM.look(); assert.equal(SM.pops().length, 1); assert.ok(SM.pops()[0].labels.includes("确定"));
+    r = await SM.run({ what: "pop" }, io); assert.deepEqual(clicks.pop(), [930, 610], "点刚弹出来的那个：只有一个主按钮就点「确定」");
+    r = await SM.run({ what: "close" }, io); assert.deepEqual(clicks.pop(), [1030, 610], "关掉弹窗：点「取消」"); assert.ok(/取消/.test(r));
+    // 弹出来的是个菜单：第二个就在菜单里数
+    t = 30000; ents = ents.filter((e) => e.id < 50).concat([P(60, 300, 100, 200, 160, { born: 29800, z: 9 }), T(61, 310, 110, "复制"), T(62, 310, 150, "粘贴"), T(63, 310, 190, "删除")]);
+    SM.look(); r = await SM.run({ what: "nth", n: 2 }, io); assert.deepEqual(clicks.pop(), [340, 160], "菜单里的第二个"); assert.ok(/粘贴/.test(r));
+    // 30 秒以后就不记了
+    t = 70000; SM.look(); assert.equal(SM.pops().length, 0);
+    ok("屏幕记忆：「点第二个」「最后一个」数列表、刚弹出来的对话框「点它」点确定、「关掉弹窗」点取消（没弹窗按 Esc）、菜单里数第几个、过 30 秒忘掉");
+  }
+  // 2.7 第四期：学生模式（问作业、引导、不碰电脑、能打断、换一题）
+  {
+    let cb; const bars = [], said = [], asks = [], inputs = []; let aborted = 0;
+    let release; let gate = Promise.resolve();
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async (e) => inputs.push(e) },
+      tutor: (m) => { asks.push(m); const p = gate.then(() => "你先想想，12 是几个 3 相加？"); p.abort = () => { aborted++; }; return p; },
+      speak: async (x) => said.push(x), bar: (x) => bars.push(x), now: () => 0, stable: 0 });
+    await RT.start({ consent: true, mode: "student" });
+    assert.equal(RT.state().mode, "student");
+    await cb({ text: "下一页", final: true }); assert.equal(inputs.length, 0, "学生模式不按键");
+    assert.ok(asks[0][0].role === "system" && /不直接给最终答案/.test(asks[0][0].content) && asks[0][1].content === "下一页");
+    await cb({ text: "十二除以三等于多少", final: true });
+    assert.equal(asks[1].length, 4, "带着前面聊的");
+    assert.deepEqual(said.slice(-1), ["你先想想，12 是几个 3 相加？"], "念出来");
+    gate = new Promise((r) => (release = r));
+    const p = cb({ text: "那四乘五呢", final: true }); await new Promise((r) => setTimeout(r, 5));
+    assert.ok(bars[bars.length - 1].thinking && bars[bars.length - 1].mode === "student");
+    await cb({ text: "停", final: true }); assert.equal(aborted, 1, "「停」打断");
+    release(); await p;
+    await cb({ text: "换一题", final: true }); gate = Promise.resolve();
+    await cb({ text: "什么是分数", final: true }); assert.equal(asks[asks.length - 1].length, 2, "换一题：前面的忘掉");
+    RT.stop(); assert.equal(RT.state().on, false);
+    ok("学生模式：说的都交给家教（不直接给答案的规矩）、不按键、带着前面聊的、念出来、「停」打断、「换一题」清空");
+  }
   // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
   {
     const { createService } = require("../app/service");
