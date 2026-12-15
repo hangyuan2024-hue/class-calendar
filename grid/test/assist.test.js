@@ -126,8 +126,13 @@ const JPG = Buffer.from("ffd8ffe000104a46494600010100000100010000ffd9", "hex");
     const peer = mk("lanB", disco, { assistAsk: async () => { bAsk++; return "control"; }, capture: async () => ({ jpeg: JPG, w: 800, h: 600 }),
       injectorFactory: () => ({ send: (e) => bInj.push(...Inject.clean(e)), close() {} }), assistLive: (x) => { bLive = x; }, assistOpt: { fps: 20 } });
     await sleep(300);
-    const list = await me.lan.discover({ ms: 400, targets: [`127.0.0.1:${disco}`] });
-    const p = list.find((x) => x.port === peer.lan.port());
+    // Windows 上的打包机器慢：对方的 UDP 口可能还没开好，多找几次（每次等得更久一点）
+    let list = [], p = null;
+    for (let i = 0; i < 6 && !p; i++) {
+      list = await me.lan.discover({ ms: 400 + i * 400, targets: [`127.0.0.1:${disco}`] });
+      p = list.find((x) => x.port === peer.lan.port());
+      if (!p) await sleep(300);
+    }
     assert.ok(p, "找到了对方：" + JSON.stringify(list));
     assert.ok(p.accepts);
     let opened = null;
