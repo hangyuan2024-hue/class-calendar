@@ -36,6 +36,26 @@ function orb(st) {
   win.loadFile(path.join(__dirname, "renderer", "rt-orb.html")).then(() => { put("setState", last); put("setFlip", flip); if (win && !win.isDestroyed()) win.showInactive(); }).catch(() => {});
   follow = setInterval(() => { if (!hold) place(false); }, 33);
 }
+// 学生模式的答题卡：屏幕下方正中一张大字卡片（问的什么、捞小智的提示），后排也看得清；不跟着鼠标、点不到（不挡学生用电脑）
+//   card({ q, a, thinking }) 显示 / 更新；card(null) 收起
+const CW = 760, CH = 300;
+let cwin = null, clast = null;
+function cput(v) { if (cwin && !cwin.isDestroyed()) cwin.webContents.executeJavaScript(`window.setCard && window.setCard(${JSON.stringify(v)})`).catch(() => {}); }
+function card(st) {
+  const e = E(); if (!e) return;
+  if (st == null) { clast = null; if (cwin && !cwin.isDestroyed()) cwin.destroy(); cwin = null; return; }
+  clast = st;
+  if (cwin && !cwin.isDestroyed()) return cput(st);
+  const d = e.screen.getDisplayNearestPoint(e.screen.getCursorScreenPoint()).workArea;
+  const w = Math.min(CW, d.width - 40);
+  cwin = new e.BrowserWindow({ x: Math.round(d.x + (d.width - w) / 2), y: Math.round(d.y + d.height - CH - 24), width: w, height: CH, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    alwaysOnTop: true, skipTaskbar: true, focusable: false, show: false, hasShadow: false, backgroundColor: "#00000000",
+    webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+  cwin.setAlwaysOnTop(true, "screen-saver");
+  cwin.setIgnoreMouseEvents(true);
+  try { cwin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (x) {}
+  cwin.loadFile(path.join(__dirname, "renderer", "rt-card.html")).then(() => { cput(clast); if (cwin && !cwin.isDestroyed()) cwin.showInactive(); }).catch(() => {});
+}
 function level(l) { put("setLevel", Math.max(0, Math.min(1, +l || 0))); }
 try {
   const { ipcMain } = require("electron");
@@ -43,4 +63,4 @@ try {
   // 指到「停」按钮上：能点；移开：又穿透。指着的时候小球别跑（不然按钮从手底下溜走）
   ipcMain.on("rt-hover", (ev, on) => { if (win && !win.isDestroyed() && ev.sender === win.webContents) { hold = !!on; win.setIgnoreMouseEvents(!on, { forward: true }); } });
 } catch (e) {}
-module.exports = { orb, level, setOnStop: (f) => { onStop = f; } };
+module.exports = { orb, level, card, setOnStop: (f) => { onStop = f; } };

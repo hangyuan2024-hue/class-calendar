@@ -171,6 +171,38 @@ const ok = (m) => console.log("✓ " + m);
     RT.stop(); assert.equal(RT.state().on, false);
     ok("学生模式：说的都交给家教（不直接给答案的规矩）、不按键、带着前面聊的、念出来、「停」打断、「换一题」清空");
   }
+  // 2.8 第五期：口令、说完就念、学生答题卡
+  {
+    let cb; const inputs = [], sent = [], said = [], cards = []; let cmds = [];
+    let release; let gate = Promise.resolve();
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async (e) => inputs.push(e) },
+      send: async (x) => { sent.push(x); RT.onShow({ type: "delta", text: "好的，我来打开第三课。" }); await gate; RT.onShow({ type: "tool", stage: "start", say: "打开文件" }); RT.onShow({ type: "delta", text: "打开了，已经开始放映。" }); },
+      cmds: () => cmds, learn: async (c) => { cmds = cmds.filter((x) => x.say !== c.say); if (!c.del) cmds.push({ say: c.say, do: c.do }); },
+      speak: async (x) => said.push(x), card: (x) => cards.push(x), bar: () => {}, now: () => 0, stable: 0 });
+    await RT.start({ consent: true });
+    await cb({ text: "记住，以后说下课就结束放映，回桌面", final: true }); await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(cmds, [{ say: "下课", do: "结束放映回桌面" }], "用语音教口令");
+    await cb({ text: "好 下课吧", final: true });
+    assert.equal(inputs.length, 2, "口令里认得的直接按（Esc、Win+D）：" + JSON.stringify(inputs)); assert.equal(sent.length, 0);
+    cmds.push({ say: "上课", do: "打开桌面上的第三课.pptx 并开始放映" });
+    gate = new Promise((r) => (release = r));
+    const p = cb({ text: "上课", final: true }); await new Promise((r) => setTimeout(r, 5));
+    assert.ok(/^打开桌面上的第三课\.pptx 并开始放映/.test(sent[0]), "认不出的交给大脑：" + sent[0]);
+    assert.deepEqual(said, ["好的，我来打开第三课。"], "第一句出来就念，不等做完");
+    release(); await p;
+    assert.deepEqual(said, ["好的，我来打开第三课。", "打开了，已经开始放映。"], "做完再念结果");
+    await cb({ text: "忘掉口令上课", final: true }); await new Promise((r) => setTimeout(r, 5));
+    assert.ok(!cmds.some((c) => c.say === "上课"));
+    RT.stop();
+    // 学生模式的答题卡
+    const RS = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, tutor: () => Promise.resolve("先想想 12 里有几个 3？"), card: (x) => cards.push(x), bar: () => {}, now: () => 0, stable: 0 });
+    cards.length = 0; await RS.start({ consent: true, mode: "student" });
+    await cb({ text: "十二除以三是多少", final: true });
+    assert.ok(cards[0].a && cards.some((c) => c && c.thinking && c.q === "十二除以三是多少"));
+    assert.deepEqual(cards[cards.length - 1], { q: "十二除以三是多少", a: "先想想 12 里有几个 3？" }, "答题卡上大字显示");
+    RS.stop(); assert.equal(cards[cards.length - 1], null, "关了收起");
+    ok("第五期：用语音教口令 / 删口令、口令里认得的直接按、认不出的交给大脑；大脑第一句出来就念、做完念结果；学生答题卡");
+  }
   // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
   {
     const { createService } = require("../app/service");
@@ -183,6 +215,7 @@ const ok = (m) => console.log("✓ " + m);
     await svc.H.rtStart({}); assert.deepEqual(calls.filter((c) => c[0] === "start").map((c) => c[1]), [false, true, true], "同意过的下次直接开");
     await svc.H.rtAudio(new Float32Array(1024)); assert.ok(calls.some((c) => c[0] === "audio" && c[1] === 1024));
     await svc.H.showStop("你连按了两下 Esc").catch(() => {}); assert.ok(calls.some((c) => c[0] === "stop" && c[1] === "Esc"), "连按两下 Esc 也关实时模式");
+    assert.equal(await svc.H.rtCmds("上课 = 打开第三课并放映\n乱写的一行\n安静：计时一分钟\n上课 = 重复的"), "上课 = 打开第三课并放映\n安静 = 计时一分钟", "设置里的口令：一行一条，乱写的、重复的不要");
     ok("接到捞小智里：界面开关、第一次要同意（记住）、麦克风的声音送进来、连按两下 Esc 也关");
   }
   console.log("实时模式：全部通过");

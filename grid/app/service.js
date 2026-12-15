@@ -782,12 +782,25 @@ function createService(o) {
     used: () => !!cfg.showUsed,
     llmName: async () => { const hit = (await llmMirror.model("llmMain"))[0]; return hit && hit.name; },
     gsvEnsure: (say) => gsv.ensure((m) => say(m)), base: () => base(), vram: () => (lastProbe && lastProbe.caps && lastProbe.caps.vram) || 0, ...(o.showOpt || {}) });
+  // 口令：一个口令最多 12 个字、要做的事最多 120 个字、最多 50 条；同一个口令再教一次就换成新的
+  function rtCmdsPut(c) {
+    const say = String((c && c.say) || "").replace(/[\s。，,.!！?？「」“”"']/g, "").slice(0, 12);
+    if (!say) throw new Error("口令是空的");
+    const list = (Array.isArray(cfg.rtCmds) ? cfg.rtCmds : []).filter((x) => x.say !== say);
+    if (c.del) { if (list.length === (cfg.rtCmds || []).length) throw new Error(`没有「${say}」这个口令`); }
+    else { const d = String(c.do || "").trim().slice(0, 120); if (d.length < 2) throw new Error("要做的事没说清楚"); list.push({ say, do: d }); }
+    cfg.rtCmds = list.slice(-50); save();
+  }
   const rt = () => rtInst || (rtInst = (o.realtimeFactory || require("./realtime").create)({
     asr: o.rtAsr || require("./rtasr").create({ base: () => base(), mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "实时") }),
     driver: o.pcDriver, send: (t) => show.send(t, [], {}), pcDo: (n, a) => show.pcDo(n, a), warm: () => show.pcWarm(), front: () => show.pcFront(),
     screen: require("./screenmem").create({ view: () => show.pcView() }), tutor: (m) => show.tutor(m),
     abort: () => show.stop("老师说不用了"), speak: async (t) => { try { const r = await show.speak(String(t).slice(0, 300), { force: true }); if (r && r.wav) send("show", { type: "rt-say", wav: r.wav }); } catch (e) {} },
     roster: () => (Array.isArray(cfg.rtRoster) ? cfg.rtRoster : []),
+    // 老师自己教的口令（存在这台电脑的设置里）
+    cmds: () => (Array.isArray(cfg.rtCmds) ? cfg.rtCmds : []),
+    learn: async (c) => { rtCmdsPut(c); return cfg.rtCmds; },
+    card: o.rtBar !== undefined ? null : (() => { try { return require("./rtorb").card; } catch (e) { return null; } })(),
     // 小精灵：跟着鼠标的小球 + 胶囊（rtorb.js）
     bar: o.rtBar !== undefined ? o.rtBar : (() => { try { return require("./rtorb").orb; } catch (e) { return null; } })(),
     level: o.rtBar !== undefined ? null : (() => { try { return require("./rtorb").level; } catch (e) { return null; } })(),
@@ -823,6 +836,15 @@ function createService(o) {
     rtAudio: async (f32) => { rt().audio(f32 instanceof Float32Array ? f32 : new Float32Array(f32 || [])); return true; },
     rtState: async () => ({ ...rt().state(), consent: !!cfg.rtConsent, win: !!(o.pcDriver && o.pcDriver.available && o.pcDriver.available()) }),
     // 随机点名的名单（一行一个，或者空格、逗号隔开）；没有就按座号 1～40
+    // 设置里的口令：一行一条「口令 = 要做的事」
+    rtCmds: async (txt) => {
+      if (txt != null) {
+        const out = [];
+        for (const line of String(txt).split(/\r?\n/)) { const m = line.match(/^\s*(.+?)\s*[=＝:：]\s*(.+?)\s*$/); if (!m) continue; const say = m[1].replace(/[\s。，,.!！?？「」“”"']/g, "").slice(0, 12), d = m[2].slice(0, 120); if (say && d.length >= 2 && !out.some((x) => x.say === say)) out.push({ say, do: d }); }
+        cfg.rtCmds = out.slice(0, 50); save();
+      }
+      return (cfg.rtCmds || []).map((c) => `${c.say} = ${c.do}`).join("\n");
+    },
     rtRoster: async (txt) => { if (txt != null) { cfg.rtRoster = String(txt).split(/[\s,，、;；]+/).map((x) => x.trim()).filter(Boolean).slice(0, 200); save(); } return (cfg.rtRoster || []).join("\n"); },
     rtText: async (t, final) => { await rt().text(String(t || ""), final !== false); return rt().state(); },
     // 控制大屏（app/dash.js）：上面点的「还给它 / 借走」；开不开大屏（设置里的开关，默认开；Windows 10 2004 以前的电脑开不了）

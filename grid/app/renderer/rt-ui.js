@@ -59,6 +59,14 @@
     window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
     load();
   }
+  // 设置里的口令：改完离开输入框才存（写到一半的行不会被丢掉）；用语音教的也会出现在这里
+  if ($("#rtCmds")) {
+    const load = () => call("rtCmds").then((v) => { if (document.activeElement !== $("#rtCmds")) $("#rtCmds").value = v || ""; }).catch(() => {});
+    $("#rtCmds").addEventListener("change", () => call("rtCmds", $("#rtCmds").value).then((v) => { $("#rtCmds").value = v || ""; toast("口令存好了"); }).catch((e) => toast(msgOf(e), true)));
+    window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
+    load();
+  }
+  let sayQ = Promise.resolve();
   window.lg.on("show", (e) => {
     if (!e) return;
     if (e.type === "rt" && e.on === false) { micOff(); paint(false); if (e.why) toast("实时模式关了：" + e.why); }
@@ -66,7 +74,10 @@
     else if (e.type === "rt-toggle") (mic.on ? stop() : start(false));
     // 大脑做完了：把结果念一句（和麦克风在同一个页面放，回声消除能把它从麦克风里去掉，不会自己听到自己）
     else if (e.type === "rt-say" && e.wav && mic.on) {
-      try { const b = atob(e.wav), u8 = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i); const url = URL.createObjectURL(new Blob([u8], { type: "audio/wav" })), au = new Audio(url); au.onended = () => URL.revokeObjectURL(url); au.play().catch(() => {}); } catch (x) {}
+      try { const b = atob(e.wav), u8 = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i); const url = URL.createObjectURL(new Blob([u8], { type: "audio/wav" }));
+        // 一句一句排着念（第一句还没念完，结果那句就来了：不叠在一起）
+        sayQ = sayQ.then(() => new Promise((res) => { const au = new Audio(url); const end = () => { URL.revokeObjectURL(url); res(); }; au.onended = end; au.onerror = end; au.play().catch(end); setTimeout(end, 30000); }));
+      } catch (x) {}
     }
   });
 })();

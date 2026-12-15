@@ -35,6 +35,10 @@ const RULES = [
   { re: R("随机点名|点个名|点一个名|点名|抽(?:一)?个(?:同学|人)|抽人|随机抽(?:一)?个"), act: () => ({ kind: "skill", name: "rollcall" }), say: () => "随机点名" },
   { re: R(`(?:计时|倒计时|定时)${NUM}(分钟|分|秒钟|秒)|${NUM}(分钟|分|秒钟|秒)(?:的)?(?:倒计时|计时)`), act: (m) => { const n = cnNum(m[1] || m[3]), u = m[2] || m[4]; const sec = /秒/.test(u) ? n : n * 60; return sec > 0 && sec <= 3 * 3600 ? { kind: "skill", name: "timer", sec } : null; }, say: (a) => (a.sec >= 60 && a.sec % 60 === 0 ? `计时 ${a.sec / 60} 分钟` : `计时 ${a.sec} 秒`) },
   { re: R("停止计时|取消计时|不计时了|计时结束|关掉计时"), act: () => ({ kind: "skill", name: "timerStop" }), say: () => "停止计时" },
+  // 老师自己教的口令：「记住，以后说『上课』就打开第三课的 PPT 并开始放映」「忘掉口令上课」
+  { final: true, re: R("记住(?:了)?[，,\\s]*(?:以后)?(?:我|老师)?(?:一)?说[「“\"']?([^「“\"'」”，,]{1,12}?)[」”\"']?(?:的时候)?[，,\\s]*(?:你)?(?:就是|就|是)(?:要|去|帮我)?(.+)"),
+    act: (m) => { const p = String(m[1] || "").trim(), d = String(m[2] || "").replace(/[。.！!]+$/, "").trim(); return p && d.length >= 2 ? { kind: "skill", name: "learn", phrase: p, todo: d } : null; }, say: (a) => `记住口令「${a.phrase}」` },
+  { final: true, re: R("(?:忘掉|删掉|删除|不要)(?:这个)?口令[「“\"']?([^「“\"'」”]{1,12}?)[」”\"']?$"), act: (m) => ({ kind: "skill", name: "forget", phrase: String(m[1] || "").trim() }), say: (a) => `删掉口令「${a.phrase}」` },
   // 打断：捞小智正在做的那件事不要了（没在做就当没说）
   { re: R("算了|不用了|别做了|不要做了|取消任务|停下来别做了|不对不对|搞错了"), act: () => ({ kind: "skill", name: "abort" }), say: () => "不做了" },
   // 屏幕记忆（说完再做）：刚弹出来的那个、关掉弹窗、第几个
@@ -165,4 +169,4 @@ function stream(o = {}) {
 // 一句完整的话（不是流式）：认出全部命令 + 剩下要交给大模型的
 function parse(t) { const s = stream({ stable: 0 }); return s.feed(t, true, 0); }
 
-module.exports = { stream, parse, cnNum, RULES, STABLE };
+module.exports = { stream, parse, cnNum, RULES, STABLE, FILL, TAIL };
