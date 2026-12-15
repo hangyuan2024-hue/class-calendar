@@ -20,7 +20,27 @@ function savedPos() {
     return { x: Math.max(d.x - W / 2 + 80, Math.min(d.x + d.width - W / 2 - 80, p.x)), y: Math.max(d.y, Math.min(d.y + d.height - 80, p.y)) }; } catch (e2) { return home(); }
 }
 function savePos(p) { try { if (p) fs.writeFileSync(posFile(), JSON.stringify(p)); else fs.rmSync(posFile(), { force: true }); } catch (e) {} }
-function orb(st) {
+// 灵动条上显示什么：实时模式的状态（rt）+ 捞小智在别处替老师操作电脑时的那一步（task，以前是屏幕上方那条蓝框「捞小智正在操作电脑」）+ 一句话提醒（flash，以前是蓝色小气泡）
+//   三样都没有了就收起来
+let rt = null, task = null, flash = null, flashT = null, onTaskStop = null;
+function render() {
+  let st = null;
+  if (rt) st = { ...rt, ...(task ? { thinking: true, step: rt.thinking && rt.step ? rt.step : task } : {}) };
+  else if (task || flash) st = { on: true, noMic: true, thinking: !!task, ...(task ? { step: task, task: true } : {}), done: [] };
+  if (st && flash) st.done = [...(st.done || []), { t: flash.t, kind: flash.kind, at: flash.at }];
+  show(st);
+}
+function orb(st) { rt = st || null; render(); }
+// 替老师操作电脑（core/pc.js 的手）：status("点「下载」") 显示在灵动条上；status(null) 做完了
+function status(text) { task = text == null ? null : String(text).slice(0, 40); render(); }
+// 一句话提醒（「你接手了，我先停下」）：亮 3 秒
+function say(text, tone) {
+  if (!text) return;
+  flash = { t: String(text).slice(0, 40), kind: tone === "warn" ? "err" : tone === "ok" ? "ok" : "note", at: Date.now() };
+  clearTimeout(flashT); flashT = setTimeout(() => { flash = null; render(); }, 3000); if (flashT.unref) flashT.unref();
+  render();
+}
+function show(st) {
   const e = E(); if (!e) return;
   if (st == null) { last = null; hold = false; dragAt = null; if (win && !win.isDestroyed()) win.destroy(); win = null; return; }
   last = st;
@@ -31,6 +51,8 @@ function orb(st) {
     webPreferences: { preload: path.join(__dirname, "rtorb-preload.js"), contextIsolation: true, sandbox: true, backgroundThrottling: false } });
   win.setAlwaysOnTop(true, "screen-saver");
   win.setIgnoreMouseEvents(true, { forward: true });
+  // 截屏看不见它（Windows 10 2004 以后）：捞小智看屏幕、直驱截图时，灵动条不会挡住后面的东西
+  try { const b = process.platform === "win32" ? +String(require("os").release()).split(".")[2] || 0 : 0; if (b >= 19041) win.setContentProtection(true); } catch (x) {}
   try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (x) {}
   win.loadFile(path.join(__dirname, "renderer", "rt-orb.html")).then(() => { put("setState", last); if (win && !win.isDestroyed()) win.showInactive(); }).catch(() => {});
 }
@@ -57,7 +79,12 @@ function card(st) {
 function level(l) { put("setLevel", Math.max(0, Math.min(1, +l || 0))); }
 try {
   const { ipcMain } = require("electron");
-  ipcMain.on("rt-stop", (ev) => { if (win && !win.isDestroyed() && ev.sender === win.webContents && onStop) { try { onStop(); } catch (e) {} } });
+  ipcMain.on("rt-stop", (ev) => {
+    if (!win || win.isDestroyed() || ev.sender !== win.webContents) return;
+    // 「停」：实时模式开着就关实时模式（它会把手上的事一起停）；只是在替老师操作电脑，就停那件事
+    if (task && onTaskStop) { try { onTaskStop(); } catch (e) {} }
+    if (rt && onStop) { try { onStop(); } catch (e) {} }
+  });
   // 指到「停」按钮上：能点；移开：又穿透。指着的时候小球别跑（不然按钮从手底下溜走）
   ipcMain.on("rt-hover", (ev, on) => { if (win && !win.isDestroyed() && ev.sender === win.webContents) { hold = !!on; win.setIgnoreMouseEvents(!on, { forward: true }); } });
   // 拖动灵动条：按住拖到哪就在哪，松手记住；双击回到屏幕上方正中
@@ -70,4 +97,4 @@ try {
     else if (kind === "home") { const h = home(); win.setBounds({ ...h, width: W, height: H }); savePos(null); }
   });
 } catch (e) {}
-module.exports = { orb, level, card, setOnStop: (f) => { onStop = f; } };
+module.exports = { orb, level, card, status, say, setOnStop: (f) => { onStop = f; }, setOnTaskStop: (f) => { onTaskStop = f; } };

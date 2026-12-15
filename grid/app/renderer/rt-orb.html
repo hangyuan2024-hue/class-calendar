@@ -40,7 +40,7 @@
   /* 声音的样子：五根细条 */
   .wave { flex: none; display: flex; align-items: center; gap: 3px; height: 22px; padding-right: 2px; }
   .wave i { width: 3px; border-radius: 2px; background: rgba(255,255,255,.82); height: calc(4px + var(--lv) * var(--k) * 18px); transition: height 90ms linear; }
-  .big .wave, .think .wave, .risky .wave, .ok .wave, .bad .wave { display: none; }
+  .nomic .wave, .big .wave, .think .wave, .risky .wave, .ok .wave, .bad .wave { display: none; }
   /* 停：指到灵动条上才出来 */
   .stop { flex: none; width: 0; height: 26px; margin-left: -11px; border: 0; padding: 0; border-radius: 13px; background: #2a2a2e; color: #fff; cursor: pointer; overflow: hidden; opacity: 0;
     display: grid; place-items: center; transition: width .25s, margin .25s, opacity .2s, background .15s; }
@@ -91,9 +91,10 @@
       if (st.timer.left <= 0 && !st.timer.rang) { beep(880, 300); setTimeout(() => beep(660, 420), 350); body.classList.add("rang"); }
     }
     else if (st.heard) { cls.push("heard"); main = st.heard; }
-    else if (st.thinking) { cls.push("think"); main = st.step ? "正在" + String(st.step).replace(/^正?在/, "") : "正在想"; sub = st.mode === "student" ? "" : "说「停」可以打断"; }
-    else if (flash) { cls.push(flash.bad ? "bad" : "ok"); main = flash.t; }
+    else if (st.thinking) { cls.push("think"); main = st.step ? "正在" + String(st.step).replace(/^正?在/, "") : "正在想"; sub = st.mode === "student" ? "" : st.task ? "指到这里可以停下" : "说「停」可以打断"; }
+    else if (flash) { if (!flash.note) cls.push(flash.bad ? "bad" : "ok"); main = flash.t; }
     else if (st.mode === "student") { main = ""; sub = ""; }
+    if (st.noMic) cls.push("nomic");
     for (const c of cls) body.classList.add(c);
     if (t.textContent !== main) t.textContent = main;
     if (s.textContent !== sub) s.textContent = sub;
@@ -105,11 +106,12 @@
     st0 = st;
     // 刚做完的一件：亮 2.4 秒
     const last = (st.done || [])[st.done ? st.done.length - 1 : 0];
-    if (last && last.t !== lastDone) {
-      lastDone = last.t;
+    const key = last ? last.t + "|" + (last.at || "") : "";
+    if (last && key !== lastDone) {
+      lastDone = key;
       const tx = clean(last.t);
       if (tx && last.kind !== "tip") {
-        flash = { t: tx.slice(0, 40), bad: last.kind === "err" }; clearTimeout(flashT); flashT = setTimeout(() => { flash = null; paint(); }, 2400);
+        flash = { t: tx.slice(0, 40), bad: last.kind === "err", note: last.kind === "note" }; clearTimeout(flashT); flashT = setTimeout(() => { flash = null; paint(); }, 2400);
         body.classList.remove("pop"); void body.offsetWidth; setTimeout(() => body.classList.add("pop"), 0);
       }
     }

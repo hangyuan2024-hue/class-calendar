@@ -2109,6 +2109,8 @@ function create(o = {}) {
     return iRects.concat(t < iPreUntil ? iPre : [], t < iGraceUntil ? iGrace : []);
   }
   function intent(ev) {
+    // 一句话提醒（「你接手了，我先停下」）：有灵动条就显示在灵动条上，不再在屏幕上方另弹一个框
+    if (ev && ev.op === "toast" && o.toast) { try { o.toast(ev.text, ev.tone); } catch (e) {} return true; }
     if (ev && ev.op === "grab") grabShown = !!ev.on; else if (ev && ev.op === "hide") grabShown = false;
     if (dashOn()) { try { dash.put("intent", ev); } catch (e) {} if (intentWin && !intentWin.isDestroyed() && intentWin.isVisible()) { iNote({ op: "hide" }); intentWin.hide(); } return true; }
     iNote(ev);

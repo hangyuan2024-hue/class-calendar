@@ -25,7 +25,11 @@ if (app.isPackaged) {
 // 捞小智的内置浏览器（browser.js）：单独的沙箱窗口，用到才建
 const sandboxBrowser = require("./browser").create({ icon: path.join(__dirname, "renderer", "icon.png"), quitting: () => quitting, log: (m) => console.log(m) });
 // 捞小智操作电脑（app/pcwin.js）：模拟鼠标键盘；动手时捞小智窗口缩下去，屏幕上方一条「停下」
-const pcDriver = require("./pcwin").create({ win: () => win, onStop: () => { try { svc.H.showStop("你连按了两下 Esc"); } catch (e) {} }, log: (m) => console.log(m) });
+// 替老师操作电脑时的提示（以前是屏幕上方一条蓝框 + 蓝色小气泡）都放进屏幕上方的灵动条里；灵动条上点「停」= 停下这件事
+const rtorb = require("./rtorb");
+const pcDriver = require("./pcwin").create({ win: () => win, onStop: () => { try { svc.H.showStop("你连按了两下 Esc"); } catch (e) {} }, log: (m) => console.log(m),
+  bar: (text) => rtorb.status(text), toast: (text, tone) => rtorb.say(text, tone) });
+rtorb.setOnTaskStop(() => { try { svc.H.showStop("你在灵动条上点了停下"); } catch (e) {} try { pcDriver.idle(); } catch (e) {} });
 // 控制大屏（app/dash.js）：捞小智操作电脑时盖在整个屏幕上（它自己看不见、鼠标点穿过去），你看它在做什么、看视频；动一下鼠标 = 借走鼠标，点「还给它」接着做
 const dashWin = require("./dash").create({ BrowserWindow, ipcMain, dialog, icon: path.join(__dirname, "renderer", "icon.png"), log: (m) => console.log(m),
   screen: { getPrimaryDisplay: () => require("electron").screen.getPrimaryDisplay() }, appMetrics: () => app.getAppMetrics(), gpus: () => require("../worker/probe").gpus(),
