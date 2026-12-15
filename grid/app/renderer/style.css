@@ -1489,3 +1489,9 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 .ac-use { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13px; margin-top: 6px; }
 .ac-use b { font-weight: 600; }
 .ac-use .no { color: var(--mut); }
+
+/* 定制形象 */
+.av-style .av-style-g { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin: 8px 0; }
+.av-style .av-style-g label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.av-style .av-style-g label.wide { grid-column: 1 / -1; }
+.av-style .av-style-g input, .av-style .av-style-g select { width: 100%; min-width: 0; }

@@ -182,6 +182,10 @@ function create(opt = {}) {
     ...(env.GRID_AV_TEACHER_ONLY === "0" ? { allow: () => null } : {}), tc: opt.tencent || require("./tencent").create(), fetchFn: opt.avFetch || fetch,
     python: env.GRID_PYTHON || "python3", lao3d: path.resolve(__dirname, "..", "..", "pptassist", "ai3d"), log: (m) => console.log(m) });
   if (!opt.noTick) { const t = setInterval(() => { try { avcloud.sweep(); } catch (e) {} }, 30 * 60e3); t.unref && t.unref(); }
+  // 云端做形象：服务器自己隔一会儿查一次腾讯云、取结果、绑骨骼——老师把捞小智关了也照样做完，下次打开再取
+  let avTicking = false;
+  const avTick = setInterval(async () => { if (avTicking) return; avTicking = true; try { await avcloud.tick(); } catch (e) {} finally { avTicking = false; } }, opt.avTickMs || 15000);
+  avTick.unref && avTick.unref();
   const pubOf = (req) => (env.GRID_PUBLIC_URL || `${String(req.headers["x-forwarded-proto"] || "https").split(",")[0]}://${req.headers["x-forwarded-host"] || req.headers.host}`).replace(/\/+$/, "");
   const routes = {
     // ---- 大家分享的形象 ----
@@ -193,6 +197,8 @@ function create(opt = {}) {
     "POST /api/avatar/cloud/info": (req, b, dev) => avcloud.info(dev),
     "POST /api/avatar/cloud/start": (req, b, dev) => avcloud.start(dev, b, pubOf(req)),
     "POST /api/avatar/cloud/job": (req, b, dev) => avcloud.job(dev, b),
+    "POST /api/avatar/cloud/pending": (req, b, dev) => avcloud.pending(dev),
+    "POST /api/avatar/cloud/took": (req, b, dev) => avcloud.took(dev, b),
     "GET /api/admin/avatar/cloud": () => avcloud.usage(),
     "POST /api/cal/login": (req, b) => cal.login(b),
     "POST /api/cal/logout": (req, b, dev) => cal.logout(dev),
@@ -596,12 +602,12 @@ function create(opt = {}) {
 
   const server = http.createServer(handle);
   return {
-    core, store, server,
+    core, store, server, avcloud,
     listen(port, host) { return new Promise((ok) => server.listen(port, host, () => { if (!opt.public) publicBase = `http://${host === "0.0.0.0" || !host ? "127.0.0.1" : host}:${server.address().port}`; ok(server.address().port); })); },
     setPublic(u) { publicBase = u; },
     canary,
     assist,
-    close() { tts.stop(); assist.close(); clearInterval(tickTimer); clearInterval(canaryTimer); gate.close(); relay.close(); if (store.close) store.close(); server.close(); core.close(); },
+    close() { tts.stop(); assist.close(); clearInterval(tickTimer); clearInterval(avTick); clearInterval(canaryTimer); gate.close(); relay.close(); if (store.close) store.close(); server.close(); core.close(); },
     gate, relay, tts,
     cycle,
   };

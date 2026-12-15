@@ -13,7 +13,30 @@ const zlib = require("zlib");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
 
-const DRAW_PROMPT = "把参考照片里的这个人画成一个 Q 版 3D 公仔：全身正面站立，双手自然下垂在身体两侧，头大身小（约 2.5 头身），五官、发型、发色、肤色、眼镜等特征和照片保持一致，衣服按照片里的样子简化；纯白背景，只有这一个人物，没有文字和其他物品，柔和的棚拍光，高清。";
+// 画立绘的描述：老师在捞小智里能定制（风格、衣服、发型、表情、补充说明）；只认这里列的选项，自己写的部分限长、去掉换行
+//   为了做 3D 好看：A 字站姿（胳膊离开身体，绑骨骼不粘连）、平光（贴图里不带阴影，脸不会显老显脏）、颜色明亮干净
+const STYLES = {
+  q: "Q 版 3D 公仔，头大身小（约 2.5 头身），大眼睛，圆润可爱",
+  cartoon: "3D 动画电影里的卡通人物风格，约 4 头身，比例协调，亲切自然",
+  clay: "黏土质感的 3D 小人，约 3 头身，手工捏制的柔和质感",
+  real: "写实风格的 3D 卡通人物，约 5 头身，五官更像本人",
+};
+const FACES = { smile: "温和的微笑", natural: "自然放松的表情", laugh: "开心地笑，露出牙齿" };
+const clean = (t, n) => String(t || "").replace(/[\r\n\t<>{}\[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+function drawPrompt(st = {}) {
+  const style = STYLES[st.style] || STYLES.q;
+  const cloth = clean(st.clothes, 40), hair = clean(st.hair, 30), extra = clean(st.extra, 60);
+  return [
+    `把参考照片里的这个人画成${style}。`,
+    "全身正面站立，两只胳膊向身体两侧斜下方自然张开（A 字站姿，胳膊和手不贴着身体），双脚微微分开，整个人完整出现在画面中间。",
+    `五官、脸型、${hair ? "" : "发型、发色、"}肤色、眼镜等特征和照片保持一致，${FACES[st.face] || FACES.smile}。`,
+    hair ? `发型和发色：${hair}。` : "",
+    cloth ? `衣服：${cloth}。` : "衣服按照片里的样子简化，颜色明快。",
+    extra ? `另外：${extra}。` : "",
+    "皮肤光滑细腻、气色好，颜色明亮干净；均匀柔和的正面平光，身上和脸上没有明显阴影；纯白背景，只有这一个人物，没有文字和其他物品，高清。",
+  ].filter(Boolean).join("");
+}
+const DRAW_PROMPT = drawPrompt();
 
 // 最小的 zip 解压（只认存储 / deflate 两种，够用了；不用装 unzip）
 function unzipFind(buf, test) {
@@ -36,6 +59,7 @@ function unzipFind(buf, test) {
 const TEACHER_ONLY = "云端做形象现在只给老师用：在捞小智「捞小智的形象」里用捞捞课程表的老师账号登录";
 function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, log = () => {}, limits = {}, allow = (dev) => (dev && (dev.cal || dev.role === "admin") ? null : TEACHER_ONLY) }) {
   db.exec("create table if not exists avcloud(id text primary key, device_id integer, kind text, tc_job text, status text, step text, error text, credits integer, raw text, token text, at integer, done_at integer)");
+  try { db.exec("alter table avcloud add column taken integer"); } catch (e) {}   // 老师电脑取走结果的时间（没取走的：捞小智重新打开后接着取）
   const LIM = { draw: +(limits.draw || process.env.GRID_AV_DRAW || 6), make: +(limits.make || process.env.GRID_AV_MAKE || 3) };
   const root = path.join(dir, "avcloud"); fs.mkdirSync(root, { recursive: true });
   const jd = (id) => path.join(root, id);
@@ -68,7 +92,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     if (no) return { on: false, why: no, needLogin: true };
     return { on: tc.ok(), who: dev.cal ? { name: dev.member_name, account: dev.account, role: dev.calRole || dev.role } : null, left: { draw: Math.max(0, LIM.draw - used(dev, "draw")), make: Math.max(0, LIM.make - used(dev, "make")) }, limit: LIM,
       // 哪一步现在腾讯云那边有额度（没额度的捞小智自动跳过：比如生图没开通，就直接拿照片做 3D）
-      can: { draw: quotaOk("aiart"), make: quotaOk("ai3d") } };
+      can: { draw: quotaOk("aiart"), make: quotaOk("ai3d") }, pending: pending(dev).length };
   }
   // 交一个任务：image 是 base64（jpg / png），只在任务进行时留在调度中心
   async function start(dev, b = {}, pub = "") {
@@ -91,9 +115,9 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
       let R;
       if (kind === "draw") {
         if (!pub) throw new Error("服务器不知道自己的网址（设 GRID_PUBLIC_URL）");
-        R = await tc.call("aiart", "SubmitTextToImageJob", "2022-12-29", { Prompt: DRAW_PROMPT, Images: [`${pub}/api/avatar/cloud/img/${token}`], Resolution: "1024:1024", LogoAdd: 0, Revise: 0 }).catch((e) => { throw tcErr("aiart", e); });
+        R = await tc.call("aiart", "SubmitTextToImageJob", "2022-12-29", { Prompt: drawPrompt(b.style || {}), Images: [`${pub}/api/avatar/cloud/img/${token}`], Resolution: "1024:1024", LogoAdd: 0, Revise: 0 }).catch((e) => { throw tcErr("aiart", e); });
       } else {
-        R = await tc.call("ai3d", "SubmitHunyuanTo3DProJob", "2025-05-13", { ImageBase64: img.toString("base64"), GenerateType: "Normal", Model: "3.1" }).catch((e) => { throw tcErr("ai3d", e); });
+        R = await tc.call("ai3d", "SubmitHunyuanTo3DProJob", "2025-05-13", { ImageBase64: img.toString("base64"), GenerateType: "Normal", Model: "3.1", ...(b.pbr === false ? {} : { EnablePBR: true }) }).catch((e) => { throw tcErr("ai3d", e); });
         dropInput(id);   // 做 3D 是直接把图发给腾讯的：发完就删
       }
       set(id, { tc_job: String(R.JobId), status: "run", step: kind === "draw" ? "腾讯云在画" : "腾讯云在做 3D" });
@@ -125,10 +149,28 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
       p.on("close", (c) => (c === 0 && fs.existsSync(path.join(out, "avatar.glb")) ? ok() : bad(new Error("绑骨骼没成：" + err.trim().split("\n").slice(-2).join(" ")))));
     });
   }
-  const busy = new Set();
+  const busy = new Set(), rigging = new Set();
+  // 查进度、取结果、绑骨骼：老师电脑来问的时候做，服务器自己也每隔一会儿做（捞小智关了也照样做完）
   async function job(dev, b = {}) {
     const r = row(b.id);
     if (!r || r.device_id !== dev.id) throw new Error("没有这个任务");
+    return advance(r);
+  }
+  async function tick() {
+    for (const r of db.prepare("select * from avcloud where status='run' and at>?").all(now() - 24 * 3600e3)) { try { await advance(r); } catch (e) {} }
+    // 太久没动静的（服务器重启时正在绑骨骼的那种）：算没成
+    db.prepare("update avcloud set status='fail', error='太久没做完', done_at=? where status='run' and at<?").run(now(), now() - 3 * 3600e3);
+  }
+  // 还没取走的（6 小时内、没失败的）：捞小智重新打开后接着取
+  function pending(dev) {
+    return db.prepare("select id, kind, status, step, at from avcloud where device_id=? and taken is null and status in ('run','done') and at>? order by at").all(dev.id, now() - 6 * 3600e3);
+  }
+  function took(dev, b = {}) {
+    const r = row(b.id);
+    if (!r || r.device_id !== dev.id) throw new Error("没有这个任务");
+    set(r.id, { taken: now() }); return { ok: true };
+  }
+  async function advance(r) {
     if (r.status === "run" && !busy.has(r.id)) {
       busy.add(r.id);
       try {
@@ -158,8 +200,8 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
             if (pick.PreviewImageUrl) { try { await grab(pick.PreviewImageUrl, path.join(jd(r.id), "preview.png")); } catch (e) {} }
             if (!(await rigReady())) { set(r.id, { status: "done", step: "做好了（服务器没法绑骨骼）", done_at: now() }); }
             else {
-              set(r.id, { step: "绑骨骼" });
-              rig(r.id).then(() => set(r.id, { status: "done", step: "做好了", done_at: now() }), (e) => set(r.id, { status: "fail", error: e.message, done_at: now() }));
+              set(r.id, { step: "绑骨骼" }); rigging.add(r.id);
+              rig(r.id).then(() => set(r.id, { status: "done", step: "做好了", done_at: now() }), (e) => set(r.id, { status: "fail", error: e.message, done_at: now() })).finally(() => rigging.delete(r.id));
             }
           }
         }
@@ -167,6 +209,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
       finally { busy.delete(r.id); }
     }
     const x = row(r.id), files = [];
+    if (x.status === "run" && x.step === "绑骨骼" && !busy.has(x.id) && !rigging.has(x.id)) set(x.id, { status: "fail", error: "绑骨骼的时候服务器重启了，重新做一次", done_at: now() });
     if (x.status === "done") {
       if (x.kind === "draw") { for (let k = 0; k < 4; k++) if (fs.existsSync(path.join(jd(x.id), `out${k}.png`))) files.push(`out${k}.png`); }
       else { if (fs.existsSync(path.join(jd(x.id), "out", "avatar.glb"))) files.push("avatar.glb"); else if (fs.existsSync(path.join(jd(x.id), "raw.glb"))) files.push("raw.glb"); if (fs.existsSync(path.join(jd(x.id), "preview.png"))) files.push("preview.png"); }
@@ -190,7 +233,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     const d0 = day0(), sum = (f) => rows.filter(f).length;
     return { on: tc.ok(), today: { draw: sum((x) => x.kind === "draw" && x.at >= d0), make: sum((x) => x.kind === "make" && x.at >= d0) }, credits: rows.reduce((s, x) => s + (x.credits || 0), 0), limit: LIM, recent: rows.slice(0, 50) };
   }
-  return { info, start, image, job, file, sweep, usage, rigReady, DRAW_PROMPT };
+  return { info, start, image, job, pending, took, tick, file, sweep, usage, rigReady, DRAW_PROMPT };
 }
 
-module.exports = { create, unzipFind, DRAW_PROMPT, TEACHER_ONLY };
+module.exports = { create, unzipFind, DRAW_PROMPT, drawPrompt, STYLES, TEACHER_ONLY };

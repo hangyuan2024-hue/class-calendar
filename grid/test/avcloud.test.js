@@ -132,11 +132,11 @@ const ok = (m) => console.log("✓ " + m);
     let ci = await HC.showAvatarCloud(); assert.ok(ci.on && ci.left.make === 3, JSON.stringify(ci));
     await assert.rejects(HC.showAvatarAuto({ cloud: true, consent: { ok: true } }), /授权/, "要勾云端那一条");
     q3 = 0; qi = 0; zipMode = false;
-    const r = await HC.showAvatarAuto({ cloud: true, consent: { ok: true, cloud: true }, newPhoto: true, voice: "speaker-zhao" });
+    const r = await HC.showAvatarAuto({ cloud: true, pick: false, consent: { ok: true, cloud: true }, newPhoto: true, voice: "speaker-zhao" });
     assert.ok(r.use === "3d" && r.added && r.lib.length === 1 && r.cands.length === 1 && r.lib[0].voice === "speaker-zhao" && applied.includes("speaker-zhao"), JSON.stringify(r).slice(0, 300));
     if (pyOk) assert.ok(/"joints"/.test(Buffer.from(await HC.showAvatarModel(), "base64").toString("utf8", 0, 4000)), "换上的是绑好骨骼的");
     // 不满意：再画一张、用它再做
-    qi = 0; const u2 = await HC.showAvatarCloudDraw(); assert.equal(u2.length, 2);
+    qi = 0; const u2 = await HC.showAvatarCloudDraw({ n: 1 }); assert.equal(u2.length, 2);
     ci = await HC.showAvatarCloud(); assert.equal(ci.left.draw, 4); assert.ok(ci.can && ci.can.draw && ci.can.make);
     // 混元生图没额度（它没有免费额度）：说清楚是哪个产品；一键做跳过画立绘，直接拿照片做 3D
     artNo = true; q3 = 0;
@@ -153,7 +153,45 @@ const ok = (m) => console.log("✓ " + m);
     const s0 = await CAL.signIn("Zhao", "pw-zhao-123", { urls: [FB], anon: "anon-key" }); assert.equal(s0.access_token, "h.t-zhao.s");
     await assert.rejects(CAL.signIn("zhao", "wrong", { urls: [FB], anon: "anon-key" }), /账号或密码不对/);
     await assert.rejects(CAL.signIn("赵", "x", { urls: [FB] }), /小写字母/);
-    ok("捞小智一键做（云端）：要勾云端授权；选照片 → 云端画立绘 → 云端做 3D、绑骨骼 → 下载换上、配好声音；能再画一张；没加入捞捞说清楚");
+    // 捞小智中途关了：服务器自己接着做完（查腾讯云、取结果、绑骨骼）；下次打开自动取回来换上，不重做、不再扣次数
+    {
+      q3 = 0; qi = 0;
+      const img = png.toString("base64");
+      const mk = await B("/api/avatar/cloud/start", { kind: "make", consent: true, image: img });
+      const dr = await B("/api/avatar/cloud/start", { kind: "draw", consent: true, image: jpg.toString("base64") });
+      let pend = await B("/api/avatar/cloud/pending"); assert.equal(pend.length, 2);
+      for (let k = 0; k < 240; k++) { await app.avcloud.tick(); const st = pend.map((p) => app.core.db.prepare("select status from avcloud where id=?").get(p.id).status); if (st.every((x) => x === "done")) break; await new Promise((r) => setTimeout(r, 300)); }
+      assert.ok(pend.every((p) => app.core.db.prepare("select status from avcloud where id=?").get(p.id).status === "done"), "捞小智关着，服务器自己做完了：" + JSON.stringify(pend.map((p) => app.core.db.prepare("select status, step, error from avcloud where id=?").get(p.id))));
+      const startsBefore = seen.filter((x) => /^Submit/.test(x.act)).length;
+      const lib0 = (await HC.showAvatar()).lib.length, c0n = (await HC.showAvatarCands() || []).length;
+      // 重新打开：新的 AV 实例（同一个文件夹）
+      const C2 = AV.create({ base: () => bd, cloudReady: () => true, cloudApi: B, cloudGet: apiGet, pollMs: 200, shrink: (b) => b, voices: () => [], applyVoice: async () => ({}),
+        ai3dMod: { inspect: () => (pyOk ? { ok: false } : { ok: true, hy: bd, python: "py" }) },
+        ai3dFactory: () => ({ state: () => ({ busy: false }), cancel: () => true, run: async (rt, args) => { const out = args[args.indexOf("--out") + 1]; fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, "avatar.glb"), Buffer.concat([Buffer.from("glTF"), Buffer.alloc(100)])); return { done: true }; } }) });
+      const H2 = AV.handlers(C2, () => {});
+      ci = await H2.showAvatarCloud(); assert.equal(ci.pending, 2, "打开时知道有 2 个没取回来");
+      const rr = await H2.showAvatarCloudResume();
+      assert.ok(rr && rr.resumed === 2 && rr.added && rr.lib.length === lib0 + 1 && rr.cands.length === c0n + 1, JSON.stringify(rr).slice(0, 300));
+      assert.equal(seen.filter((x) => /^Submit/.test(x.act)).length, startsBefore, "没有重新交给腾讯云");
+      pend = await B("/api/avatar/cloud/pending"); assert.equal(pend.length, 0, "取走了就不再列出来");
+      assert.equal(await H2.showAvatarCloudResume(), null, "没有要取的");
+    }
+    // 定制：风格、衣服、补充说明进画立绘的描述（自己写的去掉换行、限长）；默认先画 2 张让老师挑，不直接做 3D；做 3D 默认开 PBR 材质
+    {
+      const st = await HC.showAvatarStyle({ style: "cartoon", face: "laugh", clothes: "白衬衫\n藏青色西装外套", extra: "x".repeat(200), n: 2 });
+      assert.ok(st.style === "cartoon" && st.pick === true && st.pbr === true && !/\n/.test(st.clothes) && st.extra.length === 60, JSON.stringify(st));
+      assert.equal((await HC.showAvatarStyle()).face, "laugh", "存下来了");
+      const lib0 = (await HC.showAvatar()).lib.length, n0 = seen.filter((x) => x.act === "SubmitTextToImageJob").length, m0 = seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").length;
+      qi = 0;
+      const rp = await HC.showAvatarAuto({ cloud: true, consent: { ok: true, cloud: true }, newPhoto: true });
+      assert.ok(rp.needPick && rp.lib.length === lib0, "先让老师挑，不直接做 3D：" + JSON.stringify(rp).slice(0, 200));
+      const subs = seen.filter((x) => x.act === "SubmitTextToImageJob").slice(n0);
+      assert.equal(subs.length, 2, "画了 2 张"); assert.equal(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").length, m0);
+      assert.ok(/3D 动画电影/.test(subs[0].b.Prompt) && /开心地笑/.test(subs[0].b.Prompt) && /白衬衫 藏青色西装外套/.test(subs[0].b.Prompt) && /A 字站姿/.test(subs[0].b.Prompt), subs[0].b.Prompt);
+      assert.ok(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").every((x) => x.b.EnablePBR === true && x.b.Model === "3.1"), "做 3D 开 PBR 材质");
+      await HC.showAvatarStyle({ ...st, extra: "" });
+    }
+    ok("捞小智一键做（云端）：中途关了服务器自己做完、下次打开自动取回来；要勾云端授权；选照片 → 云端画立绘 → 云端做 3D、绑骨骼 → 下载换上、配好声音；能再画一张；没加入捞捞说清楚");
   }
   // 没配密钥：说清楚
   const ac2 = AC.create({ db: new (require("node:sqlite").DatabaseSync)(":memory:"), dir: st, tc: TC.create({ id: "", key: "" }) });

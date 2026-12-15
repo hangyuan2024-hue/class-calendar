@@ -11,6 +11,7 @@
   const msgOf = (e) => String((e && e.message) || e).replace(/^Error invoking remote method '\w+': (Error: )?/, "");
   const toast = (t, err) => { const el = $("#toast"); if (!el) return; el.textContent = t; el.className = "toast" + (err ? " err" : ""); el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), err ? 6000 : 2800); };
   let A = null, busy = false, V = null;
+  let flushStyle = async () => {};   // 定制形象：点做之前先把刚改的存下
   const changed = () => window.dispatchEvent(new CustomEvent("lg-avatar"));
   function paint() {
     if (!A) return;
@@ -205,15 +206,17 @@
   $("#avDraw").onclick = run(() => call("showAvatarStylize", { n: 3 }), (urls) => showCands(urls || []));
   // 一键做：授权 → 选照片 → 装引擎（第一次）→ 立绘 → 3D → 换上，用上面选的声音
   if ($("#avCloudAuto")) {
-    const done3d = (r) => { if (!r) return; toast("3D 小人做好了，已经换上"); if (r.cands && r.cands.length) showCands(r.cands); if (r.notes && r.notes.length) $("#avMsg").textContent = r.notes.join("；"); changed(); voiceChanged(); askName(r.added); };
+    const done3d = (r) => { if (!r) return;
+      if (r.needPick) { if (r.cands && r.cands.length) showCands(r.cands); toast("立绘画好了：点一张选它，再点「用这张立绘做 3D」"); $("#avMsg").textContent = "不满意：改改上面的定制，点「再画立绘」"; return; } toast("3D 小人做好了，已经换上"); if (r.cands && r.cands.length) showCands(r.cands); if (r.notes && r.notes.length) $("#avMsg").textContent = r.notes.join("；"); changed(); voiceChanged(); askName(r.added); };
     $("#avCloudAuto").onclick = run(async () => {
       if (!$("#avCloudConsent").checked) throw new Error("要先勾选上面的授权（照片会上传到云端处理）");
+      await flushStyle();
       const v = cloudVoice();
       return call("showAvatarAuto", { cloud: true, consent: { ok: true, cloud: true }, newPhoto: true, ...(v ? { voice: v } : {}) });
     }, done3d);
     const needConsent = () => { if (!$("#avCloudConsent").checked && !(A.consent && A.consent.cloud)) throw new Error("要先勾选上面的授权（图片会上传到云端处理）"); return { consent: { ok: true, cloud: true } }; };
-    $("#avCloudRedraw").onclick = run(() => call("showAvatarCloudDraw", needConsent()), (u) => { if (u && u.length) { showCands(u); toast("又画了一张：点一张选它，再点「用这张立绘做 3D」"); } });
-    $("#avCloudMake").onclick = run(() => { const v = cloudVoice(); return call("showAvatarCloudBuild", { ...needConsent(), ...(v ? { voice: v } : {}) }); }, done3d);
+    $("#avCloudRedraw").onclick = run(async () => { const c = needConsent(); await flushStyle(); return call("showAvatarCloudDraw", c); }, (u) => { if (u && u.length) { showCands(u); toast("又画了一张：点一张选它，再点「用这张立绘做 3D」"); } });
+    $("#avCloudMake").onclick = run(async () => { const c = needConsent(); await flushStyle(); const v = cloudVoice(); return call("showAvatarCloudBuild", { ...c, ...(v ? { voice: v } : {}) }); }, done3d);
   }
   if ($("#avAuto")) $("#avAuto").onclick = run(async () => {
     if (!$("#avConsent").checked) throw new Error("要先勾选上面的授权");
@@ -272,6 +275,30 @@
     }
   }
   window.lg.on("show", (e) => { if (e && e.type === "avatar") { $("#avMsg").textContent = e.text + (e.p != null ? `（${Math.round(e.p * 100)}%）` : ""); } });
-  window.addEventListener("lg-account", () => refresh());   // 左下角「账号」里登录 / 退出了
-  refresh(); call("showAvatarCands").then((u) => { if (u && u.length) showCands(u); }).catch(() => {});
+  // 定制形象：改了就存（存在这台电脑上，下次接着用）
+  if ($("#avStyleBox")) {
+    const F = { style: "#avStStyle", face: "#avStFace", clothes: "#avStClothes", hair: "#avStHair", extra: "#avStExtra", n: "#avStN" };
+    const fill = (st) => { if (!st) return; for (const k in F) $(F[k]).value = st[k] == null ? "" : String(st[k]); $("#avStPick").checked = st.pick !== false; $("#avStPbr").checked = st.pbr !== false; };
+    const read = () => { const o = {}; for (const k in F) o[k] = $(F[k]).value; o.n = +o.n; o.pick = $("#avStPick").checked; o.pbr = $("#avStPbr").checked; return o; };
+    let tSave = 0;
+    flushStyle = async () => { clearTimeout(tSave); try { await call("showAvatarStyle", read()); } catch (e) {} };
+    const saveSt = () => { clearTimeout(tSave); tSave = setTimeout(() => call("showAvatarStyle", read()).catch(() => {}), 300); };
+    $("#avStyleBox").addEventListener("change", saveSt); $("#avStyleBox").addEventListener("input", saveSt);
+    call("showAvatarStyle").then(fill).catch(() => {});
+  }
+  // 上次交给云端、捞小智关掉前没取回来的：打开以后自动接着取（服务器那边已经接着做了），不用重做、不再扣次数
+  let resumed = false;
+  async function resumeCloud() {
+    if (resumed || busy || !CI || !CI.on || !(CI.pending > 0)) return;
+    resumed = true;
+    toast("上次云端做的形象还没取回来：接着取");
+    await run(() => call("showAvatarCloudResume"), (r) => {
+      if (!r) return;
+      if (r.cands && r.cands.length) showCands(r.cands);
+      if (r.added) { toast("上次云端做的 3D 小人取回来了，已经换上"); changed(); voiceChanged(); askName(r.added); }
+      else toast("上次画的立绘取回来了：点一张选它，再点「用这张立绘做 3D」");
+    })();
+  }
+  window.addEventListener("lg-account", () => { resumed = false; refresh().then(resumeCloud); });   // 左下角「账号」里登录 / 退出了
+  refresh().then(resumeCloud); call("showAvatarCands").then((u) => { if (u && u.length) showCands(u); }).catch(() => {});
 })();
