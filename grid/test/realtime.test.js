@@ -42,7 +42,7 @@ const ok = (m) => console.log("✓ " + m);
     const sent = [], bars = [], inputs = [], sentLLM = [];
     const driver = { input: async (ev) => { inputs.push(ev); return { sent: ev.length, failed: 0 }; } };
     let t = 1000;
-    const RT = require("../app/realtime").create({ asr, driver, send: async (x) => sentLLM.push(x), bar: (s) => bars.push(s), emit: (e) => sent.push(e), now: () => t, stable: 300 });
+    const RT = require("../app/realtime").create({ asr, driver, send: async (x) => sentLLM.push(x.split("\n\n（")[0]), bar: (s) => bars.push(s), emit: (e) => sent.push(e), now: () => t, stable: 300 });
     await assert.rejects(RT.start({}), /同意/);
     await RT.start({ consent: true });
     assert.ok(RT.on && bars.length && bars[bars.length - 1].on, "字幕条出来了");
@@ -97,6 +97,29 @@ const ok = (m) => console.log("✓ " + m);
     ok("直接用手：「点发送」不经过大模型直接找、直接点；找不到说清楚；随机点名（不连着点同一个）；计时两分钟每秒倒数、到点提醒；小精灵跟着声音动");
     RT.stop("测试"); assert.ok(!RT.on && bars[bars.length - 1] === null && sent.some((e) => e.type === "rt" && e.on === false), "关了：字幕条收起，界面收到");
     ok("实时模式：句尾命令稳住就按（PageDown）、跳页按数字加回车、音量 3 下、先暂停再把剩下的话交给大脑、关窗口要说「确定」（5 秒没说就取消）、方向键边说边按；没同意不开；关了字幕条收起");
+  }
+  // 2.5 第三期：大脑在做事时显示做到哪一步、做完念一句、「算了」「停」打断它、带上现在用的软件、开的时候先把眼睛睁开
+  {
+    let cb, t = 0, warmed = 0; const bars = [], said = [], sent = [], aborted = [];
+    let release; const gate = new Promise((r) => (release = r));
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async () => {} },
+      send: async (x) => { sent.push(x); RT.onShow({ type: "tool", stage: "start", say: "打开浏览器" }); await gate; RT.onShow({ type: "delta", text: "**好了**，已经打开浏览器。还有别的吗" }); },
+      abort: () => aborted.push(1), speak: async (x) => said.push(x), warm: async () => { warmed++; }, front: async () => ({ app: "PowerPoint", title: "第三课.pptx" }),
+      bar: (x) => bars.push(x), now: () => t, stable: 0 });
+    await RT.start({ consent: true }); await new Promise((r) => setTimeout(r, 10));
+    assert.equal(warmed, 1, "开的时候眼睛先睁开");
+    const p = cb({ text: "帮我把这一页做成思维导图", final: true });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(/口语/.test(sent[0]) && /PowerPoint · 第三课/.test(sent[0]), "带上现在用的软件：" + sent[0]);
+    let b = bars[bars.length - 1]; assert.ok(b.thinking && b.step === "打开浏览器", JSON.stringify(b));
+    await cb({ text: "算了", final: true }); assert.equal(aborted.length, 1, "说「算了」打断");
+    await cb({ text: "停", final: true }); assert.equal(aborted.length, 2, "大脑在做事时「停」是叫它停，不是按暂停键");
+    release(); await p; await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(said, ["好了，已经打开浏览器。"], "做完念第一句（去掉 markdown）");
+    b = bars[bars.length - 1]; assert.ok(!b.thinking && !b.step);
+    await cb({ text: "算了", final: true }); assert.equal(aborted.length, 2, "没在做事时「算了」什么也不做");
+    RT.stop();
+    ok("第三期：小精灵上显示大脑做到哪一步、做完念一句结果、「算了」「停」打断、带上现在用的软件、开的时候先睁眼");
   }
   // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
   {

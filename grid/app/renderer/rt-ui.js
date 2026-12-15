@@ -58,5 +58,9 @@
     if (e.type === "rt" && e.on === false) { micOff(); paint(false); if (e.why) toast("实时模式关了：" + e.why); }
     else if (e.type === "rt-prep" && e.text) toast(e.text + (e.pct != null && !e.done ? "" : ""));
     else if (e.type === "rt-toggle") (mic.on ? stop() : start(false));
+    // 大脑做完了：把结果念一句（和麦克风在同一个页面放，回声消除能把它从麦克风里去掉，不会自己听到自己）
+    else if (e.type === "rt-say" && e.wav && mic.on) {
+      try { const b = atob(e.wav), u8 = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i); const url = URL.createObjectURL(new Blob([u8], { type: "audio/wav" })), au = new Audio(url); au.onended = () => URL.revokeObjectURL(url); au.play().catch(() => {}); } catch (x) {}
+    }
   });
 })();

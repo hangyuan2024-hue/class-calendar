@@ -757,12 +757,13 @@ function createService(o) {
   H.side = async () => sideInfo();
   H.useXiaozhi = async (why) => toXiaozhi(why || "你打开了捞小智");
   H.uiMode = async (m) => { uiMode = m === "grid" ? "grid" : "chat"; return uiMode === "chat" ? toXiaozhi("你切到了捞小智") : sideInfo(); };
+  let rtInst = null;   // 实时模式（下面 rt() 建）：大脑那边的进度也要告诉它
   const show = (o.showFactory || require("./show").create)({
     dir: () => path.join(work(), "show"), server: () => cfg.server, token: () => cfg.token,
       // 捞捞内置 DeepSeek：加入了捞捞算力用这台电脑的身份；没加入、登录了课程表老师账号用课程表账号
       llmServer: () => (cfg.token ? cfg.server : cfg.cal && cfg.cal.token ? cfg.cal.server : ""), llmToken: () => cfg.token || (cfg.cal && cfg.cal.token) || "",
       // 捞捞内置 DeepSeek 先走 HTTPS 域名（443 端口哪儿都通、口令加密）；不通再走调度中心的地址（http://IP:8787，有的网络连不上这个端口）
-      llmHttps: () => "https://dl.laolaokechengbiao.cn", llm, eyesLlm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
+      llmHttps: () => "https://dl.laolaokechengbiao.cn", llm, eyesLlm, log: (m) => L(m, "info", "展示"), send: (e) => { send("show", e); if (rtInst && rtInst.on) { try { rtInst.onShow(e); } catch (x) {} } },
     pcDriver: o.pcDriver, documents: o.documents,
     // 控制大屏：设置里关掉了就当没有
     dash: o.dash ? { flow: (e) => { if (cfg.dash !== false) o.dash.flow(e); }, lend: (on, ms) => o.dash.lend(on, ms), agent: (e) => o.dash.agent(e), isOpen: () => o.dash.isOpen() } : null,
@@ -781,10 +782,10 @@ function createService(o) {
     used: () => !!cfg.showUsed,
     llmName: async () => { const hit = (await llmMirror.model("llmMain"))[0]; return hit && hit.name; },
     gsvEnsure: (say) => gsv.ensure((m) => say(m)), base: () => base(), vram: () => (lastProbe && lastProbe.caps && lastProbe.caps.vram) || 0, ...(o.showOpt || {}) });
-  let rtInst = null;
   const rt = () => rtInst || (rtInst = (o.realtimeFactory || require("./realtime").create)({
     asr: o.rtAsr || require("./rtasr").create({ base: () => base(), mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "实时") }),
-    driver: o.pcDriver, send: (t) => show.send(t, [], {}), pcDo: (n, a) => show.pcDo(n, a),
+    driver: o.pcDriver, send: (t) => show.send(t, [], {}), pcDo: (n, a) => show.pcDo(n, a), warm: () => show.pcWarm(), front: () => show.pcFront(),
+    abort: () => show.stop("老师说不用了"), speak: async (t) => { try { const r = await show.speak(String(t).slice(0, 300), { force: true }); if (r && r.wav) send("show", { type: "rt-say", wav: r.wav }); } catch (e) {} },
     roster: () => (Array.isArray(cfg.rtRoster) ? cfg.rtRoster : []),
     // 小精灵：跟着鼠标的小球 + 胶囊（rtorb.js）
     bar: o.rtBar !== undefined ? o.rtBar : (() => { try { return require("./rtorb").orb; } catch (e) { return null; } })(),

@@ -17,6 +17,8 @@ function create(o) {
   let on = false, s = null, timer = null, risky = null, hist = [], heard = "", busyLLM = false, startedAt = 0;
   // 上课的技能：计时（小精灵上倒数、外圈进度）、随机点名（不连着点到最近点过的）
   let clock = null, call = null, picked = [], lvAt = 0;
+  // 大脑在做的那件事：做到哪一步了（小精灵上显示）、它说了什么（做完念出来）
+  let step = "", answer = "", heardBusy = "";
   const stats = { utt: 0, acts: 0, llm: 0, lat: [] };
   const emit = (ev) => { try { o.emit && o.emit(ev); } catch (e) {} };
   // 字幕条：听到的、做了的（最近 3 条）
@@ -25,7 +27,7 @@ function create(o) {
     const t = now();
     if (call && t > call.until) call = null;
     const timerSt = clock ? { left: Math.max(0, Math.ceil((clock.end - t) / 1000)), total: clock.total, rang: !!clock.rang } : null;
-    const st = { on: true, heard, done: hist.slice(-3), risky: risky ? risky.say : null, thinking: busyLLM, ...(timerSt ? { timer: timerSt } : {}), ...(call ? { call: call.text } : {}) };
+    const st = { on: true, heard, done: hist.slice(-3), risky: risky ? risky.say : null, thinking: busyLLM, ...(busyLLM && step ? { step } : {}), ...(timerSt ? { timer: timerSt } : {}), ...(call ? { call: call.text } : {}) };
     try { o.bar && o.bar(st); } catch (e) {}
     emit({ type: "rt", ...st });
   }
@@ -62,6 +64,7 @@ function create(o) {
   function skill(a) {
     if (a.name === "timer") { clock = { end: now() + a.sec * 1000, total: a.sec, rang: false }; return; }
     if (a.name === "timerStop") { clock = null; return; }
+    if (a.name === "abort") { if (busyLLM && o.abort) { try { o.abort(); } catch (e) {} } return; }
     if (a.name === "rollcall") {
       let names = []; try { names = (o.roster && o.roster()) || []; } catch (e) {}
       const pool = names.length ? names.slice() : Array.from({ length: Math.max(2, +(o.seats && o.seats()) || 40) }, (_, i) => `${i + 1} 号`);
@@ -76,6 +79,8 @@ function create(o) {
       if (a.risky) { risky = { a, at: now(), say: `${a.say}？说「确定」` }; caption(); continue; }
       // 等着确认的危险操作：说了「确定」（反射成 enter）就做那个危险操作，不按回车
       if (risky && a.kind === "keys" && a.combo === "enter" && now() - risky.at < 5000) { const x = risky.a; risky = null; try { await run(x, heardAt); note("✓ " + x.say); } catch (e) { note("✗ " + e.message, "err"); } continue; }
+      // 大脑正在做事时说「停 / 停下 / 等一下」：是叫它停，不是按暂停键
+      if (busyLLM && a.kind === "media" && a.action === "play_pause" && /^(?:请|你|捞小智|小智)*(?:停|停下|停止|等一下|等等|先停)/.test(heardBusy)) { try { o.abort && o.abort(); } catch (e) {} note("■ 停下了"); continue; }
       try { await run(a, heardAt); note("✓ " + a.say); } catch (e) { note("✗ " + a.say + "：" + e.message, "err"); }
     }
   }
@@ -86,7 +91,7 @@ function create(o) {
   async function onText(m) {
     if (!on) return;
     if (!firstAt) firstAt = now();
-    heard = m.text;
+    heard = m.text; heardBusy = String(m.text || "").replace(/\s+/g, "");
     const r = s.feed(m.text, !!m.final, now());
     caption();
     const mine = r.acts.length ? enqueue(r.acts, firstAt) : q;
@@ -94,12 +99,22 @@ function create(o) {
       stats.utt++; firstAt = 0;
       const rest = String(r.rest || "").trim();
       heard = ""; caption();
+      // 大脑在做事时单说一个「停」「等等」：叫它停下
+      if (busyLLM && /^(?:请|你|捞小智|小智)*(?:停|停停|停下|停止|等等|等一下|别动|住手)[吧啊了]*$/.test(rest.replace(/[\s。，,.!！]/g, ""))) { try { o.abort && o.abort(); } catch (e) {} note("■ 停下了"); return; }
       if (rest && rest.replace(/[\s啊嗯呃哦。，,.]/g, "").length >= 2) {
         stats.llm++;
         await mine;   // 这句里认得的先做完，再交给大脑
-        busyLLM = true; note("→ 交给捞小智：" + rest.slice(0, 30), "llm");
-        try { await o.send(rest); } catch (e) { note("✗ " + (e.message || e), "err"); }
-        finally { busyLLM = false; caption(); }
+        busyLLM = true; step = ""; answer = ""; note("→ 交给捞小智：" + rest.slice(0, 30), "llm");
+        // 带上现在在用哪个软件（老师说「这个」「这页」指的是哪儿），说明是语音说的（口语、可能有听错的字）
+        let ctx = ""; try { const f = o.front ? await o.front() : null; if (f && (f.app || f.title)) ctx = `（老师现在用着：${[f.app, f.title].filter(Boolean).join(" · ").slice(0, 80)}）`; } catch (e) {}
+        try { await o.send(`${rest}\n\n（这是老师在实时模式里用语音说的：口语，可能有听错的字，照意思办；做完用一两句话说结果）${ctx}`); }
+        catch (e) { note("✗ " + (e.message || e), "err"); }
+        finally {
+          busyLLM = false; step = "";
+          const say = String(answer || "").replace(/[#*`>_\[\]]/g, "").replace(/\s+/g, " ").trim();
+          if (say) { note("💬 " + say.slice(0, 40), "llm"); if (o.speak && on) { const first = (say.match(/^.{4,80}?[。！？!?]/) || [say.slice(0, 80)])[0]; o.speak(first).catch(() => {}); } }
+          caption();
+        }
         return;
       }
     }
@@ -127,6 +142,7 @@ function create(o) {
         if (call && now() > call.until) { call = null; caption(); } if (risky && now() - risky.at > 5000) { risky = null; caption(); } }, 60);
       timer.unref && timer.unref();
       note("实时模式开了：说「下一页」「暂停」「回桌面」试试", "tip");
+      if (o.warm) Promise.resolve().then(() => o.warm()).catch(() => {});   // 眼睛先睁开：之后「点发送」不用现截现认
       return this.state();
     },
     stop(why) {
@@ -143,6 +159,13 @@ function create(o) {
       o.asr.feed(f32);
       // 小精灵跟着声音动：大约 15 次一秒
       if (o.level && now() - lvAt > 66) { lvAt = now(); let e = 0; for (let i = 0; i < f32.length; i++) e += f32[i] * f32[i]; try { o.level(Math.min(1, Math.sqrt(e / Math.max(1, f32.length)) * 6)); } catch (x) {} }
+    },
+    // 大脑那边的事件（show 发给界面的那些）：做到哪一步、说了什么
+    onShow(e) {
+      if (!on || !e || !busyLLM) return;
+      if (e.type === "tool" && e.stage === "start" && e.say) { step = String(e.say).slice(0, 30); caption(); }
+      else if (e.type === "note" && e.text && /正在想/.test(e.text)) { step = "在想"; caption(); }
+      else if (e.type === "delta" && e.text) answer += e.text;
     },
     // 测试 / 打字：直接当成听写出来的字
     text: (t, final) => onText({ text: t, final }),

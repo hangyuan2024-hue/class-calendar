@@ -965,6 +965,10 @@ function create(o) {
     blenderPreview: async (view) => { if (view) blPvView = view; const p = await blender().preview(blPvView); return p; },
     // 安全：确认框的回答、每一类「每次问 / 始终允许 / 不允许」
     // 实时模式直接用手（不经过大模型）：「点发送」「打开计算器」「打字……」——和大模型用的是同一套工具、同一个「先问老师」
+    // 实时模式开着：眼睛先睁开（世界之眼一直看着屏幕），「点发送」时不用现截现认
+    pcWarm: async () => { try { await pc().screenText({}); } catch (e) {} return true; },
+    // 现在最前面的窗口（实时模式交给大脑时带上：老师说「这个」「这页」指的是哪儿）
+    pcFront: async () => { try { const D = o.pcDriver; if (!D || !D.windows) return null; const w = (await D.windows()).find((x) => x.active); return w ? { app: w.app || "", title: w.title || "" } : null; } catch (e) { return null; } },
     pcDo: async (name, args) => {
       const T = pc().tools({ permit: permit(), auto: false }), t = T.find((x) => x.name === name);
       if (!t) throw new Error("这台电脑上用不了：" + name);

@@ -71,7 +71,7 @@
       if (st.timer.left <= 0 && !st.timer.rang) { beep(880, 300); setTimeout(() => beep(660, 400), 350); }
     }
     else if (st.heard) t.textContent = st.heard;
-    else if (st.thinking) { body.classList.add("think"); t.innerHTML = '捞小智在做<span class="dots"><i></i><i></i><i></i></span>'; }
+    else if (st.thinking) { body.classList.add("think"); t.innerHTML = ""; t.append(document.createTextNode(st.step ? "正在" + (/^(在|正在)/.test(st.step) ? st.step.replace(/^正?在/, "") : st.step) : "捞小智在做")); const d = document.createElement("span"); d.className = "dots"; d.innerHTML = "<i></i><i></i><i></i>"; t.append(d); }
     else { t.className = "t idle"; t.textContent = "在听"; }
     // 刚做了的：右边一个小字、小球弹一下
     if (last && last.t !== lastDone) {

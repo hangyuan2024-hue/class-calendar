@@ -35,6 +35,8 @@ const RULES = [
   { re: R("随机点名|点个名|点一个名|点名|抽(?:一)?个(?:同学|人)|抽人|随机抽(?:一)?个"), act: () => ({ kind: "skill", name: "rollcall" }), say: () => "随机点名" },
   { re: R(`(?:计时|倒计时|定时)${NUM}(分钟|分|秒钟|秒)|${NUM}(分钟|分|秒钟|秒)(?:的)?(?:倒计时|计时)`), act: (m) => { const n = cnNum(m[1] || m[3]), u = m[2] || m[4]; const sec = /秒/.test(u) ? n : n * 60; return sec > 0 && sec <= 3 * 3600 ? { kind: "skill", name: "timer", sec } : null; }, say: (a) => (a.sec >= 60 && a.sec % 60 === 0 ? `计时 ${a.sec / 60} 分钟` : `计时 ${a.sec} 秒`) },
   { re: R("停止计时|取消计时|不计时了|计时结束|关掉计时"), act: () => ({ kind: "skill", name: "timerStop" }), say: () => "停止计时" },
+  // 打断：捞小智正在做的那件事不要了（没在做就当没说）
+  { re: R("算了|不用了|别做了|不要做了|取消任务|停下来别做了|不对不对|搞错了"), act: () => ({ kind: "skill", name: "abort" }), say: () => "不做了" },
   // 直接用手（说完再做）：点什么、打开什么、打什么字——不经过大模型，捞小智的眼睛（本机认字 + 控件）找到就点
   { final: true, re: R("(?:点击|点一下|单击|双击|点)(?:一下)?(?:那个|这个|上面的|下面的|右边的|左边的)?([^\\s，。,]{1,24})"),
     act: (m) => { const w = cut(m[1]); return w.length >= 1 && !/^(名|个名|头|赞)$/.test(w) ? { kind: "tool", name: "pc_find", args: { what: w, ...(/^双击/.test(m[0].replace(new RegExp("^" + FILL), "")) ? { double: true } : {}) } } : null; }, say: (a) => `点「${a.args.what}」` },
