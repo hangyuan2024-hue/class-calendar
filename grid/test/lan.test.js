@@ -15,7 +15,9 @@ process.env.LG_ADMIN_HOME = path.join(tmp, "admin");
 const Tools = require("../tools/grid");
 const ok = (m) => console.log("✓", m);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (f, ms, what) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("等太久了：" + what); await sleep(50); } };
+// Windows 上的 CI 机器起 Python、开端口慢得多：等的时间放宽到 3 倍（本机几秒就过）
+const SLOW = process.platform === "win32" ? 3 : 1;
+const until = async (f, ms0, what) => { const ms = ms0 * SLOW; const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("等太久了：" + what); await sleep(50); } };
 
 (async () => {
   // 假的 rpc-server：开个端口就行（真的是 llama.cpp 自带的，把显卡借给主机）
