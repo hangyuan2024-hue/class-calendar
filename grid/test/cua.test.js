@@ -76,5 +76,36 @@ const ok = (m) => console.log("✓ " + m);
   await assert.rejects(none.run("打开微信"), (e) => e.noModel === true);
   ok("说「停」马上停；看图模型用不了时报出来（实时模式就交回大脑）");
 
+  // 7. 专门模型的说法：阿里 GUI-Plus（<tool_call> + 1000x1000）、豆包 UI-TARS（Thought / Action）
+  let q = CUA.parseQwen('Action: 点击搜索框\n<tool_call>\n{"name": "computer_use", "arguments": {"action": "left_click", "coordinate": [500, 65]}}\n</tool_call>');
+  assert.equal(q.act, "click"); assert.deepEqual(q.pt, { x: 0.5, y: 0.065 }); assert.equal(q.think, "点击搜索框");
+  q = CUA.parseQwen('Action: 输入\n<tool_call>{"name":"computer_use","arguments":{"action":"type","text":"光合作用\\n"}}</tool_call>'); assert.ok(q.act === "type" && q.text === "光合作用" && q.enter);
+  q = CUA.parseQwen('Action: 复制\n<tool_call>{"name":"computer_use","arguments":{"action":"key","keys":["ctrl","c"]}}</tool_call>'); assert.equal(q.keys, "ctrl+c");
+  q = CUA.parseQwen('Action: 完成\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>'); assert.equal(q.act, "done");
+  q = CUA.parseQwen('Action: 发送前问一下\n<tool_call>{"name":"computer_use","arguments":{"action":"interact","text":"发给王老师"}}</tool_call>'); assert.ok(q.act === "confirm" && q.say === "发给王老师");
+  let u2 = CUA.parseTars("Thought: 先点地址栏。\nAction: click(start_box='<|box_start|>(312,45)<|box_end|>')"); assert.ok(u2.act === "click" && Math.abs(u2.pt.x - 0.312) < 1e-9 && u2.think === "先点地址栏。");
+  u2 = CUA.parseTars("Thought: 打字\nAction: type(content='bilibili.com\\n')"); assert.ok(u2.act === "type" && u2.text === "bilibili.com" && u2.enter);
+  u2 = CUA.parseTars("Thought: x\nAction: hotkey(key='ctrl l')"); assert.equal(u2.keys, "ctrl+l");
+  u2 = CUA.parseTars("Thought: 好了\nAction: finished(content='已经打开B站')"); assert.ok(u2.act === "done" && u2.say === "已经打开B站");
+  u2 = CUA.parseTars("Thought: 需要扫码登录\nAction: call_user()"); assert.equal(u2.act, "fail");
+  u2 = CUA.parseTars("Thought: 要发送消息了，先问老师\nAction: call_user()"); assert.equal(u2.act, "confirm");
+  ok("专门模型的说法都认得：GUI-Plus 的 <tool_call>（点、打字带回车、按键、完成、先问）、UI-TARS 的 Thought/Action（点、打字、热键、完成、要人帮忙）");
+
+  // 8. 用专门模型：不画框、点的落在本机认出的按钮里就对准正中；点「发送」本机先问老师；第一个用不了换下一个
+  {
+    screen = 0; const ins = [], cf = [], used = [];
+    const view2 = () => ({ screen: { w: 1920, h: 1080 }, entities: [{ id: 9, kind: "control", box: { x: 1700, y: 1000, w: 120, h: 40 }, text: { value: "发送" } }] });
+    const say = ['Action: 点发送\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[900,940]}}</tool_call>',
+      'Action: 完成\n<tool_call>{"name":"computer_use","arguments":{"action":"answer","text":"发好了"}}</tool_call>'];
+    const C2 = CUA.create({ raster: R, grab: async () => shot(), view: view2, sleep: async () => {}, backends: async () => [{ model: "doubao-x", protocol: "tars" }, { model: "gui-plus", protocol: "qwen" }],
+      input: async (ev) => { ins.push(ev); screen++; return { sent: 1 }; }, keyEvents: () => [],
+      ask: async (m, model) => { used.push(model); if (model === "doubao-x") throw new Error("没开通"); assert.ok(/1000x1000/.test(m[0].content)); return say.shift(); } });
+    const r = await C2.run("把这句话发出去", { confirm: async (w) => { cf.push(w); return true; } });
+    assert.ok(r.ok && r.say === "发好了" && r.model === "gui-plus", JSON.stringify(r));
+    assert.deepEqual(used.slice(0, 2), ["doubao-x", "gui-plus"], "第一个用不了换下一个");
+    assert.deepEqual(cf, ["发送"], "点「发送」之前本机先问老师");
+    const c = ins.find((e) => e[0].t === "move"); assert.deepEqual([Math.round(c[0].x * 1920), Math.round(c[0].y * 1080)], [1760, 1020], "落在「发送」按钮里：对准按钮正中");
+    ok("专门模型：一个用不了换下一个；点的落在本机认出的按钮里就对准正中；点「发送」之前先问老师");
+  }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -137,6 +137,24 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
   const inv2 = app2.core.invite({}); const me2 = app2.core.join({ code: inv2.code, name: "小明" });
   r = await fetch(`http://127.0.0.1:${port2}/api/llm/v1/chat/completions`, { method: "POST", headers: { authorization: "Bearer " + me2.token, "content-type": "application/json" }, body: JSON.stringify(msg) });
   assert.equal(r.status, 503); assert.match((await r.json()).error.message, /还没开通/);
+  // 直驱的专门模型：配了阿里百炼的 Key，/gui 按顺序报出来（GUI-Plus 在前、没配 Key 的豆包不报、智谱兜底）；gui-plus 转给阿里，不偷偷换别的
+  {
+    const env3 = { ...env, LAOLAO_DASHSCOPE_KEY: "sk-ali-secret-9999", LAOLAO_DASHSCOPE_BASE: `http://127.0.0.1:${ds.address().port}/ali` };
+    const app3 = Server.create({ data: path.join(tmp, "server3"), env: env3, noTick: true });
+    const port3 = await app3.listen(0, "127.0.0.1");
+    const inv3 = app3.core.invite({ maxUses: 1 }), me3 = app3.core.join({ code: inv3.code, name: "小绿", device: { host: "台式机" } });
+    const g = await (await fetch(`http://127.0.0.1:${port3}/api/llm/v1/gui`, { headers: { authorization: "Bearer " + me3.token } })).json();
+    assert.deepEqual(g.models, [{ model: "gui-plus", protocol: "qwen" }, { model: "glm-4.6v", protocol: "json" }], JSON.stringify(g));
+    const n0 = got.length;
+    const r3 = await fetch(`http://127.0.0.1:${port3}/api/llm/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + me3.token }, body: JSON.stringify({ model: "gui-plus", messages: [{ role: "user", content: "看屏幕" }] }) });
+    assert.equal(r3.status, 200);
+    const hit = got.slice(n0);
+    assert.ok(hit.length === 1 && /^\/ali\//.test(hit[0].path) && hit[0].auth === "Bearer sk-ali-secret-9999" && hit[0].j.model === "gui-plus", JSON.stringify(hit.map((h) => h.path)));
+    const r4 = await fetch(`http://127.0.0.1:${port3}/api/llm/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + me3.token }, body: JSON.stringify({ model: "doubao-1-5-ui-tars-250428", messages: [{ role: "user", content: "看屏幕" }] }) });
+    assert.ok(r4.status >= 400, "没配火山的 Key：豆包用不了");
+    app3.close();
+    ok("直驱的专门模型：/gui 按顺序报配好了的（GUI-Plus → 智谱兜底）；GUI-Plus 转给阿里百炼、用服务器上的 Key；没配 Key 的用不了");
+  }
   app2.close(); ds.close();
   ok("服务器上还没填密钥：说清楚「还没开通」，提示先换本机模型或者自己的 Key");
   console.log("捞捞内置 DeepSeek：全部通过");

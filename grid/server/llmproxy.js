@@ -27,7 +27,20 @@ function create(o = {}) {
   const isVision = (m) => zModels().includes(m);
   const dsModels = () => (key() ? String(env.LAOLAO_LLM_MODELS || "deepseek-flash,deepseek-v4-pro").split(/[,\s]+/).filter(Boolean) : []);
   const models = () => [...dsModels(), ...(zkey() ? VISION() : [])];   // 对外只报免费的那个，付费兜底不摆出来（客户端不会主动点它）
-  const route = (m) => (isVision(m) && zkey() ? { key: zkey(), url: zbase() + "/chat/completions" } : dsModels().includes(m) ? { key: key(), url: base() + "/chat/completions" } : null);
+  // 直驱（实时模式看着屏幕操作电脑）用的专门模型（可选，付费）：
+  //   阿里百炼 GUI-Plus（LAOLAO_DASHSCOPE_KEY）、火山方舟 豆包 UI-TARS（LAOLAO_ARK_KEY）；没配就用智谱 GLM-4.6V
+  //   顺序：LAOLAO_GUI_MODELS（默认 gui-plus,doubao-1-5-ui-tars-250428,glm-4.6v），配了 Key 的才排进去；捞小智按顺序试
+  const akey = () => String(env.LAOLAO_DASHSCOPE_KEY || "").trim();
+  const abase = () => String(env.LAOLAO_DASHSCOPE_BASE || "https://dashscope.aliyuncs.com/compatible-mode/v1").replace(/\/+$/, "");
+  const vkey = () => String(env.LAOLAO_ARK_KEY || "").trim();
+  const vbase = () => String(env.LAOLAO_ARK_BASE || "https://ark.cn-beijing.volces.com/api/v3").replace(/\/+$/, "");
+  const GUI = () => String(env.LAOLAO_GUI_MODELS || "gui-plus,doubao-1-5-ui-tars-250428,glm-4.6v").split(/[,\s]+/).filter(Boolean);
+  const isAli = (m) => /^(gui-plus|qwen)/i.test(m), isArk = (m) => /^(doubao|ui-tars)/i.test(m);
+  const protoOf = (m) => (isAli(m) ? "qwen" : /ui-tars/i.test(m) ? "tars" : "json");
+  const isGuiX = (m) => GUI().includes(m) && ((isAli(m) && !!akey()) || (isArk(m) && !!vkey()));   // 走阿里 / 火山的那几个
+  const route = (m) => (isGuiX(m) ? (isAli(m) ? { key: akey(), url: abase() + "/chat/completions" } : { key: vkey(), url: vbase() + "/chat/completions" })
+    : isVision(m) && zkey() ? { key: zkey(), url: zbase() + "/chat/completions" } : dsModels().includes(m) ? { key: key(), url: base() + "/chat/completions" } : null);
+  const guiList = () => GUI().filter((m) => isGuiX(m) || (isVision(m) && zkey())).map((m) => ({ model: m, protocol: protoOf(m) }));
   // 智谱限流 / 太忙：1302(频率/并发超限)、1305(访问量过大)、HTTP 429/503/5xx → 换下一个模型再试
   const overloaded = (status, body) => {
     if (status === 429 || status === 503 || (status >= 500 && status < 600)) return true;
@@ -61,9 +74,10 @@ function create(o = {}) {
   // dev：core.auth 认出来的设备（带 member_name）
   async function handle(req, res, dev, u) {
     const p = u.pathname.replace(/^\/api\/llm/, "").replace(/^\/v1/, "");
+    if (req.method === "GET" && p === "/gui") return json(res, 200, { models: guiList() });
     if (req.method === "GET" && p === "/models") return json(res, 200, { object: "list", data: models().map((id) => ({ id, object: "model", owned_by: "laolao" })) });
     if (req.method !== "POST" || p !== "/chat/completions") return err(res, 404, "没有这个接口");
-    if (!key() && !zkey()) return err(res, 503, "捞捞内置的 DeepSeek 还没开通（管理员还没在服务器上填密钥）：先在「设置 → 大脑」里换成本机模型或者填自己的 Key", "not_configured");
+    if (!key() && !zkey() && !akey() && !vkey()) return err(res, 503, "捞捞内置的 DeepSeek 还没开通（管理员还没在服务器上填密钥）：先在「设置 → 大脑」里换成本机模型或者填自己的 Key", "not_configured");
     const who = dev.member_name || ("设备" + dev.id);
     const s = slot(who);
     if (s.req >= dailyReq()) return err(res, 429, `今天用捞捞内置 DeepSeek 的次数到上限了（${dailyReq()} 次），明天再用，或者先换本机模型 / 自己的 Key`, "quota");
@@ -72,7 +86,7 @@ function create(o = {}) {
     let j;
     try { j = JSON.parse((await readBody(req, 6e6)).toString("utf8") || "{}"); } catch (e) { return err(res, e.status || 400, e.status ? e.message : "格式不对"); }
     if (!j || !Array.isArray(j.messages) || !j.messages.length) return err(res, 400, "messages 不能是空的");
-    const wantVision = isVision(j.model);
+    const wantGui = isGuiX(j.model), wantVision = isVision(j.model) || wantGui;
     const up0 = route(j.model);
     if (!up0) return err(res, wantVision ? 503 : 400, wantVision ? "捞捞内置的看图模型还没开通（管理员没在服务器上填智谱的 Key）" : `捞捞内置只能用这几个模型：${models().join("、")}`, wantVision ? "not_configured" : "laolao_error");
     if (j.max_tokens != null) j.max_tokens = Math.min(Math.max(1, +j.max_tokens || 1), maxOut());
@@ -88,7 +102,8 @@ function create(o = {}) {
     if (wantVision) { handleVision().catch(() => { done(); if (!res.headersSent) err(res, 502, "看图没成功，稍后再试"); }); return; }
     async function handleVision() {
       const wantStream = !!j.stream;
-      const chain = [j.model, ...VISFALL().filter((m) => m !== j.model && route(m))];
+      // 直驱的专门模型不换别的（每个模型的说法不一样，捞小智自己按顺序换）
+      const chain = wantGui ? [j.model] : [j.model, ...VISFALL().filter((m) => m !== j.model && route(m))];
       let good = null, last = null;
       for (const m of chain) {
         if (res.writableEnded) { done(); return; }   // 老师按了停
@@ -150,7 +165,7 @@ function create(o = {}) {
 
   function stats(days = 7) {
     const ks = Object.keys(use).sort().slice(-days);
-    return { configured: !!key(), vision: !!zkey(), visionFallback: zkey() ? VISFALL() : [], keyTail: key() ? key().slice(-4) : "", models: models(), limits: { dailyReq: dailyReq(), dailyTokens: dailyTok(), concurrency: maxConc() },
+    return { configured: !!key(), vision: !!zkey(), gui: guiList().map((x) => x.model), visionFallback: zkey() ? VISFALL() : [], keyTail: key() ? key().slice(-4) : "", models: models(), limits: { dailyReq: dailyReq(), dailyTokens: dailyTok(), concurrency: maxConc() },
       days: ks.map((d) => ({ day: d, members: Object.entries(use[d]).map(([name, v]) => ({ name, ...v })).sort((a, b) => b.tok - a.tok) })) };
   }
   return { handle, stats };

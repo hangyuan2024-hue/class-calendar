@@ -783,12 +783,21 @@ function createService(o) {
     llmName: async () => { const hit = (await llmMirror.model("llmMain"))[0]; return hit && hit.name; },
     gsvEnsure: (say) => gsv.ensure((m) => say(m)), base: () => base(), vram: () => (lastProbe && lastProbe.caps && lastProbe.caps.vram) || 0, ...(o.showOpt || {}) });
   // 直驱用的看图模型：经捞捞调度中心转给智谱 GLM-4.6V（加入了捞捞，或者登录了课程表老师账号就能用；密钥只在服务器上）
-  async function guiAsk(messages) {
-    const tk = cfg.token || (cfg.cal && cfg.cal.token);
-    if (!tk) throw new Error("要先登录：左下角「账号」里用捞捞课程表的老师账号登录");
-    const base = cfg.token ? CAL_HTTPS : cfg.cal.server;
-    const r = await (o.fetch || fetch)(base + "/api/llm/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer " + tk, "content-type": "application/json" }, signal: AbortSignal.timeout(60000),
-      body: JSON.stringify({ model: cfg.guiModel || "glm-4.6v", temperature: 0.1, max_tokens: 600, thinking: { type: "disabled" }, messages }) });
+  //   用哪几个模型、什么顺序：问调度中心（管理员在服务器上配了阿里 GUI-Plus / 豆包 UI-TARS 就优先用它们），5 分钟问一次
+  const guiWho = () => { const tk = cfg.token || (cfg.cal && cfg.cal.token); if (!tk) throw new Error("要先登录：左下角「账号」里用捞捞课程表的老师账号登录"); return { tk, base: cfg.token ? CAL_HTTPS : cfg.cal.server }; };
+  let guiBacks = null;
+  async function guiBackends() {
+    if (guiBacks && Date.now() - guiBacks.at < 300000) return guiBacks.list;
+    let list = null;
+    try { const w = guiWho(); const r = await (o.fetch || fetch)(w.base + "/api/llm/v1/gui", { headers: { authorization: "Bearer " + w.tk }, signal: AbortSignal.timeout(10000) }); const j = await r.json().catch(() => ({})); if (r.ok && Array.isArray(j.models) && j.models.length) list = j.models; } catch (e) {}
+    list = list || [{ model: "glm-4.6v", protocol: "json" }];   // 老的调度中心没有这个接口：照旧用智谱
+    if (cfg.guiModel) list = [{ model: cfg.guiModel, protocol: /^(gui-plus|qwen)/i.test(cfg.guiModel) ? "qwen" : /ui-tars/i.test(cfg.guiModel) ? "tars" : "json" }, ...list.filter((x) => x.model !== cfg.guiModel)];
+    guiBacks = { at: Date.now(), list }; return list;
+  }
+  async function guiAsk(messages, model) {
+    const w = guiWho(), m = model || "glm-4.6v", qwen = /^(gui-plus|qwen)/i.test(m);
+    const r = await (o.fetch || fetch)(w.base + "/api/llm/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer " + w.tk, "content-type": "application/json" }, signal: AbortSignal.timeout(60000),
+      body: JSON.stringify({ model: m, temperature: qwen ? 0.01 : 0.1, max_tokens: 600, ...(qwen ? {} : { thinking: { type: "disabled" } }), messages }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error((j.error && (j.error.message || j.error)) || "看图模型出错 " + r.status);
     return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
@@ -800,7 +809,7 @@ function createService(o) {
       const PPTX = (f) => require(require("path").join(__dirname, "ppt", f)), PC = PPTX("pc.js");
       return require("./cua").create({ raster: PPTX("raster.js"), grab: () => D.grab(), encode: (im) => (D.encode ? D.encode(im) : null), view: () => show.pcView(),
         input: (ev) => D.input(ev), keyEvents: (c) => { const v = PC.parseKeys(c), ev = []; for (const k of v) ev.push({ t: "key", vk: k, down: true }); for (const k of v.slice().reverse()) ev.push({ t: "key", vk: k, down: false }); return ev; },
-        ask: guiAsk, open: (app) => show.pcDo("pc_open", { target: app }), log: (m) => L(m, "info", "直驱") });
+        ask: guiAsk, backends: guiBackends, open: (app) => show.pcDo("pc_open", { target: app }), log: (m) => L(m, "info", "直驱") });
     } catch (e) { L("直驱没建起来：" + e.message, "warn", "实时"); return null; }
   })();
   // 口令：一个口令最多 12 个字、要做的事最多 120 个字、最多 50 条；同一个口令再教一次就换成新的
