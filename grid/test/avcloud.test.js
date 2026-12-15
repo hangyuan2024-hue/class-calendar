@@ -51,7 +51,7 @@ const ok = (m) => console.log("✓ " + m);
   await new Promise((k) => fake.listen(0, "127.0.0.1", k)); const FB = `http://127.0.0.1:${fake.address().port}`;
   const tc = TC.create({ id: "AKIDtest", key: "secret", base: FB });
   const st = fs.mkdtempSync(path.join(os.tmpdir(), "lg-avc-"));
-  const app = Server.create({ data: path.join(st, "server"), noTick: true, tencent: tc, env: { ...process.env, GRID_PUBLIC_URL: "https://grid.example", GRID_PYTHON: pyOk ? PY : "lg-no-python", CAL_SB_URL: FB, CAL_SB_ANON: "anon-key" } });
+  const app = Server.create({ data: path.join(st, "server"), noTick: true, tencent: tc, env: { ...process.env, GRID_PUBLIC_URL: "https://grid.example", GRID_PYTHON: pyOk ? PY : "lg-no-python", CAL_SB_URL: FB, CAL_SB_ANON: "anon-key", GRID_AV_RETRY_MS: "300" } });
   const port = await app.listen(0, "127.0.0.1"), url = `http://127.0.0.1:${port}`;
   const inv = app.core.invite({ maxUses: 5 });
   const dev0 = app.core.join({ code: inv.code, name: "张同学", device: { name: "A" } }).token;   // 只是加入了捞捞算力（不是老师）
@@ -202,7 +202,7 @@ const ok = (m) => console.log("✓ " + m);
       app.core.db.prepare("update avcloud set at=at-86400000 where id=(select id from avcloud where kind='draw' and status='done' order by at desc limit 1)").run();   // 这张算昨天的，后面的测试还要画
       // 一直出错：交 5 次还不行就说清楚，不扣次数
       artTimeout = 99;
-      await assert.rejects(HC.showAvatarCloudDraw({ n: 1 }), /连着出错 5 次/);
+      await assert.rejects(HC.showAvatarCloudDraw({ n: 1 }), /连着出错 6 次/);
       artTimeout = 0;
       // 老师这边网断了一下（问进度、下载结果没成）：接着等、重新下载，不报错
       {

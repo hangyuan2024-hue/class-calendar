@@ -944,6 +944,28 @@
     const X = (x) => ((x - fx0) / (fx1 - fx0)) * CW, Y = (y) => ((fy1 - y) / (fy1 - fy0)) * CH;
     ctx.clearRect(0, 0, CW, CH);
     const blink = clamp(st.blink || 0, 0, 1), talk = clamp(st.talk || 0, 0, 1), happy = clamp(st.happy || 0, 0, 1), look = st.look || [0, 0];
+    // 贴图没改过的（云端做的）：平时什么都不画，脸和生成的一模一样；只在眨眼那一下盖上眼皮、说话时画张开的嘴
+    if (F.keep) {
+      const skin = F.skin || "#f1cdb5";
+      (F.eyes || []).forEach((e) => {
+        if (e.closed || blink < 0.08) return;
+        const [x0, y0, x1, y1] = e.box, rx = X(x0), ry = Y(y1), rw = X(x1) - rx, rh = Y(y0) - ry, cx = rx + rw / 2, cy = ry + rh / 2;
+        ctx.save(); ctx.globalAlpha = clamp(blink * 1.5, 0, 1); ctx.fillStyle = skin; ctx.shadowColor = skin; ctx.shadowBlur = Math.max(2, rw * 0.12);
+        ctx.beginPath(); ctx.ellipse(cx, cy, rw * 0.6, rh * 0.62, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        if (blink > 0.45) { ctx.save(); ctx.globalAlpha = clamp((blink - 0.45) / 0.4, 0, 1); ctx.strokeStyle = e.color || "#2a1b14"; ctx.lineCap = "round"; ctx.lineWidth = Math.max(1.5, rh * 0.09); ctx.beginPath(); ctx.moveTo(cx - rw * 0.42, cy + rh * 0.12); ctx.quadraticCurveTo(cx, cy + rh * 0.28, cx + rw * 0.42, cy + rh * 0.12); ctx.stroke(); ctx.restore(); }
+      });
+      const M = F.mouth, opn = clamp(talk * 1.1, 0, 1);
+      if (M && opn >= 0.06) {
+        const [x0, y0, x1, y1] = M.box, rx = X(x0), ry = Y(y1), rw = X(x1) - rx, rh = Y(y0) - ry, cx = rx + rw / 2, top = ry + rh * 0.4;
+        ctx.save(); ctx.fillStyle = skin; ctx.shadowColor = skin; ctx.shadowBlur = Math.max(2, rw * 0.1); ctx.beginPath(); ctx.ellipse(cx, ry + rh / 2, rw * 0.56, rh * 0.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        const w2 = rw * (0.6 + 0.12 * (1 - opn)), hgt = rw * (0.1 + 0.34 * opn);
+        const path = () => { ctx.beginPath(); ctx.moveTo(cx - w2 / 2, top); ctx.quadraticCurveTo(cx, top + hgt * 0.12, cx + w2 / 2, top); ctx.bezierCurveTo(cx + w2 / 2, top + hgt * 1.25, cx - w2 / 2, top + hgt * 1.25, cx - w2 / 2, top); ctx.closePath(); };
+        path(); ctx.fillStyle = "#5e1a26"; ctx.fill();
+        ctx.save(); path(); ctx.clip(); ctx.fillStyle = "#e07a88"; ctx.beginPath(); ctx.ellipse(cx, top + hgt * 0.95, w2 * 0.3, Math.max(1, hgt * 0.42), 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        path(); ctx.strokeStyle = M.color || "#8a3b3b"; ctx.lineWidth = Math.max(1.2, rw * 0.035); ctx.stroke();
+      }
+      return;
+    }
     (F.eyes || []).forEach((e, i) => {
       const [x0, y0, x1, y1] = e.box, rx = X(x0), ry = Y(y1), rw = X(x1) - rx, rh = Y(y0) - ry, im = img.eyes[i];
       const dx = look[0] * rw * 0.05, dy = -look[1] * rh * 0.04;
@@ -981,6 +1003,8 @@
     const lao = AI.lao, F = lao.face || null, scene = AI.gltf.scene;
     // 从 Blender 导入的（多半是写实的老师）：动作收着点——挥手在脸旁边、小幅度；比划在胸前；不蹦跳
     const soft = lao.src === "blender" || lao.style === "soft";
+    // 云端（腾讯混元）做的：贴图是不带光影的底色（PBR），在捞小智的灯下偏暗——稍微自发光一点，看起来和画的立绘一样亮、一样干净
+    const cloud = lao.src === "cloud";
     const managed = !!(T.ColorManagement && T.ColorManagement.legacyMode === false);
     const root3 = new T.Group(), body = new T.Group(); root3.add(body);
     const A = { root: root3, body };
@@ -999,6 +1023,7 @@
         const m = o.material; if (m && m.isMeshStandardMaterial) {
           m.metalness = 0; m.roughness = 0.66; own.push(m);
           // Blender 里导入的写实人物：贴图本身偏暗（按 Blender 的灯光调的），在捞小智的灯下发灰——让贴图自己亮一点，颜色不变
+          if (cloud && !soft) { m.roughness = 0.7; if (m.map) { m.emissiveMap = m.map; m.emissive = new T.Color(0.22, 0.22, 0.22); } m.needsUpdate = true; }
           if (soft) { m.roughness = 0.72; if (m.map) { m.emissiveMap = m.map; m.emissive = new T.Color(0.32, 0.32, 0.32); } else m.emissive = m.color.clone().multiplyScalar(0.25); m.needsUpdate = true; }
         }
         if (o.isSkinnedMesh) skinned.push(o);

@@ -26,7 +26,7 @@ def _textures_to_materials(mesh, textures, changed):
         mesh.materials[mi]["mime"] = "image/jpeg"
 
 
-def build(src, out_dir, hints=None, smooth=1.0):
+def build(src, out_dir, hints=None, smooth=1.0, keep_face=False, tag=None):
     """src：生成出来的带贴图模型（.glb）。在 out_dir 里写：base.glb + base.npz（绑好骨骼、原贴图，改脸时用）、avatar.glb（最终的）、face_shot.png / face_marked.png"""
     os.makedirs(out_dir, exist_ok=True)
     say(stage="rig", p=0.03, msg="读模型、摆正")
@@ -47,13 +47,13 @@ def build(src, out_dir, hints=None, smooth=1.0):
     for w in R["warn"]:
         say(stage="rig", p=0.6, msg="注意：" + w, warn=w)
     # 存一份「绑好骨骼、还没改脸」的，之后老师纠正眼睛和嘴的位置时从这里重新做脸
-    base_meta = {"lao": {"v": 1, "height": H_TARGET, "joints": R["joints"], "extra": R["extra"], "landmarks": R["landmarks"], "warn": R["warn"], "turned": bool(turned), "norm": norm, "facing": [f, b]}}
+    base_meta = {"lao": {"v": 1, "keepFace": bool(keep_face), **({"src": tag} if tag else {}), "height": H_TARGET, "joints": R["joints"], "extra": R["extra"], "landmarks": R["landmarks"], "warn": R["warn"], "turned": bool(turned), "norm": norm, "facing": [f, b]}}
     write_glb(os.path.join(out_dir, "base.glb"), mesh, skin=R, extras=base_meta)
     np.savez_compressed(os.path.join(out_dir, "base.npz"), jidx=R["jidx"], w=R["w"])
     return face(out_dir, hints)
 
 
-def face(out_dir, hints=None):
+def face(out_dir, hints=None, keep=None):
     """从 base.glb 做脸（找眼睛和嘴、改贴图、抠图），写 avatar.glb"""
     say(stage="face", p=0.7, msg="找眼睛和嘴，让它们会眨、会说话")
     base = os.path.join(out_dir, "base.glb")
@@ -64,7 +64,9 @@ def face(out_dir, hints=None):
     textures = load_textures(mesh)
     J = {j["name"]: np.array(j["pos"]) for j in lao["joints"]}
     J.update({k: np.array(v) for k, v in lao["extra"].items()})
-    meta, new_tex, shot, marked = facemod.build(mesh, textures, J, lao["landmarks"]["top"], hints=hints)
+    if keep is None:
+        keep = bool(lao.get("keepFace"))
+    meta, new_tex, shot, marked = facemod.build(mesh, textures, J, lao["landmarks"]["top"], hints=hints, keep=keep)
     _save_png(shot, os.path.join(out_dir, "face_shot.png"))
     _save_png(marked, os.path.join(out_dir, "face_marked.png"))
     changed = [nt is not t for nt, t in zip(new_tex, textures)]

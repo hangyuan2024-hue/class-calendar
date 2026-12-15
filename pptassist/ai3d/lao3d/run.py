@@ -217,6 +217,8 @@ def main(argv=None):
     ap.add_argument("--seed", type=int)
     ap.add_argument("--hints")
     ap.add_argument("--smooth", type=float, default=1.0, help="磨皮力度：1 = 默认，2 = 磨得更狠，0 = 不磨")
+    ap.add_argument("--keep-face", action="store_true", help="脸的贴图一点不改（只记下眼睛、嘴的位置，眨眼、说话那一下才画）")
+    ap.add_argument("--tag", help="模型从哪儿来（写进 lao.src，比如 cloud）")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "check":
@@ -307,7 +309,7 @@ def main(argv=None):
             say(stage="to3d", p=1.0, msg="3D 模型做好了", done=True, file=f)
         elif a.cmd == "build":
             from .build import build
-            build(a.src, a.out, json.loads(a.hints) if a.hints else None, smooth=a.smooth)
+            build(a.src, a.out, json.loads(a.hints) if a.hints else None, smooth=a.smooth, keep_face=a.keep_face, tag=a.tag)
         elif a.cmd == "face":
             from .build import face
             face(a.out, json.loads(a.hints) if a.hints else None)

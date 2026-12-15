@@ -482,7 +482,27 @@
             <div class="av-name" id="avName" hidden><span class="small" id="avNameQ">给这个形象起个名字：</span><input id="avNameIn" maxlength="24" placeholder="比如：赵老师（写实）"><button class="btn small primary" id="avNameOk">好</button><button class="btn small" id="avNameNo">不改</button></div>
             <div class="av-lib" id="avLib"></div>
             <div class="av-steps" id="avSteps" hidden>
-              <div class="av-st av-doll" id="avDollBox"><b>Q版公仔（推荐）</b><span class="muted small">程序直接捏出来的 3D 小人：精致、轻，眨眼、说话、挥手都稳，做讲课视频不卡；免费，几秒钟就好。照片捏完还能接着改发型、颜色、衣服。</span>
+              <div class="av-st av-auto av-cloud" id="avCloudBox"><b>照片做 Q版 3D 小人（推荐）</b><span class="muted small" id="avCloudDesc">选一张老师的照片（正脸、光线好、只有一个人），云端画 Q版立绘、做成 3D、绑好骨骼，大约 5～10 分钟，做好自动换上。任何电脑都能用，不用显卡。</span>
+                <div class="av-cal" id="avCalBox" hidden><b class="small">用捞捞课程表的老师账号登录</b><span class="muted small">云端做形象只给老师用（会花钱）。账号密码和捞捞课程表网站、小程序一样；密码只用来登录，捞小智不保存。</span>
+                  <div class="av-cal-row"><input id="avCalAcct" maxlength="40" placeholder="课程表账号" autocomplete="username"><input id="avCalPw" type="password" maxlength="64" placeholder="密码" autocomplete="current-password"><button class="btn small primary" id="avCalGo">登录</button></div></div>
+                <div class="muted small" id="avCalWho" hidden></div>
+                <label class="check small"><input type="checkbox" id="avCloudConsent"> 照片里是我本人，或者我已经得到照片里的人同意；照片会上传到捞捞的服务器和腾讯云（腾讯混元）处理，只用来做捞小智的形象，做完就删</label>
+                <details class="av-more av-style" id="avStyleBox" open><summary class="small">定制形象（风格、衣服、发型、表情）</summary>
+                  <div class="av-style-g">
+                    <label class="small">风格<select id="avStStyle"><option value="q">Q版萌（大头小身）</option><option value="cartoon">卡通动画（比例更协调）</option><option value="clay">黏土小人</option><option value="real">写实卡通（更像本人）</option></select></label>
+                    <label class="small">表情<select id="avStFace"><option value="smile">微笑</option><option value="natural">自然</option><option value="laugh">开心大笑</option></select></label>
+                    <label class="small">衣服<input id="avStClothes" maxlength="40" placeholder="照片里的样子；也可以写：白衬衫、藏青色西装外套"></label>
+                    <label class="small">发型发色<input id="avStHair" maxlength="30" placeholder="照片里的样子；也可以写：齐肩短发、栗色"></label>
+                    <label class="small wide">补充<input id="avStExtra" maxlength="60" placeholder="比如：戴红色围巾、胸前别校徽（手里别拿东西，做 3D 容易粘在一起）"></label>
+                    <label class="small">每次画<select id="avStN"><option value="1">1 张</option><option value="2">2 张</option><option value="3">3 张</option></select></label>
+                  </div>
+                  <label class="check small"><input type="checkbox" id="avStPick"> 先画立绘让我挑一张，满意了再做 3D（不勾就一口气做完）</label>
+                  <label class="check small"><input type="checkbox" id="avStPbr"> 更干净的材质（PBR：贴图不带阴影，换上后更亮更干净；腾讯云可能多扣一点积分）</label>
+                </details>
+                <div class="btns"><button class="btn small primary" id="avCloudAuto">选照片，一键做好</button><button class="btn small" id="avCloudRedraw" hidden title="立绘不满意：按上面的定制，用同一张照片再画（张数按「每次画」）">再画立绘</button><button class="btn small" id="avCloudMake" hidden title="用选中的那张立绘做 3D">用这张立绘做 3D</button></div>
+                <div class="av-cands" id="avCloudCands"></div>
+                <span class="muted small" id="avCloudWhy"></span></div>
+              <div class="av-st av-doll" id="avDollBox"><b>简易公仔（不用腾讯云、能自己捏）</b><span class="muted small">程序直接捏出来的卡通小人：不太像本人，但又轻又稳、免费、几秒钟就好；发型、颜色、衣服都能自己改。</span>
                 <label class="check small"><input type="checkbox" id="avDollConsent"> 照片里是我本人，或者我已经得到照片里的人同意；照片会发给 AI 看一眼（经过捞捞的服务器，只用来认发型、颜色，不保存）</label>
                 <div class="btns"><button class="btn small primary" id="avDollPhoto">用照片捏一个</button><button class="btn small" id="avDollBlank">从头捏一个</button></div>
                 <div class="av-doll-ed" id="avDollEd" hidden>
@@ -507,26 +527,6 @@
                   <div class="btns"><button class="btn small primary" id="avDollSave">保存，换上它</button><button class="btn small ghost" id="avDollClose">收起</button><span class="muted small" id="avDollMsg"></span></div>
                 </div>
               </div>
-              <div class="av-st av-auto av-cloud" id="avCloudBox"><b>更像本人（试验）：照片交给腾讯云做 3D</b><span class="muted small" id="avCloudDesc">选一张老师的照片（正脸、光线好、只有一个人），云端画 Q版立绘、做成 3D、绑好骨骼，大约 5～10 分钟，做好自动换上。任何电脑都能用，不用显卡。</span>
-                <div class="av-cal" id="avCalBox" hidden><b class="small">用捞捞课程表的老师账号登录</b><span class="muted small">云端做形象只给老师用（会花钱）。账号密码和捞捞课程表网站、小程序一样；密码只用来登录，捞小智不保存。</span>
-                  <div class="av-cal-row"><input id="avCalAcct" maxlength="40" placeholder="课程表账号" autocomplete="username"><input id="avCalPw" type="password" maxlength="64" placeholder="密码" autocomplete="current-password"><button class="btn small primary" id="avCalGo">登录</button></div></div>
-                <div class="muted small" id="avCalWho" hidden></div>
-                <label class="check small"><input type="checkbox" id="avCloudConsent"> 照片里是我本人，或者我已经得到照片里的人同意；照片会上传到捞捞的服务器和腾讯云（腾讯混元）处理，只用来做捞小智的形象，做完就删</label>
-                <details class="av-more av-style" id="avStyleBox" open><summary class="small">定制形象（风格、衣服、发型、表情）</summary>
-                  <div class="av-style-g">
-                    <label class="small">风格<select id="avStStyle"><option value="q">Q版萌（大头小身）</option><option value="cartoon">卡通动画（比例更协调）</option><option value="clay">黏土小人</option><option value="real">写实卡通（更像本人）</option></select></label>
-                    <label class="small">表情<select id="avStFace"><option value="smile">微笑</option><option value="natural">自然</option><option value="laugh">开心大笑</option></select></label>
-                    <label class="small">衣服<input id="avStClothes" maxlength="40" placeholder="照片里的样子；也可以写：白衬衫、藏青色西装外套"></label>
-                    <label class="small">发型发色<input id="avStHair" maxlength="30" placeholder="照片里的样子；也可以写：齐肩短发、栗色"></label>
-                    <label class="small wide">补充<input id="avStExtra" maxlength="60" placeholder="比如：戴红色围巾、胸前别校徽（手里别拿东西，做 3D 容易粘在一起）"></label>
-                    <label class="small">每次画<select id="avStN"><option value="1">1 张</option><option value="2">2 张</option><option value="3">3 张</option></select></label>
-                  </div>
-                  <label class="check small"><input type="checkbox" id="avStPick"> 先画立绘让我挑一张，满意了再做 3D（不勾就一口气做完）</label>
-                  <label class="check small"><input type="checkbox" id="avStPbr"> 更干净的材质（PBR：贴图不带阴影，换上后更亮更干净；腾讯云可能多扣一点积分）</label>
-                </details>
-                <div class="btns"><button class="btn small primary" id="avCloudAuto">选照片，一键做好</button><button class="btn small" id="avCloudRedraw" hidden title="立绘不满意：按上面的定制，用同一张照片再画（张数按「每次画」）">再画立绘</button><button class="btn small" id="avCloudMake" hidden title="用选中的那张立绘做 3D">用这张立绘做 3D</button></div>
-                <div class="av-cands" id="avCloudCands"></div>
-                <span class="muted small" id="avCloudWhy"></span></div>
               <details class="av-more av-local" id="avLocal"><summary class="small">在这台电脑上做（要 NVIDIA 显卡 12G、内存 32G 以上；照片不离开这台电脑）</summary>
               <div class="av-st av-auto"><b>在这台电脑上一键做</b><span class="muted small">选一张照片，剩下的自动做：第一次要下 3D 引擎（约 3.5G）和它的模型（约 12G，只下一次），要 NVIDIA 显卡；之后画 Q版立绘、做成 3D、换上，大约 10～20 分钟，做的时候可以干别的。</span>
                 <label class="check small"><input type="checkbox" id="avConsent"> 照片里是我本人，或者我已经得到照片里的人同意，只用来做捞小智的形象（只在这台电脑上处理，不上传）</label>

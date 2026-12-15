@@ -180,7 +180,7 @@ function create(opt = {}) {
   const calPath = (p) => p.startsWith("/api/avatar/cloud/") || p.startsWith("/api/cal/");
   const avcloud = require("./avatarcloud").create({ db: core.db, dir: dataDir,
     ...(env.GRID_AV_TEACHER_ONLY === "0" ? { allow: () => null } : {}), tc: opt.tencent || require("./tencent").create(), fetchFn: opt.avFetch || fetch,
-    python: env.GRID_PYTHON || "python3", lao3d: path.resolve(__dirname, "..", "..", "pptassist", "ai3d"), log: (m) => console.log(m) });
+    python: env.GRID_PYTHON || "python3", ...(+env.GRID_AV_RETRY_MS > 0 ? { retryMs: +env.GRID_AV_RETRY_MS } : {}), lao3d: path.resolve(__dirname, "..", "..", "pptassist", "ai3d"), log: (m) => console.log(m) });
   if (!opt.noTick) { const t = setInterval(() => { try { avcloud.sweep(); } catch (e) {} }, 30 * 60e3); t.unref && t.unref(); }
   // 云端做形象：服务器自己隔一会儿查一次腾讯云、取结果、绑骨骼——老师把捞小智关了也照样做完，下次打开再取
   let avTicking = false;

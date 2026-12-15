@@ -93,6 +93,20 @@ class Lao3D(unittest.TestCase):
         px = tex[v, u, :3].astype(int)
         self.assertGreater(px.mean(), 150, f"眼睛被抹掉了（现在是 {px}）")
 
+    def test_keep_face(self):
+        # 云端做的：脸的贴图一点不改（和生成的一模一样），只记下眼睛、嘴的位置；重新做脸也保持
+        out = os.path.join(self.tmp, "out_keep")
+        build(self.raw, out, keep_face=True, tag="cloud")
+        lao = read_extras(os.path.join(out, "avatar.glb"))[0]["lao"]
+        self.assertTrue(lao["face"]["keep"])
+        self.assertEqual(lao["src"], "cloud")
+        self.assertEqual(len(lao["face"]["eyes"]), 2)
+        tex = load_textures(read_glb(os.path.join(out, "avatar.glb")))[0]
+        raw = load_textures(read_glb(self.raw))[0]
+        self.assertTrue(np.array_equal(tex[..., :3], raw[..., :3]), "贴图没动")
+        face(out)
+        self.assertTrue(read_extras(os.path.join(out, "avatar.glb"))[0]["lao"]["face"]["keep"])
+
     def test_turned_and_hints(self):
         raw = os.path.join(self.tmp, "turned.glb")
         fake_doll.make(raw, turned=True)

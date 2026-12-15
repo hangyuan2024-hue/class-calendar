@@ -550,7 +550,7 @@ function create(o) {
       const e = engine(); need(e, "云端做好了 3D，但服务器还不能绑骨骼（管理员要在服务器上装 numpy、scipy、opencv）");
       fs.mkdirSync(F("gen"), { recursive: true }); fs.mkdirSync(F("out"), { recursive: true });
       fs.writeFileSync(F("gen", "raw.glb"), await fetchFile(j.id, "raw.glb"));
-      await ai.run(e, ["build", "--src", F("gen", "raw.glb"), "--out", F("out")], (m) => say(m.msg || "", m));
+      await ai.run(e, ["build", "--src", F("gen", "raw.glb"), "--out", F("out"), "--keep-face", "--smooth", "0.4", "--tag", "cloud"], (m) => say(m.msg || "", m));
       b = fs.readFileSync(glb());
     }
     const it = add(b, { from: "build", ...(opt.voice ? { voice: opt.voice } : {}) });

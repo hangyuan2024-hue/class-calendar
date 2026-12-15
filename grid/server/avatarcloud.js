@@ -59,11 +59,12 @@ function unzipFind(buf, test) {
 
 // allow(dev)：谁能用（默认只给老师：用捞捞课程表的老师账号登录的，或者捞捞的管理员）；不能用时返回原因
 const TEACHER_ONLY = "云端做形象现在只给老师用：在捞小智「捞小智的形象」里用捞捞课程表的老师账号登录";
-function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, log = () => {}, limits = {}, allow = (dev) => (dev && (dev.cal || dev.role === "admin") ? null : TEACHER_ONLY) }) {
+function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, log = () => {}, limits = {}, retryMs = 20000, allow = (dev) => (dev && (dev.cal || dev.role === "admin") ? null : TEACHER_ONLY) }) {
   db.exec("create table if not exists avcloud(id text primary key, device_id integer, kind text, tc_job text, status text, step text, error text, credits integer, raw text, token text, at integer, done_at integer)");
   try { db.exec("alter table avcloud add column taken integer"); } catch (e) {}
   try { db.exec("alter table avcloud add column opt text"); } catch (e) {}     // 交给腾讯云要的参数（排队的时候先存着）
-  try { db.exec("alter table avcloud add column tries integer"); } catch (e) {}  // 交了几次（腾讯云忙、临时出错时重交）   // 老师电脑取走结果的时间（没取走的：捞小智重新打开后接着取）
+  try { db.exec("alter table avcloud add column tries integer"); } catch (e) {}
+  try { db.exec("alter table avcloud add column next_at integer"); } catch (e) {}  // 腾讯云临时出错：过多久再交（越等越久）  // 交了几次（腾讯云忙、临时出错时重交）   // 老师电脑取走结果的时间（没取走的：捞小智重新打开后接着取）
   const LIM = { draw: +(limits.draw || process.env.GRID_AV_DRAW || 6), make: +(limits.make || process.env.GRID_AV_MAKE || 3) };
   const root = path.join(dir, "avcloud"); fs.mkdirSync(root, { recursive: true });
   const jd = (id) => path.join(root, id);
@@ -108,7 +109,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
   const SLOTS = { draw: 1, make: 3 };
   const QUEUE_MAX = 25 * 60e3, RETRY_MAX = 2, NET_MAX = 30 * 60e3;
   const msgOf = (e) => String((e && e.code) || "") + " " + String((e && e.message) || e);
-  const transient = (e) => /超时|timeout|timed out|InternalError|内部错误|ServiceUnavailable|服务繁忙|系统繁忙|稍后重试|ResourceUnavailable|网络|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket|fetch failed|aborted|（5\d\d）|HTTP 5\d\d|\b50[234]\b/i.test(msgOf(e));
+  const transient = (e) => /超时|timeout|timed out|InternalError|InnerError|RpcFail|RequestTimeout|ImageDownloadError|DownloadError|下载错误|下载失败|内部错误|ServiceUnavailable|服务繁忙|系统繁忙|稍后重试|ResourceUnavailable|网络|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket|fetch failed|aborted|（5\d\d）|HTTP 5\d\d|\b50[234]\b/i.test(msgOf(e));
   const optOf = (r) => { try { return JSON.parse(r.opt || "{}"); } catch (e) { return {}; } };
   async function start(dev, b = {}, pub = "") {
     const kind = b.kind === "make" ? "make" : b.kind === "draw" ? "draw" : null;
@@ -150,6 +151,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     if (submitting[kind] || (first && first.id !== r.id) || running(kind) >= SLOTS[kind]) {
       set(r.id, { step: `排队：腾讯云同时只能${kind === "draw" ? "画 1 张" : "做 3 个"}${ahead ? `，前面还有 ${ahead} 个` : "，等前面的做完"}` }); return;
     }
+    if (r.next_at && r.next_at > now()) return;
     const src = inFile(r.id); if (!src) return fail(r.id, "照片不见了（服务器重启过？）：重新做一次");
     const o = optOf(r);
     submitting[kind] = true;
@@ -161,8 +163,8 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
       delete noQuota[svc];
     } catch (e) {
       if (quotaErr(e)) return fail(r.id, tcErr(svc, e).message);
-      if (!busyErr(e) && transient(e) && (r.tries || 0) >= 4) return fail(r.id, `腾讯云${PROD[svc]}连着出错 5 次（${String(e.message || e).replace(/^腾讯云：/, "").slice(0, 40)}）：过一会儿再试（这次没扣次数）`);
-      if (busyErr(e) || transient(e)) { set(r.id, { tries: (r.tries || 0) + 1, step: busyErr(e) ? "排队：腾讯云正忙（别的老师也在做），等一会儿再交" : `腾讯云那边出了点问题（${String(e.message || e).slice(0, 30)}），等一会儿再交` }); log(`云端做形象 ${r.id} 交不进去，等会儿再交：${e.message}`); return; }
+      if (!busyErr(e) && transient(e) && (r.tries || 0) >= 5) return fail(r.id, `腾讯云${PROD[svc]}连着出错 6 次（${String(e.message || e).replace(/^腾讯云：/, "").slice(0, 40)}）：过一会儿再试（这次没扣次数）`);
+      if (busyErr(e) || transient(e)) { set(r.id, { tries: (r.tries || 0) + 1, next_at: busyErr(e) ? 0 : now() + Math.min(retryMs * 2 ** (r.tries || 0), 15 * retryMs), step: busyErr(e) ? "排队：腾讯云正忙（别的老师也在做），等一会儿再交" : `腾讯云那边出了点问题（${String(e.message || e).replace(/^腾讯云：/, "").slice(0, 30)}），过 ${Math.round(Math.min(retryMs * 2 ** (r.tries || 0), 15 * retryMs) / 1000)} 秒再交（第 ${(r.tries || 0) + 1} 次）` }); log(`云端做形象 ${r.id} 交不进去，等会儿再交：${e.message}`); return; }
       return fail(r.id, tcErr(svc, e).message);
     } finally { submitting[kind] = false; }
   }
@@ -177,10 +179,11 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     if (!r.ok) throw Object.assign(new Error("下载腾讯云的结果没成（" + r.status + "）"), { net: true });
     const b = Buffer.from(await r.arrayBuffer()); fs.writeFileSync(to, b); return b;
   }
+  // 绑骨骼：脸的贴图一点不改（和腾讯云做的、和立绘一模一样），只轻轻磨一下表面；眨眼、说话那一下捞小智再画上去
   function rig(id) {
     return new Promise((ok, bad) => {
       const out = path.join(jd(id), "out"); fs.mkdirSync(out, { recursive: true });
-      const p = spawn(python || "python3", ["-u", "-m", "lao3d.run", "build", "--src", path.join(jd(id), "raw.glb"), "--out", out], { env: { ...process.env, PYTHONPATH: lao3d, PYTHONIOENCODING: "utf-8" } });
+      const p = spawn(python || "python3", ["-u", "-m", "lao3d.run", "build", "--src", path.join(jd(id), "raw.glb"), "--out", out, "--keep-face", "--smooth", "0.4", "--tag", "cloud"], { env: { ...process.env, PYTHONPATH: lao3d, PYTHONIOENCODING: "utf-8" } });
       let err = ""; p.stderr.on("data", (d) => { err = (err + d).slice(-1500); }); p.stdout.on("data", () => {});
       p.on("error", bad);
       p.on("close", (c) => (c === 0 && fs.existsSync(path.join(out, "avatar.glb")) ? ok() : bad(new Error("绑骨骼没成：" + err.trim().split("\n").slice(-2).join(" ")))));

@@ -186,15 +186,16 @@ def uv_raster(mesh, tw, th, faces):
     return raster(uvpos, mesh.idx, (0.0, float(tw), -float(th), 0.0), 1.0, "front", faces=faces)
 
 
-def build(mesh, textures, joints, top, hints=None, px=900):
-    """找眼睛和嘴、改贴图、做抠图。返回 (meta, 新贴图列表, 头部正面照（画了框，给老师看）)"""
+def build(mesh, textures, joints, top, hints=None, px=900, keep=False):
+    """找眼睛和嘴、改贴图、做抠图。返回 (meta, 新贴图列表, 头部正面照（画了框，给老师看）)
+    keep=True：贴图一点不改（脸和生成的一模一样），只记下眼睛、嘴在哪儿、什么颜色；动起来时只在眨眼、说话那一下画上去（云端做的用这个）"""
     R, rgb, m = head_shot(mesh, textures, joints, top, px)
     D = detect(rgb, m, hints)
     H, W = m.shape
     fx0, fy0, fx1, fy1 = D["face"]
     fw = fx1 - fx0 + 1
     feather = max(1.0, fw * 0.006)
-    meta = {"eyes": [], "notes": D["notes"]}
+    meta = {"eyes": [], "notes": D["notes"], "keep": bool(keep)}
     paint = np.zeros((H, W), bool)   # 要从贴图上抹掉的地方（正面照里的像素）
 
     def to_model_box(b):
@@ -244,7 +245,7 @@ def build(mesh, textures, joints, top, hints=None, px=900):
     paint = soft > 0.02
     new_tex = list(textures)
     vis = np.unique(R["fid"][R["fid"] >= 0])
-    if mesh.uv is not None:
+    if mesh.uv is not None and not keep:
         fn = mesh.face_normals()
         front = vis[fn[vis, 2] > 0.05]
         for mi, tex in enumerate(textures):
