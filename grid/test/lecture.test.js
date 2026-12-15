@@ -39,6 +39,18 @@ function sineWav(sec = 1.4, rate = 16000) {
   const seg = await host.call("segFromWav", ["n1", new Uint8Array(sineWav(1.4))]);
   assert.ok(Math.abs(seg.ms - 1400) < 30 && seg.levels.length >= 30 && seg.levels.some((x) => x > 0.1), "量出了长度和口型");
   assert.ok(await host.call("previewAudio", ["n1"]), "配好的声音能试听");
+  // 数字人打招呼视频：画好的视频存到「文档 / 捞小智」，能打开所在的文件夹
+  {
+    await host.call("segFromWav", ["intro", new Uint8Array(sineWav(1.0))]);
+    const vid = await host.call("videoBegin", ["intro", { jpeg: true }]);
+    const jpg = require("child_process").execFileSync(require(path.join(R, "app", "ppt", "media.js")).ffmpegPath(), ["-v", "error", "-f", "lavfi", "-i", "color=c=white:s=72x128", "-frames:v", "1", "-f", "mjpeg", "pipe:1"]);
+    for (let k = 0; k < 30; k++) await host.call("videoFrame", [vid, new Uint8Array(jpg)]);
+    await host.call("videoEnd", [vid]);
+    await assert.rejects(host.call("saveIntro", ["../x", "赵老师"]), /编号不对/);
+    const sv = await host.call("saveIntro", ["intro", "赵老师/的:分身"]);
+    assert.ok(sv.file.startsWith(path.join(tmp, "捞小智")) && /赵老师的分身-打招呼-/.test(sv.file) && fs.existsSync(sv.file), sv.file);
+    assert.ok(await host.call("reveal", [sv.file]));
+  }
   ok("ppthost：只放行讲课视频用到的操作；能直接打开捞小智的 PPT；捞小智念好的声音能当这一段的配音");
 
   // 2. 页面：没有 WebContentsView / pptLayout；要的元素都在

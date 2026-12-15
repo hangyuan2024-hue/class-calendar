@@ -8,7 +8,7 @@ const ALLOW = new Set([
   "state", "openPpt", "openPptFile", "draft", "synth", "segFromWav", "previewAudio",
   "pickRecording", "dropRecording", "hasRecording",
   "videoBegin", "videoFrame", "videoEnd", "videoCancel", "posterUrl", "build",
-  "openFile", "reveal", "saveLayout",
+  "openFile", "reveal", "saveLayout", "saveIntro",
 ]);
 
 function createPptHost(o) {

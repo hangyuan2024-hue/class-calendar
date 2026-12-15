@@ -144,6 +144,13 @@
     const who = CI && CI.who;
     $("#avCalWho").hidden = !who;
     if (who) $("#avCalWho").innerHTML = `已登录捞捞课程表：<b>${esc(who.name)}</b>（${({ admin: "管理员", tester: "测试员" })[who.calRole || who.role] || "老师"}）· <a href="#" id="avCalOut">退出</a>`;
+    // 一步一步：选照片 → 挑立绘 → 做 3D → 配声音 → 放进 PPT（做到哪一步亮到哪一步，做好了给「放进 PPT」的按钮）
+    const cur = A && A.use === "3d" ? (A.lib || []).find((x) => x.id === A.current) : null, made = !!(cur && cur.from === "build");
+    const done = [!!(A && A.photo), !!(A && A.figure), made, !!(made && cur.voice)], at = done.indexOf(false);
+    const names = ["选照片", "挑立绘", "做 3D", "配声音", "放进 PPT"];
+    $("#avFlow").innerHTML = names.map((n, i) => `<span class="${i < 4 && done[i] ? "ok" : i === (at < 0 ? 4 : at) ? "now" : ""}">${i < 4 && done[i] ? "✓" : i + 1} ${n}</span>`).join('<i>›</i>') +
+      (made ? `<button class="btn small primary" id="avToPpt">放进 PPT：做讲课视频</button>` : "");
+    if ($("#avToPpt")) $("#avToPpt").onclick = () => window.dispatchEvent(new CustomEvent("lg-go", { detail: "lecvid" }));
     if (CI && !on && !$("#avLocal").dataset.auto) { $("#avLocal").open = true; $("#avLocal").dataset.auto = "1"; }
   }
   const cloudVoice = () => { const sel = $("#avVoiceSel"), tv = ((A.voices || []).find((x) => x.key === "teacher") || {}).ready; return sel && sel.value && !(sel.value === "teacher" && !tv) ? sel.value : null; };

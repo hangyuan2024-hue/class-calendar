@@ -142,7 +142,32 @@
       if (stage) setTimeout(() => { try { stage.mood("wave", 2); } catch (e) {} }, 300);
     } catch (e) { host.innerHTML = '<div class="muted small">这台电脑画不了 3D</div>'; }
   }
-  window.addEventListener("lg-avatar", () => { if (page === "lecvid") loadWho(); });
+  window.addEventListener("lg-avatar", () => { if (page === "lecvid") { loadWho(); introText(); } });
+  // ---- 数字人打招呼视频：开学第一课、发班级群。和讲课视频一样画（同一个形象、同一个声音），存到「文档 / 捞小智」，打开所在文件夹
+  async function introText(force) {
+    const t = $("#lvIntroText"); if (!t || (t.value && !force && t.dataset.auto !== "1")) return;
+    let nm = ""; try { const s = await call("showAvatar"); const it = s && s.use === "3d" && (s.lib || []).find((x) => x.id === s.current); nm = it ? String(it.name || "").replace(/的?(3D 小人|Q版公仔|公仔|形象|分身).*$/, "") : ""; } catch (e) {}
+    t.value = `同学们好！我是${nm && !/照片|我的/.test(nm) ? nm : "老师"}的数字分身。以后的课上，我会陪着大家一起学习、一起思考。有不懂的地方，随时来问我，我们一起加油吧！`;
+    t.dataset.auto = "1";
+  }
+  if ($("#lvIntroGo")) {
+    $("#lvIntroText").addEventListener("input", () => { $("#lvIntroText").dataset.auto = "0"; });
+    $("#lvIntroGo").onclick = guard(async () => {
+      if (busy) throw new Error("正在生成讲课视频，等它做完再来");
+      const text = $("#lvIntroText").value.trim(); if (text.length < 4) throw new Error("先写一句打招呼的话");
+      busy = true; $("#lvIntroGo").disabled = true; const m = $("#lvIntroMsg");
+      try {
+        await loadWho();
+        const job = { key: "intro", text, kind: "讲解", action: "intro", bg: "#ffffff" };
+        m.textContent = "念稿子…";
+        const seg = await voiceFor(job);
+        await renderVideo(job, seg, true, (p, eta) => { m.textContent = `画视频 ${Math.round(p * 100)}%${eta ? " · " + eta : ""}`; });
+        const r = await P("saveIntro", "intro", ($("#lvAvatar") && $("#lvAvatar").selectedOptions[0] ? $("#lvAvatar").selectedOptions[0].textContent : "") || "数字人");
+        m.textContent = "做好了：" + r.file; toast("打招呼视频做好了，已经打开所在的文件夹");
+        P("reveal", r.file).catch(() => {});
+      } finally { busy = false; $("#lvIntroGo").disabled = false; }
+    });
+  }
 
   // ---------- 生成 ----------
   function jobsOf() {
@@ -172,6 +197,7 @@
   function moodAt(job, first, t, dur) {
     const a = job.action || "auto";
     if (a === "wave") return t < 2 ? "wave" : "gesture";
+    if (a === "intro") return t < 2.2 ? "wave" : t > dur - 1.8 ? "happy" : t > dur * 0.45 && t < dur * 0.62 ? "nod" : "gesture";
     if (a === "point") return t > dur * 0.12 && t < dur * 0.75 ? "point" : "gesture";
     if (a === "gesture") return "gesture";
     if (a === "nod") return t < 1.3 || t > dur - 1.4 ? "nod" : "gesture";
@@ -264,6 +290,7 @@
     page = e.detail;
     if (page !== "lecvid") { if (stage) stage.setManual(true); return; }
     if (stage) stage.setManual(false);
+    introText();
     paintLast();
     paintPick();
     if (!inited) {

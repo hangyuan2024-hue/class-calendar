@@ -422,6 +422,11 @@
           <div class="lv-done" id="lvDone" hidden></div>
         </div>
       </div>
+      <div class="glass sh-card lv-intro" id="lvIntro">
+        <div class="sh-card-h"><b>数字人打招呼视频</b><span class="muted small">开学第一课、发到班级群：你的 3D 小人挥手打招呼，用你选的声音</span></div>
+        <textarea id="lvIntroText" maxlength="200" rows="3"></textarea>
+        <div class="btns"><button class="btn small primary" id="lvIntroGo">生成打招呼视频</button><span class="muted small" id="lvIntroMsg">形象和声音用上面选的（没打开 PPT 时用插件「捞小智的形象」里现在用的）</span></div>
+      </div>
       <div class="lv-off" id="lvOff" aria-hidden="true"></div>
     </section>
 
@@ -482,7 +487,7 @@
             <div class="av-name" id="avName" hidden><span class="small" id="avNameQ">给这个形象起个名字：</span><input id="avNameIn" maxlength="24" placeholder="比如：赵老师（写实）"><button class="btn small primary" id="avNameOk">好</button><button class="btn small" id="avNameNo">不改</button></div>
             <div class="av-lib" id="avLib"></div>
             <div class="av-steps" id="avSteps" hidden>
-              <div class="av-st av-auto av-cloud" id="avCloudBox"><b>照片做 Q版 3D 小人（推荐）</b><span class="muted small" id="avCloudDesc">选一张老师的照片（正脸、光线好、只有一个人），云端画 Q版立绘、做成 3D、绑好骨骼，大约 5～10 分钟，做好自动换上。任何电脑都能用，不用显卡。</span>
+              <div class="av-st av-auto av-cloud" id="avCloudBox"><b>照片做 Q版 3D 小人（推荐）</b><div class="av-flow" id="avFlow"></div><span class="muted small" id="avCloudDesc">选一张老师的照片（正脸、光线好、只有一个人），云端画 Q版立绘、做成 3D、绑好骨骼，大约 5～10 分钟，做好自动换上。任何电脑都能用，不用显卡。</span>
                 <div class="av-cal" id="avCalBox" hidden><b class="small">用捞捞课程表的老师账号登录</b><span class="muted small">云端做形象只给老师用（会花钱）。账号密码和捞捞课程表网站、小程序一样；密码只用来登录，捞小智不保存。</span>
                   <div class="av-cal-row"><input id="avCalAcct" maxlength="40" placeholder="课程表账号" autocomplete="username"><input id="avCalPw" type="password" maxlength="64" placeholder="密码" autocomplete="current-password"><button class="btn small primary" id="avCalGo">登录</button></div></div>
                 <div class="muted small" id="avCalWho" hidden></div>

@@ -1509,3 +1509,15 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 .av-sw { display: flex; gap: 4px; flex-wrap: wrap; }
 .av-sw i { width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(0,0,0,.15); cursor: pointer; display: inline-block; flex: none; }
 .av-sw i.on { outline: 2px solid var(--cy); outline-offset: 1px; }
+
+/* 数字人打招呼视频 */
+.lv-intro { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.lv-intro textarea { width: 100%; resize: vertical; min-height: 64px; }
+
+/* 照片做 3D：走到哪一步 */
+.av-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0 2px; font-size: 12px; color: var(--mut); }
+.av-flow span { padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,.04); white-space: nowrap; }
+.av-flow span.ok { color: #1f7a4a; background: rgba(31,122,74,.1); }
+.av-flow span.now { color: #fff; background: var(--cy); font-weight: 600; }
+.av-flow i { font-style: normal; opacity: .5; }
+.av-flow .btn { margin-left: auto; }

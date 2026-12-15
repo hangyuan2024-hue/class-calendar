@@ -851,6 +851,17 @@ function createService(env) {
       try { await MEDIA.poster(j.out, j.poster); } catch (e) {}   // 封面换成视频第一帧（带「AI生成」标识）
       return { key: j.key, mp4: j.out, size: fs.statSync(j.out).size };
     },
+    // 数字人打招呼视频：从缓存拷到「文档 / 捞小智」，名字带上形象名和时间
+    saveIntro(key, name) {
+      if (!keyOk(key)) throw new Error("编号不对");
+      const v = P("cache", `vid-${key}.mp4`); if (!fs.existsSync(v)) throw new Error("视频还没生成");
+      const d = path.join(env.documents, "捞小智"); fs.mkdirSync(d, { recursive: true });
+      const nm = String(name || "数字人").replace(/[\\/:*?"<>|\s]+/g, "").slice(0, 24) || "数字人";
+      const t = new Date(), stamp = `${t.getMonth() + 1}月${t.getDate()}日${String(t.getHours()).padStart(2, "0")}${String(t.getMinutes()).padStart(2, "0")}`;
+      const out = path.join(d, `${nm}-打招呼-${stamp}.mp4`);
+      fs.copyFileSync(v, out); outputs.add(out);
+      return { file: out, size: fs.statSync(out).size };
+    },
     videoCancel(id) { const j = jobs.get(id); if (j) { j.enc.kill(); jobs.delete(id); } return true; },
     // ---------- 写进 PPT ----------
     // plan: [{ no, narration: key|null, qa: [{ q, a, key }] }]
