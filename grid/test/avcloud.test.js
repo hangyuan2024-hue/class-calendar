@@ -20,7 +20,7 @@ const ok = (m) => console.log("✓ " + m);
   else if (!fs.existsSync(doll)) cp.execFileSync(PY, ["-c", `import sys; sys.path.insert(0, ${JSON.stringify(path.resolve(__dirname, "../../pptassist/ai3d/tests"))}); import fake_doll; fake_doll.make(${JSON.stringify(doll)})`]);
   const glb = fs.readFileSync(doll);
   const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201ad8a4b8c0000000049454e44ae426082", "hex");
-  const seen = []; let q3 = 0, qi = 0, refImg = null, zipMode = false, artNo = false;
+  const seen = []; let q3 = 0, qi = 0, refImg = null, zipMode = false, artNo = false, artBusy = 0;
   // zip：把 glb 包进一个 stored zip（模仿腾讯给的压缩包）
   const zipOf = (name, data) => { const nb = Buffer.from(name), crc = require("zlib").crc32 ? require("zlib").crc32(data) : 0;
     const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(0, 8); lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nb.length, 26);
@@ -36,6 +36,7 @@ const ok = (m) => console.log("✓ " + m);
       if (q.url.startsWith("/auth/v1/token")) { const b0 = JSON.parse(s || "{}"); r.setHeader("content-type", "application/json"); if (q.headers.apikey === "anon-key" && b0.email === "zhao@calendar.test" && b0.password === "pw-zhao-123") return r.end(JSON.stringify({ access_token: "h.t-zhao.s" })); r.writeHead(400); return r.end(JSON.stringify({ error_description: "Invalid login credentials" })); }
       const act = q.headers["x-tc-action"], b = JSON.parse(s || "{}"); seen.push({ act, b, auth: q.headers.authorization });
       const out = (R) => { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ Response: { RequestId: "x", ...R } })); };
+      if (act === "SubmitTextToImageJob" && artBusy > 0) { artBusy--; return out({ Error: { Code: "RequestLimitExceeded.JobNumExceed", Message: "当前已达到1个任务上限，请稍后重试" } }); }
       if (act === "SubmitTextToImageJob" && artNo) return out({ Error: { Code: "ResourceInsufficient.ChargeResourceSoldOut", Message: "资源不足，请登录控制台检查是否有资源包或者设置开通后付费。" } });
       if (act === "SubmitTextToImageJob") { refImg = b.Images[0]; return out({ JobId: "img1" }); }
       if (act === "QueryTextToImageJob") { qi++; return out(qi < 2 ? { JobStatusCode: "2" } : { JobStatusCode: "5", ResultImage: [`http://127.0.0.1:${fake.address().port}/r/fig.png`] }); }
@@ -182,11 +183,12 @@ const ok = (m) => console.log("✓ " + m);
       assert.ok(st.style === "cartoon" && st.pick === true && st.pbr === true && !/\n/.test(st.clothes) && st.extra.length === 60, JSON.stringify(st));
       assert.equal((await HC.showAvatarStyle()).face, "laugh", "存下来了");
       const lib0 = (await HC.showAvatar()).lib.length, n0 = seen.filter((x) => x.act === "SubmitTextToImageJob").length, m0 = seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").length;
-      qi = 0;
+      qi = 0; artBusy = 2;   // 腾讯云说「已达到 1 个任务上限」：服务器排一会儿队再交，老师这边不报错
       const rp = await HC.showAvatarAuto({ cloud: true, consent: { ok: true, cloud: true }, newPhoto: true });
+      assert.equal(artBusy, 0, "排队重交了");
       assert.ok(rp.needPick && rp.lib.length === lib0, "先让老师挑，不直接做 3D：" + JSON.stringify(rp).slice(0, 200));
       const subs = seen.filter((x) => x.act === "SubmitTextToImageJob").slice(n0);
-      assert.equal(subs.length, 2, "画了 2 张"); assert.equal(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").length, m0);
+      assert.equal(subs.length, 4, "画了 2 张（另外 2 次撞上限、排队重交）"); assert.equal(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").length, m0);
       assert.ok(/3D 动画电影/.test(subs[0].b.Prompt) && /开心地笑/.test(subs[0].b.Prompt) && /白衬衫 藏青色西装外套/.test(subs[0].b.Prompt) && /A 字站姿/.test(subs[0].b.Prompt), subs[0].b.Prompt);
       assert.ok(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").every((x) => x.b.EnablePBR === true && x.b.Model === "3.1" && x.b.FaceCount === 40000), "做 3D 开 PBR 材质");
       await HC.showAvatarStyle({ ...st, extra: "" });

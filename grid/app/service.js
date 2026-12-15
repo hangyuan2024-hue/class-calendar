@@ -865,7 +865,7 @@ function createService(o) {
       cloudApi: async (p, b) => {
         const c = cfg.cal && cfg.cal.token ? cfg.cal : { server: cfg.server, token: cfg.token };
         if (!c.token) throw new Error("先用捞捞课程表的老师账号登录");
-        const r = await (o.fetch || fetch)(c.server + p, { method: "POST", headers: { authorization: "Bearer " + c.token, "content-type": "application/json" }, body: JSON.stringify(b || {}), signal: AbortSignal.timeout(60000) });
+        const r = await (o.fetch || fetch)(c.server + p, { method: "POST", headers: { authorization: "Bearer " + c.token, "content-type": "application/json" }, body: JSON.stringify(b || {}), signal: AbortSignal.timeout(180000) });
         const j = await r.json().catch(() => ({}));
         if (r.status === 401 && cfg.cal) { delete cfg.cal; save(); }
         if (!r.ok) throw Object.assign(new Error(j.error || "调度中心出错 " + r.status), j.code ? { code: j.code, svc: j.svc } : {});

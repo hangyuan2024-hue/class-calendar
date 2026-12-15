@@ -59,7 +59,7 @@ function unzipFind(buf, test) {
 
 // allow(dev)：谁能用（默认只给老师：用捞捞课程表的老师账号登录的，或者捞捞的管理员）；不能用时返回原因
 const TEACHER_ONLY = "云端做形象现在只给老师用：在捞小智「捞小智的形象」里用捞捞课程表的老师账号登录";
-function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, log = () => {}, limits = {}, allow = (dev) => (dev && (dev.cal || dev.role === "admin") ? null : TEACHER_ONLY) }) {
+function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, log = () => {}, limits = {}, submitWait = 120000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), allow = (dev) => (dev && (dev.cal || dev.role === "admin") ? null : TEACHER_ONLY) }) {
   db.exec("create table if not exists avcloud(id text primary key, device_id integer, kind text, tc_job text, status text, step text, error text, credits integer, raw text, token text, at integer, done_at integer)");
   try { db.exec("alter table avcloud add column taken integer"); } catch (e) {}   // 老师电脑取走结果的时间（没取走的：捞小智重新打开后接着取）
   const LIM = { draw: +(limits.draw || process.env.GRID_AV_DRAW || 6), make: +(limits.make || process.env.GRID_AV_MAKE || 3) };
@@ -87,6 +87,19 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
       return Object.assign(new Error(`腾讯云${PROD[svc]}没有额度了：${svc === "aiart" ? "混元生图没有免费额度，要在腾讯云控制台买资源包（或开通后付费）" : "免费积分用完了，要在腾讯云控制台买资源包（或开通后付费）"}。管理员开通以后过几小时自动恢复`), { code: "NOQUOTA", svc });
     }
     return Object.assign(new Error(String(e.message || e).replace(/^腾讯云：/, `腾讯云${PROD[svc]}：`)), { code: e.code });
+  }
+  // 腾讯云同时只让跑几个任务（混元生图默认 1 个、生3D 3 个，几个老师共用）：撞上上限就排一会儿队再交，最多等 submitWait
+  const busyErr = (e) => /任务上限|JobNumExceed|LimitExceeded|并发/i.test(String((e && e.code) || "") + " " + String((e && e.message) || e));
+  async function submit(svc, fn) {
+    const t0 = now();
+    for (let k = 0; ; k++) {
+      try { return await fn(); }
+      catch (e) {
+        if (!busyErr(e)) throw e;
+        if (now() - t0 > submitWait) throw Object.assign(new Error(`腾讯云${PROD[svc]}正忙（同时只能做 ${svc === "aiart" ? 1 : 3} 个，别的老师也在做）：等一两分钟再点一次`), { code: e.code });
+        await sleep(Math.min(3000 + k * 2000, 10000));
+      }
+    }
   }
   const quotaOk = (svc) => !(noQuota[svc] > now());
   function info(dev) {
@@ -117,9 +130,9 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
       let R;
       if (kind === "draw") {
         if (!pub) throw new Error("服务器不知道自己的网址（设 GRID_PUBLIC_URL）");
-        R = await tc.call("aiart", "SubmitTextToImageJob", "2022-12-29", { Prompt: drawPrompt(b.style || {}), Images: [`${pub}/api/avatar/cloud/img/${token}`], Resolution: "1024:1024", LogoAdd: 0, Revise: 0 }).catch((e) => { throw tcErr("aiart", e); });
+        R = await submit("aiart", () => tc.call("aiart", "SubmitTextToImageJob", "2022-12-29", { Prompt: drawPrompt(b.style || {}), Images: [`${pub}/api/avatar/cloud/img/${token}`], Resolution: "1024:1024", LogoAdd: 0, Revise: 0 })).catch((e) => { throw tcErr("aiart", e); });
       } else {
-        R = await tc.call("ai3d", "SubmitHunyuanTo3DProJob", "2025-05-13", { ImageBase64: img.toString("base64"), GenerateType: "Normal", Model: "3.1", FaceCount: FACES_3D, ...(b.pbr === false ? {} : { EnablePBR: true }) }).catch((e) => { throw tcErr("ai3d", e); });
+        R = await submit("ai3d", () => tc.call("ai3d", "SubmitHunyuanTo3DProJob", "2025-05-13", { ImageBase64: img.toString("base64"), GenerateType: "Normal", Model: "3.1", FaceCount: FACES_3D, ...(b.pbr === false ? {} : { EnablePBR: true }) })).catch((e) => { throw tcErr("ai3d", e); });
         dropInput(id);   // 做 3D 是直接把图发给腾讯的：发完就删
       }
       set(id, { tc_job: String(R.JobId), status: "run", step: kind === "draw" ? "腾讯云在画" : "腾讯云在做 3D" });
