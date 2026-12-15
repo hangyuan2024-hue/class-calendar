@@ -20,7 +20,7 @@ const ok = (m) => console.log("✓ " + m);
   else if (!fs.existsSync(doll)) cp.execFileSync(PY, ["-c", `import sys; sys.path.insert(0, ${JSON.stringify(path.resolve(__dirname, "../../pptassist/ai3d/tests"))}); import fake_doll; fake_doll.make(${JSON.stringify(doll)})`]);
   const glb = fs.readFileSync(doll);
   const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201ad8a4b8c0000000049454e44ae426082", "hex");
-  const seen = []; let q3 = 0, qi = 0, refImg = null, zipMode = false, artNo = false, artBusy = 0;
+  const seen = []; let q3 = 0, qi = 0, refImg = null, zipMode = false, artNo = false, artBusy = 0, artTimeout = 0, artFail = 0, qNet = 0;
   // zip：把 glb 包进一个 stored zip（模仿腾讯给的压缩包）
   const zipOf = (name, data) => { const nb = Buffer.from(name), crc = require("zlib").crc32 ? require("zlib").crc32(data) : 0;
     const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(0, 8); lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nb.length, 26);
@@ -37,6 +37,9 @@ const ok = (m) => console.log("✓ " + m);
       const act = q.headers["x-tc-action"], b = JSON.parse(s || "{}"); seen.push({ act, b, auth: q.headers.authorization });
       const out = (R) => { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ Response: { RequestId: "x", ...R } })); };
       if (act === "SubmitTextToImageJob" && artBusy > 0) { artBusy--; return out({ Error: { Code: "RequestLimitExceeded.JobNumExceed", Message: "当前已达到1个任务上限，请稍后重试" } }); }
+      if (act === "SubmitTextToImageJob" && artTimeout > 0) { artTimeout--; return out({ Error: { Code: "InternalError.BackendTimeout", Message: "后端服务超时。" } }); }
+      if (act === "QueryTextToImageJob" && qNet > 0) { qNet--; r.writeHead(502); return r.end("bad gateway"); }
+      if (act === "QueryTextToImageJob" && artFail > 0) { artFail--; return out({ JobStatusCode: "4", JobErrorMsg: "后端服务超时" }); }
       if (act === "SubmitTextToImageJob" && artNo) return out({ Error: { Code: "ResourceInsufficient.ChargeResourceSoldOut", Message: "资源不足，请登录控制台检查是否有资源包或者设置开通后付费。" } });
       if (act === "SubmitTextToImageJob") { refImg = b.Images[0]; return out({ JobId: "img1" }); }
       if (act === "QueryTextToImageJob") { qi++; return out(qi < 2 ? { JobStatusCode: "2" } : { JobStatusCode: "5", ResultImage: [`http://127.0.0.1:${fake.address().port}/r/fig.png`] }); }
@@ -188,10 +191,30 @@ const ok = (m) => console.log("✓ " + m);
       assert.equal(artBusy, 0, "排队重交了");
       assert.ok(rp.needPick && rp.lib.length === lib0, "先让老师挑，不直接做 3D：" + JSON.stringify(rp).slice(0, 200));
       const subs = seen.filter((x) => x.act === "SubmitTextToImageJob").slice(n0);
-      assert.equal(subs.length, 4, "画了 2 张（另外 2 次撞上限、排队重交）"); assert.equal(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").length, m0);
+      assert.equal(subs.length, 4, "画了 2 张（另外 2 次撞上限、排队重交）：" + subs.length); assert.equal(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").length, m0);
       assert.ok(/3D 动画电影/.test(subs[0].b.Prompt) && /开心地笑/.test(subs[0].b.Prompt) && /白衬衫 藏青色西装外套/.test(subs[0].b.Prompt) && /A 字站姿/.test(subs[0].b.Prompt), subs[0].b.Prompt);
       assert.ok(seen.filter((x) => x.act === "SubmitHunyuanTo3DProJob").every((x) => x.b.EnablePBR === true && x.b.Model === "3.1" && x.b.FaceCount === 40000), "做 3D 开 PBR 材质");
       await HC.showAvatarStyle({ ...st, extra: "" });
+      // 腾讯云临时出错：交的时候「后端服务超时」→ 过一会儿再交；画的时候失败（后端服务超时）→ 自动重新交；查进度时网络抖了 → 下一轮再查。老师那边都不报错
+      qi = 0; artTimeout = 1; artFail = 1; qNet = 1;
+      const u3 = await HC.showAvatarCloudDraw({ n: 1 });
+      assert.ok(u3.length > 0 && artTimeout === 0 && artFail === 0 && qNet === 0, "临时出错都自己扛过去了");
+      app.core.db.prepare("update avcloud set at=at-86400000 where id=(select id from avcloud where kind='draw' and status='done' order by at desc limit 1)").run();   // 这张算昨天的，后面的测试还要画
+      // 一直出错：交 5 次还不行就说清楚，不扣次数
+      artTimeout = 99;
+      await assert.rejects(HC.showAvatarCloudDraw({ n: 1 }), /连着出错 5 次/);
+      artTimeout = 0;
+      // 老师这边网断了一下（问进度、下载结果没成）：接着等、重新下载，不报错
+      {
+        let flaky = 2, flakyGet = 1; qi = 0;
+        const C3 = AV.create({ base: () => bd, cloudReady: () => true, pollMs: 200, shrink: (b) => b, voices: () => [], applyVoice: async () => ({}),
+          cloudApi: (p, b) => (p.endsWith("/job") && flaky > 0 ? (flaky--, Promise.reject(new Error("fetch failed"))) : B(p, b)),
+          cloudGet: (p) => (flakyGet > 0 ? (flakyGet--, Promise.reject(new Error("socket hang up"))) : apiGet(p)) });
+        const H3 = AV.handlers(C3, () => {});
+        const u4 = await H3.showAvatarCloudDraw({ n: 1 });
+        assert.ok(u4.length > 0 && flaky === 0 && flakyGet === 0, "网断了一下也画完了");
+        app.core.db.prepare("update avcloud set at=at-86400000 where id=(select id from avcloud where kind='draw' and status='done' order by at desc limit 1)").run();
+      }
     }
     ok("捞小智一键做（云端）：中途关了服务器自己做完、下次打开自动取回来；要勾云端授权；选照片 → 云端画立绘 → 云端做 3D、绑骨骼 → 下载换上、配好声音；能再画一张；没加入捞捞说清楚");
   }

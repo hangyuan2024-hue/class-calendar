@@ -418,18 +418,29 @@ function create(o) {
     return waitJob(id, kind, say, label);
   }
   async function waitJob(id, kind, say, label) {
-    const t0 = Date.now();
+    const t0 = Date.now(); let netErr = 0;
     for (;;) {
       if (cancelled) throw new Error("已经停了");
-      const j = await capi("/api/avatar/cloud/job", { id });
+      // 网断了一下、服务器在重启：接着等（服务器那边照样在做），连着 5 分钟问不到才算
+      let j;
+      try { j = await capi("/api/avatar/cloud/job", { id }); netErr = 0; }
+      catch (e) {
+        if (/没有这个任务|登录|只给老师用/.test(String(e.message))) throw e;
+        if (!netErr) netErr = Date.now();
+        if (Date.now() - netErr > 5 * 60e3) throw new Error(label + "：连不上捞捞服务器（" + e.message + "）。服务器那边还在做，网络好了重新打开捞小智会自动取回来");
+        say(`${label}：网络不太好，接着等…`, { p: kind === "draw" ? 0.2 : 0.6 });
+        await sleep(Math.max(POLL, 3000)); continue;
+      }
       if (j.status === "done") return j;
       if (j.status === "fail") { notePend(id, null); throw new Error(label + "没成：" + (j.error || "腾讯云没做出来")); }
       say(`${label}：${j.step || "处理中"}（${Math.round((Date.now() - t0) / 1000)} 秒）`, { p: kind === "draw" ? 0.2 : 0.6 });
-      if (Date.now() - t0 > (kind === "draw" ? 10 : 20) * 60e3) throw new Error(label + "太久没做完，过一会儿再试");
+      // 排队、重交、绑骨骼都由服务器管（太久没做完它会说）；这里只防万一：画 40 分钟、做 3D 90 分钟还没好就先不等了，下次打开捞小智接着取
+      if (Date.now() - t0 > (kind === "draw" ? 40 : 90) * 60e3) throw new Error(label + "等了太久，先不等了：服务器还在做，下次打开捞小智会自动取回来");
       await sleep(POLL);
     }
   }
-  const fetchFile = (id, name) => cget(`/api/avatar/cloud/file/${id}/${name}`);
+  // 下载做好的文件：断了重来几次
+  const fetchFile = async (id, name) => { let last; for (let k = 0; k < 4; k++) { try { return await cget(`/api/avatar/cloud/file/${id}/${name}`); } catch (e) { last = e; await sleep(2000 * (k + 1)); } } throw last; };
   let cancelled = false;
   // 云端画立绘：一张（不满意再画）
   // 授权：界面上勾的「云端」那一条（opt.consent.cloud）记下来；以前勾过的也算
