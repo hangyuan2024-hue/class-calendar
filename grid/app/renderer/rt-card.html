@@ -3,14 +3,16 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>捞小智 · 答题卡</title>
 <style>
+  :root { --f: 1; }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; font: 20px/1.55 "Microsoft YaHei UI", "PingFang SC", sans-serif; color: #1d2330; }
   .card { position: absolute; left: 12px; right: 12px; bottom: 12px; max-height: calc(100% - 24px); box-sizing: border-box; padding: 16px 22px 18px 76px;
     background: #fffdf9; border-radius: 22px; box-shadow: 0 10px 30px rgba(60,30,10,.22), 0 0 0 2px #ffd9bd inset; transform-origin: 50% 100%; animation: in .28s cubic-bezier(.2,1.4,.4,1); }
   @keyframes in { from { transform: scale(.92) translateY(10px); opacity: 0; } }
   .who { position: absolute; left: 18px; top: 16px; width: 44px; height: 44px; border-radius: 46% 54% 52% 48% / 52% 44% 56% 48%; background: linear-gradient(140deg, #ffb347, #ff8a3d 45%, #ff5e62); }
-  .q { font-size: 16px; color: #8a6a55; margin-bottom: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .q { font-size: calc(16px * var(--f)); color: #8a6a55; margin-bottom: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .q::before { content: "你问："; color: #c08a64; }
-  .a { font-size: 24px; font-weight: 600; letter-spacing: .5px; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+  .a { font-size: calc(24px * var(--f)); font-weight: 600; letter-spacing: .5px; overflow: hidden; max-height: calc(100vh - 80px); }
+  .card { top: 12px; display: flex; flex-direction: column; }
   .think .a { color: #b9a08f; font-weight: 400; }
   .think .who { animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 50% { transform: scale(.86); } }
@@ -22,6 +24,7 @@
   const $ = (id) => document.getElementById(id);
   window.setCard = (st) => {
     if (!st) { $("c").hidden = true; return; }
+    document.documentElement.style.setProperty("--f", String(Math.max(0.5, Math.min(4, +st.f || 1))));
     $("c").hidden = false; $("c").classList.toggle("think", !!st.thinking);
     $("q").textContent = st.q || ""; $("q").hidden = !st.q;
     $("a").textContent = st.thinking ? (st.a || "我想想…") : (st.a || "");

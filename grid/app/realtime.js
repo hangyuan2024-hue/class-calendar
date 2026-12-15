@@ -22,7 +22,7 @@ function create(o) {
   // 学生模式：学生问作业，捞小智一步步引着想（不直接给答案），不碰电脑；聊的几句只记在内存里，关了就清
   let mode = "teacher", tutorHist = [], tutorQ = null, lookAt = 0;
   // 说完就念：大脑的回答出来第一句就念（spoke = 念过的那句）；seg = 最后一次动手以后说的话（做完的结果在这里）
-  let spoke = "", seg = "", lastHands = "";
+  let spoke = "", seg = "", lastHands = "", lastSaid = "";
   // 打断：大脑、直驱（看着屏幕动手的那个）、等着老师说「确定」的，全停
   function abortAll() {
     try { o.abort && o.abort(); } catch (e) {}
@@ -72,6 +72,13 @@ function create(o) {
     else if (a.kind === "wheel") ev.push({ t: "wheel", d: a.d });
     else if (a.kind === "type") ev.push({ t: "text", s: a.s });
     else if (a.kind === "tool") {
+      // 「点右上角的关闭」：有直驱就截一张图让云端看图模型找、点一下（本机不用一直认字，省电脑）
+      if (a.name === "pc_find" && o.cua && o.cua.point) {
+        const r = await o.cua.point(a.args.what, { confirm: askConfirm, onStep: (t) => { step = String(t || "").slice(0, 24); caption(); } });
+        step = ""; lastTalk = now();
+        if (!r || !r.ok) throw new Error(String((r && r.say) || "没找到").slice(0, 40));
+        stats.acts++; if (heardAt) stats.lat.push(now() - heardAt); return r.say;
+      }
       // 直接用手：和大模型用的是同一套（先问老师、意图层、找不到会说）
       if (!o.pcDo) throw new Error("这里用不了");
       const r = await o.pcDo(a.name, a.args);
@@ -79,6 +86,26 @@ function create(o) {
       stats.acts++; if (heardAt) stats.lat.push(now() - heardAt); return;
     }
     else if (a.kind === "skill") { skill(a); return; }
+    else if (a.kind === "board") {
+      // 讲解板 / 灵动条：「把刚才那句放大」= 把捞小智刚说的话写到讲解板上
+      if (!o.board) throw new Error("这里用不了讲解板");
+      if (a.op === "last") { if (!lastSaid) throw new Error("我刚才还没说什么"); o.board({ op: "text", a: lastSaid }); return; }
+      o.board(a); return;
+    }
+    else if (a.kind === "win") {
+      // 窗口放大缩小、放中间：量一下最前面的窗口，按屏幕夹住
+      if (!D.winRect || !D.place) throw new Error("这台电脑上挪不了窗口");
+      const r0 = await D.winRect(0);
+      if (!r0 || r0.self || !(r0.w > 0)) throw new Error("最前面没有能挪的窗口");
+      const SW = r0.fw > 0 ? r0.w / r0.fw : 1920, SH = r0.fh > 0 ? r0.h / r0.fh : 1080, ox = r0.fx != null ? r0.x - r0.fx * SW : 0, oy = r0.fy != null ? r0.y - r0.fy * SH : 0;
+      const k = a.op === "bigger" ? 1.2 : a.op === "smaller" ? 1 / 1.2 : 1;
+      const w = Math.round(Math.max(320, Math.min(SW, r0.w * k))), h = Math.round(Math.max(240, Math.min(SH, r0.h * k)));
+      const cx = a.op === "center" ? ox + SW / 2 : r0.x + r0.w / 2, cy = a.op === "center" ? oy + SH / 2 : r0.y + r0.h / 2;
+      const x = Math.round(Math.max(ox, Math.min(ox + SW - w, cx - w / 2))), y = Math.round(Math.max(oy, Math.min(oy + SH - h, cy - h / 2)));
+      const ok = await D.place(r0.id, { x, y, w, h });
+      if (!ok) throw new Error("这个窗口挪不动（可能是最大化的，先说「窗口还原」或者「窗口最小化」再打开）");
+      stats.acts++; return;
+    }
     else if (a.kind === "screen") {
       // 屏幕记忆：刚弹出来的那个、第几个——在世界之眼记住的里面找，直接点
       if (!o.screen) throw new Error("这里用不了");
@@ -134,6 +161,26 @@ function create(o) {
   const enqueue = (acts, at) => (q = q.then(() => doActs(acts, at)).catch(() => {}));
   // 听写来字了
   const cardSet = (x) => { try { o.card && o.card(x); } catch (e) {} };
+  // 叫名字：「小智，……」（听写常听成小知、小志、晓智、老小智）
+  const WAKE_RE = /^(?:嗨|喂|哎|嘿|hey)?[，,\s]*(?:捞小智|老小智|劳小智|捞小知|小智|小知|小志|晓智|小治|小至)[，,\s啊呀吧]*/i;
+  // 像是在叫电脑做事的话（不像的直接当讲课，不用问大脑）
+  const CUE_RE = /帮我|给我|请你|你帮|你给|你去|你把|麻烦|打开|关掉|关闭|点一?下|点开|搜|播放|放一?首|放个|切到|切换|放大|缩小|发给|发到|下载|保存|看一?下|读一?下|念一?下|翻译|这道题|这一?页|屏幕|窗口|讲解板|讲解版|音量|声音|暂停|下一|上一/;
+  const recentUtt = [];
+  async function addressed(t, named) {
+    recentUtt.push(t); if (recentUtt.length > 4) recentUtt.shift();
+    const wm = o.wake ? o.wake() : "all";
+    if (named || wm === "all" || handsBusy) return true;
+    if (wm === "name") return false;
+    if (!CUE_RE.test(t) || t.length > 60) return false;
+    if (now() - lastTalk < 10000) return true;   // 捞小智刚说完话 10 秒内，接着说的像指令的话直接算
+    if (!o.addressed) return true;
+    let tm = null;
+    try {
+      const a = await Promise.race([o.addressed([{ role: "system", content: "老师在教室里上课，电脑上开着语音助手「捞小智」，它会听到老师说的所有话。判断老师刚说的这一句是不是要捞小智（电脑助手）去做事或回答，而不是在给学生讲课、跟学生说话、读课本、自言自语。拿不准就算不是。只回一个字：是 或 否。" },
+        { role: "user", content: `前面几句：${recentUtt.slice(0, -1).join(" / ") || "（没有）"}\n这一句：${t}` }]), new Promise((_, no) => { tm = setTimeout(() => no(new Error("慢")), 3500); })]);
+      return /^\s*是/.test(String(a || ""));
+    } catch (e) { return false; } finally { clearTimeout(tm); }
+  }
   const STOP_RE = /^(?:请|你|捞小智|小智)*(?:停|停停|停下|停止|等等|等一下|别动|住手|别说了|不用说了)[吧啊了]*$/;
   const ABORT_RE = /^(?:算了|不用了|别做了|不要做了|不问了|换一题|换个问题)[吧啊了]*$/;
   const TUTOR = "你是「捞小智」，在陪一个中小学生做作业。学生是用语音问的（口语，可能有听错的字，照意思理解）。规矩：\n" +
@@ -160,7 +207,7 @@ function create(o) {
       const a = String((await tutorQ) || "").replace(/[#*`>_\[\]$\\]/g, "").replace(/\s+/g, " ").trim();
       if (a && on) {
         tutorHist.push({ role: "assistant", content: a.slice(0, 800) });
-        note("💬 " + a.slice(0, 60), "llm"); emit({ type: "rt-qa", q: m.text, a }); cardSet({ q: m.text, a });
+        note("💬 " + a.slice(0, 60), "llm"); lastSaid = a; emit({ type: "rt-qa", q: m.text, a }); cardSet({ q: m.text, a });
         if (o.speak) o.speak(a.slice(0, 200)).catch(() => {});
       }
     } catch (e) { tutorHist.pop(); if (on) { note("✗ " + String(e.message || e).slice(0, 40), "err"); cardSet({ q: m.text, a: "刚才没想出来，再问一次试试" }); } }
@@ -174,25 +221,25 @@ function create(o) {
     try {
       const a = await o.look(q, {});
       if (!on) return;
-      note("💬 " + a.slice(0, 40), "llm"); cardSet({ q, a });
+      note("💬 " + a.slice(0, 40), "llm"); lastSaid = a; cardSet({ q, a });
       clearTimeout(cardT); cardT = setTimeout(() => { if (mode !== "student") cardSet(null); }, 40000); if (cardT.unref) cardT.unref();
       if (o.speak) { const m = a.match(/^(.{4,150}?[。！？!?]){1,2}/); o.speak(m ? m[0] : a.slice(0, 150)).catch(() => {}); }
     } catch (e) { note("✗ 看屏幕没成：" + String(e.message || e).slice(0, 40), "err"); cardSet(null); }
-    finally { busyLLM = false; step = ""; caption(); }
+    finally { busyLLM = false; step = ""; lastTalk = now(); caption(); }
   }
   // 直驱：看着屏幕做一件事（resume：接着上一件停在半路的做）
-  let handsAt = null;
+  let handsAt = null, handsBusy = false, lastTalk = -1e15;
   async function hands(goal, resume) {
-    busyLLM = true; step = resume ? "接着做" : "看一下屏幕"; if (!resume) lastHands = goal; handsAt = now();
+    busyLLM = true; handsBusy = true; step = resume ? "接着做" : "看一下屏幕"; if (!resume) lastHands = goal; handsAt = now();
     note(resume ? "→ 接着做：" + lastHands.slice(0, 24) : "→ 动手：" + goal.slice(0, 30), "llm");
     let r = null;
     const x = { onStep: (t) => { step = String(t || "").slice(0, 24); caption(); }, confirm: askConfirm };
     try { r = resume ? await o.cua.resume(x) : await o.cua.run(goal, x); }
     catch (e) { r = { ok: false, say: String(e.message || e).slice(0, 60), noModel: !!e.noModel }; }
-    finally { busyLLM = false; step = ""; handsAt = now(); }
+    finally { busyLLM = false; handsBusy = false; step = ""; handsAt = now(); lastTalk = now(); }
     if (r && r.noModel) return r;
     if (r && r.stopped) { if (/接手|动了鼠标/.test(r.say || "")) note("■ 你接手了。弄好了说「你接着做」，我从这里接着", "tip"); }
-    else if (r) { note((r.ok ? "✓ " : "✗ ") + r.say, r.ok ? "ok" : "err"); if (o.speak && on) o.speak(r.say).catch(() => {}); }
+    else if (r) { note((r.ok ? "✓ " : "✗ ") + r.say, r.ok ? "ok" : "err"); lastSaid = r.say || lastSaid; if (o.speak && on) o.speak(r.say).catch(() => {}); }
     caption(); return r;
   }
   async function onText(m) {
@@ -202,7 +249,7 @@ function create(o) {
     heard = m.text; heardBusy = String(m.text || "").replace(/\s+/g, "");
     let r = s.feed(m.text, !!m.final, now());
     // 刚用直驱做完事（2 分钟内）：「点第二个视频」「点下载」这类接着说的，交给直驱（它知道刚才在做什么），不用屏幕记忆 / 找着点
-    if (m.final && o.cua && handsAt != null && now() - handsAt < 120000 && !busyLLM && r.acts.some((a) => a.kind === "screen" || a.kind === "tool")) r = { ...r, acts: r.acts.filter((a) => a.kind !== "screen" && a.kind !== "tool"), rest: m.text };
+    if (m.final && o.cua && handsAt != null && (handsBusy || (now() - handsAt < 120000 && !busyLLM)) && r.acts.some((a) => a.kind === "screen" || a.kind === "tool")) r = { ...r, acts: r.acts.filter((a) => a.kind !== "screen" && a.kind !== "tool"), rest: m.text };
     caption();
     const cm = m.final ? matchCmd(m.text) : null;
     const mine = r.acts.length && !cm ? enqueue(r.acts, firstAt) : q;
@@ -219,6 +266,19 @@ function create(o) {
       }
       // 大脑在做事时单说一个「停」「等等」：叫它停下
       if (busyLLM && STOP_RE.test(rest.replace(/[\s。，,.!！]/g, ""))) { abortAll(); note("■ 停下了"); return; }
+      // 是不是对捞小智说的（上课时老师在讲课，不当指令）
+      if (rest && !cm && rest.replace(/[\s啊嗯呃哦。，,.]/g, "").length >= 2) {
+        const named = WAKE_RE.test(rest);
+        if (!(await addressed(rest, named))) { log("当讲课 / 不是对我说的：" + rest.slice(0, 30)); await mine; return; }
+        rest = rest.replace(WAKE_RE, "").trim(); lastTalk = now();
+        if (!rest) { note("我在听", "tip"); await mine; return; }
+      }
+      // 正在看着屏幕做事时又说了话：纠正、补充（「不对，是第二首」）并进正在做的事；明确的新事（「打开微信」）换成新的
+      if (rest && handsBusy && o.cua && o.cua.steer) {
+        const W2 = require("./cua").wantsHands;
+        const isNew = W2(rest) && !/^(不对|不是|错了|换|改|应该|我说的是|是|再|另外|还有|顺便|先别|别|把它|那个|这个)/.test(rest) && !/它|刚才|第.{1,3}(个|首|条|集)/.test(rest);
+        if (!isNew && o.cua.steer(rest)) { note("↪ 收到：" + rest.slice(0, 24), "llm"); await mine; return; }
+      }
       if (rest && rest.replace(/[\s啊嗯呃哦。，,.]/g, "").length >= 2) {
         stats.llm++;
         await mine;   // 这句里认得的先做完，再交给大脑
@@ -238,10 +298,10 @@ function create(o) {
         try { await o.send(`${rest}\n\n（这是老师在实时模式里用语音说的：口语，可能有听错的字，照意思办；做完用一两句话说结果）${ctx}`); }
         catch (e) { note("✗ " + (e.message || e), "err"); }
         finally {
-          busyLLM = false; step = "";
+          busyLLM = false; step = ""; lastTalk = now();
           const say = String(answer || "").replace(/[#*`>_\[\]]/g, "").replace(/\s+/g, " ").trim();
           if (say) {
-            note("💬 " + say.slice(0, 40), "llm");
+            note("💬 " + say.slice(0, 40), "llm"); lastSaid = say;
             // 最后说的那段（做完的结果）第一句还没念过就念；整段都没念过（没有句号）念前 80 个字
             const last = firstSentence(seg) || (!spoke ? say.slice(0, 80) : "");
             if (o.speak && on && last && last !== spoke) o.speak(last).catch(() => {});

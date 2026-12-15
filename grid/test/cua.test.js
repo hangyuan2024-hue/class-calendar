@@ -156,10 +156,10 @@ const ok = (m) => console.log("✓ " + m);
     const opened = [], ins = [], asked = [];
     const C = CUA.create({ raster: R, grab: async () => shot(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
       input: async (ev) => { ins.push(ev); return { sent: 1 }; }, keyEvents: () => [], open: async (t) => { opened.push(t); return { ok: true }; },
-      plan: async (m) => { assert.ok(/去B站搜光合作用/.test(m[1].content)); return '{"steps":[{"do":"search","site":"bilibili","q":"光合作用"}],"then":"","say":"B站上光合作用的视频搜出来了"}'; },
+      plan: async () => { throw new Error("常见的站内搜索不该问大脑"); },
       ask: async (m) => { asked.push(m); return ""; } });
     let r = await C.run("去B站搜光合作用");
-    assert.ok(r.ok && r.planned && r.say === "B站上光合作用的视频搜出来了", JSON.stringify(r));
+    assert.ok(r.ok && r.planned && /光合作用/.test(r.say), JSON.stringify(r));
     assert.deepEqual(opened, ["https://search.bilibili.com/all?keyword=%E5%85%89%E5%90%88%E4%BD%9C%E7%94%A8"]); assert.equal(asked.length, 0, "直接做完了，不用看屏幕");
     // 打开程序以后剩下的交给看屏幕：看屏幕那一步知道已经做了什么、要接着做什么
     const C2 = CUA.create({ raster: R, grab: async () => shot(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
@@ -197,9 +197,10 @@ const ok = (m) => console.log("✓ " + m);
     const c = ins.find((e) => e[0].t === "move"); assert.deepEqual([Math.round(c[0].x * 1920), Math.round(c[0].y * 1080)], [460, 320], "按「新建」这两个字找到它现在的位置点");
     assert.ok(ins.some((e) => e[0].t === "text" && e[0].s === "你好"));
     // 屏幕上没有「新建」了：忘掉这个做法，接着看屏幕做
-    ents = []; asks = 0; script.push('Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>');
+    // （本机没认出字：先问看图模型「新建」在哪——找不到——再接着看屏幕做）
+    ents = []; asks = 0; script.push('Action: 找不到\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"failure"}}</tool_call>', 'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>');
     const C = mk(); r = await C.run("新建一个写你好");
-    assert.ok(r.ok && !r.learned && asks === 1, JSON.stringify(r)); assert.equal(C.learned().length, 0, "对不上的做法忘掉了");
+    assert.ok(r.ok && !r.learned && asks === 2, JSON.stringify(r) + asks); assert.equal(C.learned().length, 0, "对不上的做法忘掉了");
     require("fs").rmSync(tmpf, { force: true });
     ok("做成一次就学会：同样的话（语气词、标点不算）照着做，按按钮上的字找到它现在在哪、不问看图模型；屏幕对不上就忘掉、接着看屏幕做");
   }
@@ -215,7 +216,8 @@ const ok = (m) => console.log("✓ " + m);
         return 'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"answer","text":"在放第二个了"}}</tool_call>'; } });
     let r = await C.run("去B站搜光合作用"); assert.ok(r.ok);
     n = 1; r = await C.run("点第二个视频");
-    assert.ok(/前面刚做过：「去B站搜光合作用」→ 做好了/.test(asked.find((q) => q[0] === "plan" && /点第二个/.test(q[1]))[1]), "大脑知道前面刚做过什么");
+    assert.ok(!asked.some((q) => q[0] === "plan" && /点第二个/.test(q[1])), "接着上一件说的：不用先想，直接看屏幕");
+    assert.ok(/前面刚做过：「去B站搜光合作用」→ 做好了/.test(asked.find((q) => q[0] === "ask" && /点第二个/.test(q[1]))[1]), "看屏幕那一步知道前面刚做过什么");
     assert.ok(r.stopped && /动了鼠标/.test(r.say) && C.canResume(), JSON.stringify(r));
     r = await C.resume();
     assert.ok(r.ok && r.say === "在放第二个了", JSON.stringify(r));
@@ -238,6 +240,35 @@ const ok = (m) => console.log("✓ " + m);
     for (const t of ["这道题怎么做", "这页讲的是什么", "屏幕上这段是什么意思", "帮我看看这张图"]) assert.ok(CUA.wantsLook(t), t);
     for (const t of ["打开这页的链接", "把这一页做成思维导图", "把这一页的标题改成红色", "去B站搜光合作用"]) assert.ok(!CUA.wantsLook(t), t);
     ok("一次说好几个动作（点搜索框 → 打字 → 回车）一步做完；「这道题怎么做」「这页讲什么」是看屏幕回答，「打开这页的链接」「做成思维导图」不是");
+  }
+  // 15. 眼睛：看的时候到点之前，要点的地方弹出了东西就不点、重新看；说做好了先验收（没版权换了歌 = 没做成）；做的时候老师改主意马上听；说哪里点哪里
+  {
+    let pop = false, asks = 0, checks = 0; const ins = [], asked = [];
+    const img = () => { const im = R.make(1920, 1080, [240, 240, 240]); if (pop) R.fill(im, 900, 500, 300, 200, [20, 20, 20]); return im; };
+    let rel; const gate = new Promise((q) => (rel = q));
+    let C;
+    C = CUA.create({ raster: R, grab: async () => img(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      input: async (ev) => { ins.push(ev); return { sent: 1 }; }, keyEvents: () => [],
+      check: async (g, sh) => { checks++; return checks === 1 ? { ok: false, why: "放的是另一首（原曲没版权）" } : { ok: true }; },
+      ask: async (m) => { asks++; asked.push(m[1].content[0].text);
+        if (asks === 1) { pop = true; return 'Action: 点\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[547,338]}}</tool_call>'; }   // 看完以后那里弹出了东西
+        if (asks === 2) { C.steer("不对，是第二首"); await gate; return 'Action: 点\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[100,100]}}</tool_call>'; }
+        return 'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>'; } });
+    setTimeout(rel, 20);
+    const r = await C.run("在网易云放晴天");
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.ok(/要点的地方刚变了/.test(asked[1]), "弹出了东西：没点，告诉模型重新看");
+    assert.ok(/老师刚补充：不对，是第二首/.test(asked[2]), "问的时候老师改主意：那个回答作废，带上新的话重问：" + asked[2]);
+    assert.ok(/没做成：放的是另一首/.test(asked[asked.length - 1]), "说做好了先验收，没做成接着做");
+    assert.equal(checks, 2);
+    // 说哪里点哪里：看一眼、点一下就完
+    const ins2 = []; let n2 = 0;
+    const P = CUA.create({ raster: R, grab: async () => R.make(1920, 1080, [240, 240, 240]), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      input: async (ev) => { ins2.push(ev); return { sent: 1 }; }, keyEvents: () => [], plan: async () => { throw new Error("点一下不用先想"); },
+      ask: async (m) => { n2++; assert.ok(/只点一下屏幕上的「右上角的关闭」/.test(m[1].content[0].text)); return 'Action: 点关闭\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[990,10]}}</tool_call>'; } });
+    const r2 = await P.point("右上角的关闭");
+    assert.ok(r2.ok && n2 === 1 && ins2.filter((e) => e.some((q) => q.t === "down")).length === 1, JSON.stringify(r2));
+    ok("看的时候到点之前那里弹出了东西：不点、重新看；说做好了先验收，没版权换了歌算没做成、接着做；做的时候老师改主意马上听；说哪里点哪里：看一眼点一下就完");
   }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -46,7 +46,7 @@ function show(st) {
   last = st;
   if (win && !win.isDestroyed()) return put("setState", st);
   const p = savedPos();
-  win = new e.BrowserWindow({ x: p.x, y: p.y, width: W, height: H, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+  win = new e.BrowserWindow({ x: Math.round(p.x + W / 2 - (W * bd.zoom) / 2), y: p.y, width: Math.round(W * bd.zoom), height: Math.round(H * bd.zoom), frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
     alwaysOnTop: true, skipTaskbar: true, focusable: false, show: false, hasShadow: false, backgroundColor: "#00000000",
     webPreferences: { preload: path.join(__dirname, "rtorb-preload.js"), contextIsolation: true, sandbox: true, backgroundThrottling: false } });
   win.setAlwaysOnTop(true, "screen-saver");
@@ -54,27 +54,60 @@ function show(st) {
   // 截屏看不见它（Windows 10 2004 以后）：捞小智看屏幕、直驱截图时，灵动条不会挡住后面的东西
   try { const b = process.platform === "win32" ? +String(require("os").release()).split(".")[2] || 0 : 0; if (b >= 19041) win.setContentProtection(true); } catch (x) {}
   try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (x) {}
-  win.loadFile(path.join(__dirname, "renderer", "rt-orb.html")).then(() => { put("setState", last); if (win && !win.isDestroyed()) win.showInactive(); }).catch(() => {});
+  win.loadFile(path.join(__dirname, "renderer", "rt-orb.html")).then(() => { put("setZoom", bd.zoom); put("setState", last); if (win && !win.isDestroyed()) win.showInactive(); }).catch(() => {});
 }
-// 学生模式的答题卡：屏幕下方正中一张大字卡片（问的什么、捞小智的提示），后排也看得清；不跟着鼠标、点不到（不挡学生用电脑）
-//   card({ q, a, thinking }) 显示 / 更新；card(null) 收起
+// 讲解板（以前的「答题卡」）：屏幕上一块大字的板，写着问的什么、捞小智的回答。点不到（不挡老师和学生用电脑）
+//   card({ q, a, thinking }) 写上 / 更新；card(null) 收起（老师自己叫出来的板不收，换成别的内容才变）
+//   board({ op }) 老师用嘴调：show 叫出来 / hide 收起 / bigger smaller 整块放大缩小 / pos left right top bottom center 挪地方 / font +1 -1 字大字小 / text 把一段话写上去 / zoom 灵动条放大缩小
 const CW = 760, CH = 300;
-let cwin = null, clast = null;
-function cput(v) { if (cwin && !cwin.isDestroyed()) cwin.webContents.executeJavaScript(`window.setCard && window.setCard(${JSON.stringify(v)})`).catch(() => {}); }
+let cwin = null, clast = null, cpinned = false;
+const BD0 = { scale: 1, pos: "bottom", font: 1, zoom: 1 };
+const bdFile = () => { try { return path.join(E().app.getPath("userData"), "rtboard.json"); } catch (e) { return null; } };
+let bd = (() => { try { return { ...BD0, ...JSON.parse(fs.readFileSync(bdFile(), "utf8")) }; } catch (e) { return { ...BD0 }; } })();
+const bdSave = () => { try { fs.writeFileSync(bdFile(), JSON.stringify(bd)); } catch (e) {} };
+function cput(v) { if (cwin && !cwin.isDestroyed()) cwin.webContents.executeJavaScript(`window.setCard && window.setCard(${JSON.stringify({ ...v, f: bd.font * bd.scale })})`).catch(() => {}); }
+function cbounds() {
+  const e = E(), d = e.screen.getDisplayNearestPoint(e.screen.getCursorScreenPoint()).workArea;
+  const w = Math.round(Math.min(CW * bd.scale, d.width - 40)), h = Math.round(Math.min(CH * bd.scale, d.height - 40));
+  const cx = d.x + (d.width - w) / 2, cy = d.y + (d.height - h) / 2;
+  const at = { bottom: [cx, d.y + d.height - h - 24], top: [cx, d.y + 70], left: [d.x + 24, cy], right: [d.x + d.width - w - 24, cy], center: [cx, cy] }[bd.pos] || [cx, d.y + d.height - h - 24];
+  return { x: Math.round(at[0]), y: Math.round(at[1]), width: w, height: h };
+}
 function card(st) {
   const e = E(); if (!e) return;
-  if (st == null) { clast = null; if (cwin && !cwin.isDestroyed()) cwin.destroy(); cwin = null; return; }
+  if (st == null) { if (cpinned) return; clast = null; if (cwin && !cwin.isDestroyed()) cwin.destroy(); cwin = null; return; }
   clast = st;
   if (cwin && !cwin.isDestroyed()) return cput(st);
-  const d = e.screen.getDisplayNearestPoint(e.screen.getCursorScreenPoint()).workArea;
-  const w = Math.min(CW, d.width - 40);
-  cwin = new e.BrowserWindow({ x: Math.round(d.x + (d.width - w) / 2), y: Math.round(d.y + d.height - CH - 24), width: w, height: CH, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+  cwin = new e.BrowserWindow({ ...cbounds(), frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
     alwaysOnTop: true, skipTaskbar: true, focusable: false, show: false, hasShadow: false, backgroundColor: "#00000000",
     webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
   cwin.setAlwaysOnTop(true, "screen-saver");
   cwin.setIgnoreMouseEvents(true);
   try { cwin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (x) {}
   cwin.loadFile(path.join(__dirname, "renderer", "rt-card.html")).then(() => { cput(clast); if (cwin && !cwin.isDestroyed()) cwin.showInactive(); }).catch(() => {});
+}
+function relayout() { if (cwin && !cwin.isDestroyed()) { cwin.setBounds(cbounds()); if (clast) cput(clast); } }
+function board(c = {}) {
+  const op = c.op, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  if (op === "show") { cpinned = true; card(clast || { a: "讲解板：问我屏幕上的题、让我讲点什么，都写在这里" }); }
+  else if (op === "hide") { cpinned = false; card(null); }
+  else if (op === "text") { cpinned = true; card({ q: c.q || "", a: String(c.a || "").slice(0, 600) }); }
+  else if (op === "bigger" || op === "smaller") { bd.scale = clamp(+(bd.scale * (op === "bigger" ? 1.25 : 0.8)).toFixed(2), 0.6, 2.4); bdSave(); if (!cwin) board({ op: "show" }); else relayout(); }
+  else if (op === "pos" && ["left", "right", "top", "bottom", "center"].includes(c.pos)) { bd.pos = c.pos; bdSave(); if (!cwin) board({ op: "show" }); else relayout(); }
+  else if (op === "font") {
+    // 讲解板开着：板上的字；没开：灵动条整个放大缩小
+    if (cwin && !cwin.isDestroyed()) { bd.font = clamp(+(bd.font * (c.d > 0 ? 1.2 : 1 / 1.2)).toFixed(2), 0.6, 2.5); bdSave(); if (clast) cput(clast); }
+    else board({ op: "zoom", d: c.d });
+  }
+  else if (op === "zoom") { bd.zoom = clamp(+(bd.zoom * (c.d > 0 ? 1.25 : 0.8)).toFixed(2), 0.8, 2.2); bdSave(); applyZoom(); }
+  return { shown: !!(cwin && !cwin.isDestroyed()), ...bd };
+}
+// 灵动条整体放大缩小（窗口跟着变大，顶边中点不动）
+function applyZoom() {
+  if (!win || win.isDestroyed()) return;
+  const b = win.getBounds(), w = Math.round(W * bd.zoom), h = Math.round(H * bd.zoom);
+  win.setBounds({ x: Math.round(b.x + b.width / 2 - w / 2), y: b.y, width: w, height: h });
+  put("setZoom", bd.zoom);
 }
 function level(l) { put("setLevel", Math.max(0, Math.min(1, +l || 0))); }
 try {
@@ -92,9 +125,9 @@ try {
     if (!win || win.isDestroyed() || ev.sender !== win.webContents) return;
     const b = win.getBounds();
     if (kind === "start") dragAt = { x: +x, y: +y, bx: b.x, by: b.y };
-    else if (kind === "move" && dragAt) win.setBounds({ x: Math.round(dragAt.bx + (+x - dragAt.x)), y: Math.round(dragAt.by + (+y - dragAt.y)), width: W, height: H });
-    else if (kind === "end" && dragAt) { dragAt = null; const n = win.getBounds(); savePos({ x: n.x, y: n.y }); }
-    else if (kind === "home") { const h = home(); win.setBounds({ ...h, width: W, height: H }); savePos(null); }
+    else if (kind === "move" && dragAt) win.setBounds({ x: Math.round(dragAt.bx + (+x - dragAt.x)), y: Math.round(dragAt.by + (+y - dragAt.y)), width: b.width, height: b.height });
+    else if (kind === "end" && dragAt) { dragAt = null; const n = win.getBounds(); savePos({ x: Math.round(n.x + n.width / 2 - W / 2), y: n.y }); }   // 按没放大时的位置记
+    else if (kind === "home") { const h = home(); win.setBounds({ x: Math.round(h.x + W / 2 - b.width / 2), y: h.y, width: b.width, height: b.height }); savePos(null); }
   });
 } catch (e) {}
-module.exports = { orb, level, card, status, say, setOnStop: (f) => { onStop = f; }, setOnTaskStop: (f) => { onTaskStop = f; } };
+module.exports = { orb, level, card, board, status, say, setOnStop: (f) => { onStop = f; }, setOnTaskStop: (f) => { onTaskStop = f; } };

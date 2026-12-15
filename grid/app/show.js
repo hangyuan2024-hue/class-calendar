@@ -974,9 +974,7 @@ function create(o) {
     pcView: () => {
       try {
         const E = pc().eye && pc().eye(); if (E && E.live()) return E.view();
-        // 眼睛歇了（很久没人问会自己停）：叫醒它，最多 10 秒叫一次
-        if (Date.now() - wakeAt > 10000) { wakeAt = Date.now(); pc().screenText({}).catch(() => {}); }
-        return null;
+        return null;   // 眼睛没开就不看（省电脑：实时模式不为它专门开「世界之眼」）
       } catch (e) { return null; }
     },
     // 学生模式的家教：直接问大脑（不带工具、不碰电脑），不进老师的对话记录

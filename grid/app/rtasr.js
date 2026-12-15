@@ -94,7 +94,9 @@ function create(o) {
       await ensure(say);
       onText = cb;
       const w = worker();
-      await Promise.race([w.ready, new Promise((_, b) => setTimeout(() => b(new Error("实时听写加载太久了")), o.loadMs || 60000))]);
+      let t = null;
+      try { await Promise.race([w.ready, new Promise((_, b) => { t = setTimeout(() => b(new Error("实时听写加载太久了")), o.loadMs || 60000); })]); }
+      finally { clearTimeout(t); }   // 加载好了就别留着这个 60 秒的钟
       return true;
     },
     // 一小段声音（16k 单声道 Float32Array，0.1 秒左右一段）

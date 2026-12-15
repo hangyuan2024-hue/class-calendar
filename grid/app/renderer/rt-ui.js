@@ -59,6 +59,13 @@
     window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
     load();
   }
+  // 设置里「哪些话算对我说的」
+  if ($("#rtWake")) {
+    const load = () => call("rtWake").then((v) => { $("#rtWake").value = v || "smart"; }).catch(() => {});
+    $("#rtWake").addEventListener("change", () => call("rtWake", $("#rtWake").value).then(() => toast("好了")).catch((e) => toast(msgOf(e), true)));
+    window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
+    load();
+  }
   // 设置里「学会的事」：一件一行，后面一个 × 删掉
   if ($("#rtSkills")) {
     const draw = (list) => {

@@ -268,6 +268,40 @@ const ok = (m) => console.log("✓ " + m);
     RT.stop();
     ok("看屏幕回答：「这道题怎么做」看一眼屏幕回答、念前两句、卡片上大字全文；学生模式下照引导的规矩");
   }
+  // 2.12 上课：讲课的话不当指令（叫名字的一定听；像指令的先问一句）；做事时插话：关音乐马上做、纠正并进去；讲解板、窗口
+  {
+    let cb, wake = "smart"; const sent = [], looks = [], asksA = [], inputs = [], boards = [], steers = [], places = [];
+    let release; const gate = new Promise((q) => (release = q));
+    const cua = { stop: () => {}, canResume: () => false, steer: (t) => { steers.push(t); return true; }, run: async (g) => { await gate; return { ok: true, say: "放上了" }; } };
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} },
+      driver: { input: async (e) => { inputs.push(e); return { sent: 1 }; }, winRect: async () => ({ id: 7, x: 100, y: 100, w: 800, h: 600, fx: 100 / 1920, fy: 100 / 1080, fw: 800 / 1920, fh: 600 / 1080 }), place: async (id, r) => { places.push([id, r]); return true; } },
+      send: async (x) => sent.push(x), look: async (q) => { looks.push(q); return "这是二次函数"; }, cua, board: (c) => boards.push(c),
+      wake: () => wake, addressed: async (m) => { asksA.push(m[1].content); return /帮我打开/.test(m[1].content) ? "是" : "否"; }, bar: () => {}, now: () => 0, stable: 0 });
+    await RT.start({ consent: true });
+    await cb({ text: "同学们我们今天来学习二次函数的图像", final: true });
+    assert.equal(sent.length + looks.length, 0, "讲课的话：不当指令"); assert.equal(asksA.length, 0, "一点不像指令的，连问都不问");
+    await cb({ text: "大家看这一页上面的这个图", final: true });
+    assert.equal(looks.length, 0, "像指令但其实是对学生说的：问了一句，说不是"); assert.equal(asksA.length, 1);
+    await cb({ text: "小智 这一页讲的是什么", final: true });
+    assert.deepEqual(looks, ["这一页讲的是什么"], "叫名字的一定听（名字去掉）");
+    wake = "name"; await cb({ text: "帮我看一下这道题", final: true }); assert.equal(looks.length, 1, "只听叫名字的：没叫不听");
+    wake = "all";
+    // 做事做到一半：关音乐马上做；纠正并进去
+    const p = cb({ text: "打开网易云音乐放晴天", final: true }); await new Promise((q) => setTimeout(q, 5));
+    await cb({ text: "先把音乐关了", final: true });
+    assert.ok(inputs.some((e) => e.some((k) => k.vk === 178)), "做事做到一半：「先把音乐关了」马上按停止键");
+    await cb({ text: "不对是周杰伦的晴天", final: true });
+    assert.deepEqual(steers, ["不对是周杰伦的晴天"], "纠正：并进正在做的事");
+    release(); await p;
+    // 讲解板、窗口
+    await cb({ text: "这道题怎么做", final: true });
+    await cb({ text: "把刚才那句话放大", final: true }); await cb({ text: "讲解板放到左边", final: true });
+    assert.deepEqual(boards.slice(-2), [{ op: "text", a: "这是二次函数" }, { kind: "board", op: "pos", pos: "left", say: "挪讲解板" }]);
+    await cb({ text: "把窗口放大一点", final: true }); await new Promise((q) => setTimeout(q, 5));
+    assert.deepEqual(places[0], [7, { x: 20, y: 40, w: 960, h: 720 }], "窗口放大 1.2 倍、中心不动");
+    RT.stop();
+    ok("上课：讲课的话不当指令（一点不像的连问都不问，像的问一句）、叫「小智」的一定听、可以设成只听叫名字的；做事时「先把音乐关了」马上做、「不对是…」并进去；讲解板写上刚才的话、挪地方；窗口放大");
+  }
   // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
   {
     const { createService } = require("../app/service");

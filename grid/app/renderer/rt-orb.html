@@ -79,6 +79,8 @@
   function fit() { const r = $("row"); root.style.setProperty("--w", Math.min(580, Math.ceil(r.scrollWidth)) + "px"); }
   window.setLevel = (l) => root.style.setProperty("--lv", Math.min(1, l * 2.2).toFixed(3));
   window.setFlip = () => {};
+  // 老师说「灵动条放大 / 缩小」：整个放大（窗口那边也跟着变大了）
+  window.setZoom = (z) => { document.body.style.zoom = String(Math.max(0.8, Math.min(2.2, +z || 1))); fit(); };
   function paint() {
     const st = st0 || {}, t = $("t"), s = $("s");
     body.className = (body.classList.contains("hover") ? "hover " : "");
