@@ -1477,3 +1477,15 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 /* 云端做形象：课程表老师账号登录 */
 .av-cal { display: grid; gap: 6px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; margin: 6px 0; }
 .av-cal-row { display: flex; gap: 6px; flex-wrap: wrap; } .av-cal-row input { flex: 1 1 120px; min-width: 0; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); }
+
+/* 左下角账号、设置里的账号卡片 */
+.nav-acct .na-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.nav-acct .na-t > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-acct .na-t small { font-size: 11px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-acct.in i { color: var(--cy); }
+.ac-in { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 4px; }
+.ac-in input { flex: 1; min-width: 120px; }
+.ac-h2 { margin-top: 14px; }
+.ac-use { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13px; margin-top: 6px; }
+.ac-use b { font-weight: 600; }
+.ac-use .no { color: var(--mut); }

@@ -479,8 +479,9 @@ function create(opt = {}) {
         return fs.createReadStream(f).pipe(res);
       }
       if (u.pathname.startsWith("/api/llm/")) {
-        const d = core.auth(tokenOf(req));
-        if (!d) { req.resume(); return json(res, 401, { error: { message: "这台电脑还没用邀请码加入捞捞（或者被管理员移出了），用不了捞捞内置的 DeepSeek", type: "not_joined" } }); }
+        // 加入了捞捞算力的电脑，或者登录了捞捞课程表老师账号（老师 / 管理员 / 测试员）
+        const tk = tokenOf(req), d = core.auth(tk) || cal.auth(tk);
+        if (!d) { req.resume(); return json(res, 401, { error: { message: String(tk || "").startsWith("cal_") ? "捞捞课程表账号的登录过期了：在左下角「账号」里重新登录一次" : "还没登录：在左下角「账号」里用捞捞课程表的老师账号登录，或者用邀请码加入捞捞算力，就能用捞捞内置的 DeepSeek", type: "not_joined" } }); }
         return await llm.handle(req, res, d, u);
       }
       const route = routes[`${req.method} ${u.pathname}`];

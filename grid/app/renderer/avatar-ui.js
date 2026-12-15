@@ -141,18 +141,8 @@
     $("#avCalBox").hidden = !(CI && CI.needLogin); $("#avCalGo").disabled = busy;
     const who = CI && CI.who;
     $("#avCalWho").hidden = !who;
-    if (who) $("#avCalWho").innerHTML = `已登录捞捞课程表：<b>${esc(who.name)}</b>（${who.role === "admin" ? "管理员" : "老师"}）· <a href="#" id="avCalOut">退出</a>`;
+    if (who) $("#avCalWho").innerHTML = `已登录捞捞课程表：<b>${esc(who.name)}</b>（${({ admin: "管理员", tester: "测试员" })[who.calRole || who.role] || "老师"}）· <a href="#" id="avCalOut">退出</a>`;
     if (CI && !on && !$("#avLocal").dataset.auto) { $("#avLocal").open = true; $("#avLocal").dataset.auto = "1"; }
-  }
-  if ($("#avCalGo")) {
-    $("#avCalGo").onclick = run(async () => {
-      const r = await call("showCalLogin", $("#avCalAcct").value, $("#avCalPw").value);
-      $("#avCalPw").value = "";
-      toast(`登录好了：${r.cal.name}（${r.cal.roleName || "老师"}）`);
-      return r;
-    });
-    $("#avCalPw").onkeydown = (e) => { if (e.key === "Enter") $("#avCalGo").click(); };
-    $("#avCalWho").onclick = (e) => { if (e.target.id !== "avCalOut") return; e.preventDefault(); run(() => call("showCalLogout"), () => toast("退出了"))(); };
   }
   const cloudVoice = () => { const sel = $("#avVoiceSel"), tv = ((A.voices || []).find((x) => x.key === "teacher") || {}).ready; return sel && sel.value && !(sel.value === "teacher" && !tv) ? sel.value : null; };
   const refresh = async () => { try { A = await call("showAvatar"); V = await call("showTeacherVoice").catch(() => V); CI = await call("showAvatarCloud").catch(() => CI); paint(); } catch (e) {} };
@@ -162,6 +152,18 @@
     try { const r = await fn(); if (ok) ok(r); } catch (e) { toast(msgOf(e), true); $("#avMsg").textContent = "没成：" + msgOf(e); }
     finally { busy = false; await refresh(); }
   };
+  // 课程表账号登录（要放在 run 定义之后：之前放在前面，整张卡片的按钮都没绑上）
+  if ($("#avCalGo")) {
+    $("#avCalGo").onclick = run(async () => {
+      const r = await call("showCalLogin", $("#avCalAcct").value, $("#avCalPw").value);
+      $("#avCalPw").value = "";
+      toast(`登录好了：${r.cal.name}（${r.cal.roleName || "老师"}）`);
+      window.dispatchEvent(new CustomEvent("lg-account-changed"));
+      return r;
+    });
+    $("#avCalPw").onkeydown = (e) => { if (e.key === "Enter") $("#avCalGo").click(); };
+    $("#avCalWho").onclick = (e) => { if (e.target.id !== "avCalOut") return; e.preventDefault(); run(() => call("showCalLogout"), () => { toast("退出了"); window.dispatchEvent(new CustomEvent("lg-account-changed")); })(); };
+  }
   // 分享：先勾授权
   let sharing = null;
   if ($("#avShareOk")) {
@@ -270,5 +272,6 @@
     }
   }
   window.lg.on("show", (e) => { if (e && e.type === "avatar") { $("#avMsg").textContent = e.text + (e.p != null ? `（${Math.round(e.p * 100)}%）` : ""); } });
+  window.addEventListener("lg-account", () => refresh());   // 左下角「账号」里登录 / 退出了
   refresh(); call("showAvatarCands").then((u) => { if (u && u.length) showCands(u); }).catch(() => {});
 })();

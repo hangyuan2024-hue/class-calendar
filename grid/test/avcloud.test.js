@@ -155,6 +155,37 @@ const ok = (m) => console.log("✓ " + m);
   // 管理员停用：口令马上失效、也不能再登录
   await fetch(url + "/api/admin/cal-user", { method: "POST", headers: { authorization: "Bearer " + adm, "content-type": "application/json" }, body: JSON.stringify({ id: cu.find((x) => x.name === "王老师").id, disabled: true }) });
   await assert.rejects(B("/api/avatar/cloud/info"), /过期/); await assert.rejects(calLogin("wang"), /停用/);
+  // 捞捞内置 DeepSeek：课程表账号也能用（没登录说清楚怎么登录）
+  {
+    const L0 = await fetch(url + "/api/llm/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const j0 = await L0.json(); assert.ok(L0.status === 401 && /课程表的老师账号登录/.test(j0.error.message), JSON.stringify(j0));
+    const L1 = await fetch(url + "/api/llm/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer " + z.token, "content-type": "application/json" }, body: JSON.stringify({ model: "deepseek-flash", messages: [{ role: "user", content: "hi" }] }) });
+    assert.notEqual(L1.status, 401, "课程表老师账号能用捞捞内置 DeepSeek");
+  }
+  // 两种账号搭配：只有课程表账号 / 只有捞捞算力 / 两个都有；退出一个不影响另一个
+  {
+    const { createService } = require("../app/service");
+    const Tools = require("../tools/grid");
+    const admT = await Tools.login(url, app.core.adminToken());
+    const inv2 = await Tools.api(admT, "/api/admin/invite", { maxUses: 2, server: url });
+    const svc = createService({ user: fs.mkdtempSync(path.join(st, "svc-")), version: "t", python: "python3", send: () => {}, calServer: url, calUrls: [FB], calAnon: "anon-key" });
+    let a = await svc.H.account(); assert.ok(!a.cal && !a.grid && a.use.llm === null && a.use.avatar === null, JSON.stringify(a));
+    await assert.rejects(svc.H.accountCalLogin("zhao", "wrong"), /账号或密码不对/);
+    a = await svc.H.accountCalLogin("zhao", "pw-zhao-123");
+    assert.ok(a.cal && a.cal.name === "赵老师" && a.cal.roleName === "老师" && !a.grid && a.use.llm === "cal" && a.use.avatar === "cal", JSON.stringify(a));
+    assert.ok(!JSON.stringify(a).includes("cal_"), "口令不给界面");
+    await svc.H.join(inv2.link, "杭远", "笔记本");
+    a = await svc.H.account();
+    assert.ok(a.cal && a.grid && a.grid.member === "杭远" && a.use.llm === "grid" && a.use.avatar === "cal" && a.use.grid === "grid", JSON.stringify(a));
+    let ci = await svc.H.showAvatarCloud(); assert.ok(ci.on && ci.who && ci.who.name === "赵老师", "两个都有：云端做形象用课程表账号：" + JSON.stringify(ci));
+    a = await svc.H.accountCalLogout(); assert.ok(!a.cal && a.grid && a.use.llm === "grid" && a.use.avatar === null, "退出课程表账号：捞捞算力还在");
+    ci = await svc.H.showAvatarCloud(); assert.ok(!ci.on && ci.needLogin, "只有捞捞算力（不是管理员）：云端做形象要课程表老师账号：" + JSON.stringify(ci));
+    a = await svc.H.accountCalLogin("zhao", "pw-zhao-123"); await svc.H.leave();
+    a = await svc.H.account(); assert.ok(a.cal && !a.grid && a.use.llm === "cal", "退出捞捞算力：课程表账号还在");
+    await svc.H.accountCalLogout();
+    if (svc.close) await svc.close(); else if (svc.H.quit) await svc.H.quit().catch(() => {});
+    ok("两种账号：只有课程表账号、只有捞捞算力、两个都有都对；退出一个不影响另一个；课程表账号也能用捞捞内置 DeepSeek");
+  }
   // 退出：口令作废
   await A("/api/cal/logout"); await assert.rejects(A("/api/avatar/cloud/info"), /过期/);
   ok("管理员看得到谁用课程表账号登录过、能停用；退出以后口令作废");

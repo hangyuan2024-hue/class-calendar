@@ -54,7 +54,7 @@
       <a id="navAdmin" data-p="admin" hidden><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/></svg></i><span>控制中心</span></a>
     </div>
     <!-- 左下角：设置（大脑、本地模型和存储、安全、身份和通用）；和「插件」分开 -->
-    <div class="side-bottom"><a data-p="xset" id="navSettings"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg></i><span>设置</span><em id="navUpdDot" class="dot" hidden title="有新版本"></em></a></div>
+    <div class="side-bottom"><a data-p="xset" id="navAcct" class="nav-acct" title="账号：捞捞课程表账号、捞捞算力的密钥"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.8 20c.9-3.9 3.8-6 7.2-6s6.3 2.1 7.2 6"/></svg></i><span class="na-t"><span id="navAcctName">登录</span><small id="navAcctSub">捞捞课程表账号</small></span></a><a data-p="xset" id="navSettings"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg></i><span>设置</span><em id="navUpdDot" class="dot" hidden title="有新版本"></em></a></div>
     <div class="ver" id="verLabel"></div>
     <div class="side-foot">
       <button class="btn small ghost nav-join" id="navJoin" title="捞捞算力：几台电脑一起训练捞捞的模型。拿到管理员给的密钥才需要登录"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2.5 2.5M14 9l2 2"/></svg>用密钥登录捞捞算力</button>
@@ -189,10 +189,23 @@
     <section class="page" id="p-xset">
       <h2>设置 <small class="muted">捞小智怎么想、东西放在哪、开机和后台</small></h2>
       <div class="pl-grid">
+          <h3 class="st-sec" id="stAcctSec">账号</h3>
+          <div class="glass sh-card wide" id="stAcct">
+            <div class="sh-card-h"><b>捞捞课程表账号</b><span class="grow"></span><span class="muted small" id="acCalNow"></span></div>
+            <div class="muted small">和捞捞课程表网站、小程序是同一个账号。老师、管理员、测试员登录以后能用云端做形象和捞捞内置 DeepSeek，不用邀请码。密码只用来登录这一次，捞小智和捞捞服务器都不保存。</div>
+            <div class="ac-in" id="acCalIn" hidden><input id="acCalAcct" maxlength="40" placeholder="课程表账号" autocomplete="username"><input id="acCalPw" type="password" maxlength="64" placeholder="密码" autocomplete="current-password"><button class="btn small primary" id="acCalGo">登录</button></div>
+            <div class="st-row" id="acCalOn" hidden><span><b id="acCalName"></b><small class="muted" id="acCalMeta"></small></span><button class="btn small ghost" id="acCalOut">退出</button></div>
+            <div class="sh-card-h ac-h2"><b>捞捞算力（密钥）</b><span class="grow"></span><span class="muted small" id="acGridNow"></span></div>
+            <div class="muted small">几台电脑一起训练捞捞的模型：拿到管理员给的密钥（邀请链接）才需要。和课程表账号互不影响，可以只用一个，也可以两个都登录。</div>
+            <div class="st-row" id="acGridOff" hidden><span>这台电脑还没加入捞捞算力</span><button class="btn small" id="acGridJoin">用密钥登录</button></div>
+            <div class="st-row" id="acGridOn" hidden><span><b id="acGridName"></b><small class="muted" id="acGridMeta"></small></span><button class="btn small ghost" id="acGridSet">捞捞算力的设置</button></div>
+            <div class="sh-card-h ac-h2"><b>现在各用哪个身份</b></div>
+            <div class="ac-use" id="acUse"></div>
+          </div>
           <h3 class="st-sec">大脑</h3>
           <div class="glass sh-card wide" id="mdCard">
             <div class="sh-card-h"><b>用哪个模型</b><span class="grow"></span><span class="muted small" id="mdNow"></span></div>
-            <div class="muted small">捞小智v1 是装在这台电脑上的本机模型。用邀请码加入了捞捞，直接能用「捞捞内置 DeepSeek」，不用填 Key。也能接自己的模型：填上哪家的 Key，对话框下面就能选它（Key 只存在这台电脑上，问题会发到那一家）。</div>
+            <div class="muted small">捞小智v1 是装在这台电脑上的本机模型。用邀请码加入了捞捞，或者在左下角「账号」里登录了捞捞课程表的老师账号，直接能用「捞捞内置 DeepSeek」，不用填 Key。也能接自己的模型：填上哪家的 Key，对话框下面就能选它（Key 只存在这台电脑上，问题会发到那一家）。</div>
             <div id="mdList" class="md-list"></div>
             <div class="md-row"><label>看图用（看 Blender 快照、照片）<select id="mdEyes"></select></label><label>多个助手一起做时用<select id="mdWorker"></select></label><label>思考<select id="shThink"><option value="auto">自动</option><option value="on">总是先想再答</option><option value="off">不思考（更快、更省）</option></select></label></div>
             <div class="muted small" id="shUsage"></div>
@@ -734,6 +747,7 @@
 <script src="mm-core.js"></script>
 <script src="mm-page.js"></script>
 <script src="avatar-ui.js"></script>
+<script src="account-ui.js"></script>
 <script src="models-ui.js"></script>
 </body>
 </html>

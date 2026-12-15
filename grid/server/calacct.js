@@ -3,7 +3,7 @@
 //     （GET /auth/v1/user 认人；GET /rest/v1/profiles 看 role，用的是老师自己的凭证，只能看到自己那一行）
 //   · 只认 role = teacher / admin / tester（老师、网站管理员、测试员）；学生账号说清楚「只给老师用」
 //   · 认过以后发一张调度中心自己的口令（cal_ 开头，只存哈希），之后捞小智拿它调云端做形象；课程表的密码、凭证调度中心都不留
-//   · 每 7 天要重新认一次（老师换了身份、账号被停用就跟着失效）；管理员在控制中心能看到谁登录过、能停用
+//   · 一个账号能在几台电脑上同时登录（每台一张口令），退出只退这台；每台电脑 7 天要重新认一次（老师换了身份、账号被停用就跟着失效）；管理员在控制中心能看到谁登录过、能停用
 //   课程表数据库的地址、匿名密钥（公开的，网站 config.js 里就有）可以用 CAL_SB_URL、CAL_SB_ANON 改
 "use strict";
 const crypto = require("crypto");
@@ -16,6 +16,9 @@ const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
 
 function create({ db, env = process.env, fetchFn = fetch, now = Date.now, ttlDays = 7, log = () => {} }) {
   db.exec("create table if not exists cal_users(id integer primary key, uid text unique, account text, name text, role text, token_hash text, created integer, verified integer, disabled integer default 0)");
+  // 一个账号可以在几台电脑上同时登录：每台电脑一张口令（只存哈希），最多留 MAX_TOKENS 张，多了挤掉最早的
+  db.exec("create table if not exists cal_tokens(hash text primary key, user_id integer, at integer)");
+  const MAX_TOKENS = 8;
   const sb = (env.CAL_SB_URL || SB_URL).replace(/\/+$/, ""), anon = env.CAL_SB_ANON || SB_ANON;
   async function ask(p, tok) {
     let r;
@@ -39,22 +42,27 @@ function create({ db, env = process.env, fetchFn = fetch, now = Date.now, ttlDay
     if (old && old.disabled) throw new Error("这个账号被管理员停用了云端做形象");
     const token = "cal_" + crypto.randomBytes(24).toString("base64url");
     const name = String(p.display_name || p.account || "老师").slice(0, 30), account = String(p.account || "").slice(0, 40);
-    if (old) db.prepare("update cal_users set account=?, name=?, role=?, token_hash=?, verified=? where id=?").run(account, name, p.role, hash(token), now(), old.id);
-    else db.prepare("insert into cal_users(uid,account,name,role,token_hash,created,verified) values(?,?,?,?,?,?,?)").run(u.id, account, name, p.role, hash(token), now(), now());
+    let uidRow = old ? old.id : null;
+    if (old) db.prepare("update cal_users set account=?, name=?, role=?, verified=? where id=?").run(account, name, p.role, now(), old.id);
+    else uidRow = Number(db.prepare("insert into cal_users(uid,account,name,role,created,verified) values(?,?,?,?,?,?)").run(u.id, account, name, p.role, now(), now()).lastInsertRowid);
+    db.prepare("insert into cal_tokens(hash,user_id,at) values(?,?,?)").run(hash(token), uidRow, now());
+    db.prepare("delete from cal_tokens where user_id=? and hash not in (select hash from cal_tokens where user_id=? order by at desc limit ?)").run(uidRow, uidRow, MAX_TOKENS);
     log(`课程表账号登录：${name}（${account}，${ROLES[p.role]}）`);
     return { token, account, name, role: p.role, roleName: ROLES[p.role] };
   }
   // 调度中心口令 → 「这个人」（形状和电脑差不多：id、member_name、role；cal: true 表示是课程表账号）
   function auth(token) {
     if (!token || !String(token).startsWith("cal_")) return null;
-    const r = db.prepare("select * from cal_users where token_hash=?").get(hash(token));
+    const th = hash(token);
+    const r = db.prepare("select u.*, t.at as tat from cal_tokens t join cal_users u on u.id = t.user_id where t.hash=?").get(th);
     if (!r || r.disabled || !ROLES[r.role]) return null;
-    if (now() - r.verified > ttlDays * 86400e3) return null;   // 太久没重新认：要重新登录（身份可能变了）
-    return { id: ID0 + r.id, cal: true, uid: r.uid, account: r.account, member_name: r.name, role: r.role === "admin" ? "admin" : "teacher", calRole: r.role };
+    if (now() - r.tat > ttlDays * 86400e3) return null;   // 这台电脑太久没重新登录：要重新登录（身份可能变了）
+    return { id: ID0 + r.id, cal: true, uid: r.uid, account: r.account, member_name: r.name, role: r.role === "admin" ? "admin" : "teacher", calRole: r.role, th };
   }
-  function logout(dev) { if (dev && dev.cal) db.prepare("update cal_users set token_hash=null where id=?").run(dev.id - ID0); return { ok: true }; }
+  // 退出：只作废这台电脑的口令，别的电脑上的登录不受影响
+  function logout(dev) { if (dev && dev.cal && dev.th) db.prepare("delete from cal_tokens where hash=?").run(dev.th); return { ok: true }; }
   const list = () => db.prepare("select id, account, name, role, created, verified, disabled from cal_users order by verified desc limit 300").all();
-  function disable(b = {}) { db.prepare("update cal_users set disabled=?, token_hash=case when ? then null else token_hash end where id=?").run(b.disabled ? 1 : 0, b.disabled ? 1 : 0, +b.id); return { ok: true }; }
+  function disable(b = {}) { db.prepare("update cal_users set disabled=? where id=?").run(b.disabled ? 1 : 0, +b.id); if (b.disabled) db.prepare("delete from cal_tokens where user_id=?").run(+b.id); return { ok: true }; }
   return { login, auth, logout, list, disable, sb, ID0 };
 }
 

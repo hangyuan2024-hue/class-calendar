@@ -296,6 +296,46 @@ function createService(o) {
   const aiInfo = () => ({ ready: !!(cfg.ai && cfg.ai.ready), dir: (cfg.ai && cfg.ai.dir) || "", skipped: !!cfg.aiSkipped, smallGpu: smallGpu(), ram: (lastProbe && lastProbe.caps && lastProbe.caps.ram) || 0 });
   const api = (p, b) => { if (!agent) throw new Error("还没加入训练网"); return agent.api(p, b); };
 
+  // ---- 账号：两种，可以只有一种，也可以都有 ----
+  //   · 捞捞课程表账号（cfg.cal）：老师用课程表的账号密码登录；能用云端做形象、捞捞内置 DeepSeek
+  //   · 捞捞算力的密钥（cfg.token）：管理员给的邀请码 / 密钥加入调度中心；这台电脑参与算力，也能用捞捞内置 DeepSeek
+  //   两个都有：捞捞内置 DeepSeek 用算力的身份（限额按这台电脑算），云端做形象用课程表账号（按老师算）；退出哪个都不影响另一个
+  const CAL_HTTPS = "https://dl.laolaokechengbiao.cn";
+  const ROLE_NAME = { teacher: "老师", admin: "管理员", tester: "测试员" };
+  const calAcct = {
+    // 课程表的凭证只走 HTTPS：调度中心是 http://IP:端口 的话，换成 HTTPS 域名
+    server: () => { const s0 = String(cfg.server || "").replace(/\/+$/, ""); return /^https:\/\//.test(s0) ? s0 : String(o.calServer || CAL_HTTPS).replace(/\/+$/, ""); },
+    async login(account, password) {
+      const CAL = require("./calendar-auth");
+      const sv = await CAL.signIn(account, password, { fetch: o.fetch, ...(o.calUrls ? { urls: o.calUrls } : {}), ...(o.calAnon ? { anon: o.calAnon } : {}) });
+      const server = calAcct.server();
+      const r = await (o.fetch || fetch)(server + "/api/cal/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ access_token: sv.access_token }), signal: AbortSignal.timeout(30000) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "调度中心出错 " + r.status);
+      cfg.cal = { server, token: j.token, account: j.account, name: j.name, role: j.role, at: Date.now() }; save();
+      L(`用捞捞课程表账号登录了：${j.name}（${j.account}，${ROLE_NAME[j.role] || j.role}）`, "info", "账号");
+      return { account: j.account, name: j.name, role: j.role, roleName: j.roleName || ROLE_NAME[j.role] || "老师" };
+    },
+    async logout() {
+      const c = cfg.cal; delete cfg.cal; save();
+      if (c) { L(`退出了捞捞课程表账号（${c.account}）`, "info", "账号"); try { await (o.fetch || fetch)(c.server + "/api/cal/logout", { method: "POST", headers: { authorization: "Bearer " + c.token, "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(10000) }); } catch (e) {} }
+      return true;
+    },
+    info() {
+      const c = cfg.cal && cfg.cal.token ? cfg.cal : null, g = cfg.token ? cfg.member || {} : null;
+      const gAdmin = !!(g && g.role === "admin");
+      return {
+        cal: c ? { name: c.name, account: c.account, role: c.role, roleName: ROLE_NAME[c.role] || "老师", at: c.at, server: c.server } : null,
+        grid: g ? { member: g.name || "", role: g.role || "member", device: cfg.deviceName || myName().name, server: cfg.server || "" } : null,
+        // 每样东西现在用哪个身份
+        use: {
+          llm: cfg.token ? "grid" : c ? "cal" : null,
+          avatar: c ? "cal" : gAdmin ? "grid" : null,
+          grid: cfg.token ? "grid" : null,
+        },
+      };
+    },
+  };
   const H = {
     // ---- 加入 ----
     async status() {
@@ -487,6 +527,10 @@ function createService(o) {
       cfg.recorded = (cfg.recorded || 0) + 1; save();
       return r;
     },
+    // ---- 账号（左下角）----
+    account: async () => calAcct.info(),
+    async accountCalLogin(account, password) { await calAcct.login(account, password); return calAcct.info(); },
+    async accountCalLogout() { await calAcct.logout(); return calAcct.info(); },
     // ---- 控制中心（管理员）----
     adminUrl: async () => (cfg.member && cfg.member.role === "admin" ? `${cfg.server}/admin/#t=${encodeURIComponent(cfg.token)}` : null),
     openAdmin: async () => { const u = await H.adminUrl(); if (u && o.openAdmin) o.openAdmin(u); return !!u; },
@@ -715,6 +759,8 @@ function createService(o) {
   H.uiMode = async (m) => { uiMode = m === "grid" ? "grid" : "chat"; return uiMode === "chat" ? toXiaozhi("你切到了捞小智") : sideInfo(); };
   const show = (o.showFactory || require("./show").create)({
     dir: () => path.join(work(), "show"), server: () => cfg.server, token: () => cfg.token,
+      // 捞捞内置 DeepSeek：加入了捞捞算力用这台电脑的身份；没加入、登录了课程表老师账号用课程表账号
+      llmServer: () => (cfg.token ? cfg.server : cfg.cal && cfg.cal.token ? cfg.cal.server : ""), llmToken: () => cfg.token || (cfg.cal && cfg.cal.token) || "",
       // 捞捞内置 DeepSeek 先走 HTTPS 域名（443 端口哪儿都通、口令加密）；不通再走调度中心的地址（http://IP:8787，有的网络连不上这个端口）
       llmHttps: () => "https://dl.laolaokechengbiao.cn", llm, eyesLlm, log: (m) => L(m, "info", "展示"), send: (e) => send("show", e),
     pcDriver: o.pcDriver, documents: o.documents,
@@ -826,17 +872,7 @@ function createService(o) {
         return j;
       },
       cloudGet: async (p) => { const c = cfg.cal && cfg.cal.token ? cfg.cal : { server: cfg.server, token: cfg.token }; if (!c.token) throw new Error("还没登录"); const r = await (o.fetch || fetch)(c.server + p, { headers: { authorization: "Bearer " + c.token }, signal: AbortSignal.timeout(600000) }); if (!r.ok) throw new Error("从调度中心下载没成（" + r.status + "）"); return Buffer.from(await r.arrayBuffer()); },
-      calLogin: async (account, password) => {
-        const CAL = require("./calendar-auth");
-        const s = await CAL.signIn(account, password, { fetch: o.fetch });
-        const server = (cfg.server || o.calServer || "https://dl.laolaokechengbiao.cn").replace(/\/+$/, "");
-        const r = await (o.fetch || fetch)(server + "/api/cal/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ access_token: s.access_token }), signal: AbortSignal.timeout(30000) });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(j.error || "调度中心出错 " + r.status);
-        cfg.cal = { server, token: j.token, account: j.account, name: j.name, role: j.role, at: Date.now() }; save();
-        return { account: j.account, name: j.name, role: j.role, roleName: j.roleName };
-      },
-      calLogout: async () => { const c = cfg.cal; delete cfg.cal; save(); if (c) { try { await (o.fetch || fetch)(c.server + "/api/cal/logout", { method: "POST", headers: { authorization: "Bearer " + c.token, "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(10000) }); } catch (e) {} } return true; },
+      calLogin: (a, p) => calAcct.login(a, p), calLogout: () => calAcct.logout(),
       voices: () => { try { return show.voiceInfo().speakers || []; } catch (e) { return []; } },
       teacherVoice: () => { try { return show.teacherVoice(); } catch (e) { return null; } },
       applyVoice: async (v) => show.useVoice(v), gpuFree: async () => { try { await ai.stop(); } catch (e) {} try { llm.stop(); } catch (e) {} try { show.freeGpu(); } catch (e) {} await new Promise((r) => setTimeout(r, o.gpuSettleMs != null ? o.gpuSettleMs : 2000)); }, reveal: o.reveal, openPath: o.openPath, blenderLast: () => path.join(work(), "show", "blender", "avatar-from-blender.glb"), comfy: { ready: async () => (await ai.check()).ready, call: (op, x, ctx) => ai.call(op, x, ctx) } /* 画 Q版立绘优先用 AI 引擎（模型在国内存储） */, gpuName: () => (lastProbe && lastProbe.caps && lastProbe.caps.gpu) || "", mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "形象") }); return AV.handlers(av, (e) => send("show", e)); })(),
