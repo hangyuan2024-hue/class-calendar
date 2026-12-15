@@ -868,7 +868,7 @@ function createService(o) {
         const r = await (o.fetch || fetch)(c.server + p, { method: "POST", headers: { authorization: "Bearer " + c.token, "content-type": "application/json" }, body: JSON.stringify(b || {}), signal: AbortSignal.timeout(60000) });
         const j = await r.json().catch(() => ({}));
         if (r.status === 401 && cfg.cal) { delete cfg.cal; save(); }
-        if (!r.ok) throw new Error(j.error || "调度中心出错 " + r.status);
+        if (!r.ok) throw Object.assign(new Error(j.error || "调度中心出错 " + r.status), j.code ? { code: j.code, svc: j.svc } : {});
         return j;
       },
       cloudGet: async (p) => { const c = cfg.cal && cfg.cal.token ? cfg.cal : { server: cfg.server, token: cfg.token }; if (!c.token) throw new Error("还没登录"); const r = await (o.fetch || fetch)(c.server + p, { headers: { authorization: "Bearer " + c.token }, signal: AbortSignal.timeout(600000) }); if (!r.ok) throw new Error("从调度中心下载没成（" + r.status + "）"); return Buffer.from(await r.arrayBuffer()); },

@@ -430,10 +430,11 @@ function create(o) {
   }
   // 云端做 3D：立绘 → 腾讯混元生3D → 调度中心绑骨骼 → 下载 avatar.glb，放进形象库换上
   async function cloudBuild(opt = {}, say = () => {}) {
-    need(figure(), "先有一张 Q版立绘");
+    const src = opt.src || figure();
+    need(src, "先有一张 Q版立绘");
     const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和腾讯云处理");
     cancelled = false;
-    const j = await cloudRun("make", figure(), true, say, "做 3D");
+    const j = await cloudRun("make", src, true, say, "做 3D");
     let b;
     if (j.rigged) b = await fetchFile(j.id, "avatar.glb");
     else {
@@ -456,9 +457,18 @@ function create(o) {
       const ci = await cloudInfo(); need(ci.on, ci.why || "云端做形象现在用不了");
       need(opt.consent && opt.consent.ok && opt.consent.cloud, "要先勾选授权：照片会上传到捞捞的服务器和腾讯云处理");
       if (!photo() || opt.newPhoto) { const s = await setPhoto(opt.consent); if (!s) return null; }
-      const urls = await cloudDraw(say);
-      const r = await cloudBuild({ voice: opt.voice }, say);
-      return { ...r, cands: urls };
+      // 混元生图没额度（它没有免费额度）：跳过画立绘——之前画好的立绘还在就用它，没有就直接拿照片做 3D（写实一些，不是 Q版）
+      const noQuota = (e) => (e && e.code === "NOQUOTA") || /没有额度|资源不足|资源包/.test(String((e && e.message) || e));
+      let urls = [], src = null, note = "";
+      if (ci.can && ci.can.draw === false) note = "skip";
+      else { try { urls = await cloudDraw(say); } catch (e) { if (!noQuota(e)) throw e; note = "skip"; } }
+      if (note) {
+        src = !opt.newPhoto && figure() ? figure() : photo();
+        note = src === photo() ? "混元生图还没开通（没有额度），这次直接用照片做 3D：会写实一些，不是 Q版。开通混元生图以后就是先画 Q版再做" : "混元生图还没开通（没有额度），这次用之前画好的立绘做 3D";
+        say(note, { p: 0.4 });
+      }
+      const r = await cloudBuild({ voice: opt.voice, ...(src ? { src } : {}) }, say);
+      return { ...r, cands: urls, ...(note ? { notes: [note] } : {}) };
     }
     if (!photo() || opt.newPhoto) { const s = await setPhoto(opt.consent); if (!s) return null; }
     if (!state().ready) { say("第一次要先装 3D 引擎（约 3.5G 下载，只装这一次）…", { p: 0.02 }); await install(say); }

@@ -20,7 +20,7 @@ const ok = (m) => console.log("✓ " + m);
   else if (!fs.existsSync(doll)) cp.execFileSync(PY, ["-c", `import sys; sys.path.insert(0, ${JSON.stringify(path.resolve(__dirname, "../../pptassist/ai3d/tests"))}); import fake_doll; fake_doll.make(${JSON.stringify(doll)})`]);
   const glb = fs.readFileSync(doll);
   const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201ad8a4b8c0000000049454e44ae426082", "hex");
-  const seen = []; let q3 = 0, qi = 0, refImg = null, zipMode = false;
+  const seen = []; let q3 = 0, qi = 0, refImg = null, zipMode = false, artNo = false;
   // zip：把 glb 包进一个 stored zip（模仿腾讯给的压缩包）
   const zipOf = (name, data) => { const nb = Buffer.from(name), crc = require("zlib").crc32 ? require("zlib").crc32(data) : 0;
     const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(0, 8); lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nb.length, 26);
@@ -36,6 +36,7 @@ const ok = (m) => console.log("✓ " + m);
       if (q.url.startsWith("/auth/v1/token")) { const b0 = JSON.parse(s || "{}"); r.setHeader("content-type", "application/json"); if (q.headers.apikey === "anon-key" && b0.email === "zhao@calendar.test" && b0.password === "pw-zhao-123") return r.end(JSON.stringify({ access_token: "h.t-zhao.s" })); r.writeHead(400); return r.end(JSON.stringify({ error_description: "Invalid login credentials" })); }
       const act = q.headers["x-tc-action"], b = JSON.parse(s || "{}"); seen.push({ act, b, auth: q.headers.authorization });
       const out = (R) => { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ Response: { RequestId: "x", ...R } })); };
+      if (act === "SubmitTextToImageJob" && artNo) return out({ Error: { Code: "ResourceInsufficient.ChargeResourceSoldOut", Message: "资源不足，请登录控制台检查是否有资源包或者设置开通后付费。" } });
       if (act === "SubmitTextToImageJob") { refImg = b.Images[0]; return out({ JobId: "img1" }); }
       if (act === "QueryTextToImageJob") { qi++; return out(qi < 2 ? { JobStatusCode: "2" } : { JobStatusCode: "5", ResultImage: [`http://127.0.0.1:${fake.address().port}/r/fig.png`] }); }
       if (act === "SubmitHunyuanTo3DProJob") return out({ JobId: "m1" });
@@ -136,7 +137,14 @@ const ok = (m) => console.log("✓ " + m);
     if (pyOk) assert.ok(/"joints"/.test(Buffer.from(await HC.showAvatarModel(), "base64").toString("utf8", 0, 4000)), "换上的是绑好骨骼的");
     // 不满意：再画一张、用它再做
     qi = 0; const u2 = await HC.showAvatarCloudDraw(); assert.equal(u2.length, 2);
-    ci = await HC.showAvatarCloud(); assert.equal(ci.left.draw, 4);
+    ci = await HC.showAvatarCloud(); assert.equal(ci.left.draw, 4); assert.ok(ci.can && ci.can.draw && ci.can.make);
+    // 混元生图没额度（它没有免费额度）：说清楚是哪个产品；一键做跳过画立绘，直接拿照片做 3D
+    artNo = true; q3 = 0;
+    await assert.rejects(HC.showAvatarCloudDraw(), (e) => /混元生图/.test(e.message) && /资源包/.test(e.message));
+    const r3 = await HC.showAvatarAuto({ cloud: true, consent: { ok: true, cloud: true }, newPhoto: true });
+    assert.ok(r3.added && r3.notes && /直接用照片做 3D/.test(r3.notes[0]) && !r3.cands.length, JSON.stringify(r3).slice(0, 300));
+    ci = await HC.showAvatarCloud(); assert.ok(ci.can.draw === false && ci.can.make === true, "没额度的那一步记下来：" + JSON.stringify(ci.can));
+    artNo = false;
     // 没加入捞捞：说清楚，不去跑
     const D = AV.create({ base: () => fs.mkdtempSync(path.join(st, "d-")), cloudReady: () => false, ai3dMod: { inspect: () => ({ ok: false }) }, ai3dFactory: () => ({ state: () => ({ busy: false }) }) });
     const di = await D.cloudInfo(); assert.ok(di.needLogin && /老师账号登录/.test(di.why));

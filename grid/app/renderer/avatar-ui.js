@@ -137,7 +137,7 @@
     // 已经有照片 / 立绘（比如在这台电脑上画好的）：可以单独云端再画一张、或者直接拿这张立绘去云端做 3D
     $("#avCloudRedraw").hidden = !(on && A.photo); $("#avCloudRedraw").disabled = busy;
     $("#avCloudMake").hidden = !(on && A.figure); $("#avCloudMake").disabled = busy;
-    $("#avCloudWhy").textContent = !CI ? "" : on ? `今天还能画 ${CI.left.draw} 次立绘、做 ${CI.left.make} 次 3D` : CI.why || "云端做现在用不了";
+    $("#avCloudWhy").textContent = !CI ? "" : on ? `今天还能画 ${CI.left.draw} 次立绘、做 ${CI.left.make} 次 3D` + (CI.can && CI.can.draw === false ? "（腾讯云混元生图还没开通：一键做会直接用照片做 3D）" : "") + (CI.can && CI.can.make === false ? "（腾讯云混元生3D 的额度用完了）" : "") : CI.why || "云端做现在用不了";
     $("#avCalBox").hidden = !(CI && CI.needLogin); $("#avCalGo").disabled = busy;
     const who = CI && CI.who;
     $("#avCalWho").hidden = !who;
@@ -205,7 +205,7 @@
   $("#avDraw").onclick = run(() => call("showAvatarStylize", { n: 3 }), (urls) => showCands(urls || []));
   // 一键做：授权 → 选照片 → 装引擎（第一次）→ 立绘 → 3D → 换上，用上面选的声音
   if ($("#avCloudAuto")) {
-    const done3d = (r) => { if (!r) return; toast("3D 小人做好了，已经换上"); if (r.cands) showCands(r.cands); changed(); voiceChanged(); askName(r.added); };
+    const done3d = (r) => { if (!r) return; toast("3D 小人做好了，已经换上"); if (r.cands && r.cands.length) showCands(r.cands); if (r.notes && r.notes.length) $("#avMsg").textContent = r.notes.join("；"); changed(); voiceChanged(); askName(r.added); };
     $("#avCloudAuto").onclick = run(async () => {
       if (!$("#avCloudConsent").checked) throw new Error("要先勾选上面的授权（照片会上传到云端处理）");
       const v = cloudVoice();

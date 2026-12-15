@@ -51,10 +51,24 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     if (!pyOk) log("云端做形象：服务器上的 Python 缺 numpy / scipy / opencv / pillow，绑不了骨骼");
     return pyOk;
   }
+  // 腾讯云某个产品没额度（混元生图没有免费额度、资源包用完了）：说清楚是哪个产品，6 小时内不再去试，捞小智直接跳过这一步
+  const PROD = { aiart: "混元生图（画 Q版立绘）", ai3d: "混元生3D（做 3D）" };
+  const noQuota = {};   // aiart / ai3d → 到什么时候之前当作没额度
+  const quotaErr = (e) => /ResourceInsufficient|ResourcesSoldOut|资源不足|资源包|欠费|开通后付费|AuthFailure\.UnauthorizedOperation/i.test(String((e && e.code) || "") + " " + String((e && e.message) || e));
+  function tcErr(svc, e) {
+    if (quotaErr(e)) {
+      noQuota[svc] = now() + 6 * 3600e3;
+      return Object.assign(new Error(`腾讯云${PROD[svc]}没有额度了：${svc === "aiart" ? "混元生图没有免费额度，要在腾讯云控制台买资源包（或开通后付费）" : "免费积分用完了，要在腾讯云控制台买资源包（或开通后付费）"}。管理员开通以后过几小时自动恢复`), { code: "NOQUOTA", svc });
+    }
+    return Object.assign(new Error(String(e.message || e).replace(/^腾讯云：/, `腾讯云${PROD[svc]}：`)), { code: e.code });
+  }
+  const quotaOk = (svc) => !(noQuota[svc] > now());
   function info(dev) {
     const no = allow(dev);
     if (no) return { on: false, why: no, needLogin: true };
-    return { on: tc.ok(), who: dev.cal ? { name: dev.member_name, account: dev.account, role: dev.role } : null, left: { draw: Math.max(0, LIM.draw - used(dev, "draw")), make: Math.max(0, LIM.make - used(dev, "make")) }, limit: LIM };
+    return { on: tc.ok(), who: dev.cal ? { name: dev.member_name, account: dev.account, role: dev.calRole || dev.role } : null, left: { draw: Math.max(0, LIM.draw - used(dev, "draw")), make: Math.max(0, LIM.make - used(dev, "make")) }, limit: LIM,
+      // 哪一步现在腾讯云那边有额度（没额度的捞小智自动跳过：比如生图没开通，就直接拿照片做 3D）
+      can: { draw: quotaOk("aiart"), make: quotaOk("ai3d") } };
   }
   // 交一个任务：image 是 base64（jpg / png），只在任务进行时留在调度中心
   async function start(dev, b = {}, pub = "") {
@@ -77,12 +91,13 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
       let R;
       if (kind === "draw") {
         if (!pub) throw new Error("服务器不知道自己的网址（设 GRID_PUBLIC_URL）");
-        R = await tc.call("aiart", "SubmitTextToImageJob", "2022-12-29", { Prompt: DRAW_PROMPT, Images: [`${pub}/api/avatar/cloud/img/${token}`], Resolution: "1024:1024", LogoAdd: 0, Revise: 0 });
+        R = await tc.call("aiart", "SubmitTextToImageJob", "2022-12-29", { Prompt: DRAW_PROMPT, Images: [`${pub}/api/avatar/cloud/img/${token}`], Resolution: "1024:1024", LogoAdd: 0, Revise: 0 }).catch((e) => { throw tcErr("aiart", e); });
       } else {
-        R = await tc.call("ai3d", "SubmitHunyuanTo3DProJob", "2025-05-13", { ImageBase64: img.toString("base64"), GenerateType: "Normal", Model: "3.1" });
+        R = await tc.call("ai3d", "SubmitHunyuanTo3DProJob", "2025-05-13", { ImageBase64: img.toString("base64"), GenerateType: "Normal", Model: "3.1" }).catch((e) => { throw tcErr("ai3d", e); });
         dropInput(id);   // 做 3D 是直接把图发给腾讯的：发完就删
       }
       set(id, { tc_job: String(R.JobId), status: "run", step: kind === "draw" ? "腾讯云在画" : "腾讯云在做 3D" });
+      delete noQuota[kind === "draw" ? "aiart" : "ai3d"];
     } catch (e) {
       set(id, { status: "fail", error: e.message, done_at: now() }); dropInput(id);
       throw e;

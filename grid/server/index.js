@@ -502,7 +502,7 @@ function create(opt = {}) {
       json(res, 200, out == null ? null : out);
     } catch (e) {
       if (res.headersSent) { try { res.destroy(); } catch (e2) {} return; }   // 已经开始回了（比如文件发到一半出错）：断开就行，不能让整个调度中心崩掉
-      json(res, 400, { error: e.message || String(e) });
+      json(res, 400, { error: e.message || String(e), ...(e.code === "NOQUOTA" ? { code: e.code, svc: e.svc } : {}) });
     }
   }
 
