@@ -234,6 +234,22 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(steps.includes("stop"), "关实时模式：直驱也跟着停（以前关了它还在后台接着点）");
     ok("直驱：让电脑做事的话交给直驱、灵动条显示步骤、发之前说「确定」才做（8 秒不说就算了）；看图模型用不了交回大脑；问问题还交给大脑");
   }
+  // 2.10 接着说、你接着做
+  {
+    let cb; const calls = [], bars = [];
+    const cua = { stop: () => {}, canResume: () => true, run: async (g) => { calls.push(["run", g]); return g === "去B站搜光合作用" ? { ok: true, say: "搜出来了" } : { ok: false, stopped: true, say: "你动了鼠标键盘，我先停下，交给你" }; }, resume: async () => { calls.push(["resume"]); return { ok: true, say: "放上了" }; } };
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async () => ({ sent: 1 }) },
+      send: async () => {}, cua, pcDo: async (n, a) => { calls.push(["pcDo", n]); return {}; }, screen: { look: () => {}, run: async () => { calls.push(["screen"]); return "点了"; }, pops: () => [], clear: () => {} }, bar: (x) => bars.push(x), now: () => 0, stable: 0 });
+    await RT.start({ consent: true });
+    await cb({ text: "去B站搜光合作用", final: true });
+    await cb({ text: "点第二个视频", final: true });
+    assert.deepEqual(calls.slice(1), [["run", "点第二个视频"]], "刚用直驱做完事：「点第二个视频」交给直驱，不用屏幕记忆：" + JSON.stringify(calls));
+    assert.ok(bars.some((b) => b && b.done && b.done.some((d) => /你接着做/.test(d.t))), "老师接手了：提示说「你接着做」");
+    await cb({ text: "好了你接着做", final: true }); await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(calls[calls.length - 1], ["resume"]);
+    RT.stop();
+    ok("接着说：刚用直驱做完事，「点第二个视频」交给直驱；老师接手后提示「你接着做」，说了就接着做");
+  }
   // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
   {
     const { createService } = require("../app/service");

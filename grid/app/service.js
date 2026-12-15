@@ -794,10 +794,11 @@ function createService(o) {
     if (cfg.guiModel) list = [{ model: cfg.guiModel, protocol: /^(gui-plus|qwen)/i.test(cfg.guiModel) ? "qwen" : /ui-tars/i.test(cfg.guiModel) ? "tars" : "json" }, ...list.filter((x) => x.model !== cfg.guiModel)];
     guiBacks = { at: Date.now(), list }; return list;
   }
-  async function guiAsk(messages, model) {
-    const w = guiWho(), m = model || "glm-4.6v", qwen = /^(gui-plus|qwen)/i.test(m);
-    const r = await (o.fetch || fetch)(w.base + "/api/llm/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer " + w.tk, "content-type": "application/json" }, signal: AbortSignal.timeout(60000),
-      body: JSON.stringify({ model: m, temperature: qwen ? 0.01 : 0.1, max_tokens: 600, ...(qwen ? {} : { thinking: { type: "disabled" } }), messages }) });
+  async function guiAsk(messages, model, opt = {}) {
+    const w = guiWho(), m = model || "glm-4.6v", qwen = /^(gui-plus|qwen)/i.test(m), think = !!opt.think;
+    const r = await (o.fetch || fetch)(w.base + "/api/llm/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer " + w.tk, "content-type": "application/json" }, signal: AbortSignal.timeout(think ? 120000 : 60000),
+      // 卡住时深想：阿里是 enable_thinking，智谱 / 火山是 thinking.type
+      body: JSON.stringify({ model: m, temperature: qwen ? 0.01 : 0.1, max_tokens: think ? 4000 : 600, ...(qwen ? (think ? { enable_thinking: true } : {}) : { thinking: { type: think ? "enabled" : "disabled" } }), messages }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error((j.error && (j.error.message || j.error)) || "看图模型出错 " + r.status);
     return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
@@ -883,6 +884,9 @@ function createService(o) {
       }
       return (cfg.rtCmds || []).map((c) => `${c.say} = ${c.do}`).join("\n");
     },
+    // 直驱学会的事：看、删一件、全清
+    rtLearned: async () => (cuaInst && cuaInst.learned ? cuaInst.learned().sort((a, b) => b.at - a.at) : []),
+    rtForget: async (k) => { if (cuaInst && cuaInst.forget) cuaInst.forget(k == null || k === "" ? null : String(k)); return cuaInst && cuaInst.learned ? cuaInst.learned().sort((a, b) => b.at - a.at) : []; },
     rtRoster: async (txt) => { if (txt != null) { cfg.rtRoster = String(txt).split(/[\s,，、;；]+/).map((x) => x.trim()).filter(Boolean).slice(0, 200); save(); } return (cfg.rtRoster || []).join("\n"); },
     rtText: async (t, final) => { await rt().text(String(t || ""), final !== false); return rt().state(); },
     // 控制大屏（app/dash.js）：上面点的「还给它 / 借走」；开不开大屏（设置里的开关，默认开；Windows 10 2004 以前的电脑开不了）

@@ -1525,3 +1525,7 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 /* 实时模式 */
 .rt-btn.on { color: #fff; background: var(--cy); }
 .rt-ok { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: rgba(255,122,47,.08); display: flex; flex-direction: column; gap: 6px; }
+
+/* 实时模式：学会的事 */
+.rt-skill { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.rt-skill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

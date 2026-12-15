@@ -102,6 +102,11 @@ function create(o) {
         .catch((e) => note("✗ " + (e.message || e), "err"));
       return;
     }
+    if (a.name === "resume") {
+      if (!o.cua || !o.cua.canResume || !o.cua.canResume()) { note("没有做到一半的事"); return; }
+      if (busyLLM) return;
+      hands("", true).catch(() => {}); return;
+    }
     if (a.name === "unlearn") { if (o.cua && o.cua.forget && lastHands) { o.cua.forget(lastHands); note(`好，「${lastHands.slice(0, 12)}」下次重新看着屏幕做`); } else note("没有要忘掉的"); return; }
     if (a.name === "abort") { if (busyLLM) abortAll(); return; }
     if (a.name === "rollcall") {
@@ -159,12 +164,29 @@ function create(o) {
     } catch (e) { tutorHist.pop(); if (on) { note("✗ " + String(e.message || e).slice(0, 40), "err"); cardSet({ q: m.text, a: "刚才没想出来，再问一次试试" }); } }
     finally { busyLLM = false; step = ""; tutorQ = null; caption(); }
   }
+  // 直驱：看着屏幕做一件事（resume：接着上一件停在半路的做）
+  let handsAt = null;
+  async function hands(goal, resume) {
+    busyLLM = true; step = resume ? "接着做" : "看一下屏幕"; if (!resume) lastHands = goal; handsAt = now();
+    note(resume ? "→ 接着做：" + lastHands.slice(0, 24) : "→ 动手：" + goal.slice(0, 30), "llm");
+    let r = null;
+    const x = { onStep: (t) => { step = String(t || "").slice(0, 24); caption(); }, confirm: askConfirm };
+    try { r = resume ? await o.cua.resume(x) : await o.cua.run(goal, x); }
+    catch (e) { r = { ok: false, say: String(e.message || e).slice(0, 60), noModel: !!e.noModel }; }
+    finally { busyLLM = false; step = ""; handsAt = now(); }
+    if (r && r.noModel) return r;
+    if (r && r.stopped) { if (/接手|动了鼠标/.test(r.say || "")) note("■ 你接手了。弄好了说「你接着做」，我从这里接着", "tip"); }
+    else if (r) { note((r.ok ? "✓ " : "✗ ") + r.say, r.ok ? "ok" : "err"); if (o.speak && on) o.speak(r.say).catch(() => {}); }
+    caption(); return r;
+  }
   async function onText(m) {
     if (!on) return;
     if (mode === "student") return onStudent(m);
     if (!firstAt) firstAt = now();
     heard = m.text; heardBusy = String(m.text || "").replace(/\s+/g, "");
-    const r = s.feed(m.text, !!m.final, now());
+    let r = s.feed(m.text, !!m.final, now());
+    // 刚用直驱做完事（2 分钟内）：「点第二个视频」「点下载」这类接着说的，交给直驱（它知道刚才在做什么），不用屏幕记忆 / 找着点
+    if (m.final && o.cua && handsAt != null && now() - handsAt < 120000 && !busyLLM && r.acts.some((a) => a.kind === "screen" || a.kind === "tool")) r = { ...r, acts: r.acts.filter((a) => a.kind !== "screen" && a.kind !== "tool"), rest: m.text };
     caption();
     const cm = m.final ? matchCmd(m.text) : null;
     const mine = r.acts.length && !cm ? enqueue(r.acts, firstAt) : q;
@@ -186,16 +208,9 @@ function create(o) {
         await mine;   // 这句里认得的先做完，再交给大脑
         // 让电脑去做件事（打开、搜、点、发……）：交给直驱，看着屏幕一步步做；问问题、做课件还是交给大脑
         if (o.cua && (o.wantsHands || require("./cua").wantsHands)(rest)) {
-          busyLLM = true; step = "看一下屏幕"; lastHands = rest; note("→ 动手：" + rest.slice(0, 30), "llm");
-          let r = null;
-          try { r = await o.cua.run(rest, { onStep: (t) => { step = String(t || "").slice(0, 24); caption(); }, confirm: askConfirm }); }
-          catch (e) { r = { ok: false, say: String(e.message || e).slice(0, 60), noModel: !!e.noModel }; }
-          finally { busyLLM = false; step = ""; }
+          const r = await hands(rest);
           if (r && r.noModel) { log("直驱用不了，交给大脑：" + r.say); }   // 看图模型用不了：照老办法交给大脑
-          else {
-            if (r && !r.stopped) { note((r.ok ? "✓ " : "✗ ") + r.say, r.ok ? "ok" : "err"); if (o.speak && on) o.speak(r.say).catch(() => {}); }
-            caption(); return;
-          }
+          else return;
         }
         busyLLM = true; step = ""; answer = ""; spoke = ""; seg = ""; note("→ 交给捞小智：" + rest.slice(0, 30), "llm");
         // 带上现在在用哪个软件（老师说「这个」「这页」指的是哪儿），说明是语音说的（口语、可能有听错的字）

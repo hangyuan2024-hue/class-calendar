@@ -59,6 +59,24 @@
     window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
     load();
   }
+  // 设置里「学会的事」：一件一行，后面一个 × 删掉
+  if ($("#rtSkills")) {
+    const draw = (list) => {
+      const box = $("#rtSkills"); box.textContent = "";
+      if (!list || !list.length) { box.textContent = "还没有"; return; }
+      for (const it of list.slice(0, 50)) {
+        const row = document.createElement("div"); row.className = "rt-skill";
+        const t = document.createElement("span"); t.textContent = `「${it.say}」 ${it.steps} 步 · 用过 ${it.n} 次`;
+        const x = document.createElement("button"); x.type = "button"; x.className = "btn small ghost"; x.textContent = "×"; x.title = "删掉这件（下次重新看着屏幕做）";
+        x.onclick = () => call("rtForget", it.say).then(draw).catch((e) => toast(msgOf(e), true));
+        row.append(t, x); box.append(row);
+      }
+    };
+    const load = () => call("rtLearned").then(draw).catch(() => {});
+    $("#rtSkillsClear").onclick = () => call("rtForget", "").then((l) => { draw(l); toast("学会的事全清掉了"); }).catch((e) => toast(msgOf(e), true));
+    window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
+    load();
+  }
   // 设置里的口令：改完离开输入框才存（写到一半的行不会被丢掉）；用语音教的也会出现在这里
   if ($("#rtCmds")) {
     const load = () => call("rtCmds").then((v) => { if (document.activeElement !== $("#rtCmds")) $("#rtCmds").value = v || ""; }).catch(() => {});

@@ -39,6 +39,8 @@ const RULES = [
   { final: true, re: R("记住(?:了)?[，,\\s]*(?:以后)?(?:我|老师)?(?:一)?说[「“\"']?([^「“\"'」”，,]{1,12}?)[」”\"']?(?:的时候)?[，,\\s]*(?:你)?(?:就是|就|是)(?:要|去|帮我)?(.+)"),
     act: (m) => { const p = String(m[1] || "").trim(), d = String(m[2] || "").replace(/[。.！!]+$/, "").trim(); return p && d.length >= 2 ? { kind: "skill", name: "learn", phrase: p, todo: d } : null; }, say: (a) => `记住口令「${a.phrase}」` },
   { final: true, re: R("(?:忘掉|删掉|删除|不要)(?:这个)?口令[「“\"']?([^「“\"'」”]{1,12}?)[」”\"']?$"), act: (m) => ({ kind: "skill", name: "forget", phrase: String(m[1] || "").trim() }), say: (a) => `删掉口令「${a.phrase}」` },
+  // 老师接手完了，交回给捞小智：接着上一件停在半路的事做（单说「继续」还是继续播放）
+  { re: R("(?:好了|行了|可以了|弄好了)?[，,\\s]*(?:你接着做|你继续做|你继续|接着做|继续做|交给你了|你来吧|你接着来)"), act: () => ({ kind: "skill", name: "resume" }), say: () => "接着做" },
   // 学会的做法不对：忘掉（下次重新看屏幕做）
   { re: R("忘掉(?:刚才|上次|这个)?(?:学的|学会的|记住的)?做法|(?:刚才|上次)那样做不对|别照(?:上次|以前)的做"), act: () => ({ kind: "skill", name: "unlearn" }), say: () => "忘掉上次的做法" },
   // 打断：捞小智正在做的那件事不要了（没在做就当没说）
@@ -49,7 +51,7 @@ const RULES = [
   { final: true, re: R(`(?:点|点一下|点击|选|选择|打开)(?:一下)?(?:第${NUM}个|最后一个)`), act: (m) => { const n = m[1] ? cnNum(m[1]) : -1; return n === -1 || (n > 0 && n <= 50) ? { kind: "screen", what: "nth", n } : null; }, say: (a) => (a.n === -1 ? "点最后一个" : `点第 ${a.n} 个`) },
   // 直接用手（说完再做）：点什么、打开什么、打什么字——不经过大模型，捞小智的眼睛（本机认字 + 控件）找到就点
   { final: true, re: R("(?:点击|点一下|单击|双击|点)(?:一下)?(?:那个|这个|上面的|下面的|右边的|左边的)?([^\\s，。,]{1,24})"),
-    act: (m) => { const w = cut(m[1]); return w.length >= 1 && !/^(名|个名|头|赞)$/.test(w) ? { kind: "tool", name: "pc_find", args: { what: w, ...(/^双击/.test(m[0].replace(new RegExp("^" + FILL), "")) ? { double: true } : {}) } } : null; }, say: (a) => `点「${a.args.what}」` },
+    act: (m) => { const w = cut(m[1]); return w.length >= 1 && !/^(名|个名|头|赞)$/.test(w) && !/^(第.{1,4}个|最后一个|刚才|它$)/.test(w) ? { kind: "tool", name: "pc_find", args: { what: w, ...(/^双击/.test(m[0].replace(new RegExp("^" + FILL), "")) ? { double: true } : {}) } } : null; }, say: (a) => `点「${a.args.what}」` },
   { final: true, re: R("(?:打开|启动|运行)([^\\s，。,]{1,16})"),
     act: (m) => { const w = cut(m[1]); return w && w.length <= 10 && !/上次|刚才|那个|这个|昨天|最近|的|给|发|找|搜|里|并|放|播|听|看|写|做|改|查/.test(w) ? { kind: "tool", name: "pc_open", args: { target: w } } : null; }, say: (a) => `打开「${a.args.target}」` },
   { final: true, re: R("(?:输入|打字|打上|写上)[：:]?([^。]{1,60})"), act: (m) => { const w = String(m[1] || "").trim(); return w ? { kind: "tool", name: "pc_type", args: { text: w } } : null; }, say: (a) => `打字「${a.args.text.slice(0, 12)}」` },

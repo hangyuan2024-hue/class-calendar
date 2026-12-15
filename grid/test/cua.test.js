@@ -203,5 +203,27 @@ const ok = (m) => console.log("✓ " + m);
     require("fs").rmSync(tmpf, { force: true });
     ok("做成一次就学会：同样的话（语气词、标点不算）照着做，按按钮上的字找到它现在在哪、不问看图模型；屏幕对不上就忘掉、接着看屏幕做");
   }
+  // 13. 接着上一件说（「点第二个」知道是在刚才的搜索结果里）；老师接手后「你接着做」从停下的地方接着；卡住时深想
+  {
+    const asked = [], ins = []; let n = 0, userCb = null;
+    const C = CUA.create({ raster: R, grab: async () => shot(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      input: async (ev) => { ins.push(ev); return { sent: 1 }; }, keyEvents: () => [], open: async () => ({ ok: true }), watchUser: (fn) => { userCb = fn; return () => {}; },
+      plan: async (m) => { asked.push(["plan", m[1].content]); return n === 0 ? '{"steps":[{"do":"search","site":"bilibili","q":"光合作用"}],"then":"","say":"搜出来了"}' : '{"steps":[],"then":"在当前的搜索结果里点第二个视频","say":""}'; },
+      ask: async (m, model, opt) => { asked.push(["ask", m[1].content[0].text, opt]); n++;
+        if (n === 2) { userCb({ k: "d" }); return 'Action: 点\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[300,300]}}</tool_call>'; }
+        if (n >= 3 && n < 6) return 'Action: 点\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[' + (300 + n * 50) + ',300]}}</tool_call>';
+        return 'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"answer","text":"在放第二个了"}}</tool_call>'; } });
+    let r = await C.run("去B站搜光合作用"); assert.ok(r.ok);
+    n = 1; r = await C.run("点第二个视频");
+    assert.ok(/前面刚做过：「去B站搜光合作用」→ 做好了/.test(asked.find((q) => q[0] === "plan" && /点第二个/.test(q[1]))[1]), "大脑知道前面刚做过什么");
+    assert.ok(r.stopped && /动了鼠标/.test(r.say) && C.canResume(), JSON.stringify(r));
+    r = await C.resume();
+    assert.ok(r.ok && r.say === "在放第二个了", JSON.stringify(r));
+    const res = asked.filter((q) => q[0] === "ask").slice(1);
+    assert.ok(/老师接手了一会儿/.test(res[1][1]), "接着做：带上停下之前做过的");
+    assert.ok(!res[1][2].think && res.some((q) => q[2].think), "屏幕一直没变：后面那步深想");
+    assert.ok(!C.canResume(), "做完了就没有要接着的了");
+    ok("接着上一件说：大脑知道前面刚做过什么；老师接手后「你接着做」从停下的地方接着；屏幕连着没变就深想一步");
+  }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

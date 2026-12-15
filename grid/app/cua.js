@@ -402,10 +402,27 @@ function create(o = {}) {
   const parseBy = (proto, t) => (proto === "qwen" ? parseQwen(t) : proto === "tars" ? parseTars(t) : parseJson(t));
 
   // 做一件事：goal 老师说的话；onStep(说明) 灵动条上显示；confirm(要做什么) → 老师同意没有
+  // 前面做过的几件（10 分钟内）：老师接着说「点第二个」「把它关掉」时知道指的是什么
+  let memo = [], last = null;
+  const memoTxt = () => { const t = now(); memo = memo.filter((m) => t - m.at < 600000).slice(-3); return memo.map((m) => `「${clip(m.goal, 40)}」→ ${m.ok ? "做好了" : "没做完"}：${clip(m.say, 40)}`).join("；"); };
   async function run(goal, x = {}) {
+    const before = memoTxt(), me0 = {};
+    const r = await runCore(goal, { ...x, before }, me0);
+    // 记下来：下一句可能接着这件事说；老师接手 / 喊停的，可以「你接着做」
+    memo.push({ goal: x.resume && last ? last.goal : goal, ok: !!r.ok, say: r.say || "", at: now() });
+    last = r.ok ? null : { goal: x.resume && last ? last.goal : goal, hist: (me0.hist || []).slice(-12), stopped: !!r.stopped, at: now() };
+    return r;
+  }
+  // 接着做：上一件停在半路（老师接手、喊停、做不下去），从那里接着看屏幕做
+  async function resume(x = {}) {
+    if (!last || now() - last.at > 600000) return { ok: false, say: "没有做到一半的事" };
+    const l = last;
+    return run(l.goal, { ...x, resume: true, hist: [...l.hist, "（老师接手了一会儿，现在交回给你：先看屏幕现在是什么样，再接着做）"] });
+  }
+  async function runCore(goal, x = {}, me0 = {}) {
     if (cur) cur.stop = true;
     const me = { stop: false }; cur = me;
-    const max = x.max || o.maxSteps || 20, hist = [], t0 = now(), maxMs = x.maxMs || o.maxMs || 180000;
+    const max = x.max || o.maxSteps || 20, hist = Array.isArray(x.hist) ? x.hist.slice() : [], t0 = now(), maxMs = x.maxMs || o.maxMs || 180000;
     const why = () => (me.user ? "你动了鼠标键盘，我先停下，交给你" : me.late ? "做了太久还没做完，我先停下了" : "停下了");
     const stopped = () => ({ ok: false, stopped: !me.late, say: why() });
     // 老师接手：做的时候老师自己点了鼠标、滚了滚轮、按了键（或者连按两下 Esc），马上停（模拟的输入不算）；鼠标大幅度动也算
@@ -423,11 +440,12 @@ function create(o = {}) {
     let backs = [{ model: null, protocol: "json" }];
     try { const b = o.backends ? await o.backends() : null; if (Array.isArray(b) && b.length) backs = b; } catch (e) {}
     let bi = 0, lastSig = "", same = 0, okConfirm = null, bad = 0, used = "";
-    const key = normGoal(goal), rec = []; let goalNow = goal, recBad = false;
+    me0.hist = hist;
+    const key = normGoal(goal), rec = []; let goalNow = x.before && !x.resume ? `${goal}（前面刚做过：${x.before}）` : goal, recBad = !!x.resume, stuck = 0;
     const learn = (say) => { if (recBad || !rec.length || rec.length > 20 || !key) return; const sk = skLoad(); sk[key] = { steps: rec, say: clip(say, 80), n: ((sk[key] && sk[key].n) || 0) + 1, at: now() }; skSave(); };
     try {
       // 1. 学会了的：照上次的做法做（快）；对不上就忘掉这个做法，接着看屏幕做
-      const sk = o.learned === false ? null : skLoad()[key];
+      const sk = o.learned === false || x.resume ? null : skLoad()[key];
       if (sk && Array.isArray(sk.steps) && sk.steps.length) {
         step("照上次的做法做");
         const done = [], r = await replay(sk.steps, x, done);
@@ -437,13 +455,13 @@ function create(o = {}) {
         for (const d of done) hist.push(d);
         if (done.length) hist.push(`（照上次的做法做到一半对不上：${r.why || "屏幕不一样了"}，接着看屏幕做）`);
         recBad = true;   // 这次是半路接上的，不记
-      } else if (o.plan) {
+      } else if (o.plan && !x.resume) {
         // 2. 先想后做：能直接做的直接做
         step("想一下怎么做最快");
         let plan = null;
         try {
           let wins = ""; try { const w = o.windows ? await o.windows() : []; wins = (w || []).slice(0, 12).map((q) => `${q.active ? "（最前面）" : ""}${q.app || ""} · ${clip(q.title, 40)}`).join("\n"); } catch (e) {}
-          plan = parsePlan(await withTimeout(o.plan([{ role: "system", content: PLAN_SYS }, { role: "user", content: `老师说：「${clip(goal, 200)}」\n电脑上开着的窗口：\n${wins || "（不知道）"}` }]), 15000));
+          plan = parsePlan(await withTimeout(o.plan([{ role: "system", content: PLAN_SYS }, { role: "user", content: `老师说：「${clip(goal, 200)}」${x.before ? `\n前面刚做过：${x.before}（老师说「它」「刚才那个」「下一个」多半指这些；接着上一件做的，一般在当前窗口里接着点，写进 then）` : ""}\n电脑上开着的窗口：\n${wins || "（不知道）"}` }]), 15000));
         } catch (e) { log("直驱：先想没成（" + clip(e.message, 40) + "），直接看屏幕做"); }
         if (me.stop) return stopped();
         if (plan && plan.steps.length) {
@@ -462,7 +480,10 @@ function create(o = {}) {
         const s = await shoot(proto);
         if (me.stop) return stopped();
         let text = "";
-        try { text = await o.ask(msgsFor(proto, s, goalNow, hist, okConfirm), B.model); used = B.model || used; }
+        // 卡住了（连着两步屏幕没变 / 没做成）：这一步让它先深想再动手（慢一些，平时不开）
+        const think = stuck >= 2; if (think) step("卡住了，想深一点");
+        const ask1 = async () => { const m = msgsFor(proto, s, goalNow, hist, okConfirm); if (!think) return o.ask(m, B.model, {}); try { return await o.ask(m, B.model, { think: true }); } catch (e) { log("直驱：深想用不了（" + clip(e.message, 30) + "），照常问"); return o.ask(m, B.model, {}); } };
+        try { text = await ask1(); used = B.model || used; }
         catch (e) {
           if (bi < backs.length - 1) { log(`直驱：${B.model} 用不了（${clip(e.message, 40)}），换 ${backs[bi + 1].model}`); bi++; i--; continue; }
           if (i === 1 || !used) throw Object.assign(new Error("看图模型用不了：" + (e.message || e)), { noModel: true });
@@ -474,7 +495,7 @@ function create(o = {}) {
         log(`直驱 ${i}（${B.model || proto}）：${clip(a.think, 60)} → ${a.act}`);
         if (a.act === "done") { const say = clip(a.say || "好了", 120); learn(say); return { ok: true, say, steps: i, ms: now() - t0, model: used }; }
         if (a.act === "fail") return { ok: false, say: clip(a.say || "做不了", 120), steps: i, model: used };
-        let tg = null; try { tg = target(a, s); } catch (e) { hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
+        let tg = null; try { tg = target(a, s); } catch (e) { stuck++; hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
         // 收不回来的事先问老师：模型自己要问的；或者这一步像是在发 / 删 / 付（点的按钮上的字、模型说的打算、带回车的打字）
         const looksRisky = !okConfirm && a.act !== "confirm" && ((a.act === "click" && RISKY_RE.test(((tg && tg.label) || "") + " " + (a.think || ""))) || (a.act === "type" && a.enter && /发送|发给|发到|send/i.test(a.think || "")) || (a.act === "key" && /enter/.test(a.keys || "") && /发送|发给|发到|send/i.test(a.think || "")));
         if (a.act === "confirm" || looksRisky) {
@@ -492,7 +513,7 @@ function create(o = {}) {
         // 一直点同一个地方（不管屏幕有没有一点变化）：第 3 次提醒它换办法，第 5 次停
         if (a.act === "click" && tg) { spot = lastPt && Math.abs(lastPt.x - tg.p.x) < 0.012 && Math.abs(lastPt.y - tg.p.y) < 0.012 ? spot + 1 : 0; lastPt = tg.p; if (spot >= 4) return { ok: false, say: "同一个地方点了好几次都不对，我先停下了", steps: i, model: used }; }
         else if (a.act !== "wait") { spot = 0; lastPt = null; }
-        try { said = await act(a, s, tg); } catch (e) { if (e === STOP) return stopped(); hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
+        try { said = await act(a, s, tg); } catch (e) { if (e === STOP) return stopped(); stuck++; hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
         if (me.stop) return stopped();
         // 记下这一步（下次照着做）：点的要知道按钮上的字，不知道的这次就不记
         if (a.act === "click") { if (tg && tg.label) rec.push({ act: "click", label: tg.label, pos: tg.p, ...(a.double ? { double: true } : {}), ...(a.right ? { right: true } : {}) }); else recBad = true; }
@@ -503,7 +524,7 @@ function create(o = {}) {
         else if (a.act === "open") rec.push({ do: "open_app", app: a.app });
         else recBad = true;
         const after = thumbOf(R, (await o.grab().catch(() => null)) || s.im), changed = diff(s.thumb, after) >= 0.004;
-        same = sig === lastSig && !changed ? same + 1 : 0; lastSig = sig;
+        same = sig === lastSig && !changed ? same + 1 : 0; lastSig = sig; stuck = changed ? 0 : stuck + 1;
         hist.push(`${a.think ? "（想：" + clip(a.think, 30) + "）" : ""}${said}${changed ? "，屏幕变了" : "，屏幕没变化"}${same >= 2 || spot >= 2 ? "（同一个地方点了好几次都没用，换个办法：比如按 win 键搜、用快捷键、换一个按钮）" : ""}`);
         if (same >= 4) return { ok: false, say: "试了好几次都没反应，我先停下了", steps: i, model: used };
         if (okConfirm && a.act !== "wait") okConfirm = null;
@@ -512,7 +533,7 @@ function create(o = {}) {
     } catch (e) { if (e === STOP) return stopped(); throw e; }
     finally { clearTimeout(lateT); if (off) { try { off(); } catch (e) {} } if (cur === me) cur = null; }
   }
-  return { run, stop: () => { if (cur) cur.stop = true; }, busy: () => !!cur,
+  return { run, resume, canResume: () => !!(last && now() - last.at < 600000), stop: () => { if (cur) cur.stop = true; }, busy: () => !!cur,
     // 学会的事：看 / 忘掉（老师说「忘掉刚才学的」，或者设置里清空）
     learned: () => Object.entries(skLoad()).map(([k, v]) => ({ say: k, steps: v.steps.length, n: v.n || 0, at: v.at || 0 })),
     forget: (k) => { skLoad(); if (k == null) skills = {}; else delete skills[normGoal(k)]; skSave(); return true; } };
