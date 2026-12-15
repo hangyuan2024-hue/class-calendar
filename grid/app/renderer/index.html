@@ -482,7 +482,32 @@
             <div class="av-name" id="avName" hidden><span class="small" id="avNameQ">给这个形象起个名字：</span><input id="avNameIn" maxlength="24" placeholder="比如：赵老师（写实）"><button class="btn small primary" id="avNameOk">好</button><button class="btn small" id="avNameNo">不改</button></div>
             <div class="av-lib" id="avLib"></div>
             <div class="av-steps" id="avSteps" hidden>
-              <div class="av-st av-auto av-cloud" id="avCloudBox"><b>一键做老师的 3D 小人</b><span class="muted small" id="avCloudDesc">选一张老师的照片（正脸、光线好、只有一个人），云端画 Q版立绘、做成 3D、绑好骨骼，大约 5～10 分钟，做好自动换上。任何电脑都能用，不用显卡。</span>
+              <div class="av-st av-doll" id="avDollBox"><b>Q版公仔（推荐）</b><span class="muted small">程序直接捏出来的 3D 小人：精致、轻，眨眼、说话、挥手都稳，做讲课视频不卡；免费，几秒钟就好。照片捏完还能接着改发型、颜色、衣服。</span>
+                <label class="check small"><input type="checkbox" id="avDollConsent"> 照片里是我本人，或者我已经得到照片里的人同意；照片会发给 AI 看一眼（经过捞捞的服务器，只用来认发型、颜色，不保存）</label>
+                <div class="btns"><button class="btn small primary" id="avDollPhoto">用照片捏一个</button><button class="btn small" id="avDollBlank">从头捏一个</button></div>
+                <div class="av-doll-ed" id="avDollEd" hidden>
+                  <div class="av-doll-view"><div id="avDollStage" class="av-doll-stage"></div>
+                    <div class="btns av-doll-acts"><button class="btn small ghost" data-mv="wave">挥手</button><button class="btn small ghost" data-mv="happy">开心</button><button class="btn small ghost" data-mv="talk">说话</button><button class="btn small ghost" data-mv="think">想一想</button></div></div>
+                  <div class="av-doll-f">
+                    <label class="small">名字<input id="adName" maxlength="24"></label>
+                    <label class="small">发型<select id="adHairStyle"><option value="short">短发</option><option value="bob">齐耳 / 齐肩短发</option><option value="long">长直发</option><option value="flare">长发（发尾外翻）</option><option value="ponytail">马尾</option><option value="bun">盘发 / 丸子头</option><option value="curly">卷发</option></select></label>
+                    <label class="small">刘海<select id="adBangs"><option value="full">齐刘海</option><option value="side">斜刘海</option><option value="middle">中分</option><option value="none">没有刘海</option></select></label>
+                    <label class="small">发色<span class="av-sw" data-for="adHair" data-c="#1d1614,#3a2418,#5a3a26,#8a5a3a,#b98a5a,#7a7a80"></span><input type="color" id="adHair"></label>
+                    <label class="small">肤色<span class="av-sw" data-for="adSkin" data-c="#f8dcc8,#f3cfb3,#ecc0a0,#dcaa86,#c08a66"></span><input type="color" id="adSkin"></label>
+                    <label class="small">眼睛<select id="adEyeStyle"><option value="open">睁着</option><option value="smile">笑眯眯</option></select></label>
+                    <label class="small">衣服款式<select id="adOutfit"><option value="modern">日常（V 领上衣）</option><option value="guochao">新中式（立领、盘扣）</option></select></label>
+                    <label class="small">上衣<span class="av-sw" data-for="adTop" data-c="#f3f5fb,#222226,#2c5e9e,#c0392b,#3f7d5a,#e8b4c0,#f0c75e"></span><input type="color" id="adTop"></label>
+                    <label class="small">下装<select id="adBottom"><option value="pants">裤子</option><option value="skirt">裙子</option></select></label>
+                    <label class="small">下装颜色<span class="av-sw" data-for="adPants" data-c="#3b4a6b,#2b2b30,#6b5a4a,#e8e2d6,#8a2c3a"></span><input type="color" id="adPants"></label>
+                    <label class="small">鞋<input type="color" id="adShoes"></label>
+                    <label class="small">身材<select id="adBody"><option value="chibi">Q版（大头）</option><option value="tall">高一点</option></select></label>
+                    <label class="check small"><input type="checkbox" id="adGlasses"> 眼镜 <input type="color" id="adGlassesColor"></label>
+                    <label class="check small"><input type="checkbox" id="adEarrings"> 耳环</label>
+                  </div>
+                  <div class="btns"><button class="btn small primary" id="avDollSave">保存，换上它</button><button class="btn small ghost" id="avDollClose">收起</button><span class="muted small" id="avDollMsg"></span></div>
+                </div>
+              </div>
+              <div class="av-st av-auto av-cloud" id="avCloudBox"><b>更像本人（试验）：照片交给腾讯云做 3D</b><span class="muted small" id="avCloudDesc">选一张老师的照片（正脸、光线好、只有一个人），云端画 Q版立绘、做成 3D、绑好骨骼，大约 5～10 分钟，做好自动换上。任何电脑都能用，不用显卡。</span>
                 <div class="av-cal" id="avCalBox" hidden><b class="small">用捞捞课程表的老师账号登录</b><span class="muted small">云端做形象只给老师用（会花钱）。账号密码和捞捞课程表网站、小程序一样；密码只用来登录，捞小智不保存。</span>
                   <div class="av-cal-row"><input id="avCalAcct" maxlength="40" placeholder="课程表账号" autocomplete="username"><input id="avCalPw" type="password" maxlength="64" placeholder="密码" autocomplete="current-password"><button class="btn small primary" id="avCalGo">登录</button></div></div>
                 <div class="muted small" id="avCalWho" hidden></div>

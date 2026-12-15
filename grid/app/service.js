@@ -860,6 +860,17 @@ function createService(o) {
     ...(() => { const AV = require("./avatar"); const av = avRef = AV.create({ base: () => base(), pickFile: o.pickFile, keyed: () => !!cfg.token, api: (p, b) => api(p, b),
       apiGet: async (p) => { if (!cfg.token || !cfg.server) throw new Error("还没加入捞捞"); const r = await fetch(cfg.server + p, { headers: { authorization: "Bearer " + cfg.token }, signal: AbortSignal.timeout(600000) }); if (!r.ok) throw new Error("从调度中心下载没成（" + r.status + "）"); return Buffer.from(await r.arrayBuffer()); },
       // 云端做形象：用捞捞课程表的老师账号登录（cfg.cal：调度中心发的口令）；没登录、但这台电脑是捞捞管理员加入的，也能用
+      // 照片 → 公仔：AI 看一眼照片（捞捞服务器转给智谱 GLM-4.6V-Flash），加入了捞捞或者登录了课程表老师账号就能用
+      vision: async (img, prompt) => {
+        const tk = cfg.token || (cfg.cal && cfg.cal.token);
+        if (!tk) throw new Error("认照片要先登录：在左下角「账号」里用捞捞课程表的老师账号登录（或者直接自己捏一个）");
+        const base = cfg.token ? CAL_HTTPS : cfg.cal.server;
+        const r = await fetch(base + "/api/llm/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer " + tk, "content-type": "application/json" }, signal: AbortSignal.timeout(90000),
+          body: JSON.stringify({ model: "glm-4.6v-flash", temperature: 0.2, max_tokens: 500, messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: img } }, { type: "text", text: prompt }] }] }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error("AI 认照片没成：" + ((j.error && (j.error.message || j.error)) || r.status));
+        return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
+      },
       cloudReady: () => !!((cfg.cal && cfg.cal.token) || cfg.token),
       cloudWho: () => (cfg.cal && cfg.cal.token ? { name: cfg.cal.name, account: cfg.cal.account, role: cfg.cal.role } : null),
       cloudApi: async (p, b) => {

@@ -215,8 +215,20 @@
     // 加入了捞捞、这个演说人换成了库里的形象：用那个（不用自己选的形象）
     const pb = personaNow();
     if (boundOf(pb)) { if (av && av.own) { try { av.dispose(); } catch (e) {} av = null; $("#shStage").innerHTML = ""; } personaKey = null; mountPersona(true); paintPersona(); return; }
-    let b64 = null; try { b64 = await call("showAvatarModel"); } catch (e) { return; }
+    let b64 = null, lk = null; try { lk = await call("showAvatarLook"); b64 = lk && lk.kind === "glb" ? await call("showAvatarModel") : null; } catch (e) { return; }
     const host = $("#shStage");
+    // Q版公仔：参数直接捏出来
+    if (lk && lk.kind === "doll" && window.LaoAvatar && window.THREE) {
+      if (av) try { av.dispose(); } catch (e) {}
+      av = null; host.innerHTML = "";
+      try {
+        const a = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(lk.spec), { transparent: true });
+        av = wrap3d(a); av.is3d = true; av.own = true; paintPersona();
+        window.dispatchEvent(new Event("resize"));
+        setTimeout(() => { try { av.mood("wave", 2); } catch (e) {} }, 400);
+      } catch (e) { toast("公仔画不出来：" + msgOf(e), true); host.innerHTML = ""; personaKey = null; mountPersona(); }
+      return;
+    }
     if (!b64) { if ((av && av.own) || (av && av.bound)) { try { av.dispose(); } catch (e) {} av = null; host.innerHTML = ""; personaKey = null; mountPersona(); } paintPersona(); return; }
     if (!window.LaoAvatar || !window.THREE || !window.THREE.GLTFLoader) return;
     try {
@@ -251,7 +263,15 @@
       if (av) try { av.dispose(); } catch (e) {}
       av = null; host.innerHTML = "";
       bindLoading = key;
-      call("showAvatarModelFor", p.key).then(async (b64) => {
+      call("showAvatarLookFor", p.key).then(async (lf) => {
+        if (lf && lf.kind === "doll") {
+          if (personaKey !== key) return;
+          const a = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(lf.spec), { transparent: true });
+          av = wrap3d(a); av.is3d = true; av.persona = p.key; av.bound = true;
+          window.dispatchEvent(new Event("resize")); setTimeout(() => act("wave", 2), 300);
+          return;
+        }
+        const b64 = await call("showAvatarModelFor", p.key);
         if (!b64 || personaKey !== key) return;
         const u8 = unb64(b64);
         const a = window.LaoAvatar.create(host, window.LaoAvatar.sanitize({}), { transparent: true });

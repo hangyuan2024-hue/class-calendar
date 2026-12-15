@@ -51,7 +51,7 @@ function create(o) {
       }
       save();
     }
-    c.lib = c.lib.filter((x) => fs.existsSync(libF(x.id)));
+    c.lib = c.lib.filter((x) => (x.kind === "doll" ? !!x.spec : fs.existsSync(libF(x.id))));
     if (c.current && !c.lib.some((x) => x.id === c.current)) { c.current = null; c.use = "robot"; }
     for (const k of Object.keys(c.bind || {})) if (!c.lib.some((x) => x.id === c.bind[k])) delete c.bind[k];
     return c.lib;
@@ -103,8 +103,8 @@ function create(o) {
   function exportItem(id) {
     const it = lib().find((x) => x.id === id); need(it, "库里没有这个形象");
     const d = F("导出"); fs.mkdirSync(d, { recursive: true });
-    const f = path.join(d, it.name.replace(/[\\/:*?"<>|]/g, "_") + ".glb");
-    fs.copyFileSync(libF(id), f);
+    const f = path.join(d, it.name.replace(/[\\/:*?"<>|]/g, "_") + (it.kind === "doll" ? ".公仔.json" : ".glb"));
+    if (it.kind === "doll") fs.writeFileSync(f, JSON.stringify({ laolaoDoll: 1, name: it.name, spec: it.spec }, null, 1)); else fs.copyFileSync(libF(id), f);
     if (o.reveal) o.reveal(f); else if (o.openPath) o.openPath(d);
     return { file: f };
   }
@@ -112,7 +112,7 @@ function create(o) {
     const c = load(), e = engine(), L = lib();
     const cur = c.use === "3d" ? L.find((x) => x.id === c.current) : null;
     return { use: cur ? "3d" : "robot", current: cur ? cur.id : null, currentName: cur ? cur.name : null, has3d: L.length > 0,
-      lib: L.map((x) => ({ id: x.id, name: x.name, from: x.from, at: x.at, voice: x.voice || null, shared: x.shared || null, sharedFrom: x.sharedFrom || null })), keyed: keyed(), voices: voices(), voice: c.voice || null, lastBlender: (() => { try { const v = lastBlender(); return v ? { at: v.at } : null; } catch (e) { return null; } })(), bind: keyed() ? { ...(c.bind || {}) } : {}, locked: [...LOCKED],
+      lib: L.map((x) => ({ id: x.id, name: x.name, from: x.from, at: x.at, kind: x.kind || "glb", ...(x.kind === "doll" ? { spec: x.spec } : {}), voice: x.voice || null, shared: x.shared || null, sharedFrom: x.sharedFrom || null })), keyed: keyed(), voices: voices(), voice: c.voice || null, lastBlender: (() => { try { const v = lastBlender(); return v ? { at: v.at } : null; } catch (e) { return null; } })(), bind: keyed() ? { ...(c.bind || {}) } : {}, locked: [...LOCKED],
       engine: !!e, ready: !!(e && setupDone()), consent: c.consent || null,
       photo: !!photo(), cands: cands().length, figure: !!figure(), busy: ai.state().busy, step: ai.state().cmd || null };
   }
@@ -308,12 +308,77 @@ function create(o) {
     save(); return state();
   }
   // 现在用 3D 小人的话，给界面 glb 的内容（base64）
-  function model() { const s = state(); return s.use === "3d" ? fs.readFileSync(libF(s.current)).toString("base64") : null; }
+  function model() { const s = state(), it = s.use === "3d" ? lib().find((x) => x.id === s.current) : null; return it && it.kind !== "doll" ? fs.readFileSync(libF(it.id)).toString("base64") : null; }
+  // 现在的样子：机器人（null）/ 公仔（参数，界面直接捏出来）/ 3D 模型（glb，界面另外用 showAvatarModel 拿）
+  function look() { const s = state(), it = s.use === "3d" ? lib().find((x) => x.id === s.current) : null; return !it ? null : it.kind === "doll" ? { kind: "doll", id: it.id, name: it.name, spec: it.spec } : { kind: "glb", id: it.id, name: it.name }; }
+  function lookFor(persona) {
+    if (!keyed() || LOCKED.has(String(persona))) return null;
+    const id = (load().bind || {})[persona], it = id && lib().find((x) => x.id === id);
+    return !it ? null : it.kind === "doll" ? { kind: "doll", id: it.id, name: it.name, spec: it.spec } : { kind: "glb", id: it.id, name: it.name };
+  }
+  // ---- Q版公仔（默认推荐）：程序直接捏出来的 3D 小人（avatar3d.js 的公仔），骨骼、表情是为动画专门做的，又轻又稳
+  //   参数：发型、刘海、发色、肤色、眼镜、耳环、上衣颜色、新中式 / 日常、裙子 / 裤子、鞋；存在 avatar.json 的 lib 里（没有 glb 文件）
+  const HAIR = ["short", "bob", "long", "flare", "ponytail", "bun", "curly"];
+  const hex = (v, d) => { const m = /^#?([0-9a-f]{6})$/i.exec(String(v == null ? "" : v).trim()); return m ? "#" + m[1].toLowerCase() : d; };
+  function cleanDoll(v = {}) {
+    return {
+      faceStyle: "doll", body: v.body === "tall" ? "tall" : "chibi",
+      hairStyle: HAIR.includes(v.hairStyle) ? v.hairStyle : "bob", bangs: ["full", "side", "middle", "none"].includes(v.bangs) ? v.bangs : "full",
+      hair: hex(v.hair, "#2a1b14"), skin: hex(v.skin, "#f3cfb3"), eye: hex(v.eye, "#2b1d18"), eyeStyle: v.eyeStyle === "smile" ? "smile" : "open",
+      glasses: !!v.glasses, glassesColor: hex(v.glassesColor, "#3b3b46"), earrings: !!v.earrings, blush: v.blush !== false,
+      outfit: v.outfit === "guochao" ? "guochao" : "modern", top: hex(v.top, "#f3f5fb"), bottom: v.bottom === "skirt" ? "skirt" : "pants", pants: hex(v.pants, "#3b4a6b"), shoes: hex(v.shoes, "#2f3650"),
+    };
+  }
+  function addDoll(spec, meta = {}) {
+    const L = lib(), c = load();
+    const base = cleanName(meta.name) || "我的 Q版公仔";
+    let name = base, k = 2;
+    while (L.some((x) => x.name === name)) name = base + " " + k++;
+    const it = { id: "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, from: meta.from || "doll", kind: "doll", at: Date.now(), spec: cleanDoll(spec), ...(meta.voice ? { voice: meta.voice } : {}), ...(meta.sharedFrom ? { sharedFrom: meta.sharedFrom } : {}) };
+    L.push(it); c.current = it.id; c.use = "3d"; save();
+    return it;
+  }
+  async function dollNew(opt = {}) {
+    const it = addDoll(opt.spec || {}, { name: opt.name, voice: opt.voice });
+    if (opt.voice) { try { await setVoice(it.id, opt.voice); } catch (e) {} }
+    return { ...state(), added: it };
+  }
+  function dollSave(id, spec, name) {
+    const it = lib().find((x) => x.id === id); need(it && it.kind === "doll", "这不是公仔形象");
+    it.spec = cleanDoll(spec);
+    if (name != null) { const n = cleanName(name); if (n && !lib().some((x) => x.id !== id && x.name === n)) it.name = n; }
+    save(); return { ...state(), saved: it };
+  }
+  // 照片 → 公仔：AI 看一眼照片，认出发型、发色、肤色、眼镜、衣服颜色（照片发到捞捞服务器 → 智谱看图，不保存）；认不出来的用常见的
+  const LOOK_PROMPT = '看这张照片里的人（只有一个人就看他 / 她；有几个人看最中间、最大的那个），要把他 / 她做成一个 Q版 3D 公仔。只回一行 JSON，不要别的字：' +
+    '{"gender":"女或男","hairStyle":"short（短发，男生常见）| bob（齐耳到齐肩的短发）| long（过肩直长发）| flare（过肩、发尾外翻或大波浪）| ponytail（扎马尾）| bun（盘发、丸子头）| curly（卷发）",' +
+    '"bangs":"full（齐刘海）| side（斜刘海）| middle（中分）| none（没有刘海、额头露出来）","hair":"#rrggbb 发色","skin":"#rrggbb 肤色（取脸颊亮处）","glasses":true 或 false,"glassesColor":"#rrggbb 镜框颜色",' +
+    '"earrings":true 或 false,"top":"#rrggbb 上衣主色","bottom":"pants（裤子）| skirt（裙子；看不到下身就按 pants）","pants":"#rrggbb 裤子或裙子的颜色","shoes":"#rrggbb 鞋的颜色（看不到就用 #2f3650）"}';
+  function parseLook(t) {
+    const m = /\{[\s\S]*\}/.exec(String(t || "")); need(m, "AI 没认出来照片里的人：换一张正脸、光线好的照片，或者直接自己捏");
+    let j; try { j = JSON.parse(m[0]); } catch (e) { throw new Error("AI 回的格式不对：再点一次，或者直接自己捏"); }
+    const hs = String(j.hairStyle || "").split(/[\s|（(]/)[0];
+    const male = /男|male|man/i.test(String(j.gender || ""));
+    return cleanDoll({ ...j, hairStyle: HAIR.includes(hs) ? hs : male ? "short" : "bob", bangs: String(j.bangs || "").split(/[\s|（(]/)[0], bottom: String(j.bottom || "").startsWith("skirt") ? "skirt" : "pants", outfit: "modern" });
+  }
+  async function dollFromPhoto(opt = {}) {
+    need(o.vision, "这台电脑认不了照片：先在左下角「账号」里登录捞捞课程表的老师账号，或者直接自己捏一个");
+    if (!photo() || opt.newPhoto) { const s = await setPhoto(opt.consent); if (!s) return null; }
+    need(opt.consent && opt.consent.look, "要先勾选：照片会发给 AI 看一眼（经过捞捞的服务器，只用来认发型、颜色，不保存）");
+    const img = shrink(photo(), false);
+    const url = "data:image/" + (img[0] === 0x89 ? "png" : "jpeg") + ";base64," + img.toString("base64");
+    const t = await o.vision(url, LOOK_PROMPT);
+    const spec = parseLook(t);
+    const it = addDoll(spec, { name: opt.name || "照片捏的公仔", from: "photo-doll", voice: opt.voice });
+    if (opt.voice) { try { await setVoice(it.id, opt.voice); } catch (e) {} }
+    return { ...state(), added: it };
+  }
   // 某个演说人换成了库里的形象：给界面它的 glb（没换、没加入捞捞、是捞捞：null）
   function modelFor(persona) {
     if (!keyed() || LOCKED.has(String(persona))) return null;
     const id = (load().bind || {})[persona]; lib();
-    return id && fs.existsSync(libF(id)) ? fs.readFileSync(libF(id)).toString("base64") : null;
+    const it = id && lib().find((x) => x.id === id);
+    return it && it.kind !== "doll" && fs.existsSync(libF(id)) ? fs.readFileSync(libF(id)).toString("base64") : null;
   }
   // 一键删除：照片、立绘、3D 模型都删掉，授权记录也撤回
   function wipe() {
@@ -333,7 +398,7 @@ function create(o) {
   async function share(id, opt = {}) {
     need(opt.consent === true, "要先勾选授权：形象里的人是我本人，或者我已经得到本人同意给捞捞里的其他人用");
     const it = lib().find((x) => x.id === id); need(it, "库里没有这个形象");
-    const b = fs.readFileSync(libF(id)), voice = it.voice && it.voice !== "teacher" ? it.voice : "laolao-voice";   // 老师自己的录音只在本机，不跟着分享
+    const b = it.kind === "doll" ? Buffer.from(JSON.stringify({ laolaoDoll: 1, name: it.name, spec: it.spec })) : fs.readFileSync(libF(id)), voice = it.voice && it.voice !== "teacher" ? it.voice : "laolao-voice";   // 老师自己的录音只在本机，不跟着分享
     const r = await api("/api/avatar/share", { name: it.name, voice, size: b.length, sha256: sha256(b), consent: true });
     if (r.url) {
       const up = await http()(r.url, { method: "PUT", body: b });
@@ -362,7 +427,8 @@ function create(o) {
     const r = await http()(g.url); need(r.ok, "下载没成（" + r.status + "）：过一会儿再点");
     const b = Buffer.from(await r.arrayBuffer());
     need(sha256(b) === g.sha256, "下载的文件不完整：再点一次");
-    const it = add(b, { from: "shared", name: g.name, voice: g.voice, sharedFrom: sid });
+    let dj = null; if (b[0] === 0x7b) { try { dj = JSON.parse(b.toString("utf8")); } catch (e) {} }
+    const it = dj && dj.laolaoDoll ? addDoll(dj.spec || {}, { from: "shared", name: g.name, voice: g.voice, sharedFrom: sid }) : add(b, { from: "shared", name: g.name, voice: g.voice, sharedFrom: sid });
     await use(it.id);   // 换上，声音一起换
     say("换上了「" + it.name + "」", { done: true });
     return { ...state(), added: it };
@@ -550,7 +616,7 @@ function create(o) {
     if (opt.voice && r.added) { try { await setVoice(r.added.id, opt.voice); } catch (e) { log("配声音没成：" + e.message); } }
     return { ...state(), added: r.added, cands: urls, notes: r.notes || [] };
   }
-  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, voices, setVoice, share, unshare, sharedList, fetchShared, auto, cloudInfo, cloudDraw, cloudBuild, cloudResume, style, calLogin, calLogout, cancel: () => { cancelled = true; return ai.cancel(); }, cands: () => cands().map(dataUrl) };
+  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, voices, setVoice, share, unshare, sharedList, fetchShared, auto, cloudInfo, cloudDraw, cloudBuild, cloudResume, style, look, lookFor, dollNew, dollSave, dollFromPhoto, cleanDoll, parseLook, calLogin, calLogout, cancel: () => { cancelled = true; return ai.cancel(); }, cands: () => cands().map(dataUrl) };
 }
 
 // 界面用的几个功能（算力客户端、捞小智电脑版共用）：进度用 send({ type: "avatar", text, p }) 报给界面
@@ -567,6 +633,11 @@ function handlers(av, send) {
     showAvatarImport: async () => av.importGlb(),
     showAvatarUse: async (k) => av.use(k),
     showAvatarModel: async () => av.model(),
+    showAvatarLook: async () => av.look(),
+    showAvatarLookFor: async (persona) => av.lookFor(persona),
+    showAvatarDollNew: async (opt) => av.dollNew(opt || {}),
+    showAvatarDollSave: async (id, spec, name) => av.dollSave(id, spec, name),
+    showAvatarDollFromPhoto: async (opt) => av.dollFromPhoto(opt || {}),
     showAvatarModelFor: async (persona) => av.modelFor(persona),
     showAvatarRename: async (id, name) => av.rename(id, name),
     showAvatarRemove: async (id) => av.remove(id),

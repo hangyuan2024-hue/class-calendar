@@ -29,7 +29,7 @@
     $("#avStop").hidden = !busy;
   }
   // 形象库：每个一行（名字、用这个、改名、删除）；加入了捞捞的多一个「给谁用」（演说人，捞捞的不能换）
-  const FROM = { blender: "从 Blender 导入", import: "导入的", build: "照片做的", shared: "大家分享的" };
+  const FROM = { blender: "从 Blender 导入", import: "导入的", build: "照片做的", shared: "大家分享的", doll: "Q版公仔", "photo-doll": "照片捏的 Q版公仔" };
   const vLabel = (k) => { const v = (A.voices || []).find((x) => x.key === k); return v ? v.label : ""; };
   // 「用谁的声音」：给现在用的形象（或者机器人）配；选了老师自己的录音、还没传录音：先把传录音的地方打开
   function curVoice() { const it = A.use === "3d" ? (A.lib || []).find((x) => x.id === A.current) : null; return (it && it.voice) || A.voice || "laolao-voice"; }
@@ -61,7 +61,7 @@
     let h = row("robot", "机器人捞小智", "默认", A.use !== "3d", A.use !== "3d" ? "" : `<button class="btn small" data-act="use">用这个</button>`);
     for (const it of L) {
       const cur = A.use === "3d" && A.current === it.id, w = who(it.id);
-      let extra = (cur ? "" : `<button class="btn small" data-act="use">用这个</button>`) + (A.keyed ? (it.shared ? `<button class="btn small" data-act="unshare" title="别人已经下载的还在他们电脑上，只是列表里不再出现">已分享 · 撤回</button>` : it.from === "shared" ? "" : `<button class="btn small" data-act="share" title="分享到捞捞：其他老师在「大家分享的形象」里一键下载">分享</button>`) : "") + `<button class="btn small" data-act="ren">改名</button><button class="btn small" data-act="exp" title="存成普通的 .glb 文件（名字就是形象的名字），打开所在的文件夹：拿去 Blender 里「文件 → 导入 → glTF 2.0」接着改">导出</button><button class="btn small" data-act="del">${delArm === it.id ? "确定删除？" : "删除"}</button>`;
+      let extra = (cur ? "" : `<button class="btn small" data-act="use">用这个</button>`) + (A.keyed ? (it.shared ? `<button class="btn small" data-act="unshare" title="别人已经下载的还在他们电脑上，只是列表里不再出现">已分享 · 撤回</button>` : it.from === "shared" ? "" : `<button class="btn small" data-act="share" title="分享到捞捞：其他老师在「大家分享的形象」里一键下载">分享</button>`) : "") + (it.kind === "doll" ? `<button class="btn small" data-act="edit">捏一捏</button>` : "") + `<button class="btn small" data-act="ren">改名</button><button class="btn small" data-act="exp" title="存成普通的 .glb 文件（名字就是形象的名字），打开所在的文件夹：拿去 Blender 里「文件 → 导入 → glTF 2.0」接着改">导出</button><button class="btn small" data-act="del">${delArm === it.id ? "确定删除？" : "删除"}</button>`;
       if (ps.length) extra += `<select class="av-bind" data-act="bind" title="给演说人用：选了谁，换成那个人时就是这个形象（捞捞的不能换）"><option value="">给谁用…</option>${ps.map((p) => `<option value="${esc(p.key)}"${bind[p.key] === it.id ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`;
       h += row(it.id, it.name, (FROM[it.from] || "") + (it.voice ? " · " + vLabel(it.voice) : "") + (w.length ? " · " + w.map((p) => p.name).join("、") + "在用" : ""), cur, extra);
     }
@@ -95,6 +95,7 @@
         else if (act === "share") { sharing = id; const it = (A.lib || []).find((x) => x.id === id); $("#avShareQ").textContent = `把「${it ? it.name : ""}」分享到捞捞（配的声音一起，老师自己的录音不会带上）`; $("#avShareConsent").checked = false; $("#avShareBox").hidden = false; return; }
         else if (act === "unshare") { A = await call("showAvatarUnshare", id); toast("撤回了：列表里不再出现"); }
         else if (act === "exp") { const r = await call("showAvatarExport", id); toast("导出了：" + r.file + "（在 Blender 里「文件 → 导入 → glTF 2.0」就能打开）"); return; }
+        else if (act === "edit") { dollEdit((A.lib || []).find((x) => x.id === id)); return; }
         else if (act === "ren") { const it = (A.lib || []).find((x) => x.id === id); askName(it, "改个名字："); return; }
         else if (act === "del") {
           if (delArm !== id) { delArm = id; paintLib(); setTimeout(() => { if (delArm === id) { delArm = null; paintLib(); } }, 4000); return; }
@@ -275,6 +276,44 @@
     }
   }
   window.lg.on("show", (e) => { if (e && e.type === "avatar") { $("#avMsg").textContent = e.text + (e.p != null ? `（${Math.round(e.p * 100)}%）` : ""); } });
+  // ---- Q版公仔：照片捏 / 从头捏，右边实时看 3D，改完保存换上
+  const DF = { name: "#adName", hairStyle: "#adHairStyle", bangs: "#adBangs", hair: "#adHair", skin: "#adSkin", eyeStyle: "#adEyeStyle", outfit: "#adOutfit", top: "#adTop", bottom: "#adBottom", pants: "#adPants", shoes: "#adShoes", body: "#adBody", glassesColor: "#adGlassesColor" };
+  let dollId = null, dollSt = null, dollT = 0;
+  const dollRead = () => { const o = {}; for (const k in DF) o[k] = $(DF[k]).value; o.glasses = $("#adGlasses").checked; o.earrings = $("#adEarrings").checked; o.faceStyle = "doll"; return o; };
+  function dollPaintSw() { document.querySelectorAll("#avDollEd .av-sw").forEach((sw) => { const v = $("#" + sw.dataset.for).value.toLowerCase(); sw.querySelectorAll("i").forEach((i) => i.classList.toggle("on", i.dataset.c === v)); }); }
+  function dollRender() {
+    const host = $("#avDollStage"); if (!host || !window.LaoAvatar || !window.THREE) return;
+    const sp = window.LaoAvatar.sanitize(dollRead());
+    if (dollSt) { try { dollSt.setSpec(sp); dollPaintSw(); return; } catch (e) { try { dollSt.dispose(); } catch (x) {} dollSt = null; } }
+    host.innerHTML = "";
+    try { dollSt = window.LaoAvatar.create(host, sp, { transparent: true }); setTimeout(() => { try { dollSt.mood("wave", 2); } catch (e) {} }, 300); } catch (e) { host.innerHTML = '<div class="muted small">这台电脑画不了 3D</div>'; }
+    dollPaintSw();
+  }
+  function dollEdit(it) {
+    if (!it || !$("#avDollEd")) return;
+    dollId = it.id; const sp = { hairStyle: "bob", bangs: "full", hair: "#2a1b14", skin: "#f3cfb3", eyeStyle: "open", outfit: "modern", top: "#f3f5fb", bottom: "pants", pants: "#3b4a6b", shoes: "#2f3650", body: "chibi", glassesColor: "#3b3b46", ...(it.spec || {}) };
+    $("#avSteps").hidden = false; $("#avDollEd").hidden = false;
+    for (const k in DF) { const el = $(DF[k]); if (k === "name") el.value = it.name || ""; else if (sp[k] != null) el.value = String(sp[k]); }
+    $("#adGlasses").checked = !!sp.glasses; $("#adEarrings").checked = !!sp.earrings; $("#avDollMsg").textContent = "";
+    dollRender();
+    setTimeout(() => { try { $("#avDollBox").scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {} }, 50);
+  }
+  if ($("#avDollBox")) {
+    // 色块：点一下就用这个颜色
+    document.querySelectorAll("#avDollEd .av-sw").forEach((sw) => { sw.innerHTML = sw.dataset.c.split(",").map((c) => `<i data-c="${c}" style="background:${c}" title="${c}"></i>`).join(""); sw.onclick = (e) => { const i = e.target.closest("i"); if (!i) return; $("#" + sw.dataset.for).value = i.dataset.c; dollRender(); }; });
+    const kick = () => { clearTimeout(dollT); dollT = setTimeout(dollRender, 120); };
+    $("#avDollEd").addEventListener("change", (e) => { if (e.target.id !== "adName") kick(); });
+    $("#avDollEd").addEventListener("input", (e) => { if (e.target.type === "color") kick(); });
+    $("#avDollEd").querySelectorAll("[data-mv]").forEach((b) => (b.onclick = () => { if (!dollSt) return; const m = b.dataset.mv; try { if (m === "talk") { let k = 0; const t = setInterval(() => { try { dollSt.talk(0.3 + 0.7 * Math.abs(Math.sin(k++ / 2))); } catch (e) {} if (k > 30) { clearInterval(t); try { dollSt.talk(0); } catch (e) {} } }, 80); } else dollSt.mood(m, 2); } catch (e) {} }));
+    $("#avDollClose").onclick = () => { $("#avDollEd").hidden = true; if (dollSt) { try { dollSt.dispose(); } catch (e) {} dollSt = null; } $("#avDollStage").innerHTML = ""; };
+    $("#avDollSave").onclick = run(async () => { if (!dollId) throw new Error("先点「用照片捏一个」或「从头捏一个」"); const sp = dollRead(); return call("showAvatarDollSave", dollId, sp, sp.name); }, (r) => { if (!r) return; A = r; paint(); changed(); voiceChanged(); $("#avDollMsg").textContent = "保存好了，已经换上"; toast("公仔保存好了，已经换上"); });
+    $("#avDollBlank").onclick = run(async () => { const v = cloudVoice(); return call("showAvatarDollNew", { name: "我的 Q版公仔", ...(v ? { voice: v } : {}) }); }, (r) => { if (!r) return; A = r; paint(); changed(); dollEdit(r.added); toast("捏一个新公仔：右边改发型、颜色、衣服，满意了点「保存，换上它」"); });
+    $("#avDollPhoto").onclick = run(async () => {
+      if (!$("#avDollConsent").checked) throw new Error("要先勾选上面的授权（照片会发给 AI 看一眼）");
+      const v = cloudVoice();
+      return call("showAvatarDollFromPhoto", { consent: { ok: true, look: true }, newPhoto: true, ...(v ? { voice: v } : {}) });
+    }, (r) => { if (!r) return; A = r; paint(); changed(); voiceChanged(); dollEdit(r.added); toast("照片捏好了，已经换上：不像的地方右边接着改"); });
+  }
   // 定制形象：改了就存（存在这台电脑上，下次接着用）
   if ($("#avStyleBox")) {
     const F = { style: "#avStStyle", face: "#avStFace", clothes: "#avStClothes", hair: "#avStHair", extra: "#avStExtra", n: "#avStN" };

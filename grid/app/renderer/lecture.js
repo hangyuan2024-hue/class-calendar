@@ -15,7 +15,7 @@
   const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(msg(e), true); } };
   function unb64(b64) { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
 
-  let doc = null, cur = 0, qaSeq = 0, layout = { side: "right", scale: 0.6 }, glb = null, stage = null, busy = false;
+  let doc = null, cur = 0, qaSeq = 0, layout = { side: "right", scale: 0.6 }, glb = null, doll = null, stage = null, busy = false;
   const plan = new Map();
   const PL = (no) => { if (!plan.has(no)) plan.set(no, { on: false, narration: "", qa: [], drafted: false, action: "auto" }); return plan.get(no); };
   const ACTS = [["auto", "自动"], ["wave", "挥手"], ["point", "指着讲"], ["gesture", "比划"], ["nod", "点头"], ["think", "想一想"]];
@@ -130,15 +130,15 @@
   // ---------- 形象：捞小智现在的形象（老师自己的 3D 小人；没有就用公仔）----------
   async function loadWho() {
     paintPick();
-    glb = null;
-    try { const b64 = await call("showAvatarModel"); if (b64) glb = unb64(b64); } catch (e) {}
-    $("#lvWho").innerHTML = glb ? "" : '<span class="muted">还没有老师的 3D 小人：在插件「捞小智的形象」里一键做，或者导入、下载大家分享的，做好了在上面「形象」里选</span>';
+    glb = null; doll = null;
+    try { const lk = await call("showAvatarLook"); if (lk && lk.kind === "doll") doll = lk.spec; else { const b64 = await call("showAvatarModel"); if (b64) glb = unb64(b64); } } catch (e) {}
+    $("#lvWho").innerHTML = glb || doll ? "" : '<span class="muted">还没有老师的 3D 小人：在插件「捞小智的形象」里一键做，或者导入、下载大家分享的，做好了在上面「形象」里选</span>';
     const host = $("#lvStage");
     if (stage) { try { stage.dispose(); } catch (e) {} stage = null; host.innerHTML = ""; }
     if (!window.LaoAvatar || !window.THREE) return;
     try {
       const ai = glb ? await window.LaoAvatar.loadAi(glb.slice().buffer) : null;
-      stage = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(ai ? { faceStyle: "ai3d" } : {}), { transparent: true, ai });
+      stage = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(ai ? { faceStyle: "ai3d" } : doll || {}), { transparent: true, ai });
       if (stage) setTimeout(() => { try { stage.mood("wave", 2); } catch (e) {} }, 300);
     } catch (e) { host.innerHTML = '<div class="muted small">这台电脑画不了 3D</div>'; }
   }
@@ -199,7 +199,7 @@
       const ai = glb ? await window.LaoAvatar.loadAi(glb.slice().buffer) : null;
       // 面数很多的形象（云端做的老版本有几十万个面）：按 1 倍画，省一半以上的显卡活；画质靠 720×1280 本身够用
       const tris = ai ? triCount(ai) : 0, heavy = tris > 150000;
-      st = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(ai ? { faceStyle: "ai3d" } : {}), { manual: true, capture: true, pixelRatio: window.__lvRatio || (heavy ? 1 : 2), bg: parseInt(String(job.bg).slice(1), 16) || 0xffffff, width: VW, height: VH, ai });
+      st = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(ai ? { faceStyle: "ai3d" } : doll || {}), { manual: true, capture: true, pixelRatio: window.__lvRatio || (heavy ? 1 : 2), bg: parseInt(String(job.bg).slice(1), 16) || 0xffffff, width: VW, height: VH, ai });
       if (!st) throw new Error("这台电脑画不了 3D（显卡驱动太旧？）");
       const cv = host.querySelector("canvas");
       if (cv) cv.addEventListener("webglcontextlost", (e) => { e.preventDefault(); lost = true; });

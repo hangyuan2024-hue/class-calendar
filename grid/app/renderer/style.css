@@ -1495,3 +1495,17 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 .av-style .av-style-g label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .av-style .av-style-g label.wide { grid-column: 1 / -1; }
 .av-style .av-style-g input, .av-style .av-style-g select { width: 100%; min-width: 0; }
+
+/* Q版公仔：捏脸（卡片窄：上面看 3D，下面两列改） */
+.av-doll-ed { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.av-doll-stage { width: 100%; height: 300px; border-radius: 12px; background: linear-gradient(#f6f7fa, #eceef3); overflow: hidden; }
+.av-doll-acts { margin-top: 6px; flex-wrap: wrap; }
+.av-doll-f { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px 12px; min-width: 0; }
+.av-doll-f label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.av-doll-f label.check { flex-direction: row; align-items: center; gap: 6px; }
+.av-doll-f select, .av-doll-f input:not([type]) , .av-doll-f input[maxlength] { width: 100%; min-width: 0; }
+.av-doll-f input[type=color] { width: 100%; height: 24px; padding: 0 2px; border-radius: 6px; }
+.av-doll-f label.check input[type=color] { width: 40px; }
+.av-sw { display: flex; gap: 4px; flex-wrap: wrap; }
+.av-sw i { width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(0,0,0,.15); cursor: pointer; display: inline-block; flex: none; }
+.av-sw i.on { outline: 2px solid var(--cy); outline-offset: 1px; }

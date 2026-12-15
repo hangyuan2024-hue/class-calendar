@@ -209,6 +209,40 @@ const ok = (m) => console.log("✓", m);
     assert.ok(all.length === 2 && all.some((x) => x.state === "已撤回") && all.every((x) => x.consentAt), JSON.stringify(all));
     await fetch(url + "/api/admin/avatar/remove", { method: "POST", headers: { authorization: "Bearer " + adm, "content-type": "application/json" }, body: JSON.stringify({ id: r2.sharedId }) });
     L = await HB.showAvatarShared(); assert.equal(L.length, 0, "管理员下架了");
+    // Q版公仔：从头捏 / 照片捏（AI 看一眼照片认发型颜色）/ 改了保存；不是 glb，界面拿参数直接捏；能导出、能分享
+    {
+      const appD = [], bdQ = fs.mkdtempSync(path.join(st0, "q-"));
+      let asked = null;
+      const Q = AV.create({ base: () => bdQ, keyed: () => true, api: apiOf(tA), voices: () => SPK, applyVoice: async (v) => { appD.push(v); return {}; }, pickFile: async () => photo, ai3dMod, ai3dFactory, install, shrink: (b) => b, reveal: () => {},
+        vision: async (img, prompt) => { asked = { img, prompt }; return '好的：```json\n{"gender":"女","hairStyle":"bun（盘发）","bangs":"side","hair":"#1A1210","skin":"#F2D0B6","glasses":true,"glassesColor":"#333333","earrings":false,"top":"#222226","bottom":"skirt","pants":"#2b2b30","shoes":"不知道"}\n```'; } });
+      const HQ = AV.handlers(Q, () => {});
+      let q = await HQ.showAvatarDollNew({ name: "空白公仔" });
+      assert.ok(q.use === "3d" && q.added.kind === "doll" && q.lib[0].spec.faceStyle === "doll", JSON.stringify(q.added));
+      assert.equal(await HQ.showAvatarModel(), null, "公仔没有 glb");
+      let lk = await HQ.showAvatarLook(); assert.ok(lk.kind === "doll" && lk.spec.hairStyle === "bob");
+      q = await HQ.showAvatarDollSave(q.added.id, { hairStyle: "ponytail", hair: "#AA3300", top: "javascript:alert(1)", body: "tall", glasses: 1 }, "马尾公仔");
+      lk = await HQ.showAvatarLook();
+      assert.ok(lk.spec.hairStyle === "ponytail" && lk.spec.hair === "#aa3300" && lk.spec.top === "#f3f5fb" && lk.spec.body === "tall" && lk.spec.glasses === true && lk.name === "马尾公仔", JSON.stringify(lk));
+      await assert.rejects(() => HQ.showAvatarDollFromPhoto({ consent: { ok: true }, newPhoto: true }), /发给 AI 看一眼/);
+      q = await HQ.showAvatarDollFromPhoto({ consent: { ok: true, look: true }, newPhoto: true, voice: "speaker-zhao" });
+      assert.ok(/^data:image\//.test(asked.img) && /Q版 3D 公仔/.test(asked.prompt));
+      const sp = q.added.spec;
+      assert.ok(q.added.from === "photo-doll" && sp.hairStyle === "bun" && sp.bangs === "side" && sp.hair === "#1a1210" && sp.glasses && sp.bottom === "skirt" && sp.shoes === "#2f3650" && sp.outfit === "modern" && appD.includes("speaker-zhao"), JSON.stringify(sp));
+      // 认不出来：说清楚
+      const bdQ2 = fs.mkdtempSync(path.join(st0, "q2-")), Q2 = AV.create({ base: () => bdQ2, pickFile: async () => photo, ai3dMod, ai3dFactory, install, shrink: (b) => b, vision: async () => "看不清" });
+      await assert.rejects(() => AV.handlers(Q2, () => {}).showAvatarDollFromPhoto({ consent: { ok: true, look: true }, newPhoto: true }), /没认出来/);
+      // 导出成 .json；分享 → 别的电脑下载：还是公仔
+      const ex = await HQ.showAvatarExport(q.added.id); assert.ok(/\.公仔\.json$/.test(ex.file) && JSON.parse(fs.readFileSync(ex.file, "utf8")).spec.hairStyle === "bun");
+      const sh = await HQ.showAvatarShare(q.added.id, { consent: true });
+      L = await HB.showAvatarShared(); const dl = L.find((x) => x.id === sh.sharedId); assert.ok(dl, "列表里有分享的公仔");
+      s = await HB.showAvatarFetch(dl.id);
+      const got = s.lib.find((x) => x.from === "shared" && x.kind === "doll");
+      assert.ok(got && got.spec.hairStyle === "bun" && s.current === got.id, JSON.stringify(s.lib));
+      assert.equal((await HB.showAvatarLook()).kind, "doll");
+      // 给演说人用：演说人那边也是公仔
+      await HQ.showAvatarBind("speaker-zhao", q.added.id).catch(() => {});
+      ok("Q版公仔：从头捏、照片捏（AI 认发型、颜色，乱回的字段用默认）、改了保存（颜色、发型只认列出来的）、导出 .json、分享下载还是公仔");
+    }
     // 没加入捞捞：分享、下载都不行
     const bdD = fs.mkdtempSync(path.join(st0, "d-")), D = AV.create({ base: () => bdD, keyed: () => false, ai3dMod, ai3dFactory, install });
     await assert.rejects(() => D.sharedList(), /加入捞捞/);
