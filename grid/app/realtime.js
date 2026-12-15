@@ -149,12 +149,14 @@ function create(o) {
     if (busyLLM && (STOP_RE.test(t) || ABORT_RE.test(t))) { try { tutorQ && tutorQ.abort && tutorQ.abort(); } catch (e) {} note("■ 停下了"); caption(); return; }
     if (ABORT_RE.test(t)) { tutorHist = []; note("好，换一题"); cardSet({ a: "好，换一题。说说新的题目吧" }); caption(); return; }
     if (t.length < 2 || busyLLM) { caption(); return; }
-    if (!o.tutor) { note("✗ 这里用不了学生模式", "err"); return; }
+    if (!o.tutor && !o.look) { note("✗ 这里用不了学生模式", "err"); return; }
     stats.llm++; busyLLM = true; step = "在想"; note("🙋 " + m.text.slice(0, 30), "llm");
     cardSet({ q: m.text, thinking: true });
-    tutorHist.push({ role: "user", content: String(m.text).slice(0, 600) });
+    // 问的是屏幕上的题（「这道题怎么做」）：带上屏幕截图问，照样一步步引导
+    const look = o.look && require("./cua").wantsLook(m.text), before = tutorHist.slice(-8);
+    tutorHist.push({ role: "user", content: (look ? "（看着屏幕问）" : "") + String(m.text).slice(0, 600) });
     try {
-      tutorQ = o.tutor([{ role: "system", content: TUTOR }, ...tutorHist.slice(-12)]);
+      tutorQ = look ? o.look(m.text, { system: TUTOR, history: before }) : o.tutor([{ role: "system", content: TUTOR }, ...tutorHist.slice(-12)]);
       const a = String((await tutorQ) || "").replace(/[#*`>_\[\]$\\]/g, "").replace(/\s+/g, " ").trim();
       if (a && on) {
         tutorHist.push({ role: "assistant", content: a.slice(0, 800) });
@@ -163,6 +165,20 @@ function create(o) {
       }
     } catch (e) { tutorHist.pop(); if (on) { note("✗ " + String(e.message || e).slice(0, 40), "err"); cardSet({ q: m.text, a: "刚才没想出来，再问一次试试" }); } }
     finally { busyLLM = false; step = ""; tutorQ = null; caption(); }
+  }
+  // 看屏幕回答（老师模式）：答案念出来（前两句），卡片上显示全文，40 秒后收起
+  let cardT = null;
+  async function looking(q) {
+    busyLLM = true; step = "看一下屏幕"; note("→ 看屏幕：" + q.slice(0, 24), "llm"); caption();
+    cardSet({ q, thinking: true });
+    try {
+      const a = await o.look(q, {});
+      if (!on) return;
+      note("💬 " + a.slice(0, 40), "llm"); cardSet({ q, a });
+      clearTimeout(cardT); cardT = setTimeout(() => { if (mode !== "student") cardSet(null); }, 40000); if (cardT.unref) cardT.unref();
+      if (o.speak) { const m = a.match(/^(.{4,150}?[。！？!?]){1,2}/); o.speak(m ? m[0] : a.slice(0, 150)).catch(() => {}); }
+    } catch (e) { note("✗ 看屏幕没成：" + String(e.message || e).slice(0, 40), "err"); cardSet(null); }
+    finally { busyLLM = false; step = ""; caption(); }
   }
   // 直驱：看着屏幕做一件事（resume：接着上一件停在半路的做）
   let handsAt = null;
@@ -207,6 +223,8 @@ function create(o) {
         stats.llm++;
         await mine;   // 这句里认得的先做完，再交给大脑
         // 让电脑去做件事（打开、搜、点、发……）：交给直驱，看着屏幕一步步做；问问题、做课件还是交给大脑
+        // 问屏幕上的东西（「这道题怎么做」「这页讲的什么」）：看一眼屏幕回答，念出来、大字卡片给全班看
+        if (o.look && require("./cua").wantsLook(rest)) { await looking(rest); return; }
         if (o.cua && (o.wantsHands || require("./cua").wantsHands)(rest)) {
           const r = await hands(rest);
           if (r && r.noModel) { log("直驱用不了，交给大脑：" + r.say); }   // 看图模型用不了：照老办法交给大脑
@@ -272,7 +290,7 @@ function create(o) {
       if (risky && risky.res) { try { risky.res(false); } catch (e) {} }
       risky = null;
       on = false; clearInterval(timer); timer = null; tutorHist = [];
-      try { tutorQ && tutorQ.abort && tutorQ.abort(); } catch (e) {} try { o.screen && o.screen.clear(); } catch (e) {} cardSet(null);
+      try { tutorQ && tutorQ.abort && tutorQ.abort(); } catch (e) {} try { o.screen && o.screen.clear(); } catch (e) {} clearTimeout(cardT); cardSet(null);
       try { o.asr.stop(); } catch (e) {}
       try { o.bar && o.bar(null); } catch (e) {}
       emit({ type: "rt", on: false, why: why || "" });

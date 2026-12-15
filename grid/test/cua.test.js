@@ -225,5 +225,19 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(!C.canResume(), "做完了就没有要接着的了");
     ok("接着上一件说：大脑知道前面刚做过什么；老师接手后「你接着做」从停下的地方接着；屏幕连着没变就深想一步");
   }
+  // 14. 一次说好几个动作：点搜索框 → 打字 → 回车 一步做完；屏幕变了就不再接着点
+  {
+    const ins = []; let asks = 0;
+    const C = CUA.create({ raster: R, grab: async () => shot(), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      input: async (ev) => { ins.push(ev); return { sent: 1 }; }, keyEvents: (c) => [{ t: "key", vk: c === "enter" ? 13 : 1, down: true }],
+      ask: async () => { asks++; return asks === 1 ? 'Action: 搜晴天\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[500,30]}}</tool_call>\n<tool_call>{"name":"computer_use","arguments":{"action":"type","text":"晴天"}}</tool_call>\n<tool_call>{"name":"computer_use","arguments":{"action":"key","keys":["enter"]}}</tool_call>'
+        : 'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>'; } });
+    const r = await C.run("搜晴天");
+    assert.ok(r.ok && asks === 2, "三个动作一步做完，只问了两次：" + asks);
+    assert.ok(ins.some((e) => e[0].t === "text" && e[0].s === "晴天") && ins.some((e) => e[0].t === "key" && e[0].vk === 13));
+    for (const t of ["这道题怎么做", "这页讲的是什么", "屏幕上这段是什么意思", "帮我看看这张图"]) assert.ok(CUA.wantsLook(t), t);
+    for (const t of ["打开这页的链接", "把这一页做成思维导图", "把这一页的标题改成红色", "去B站搜光合作用"]) assert.ok(!CUA.wantsLook(t), t);
+    ok("一次说好几个动作（点搜索框 → 打字 → 回车）一步做完；「这道题怎么做」「这页讲什么」是看屏幕回答，「打开这页的链接」「做成思维导图」不是");
+  }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

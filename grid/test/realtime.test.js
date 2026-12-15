@@ -250,6 +250,24 @@ const ok = (m) => console.log("✓ " + m);
     RT.stop();
     ok("接着说：刚用直驱做完事，「点第二个视频」交给直驱；老师接手后提示「你接着做」，说了就接着做");
   }
+  // 2.11 看屏幕回答：老师问屏幕上的题，念出来、卡片上大字显示；学生模式下带着引导的规矩看屏幕
+  {
+    let cb; const looks = [], cards = [], said = [], sent = [];
+    const look = async (q, opt) => { looks.push([q, opt]); return "这道题先算括号里的。3 加 5 等于 8，再乘 2，答案是 16。还有别的问题吗"; };
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async () => ({ sent: 1 }) },
+      send: async (x) => sent.push(x), look, card: (x) => cards.push(x), speak: async (x) => said.push(x), bar: () => {}, now: () => 0, stable: 0 });
+    await RT.start({ consent: true });
+    await cb({ text: "这道题怎么做", final: true });
+    assert.equal(looks[0][0], "这道题怎么做"); assert.equal(sent.length, 0, "不交给大脑");
+    assert.deepEqual(cards[cards.length - 1], { q: "这道题怎么做", a: "这道题先算括号里的。3 加 5 等于 8，再乘 2，答案是 16。还有别的问题吗" });
+    assert.deepEqual(said, ["这道题先算括号里的。3 加 5 等于 8，再乘 2，答案是 16。"], "念前两句");
+    RT.stop();
+    await RT.start({ consent: true, mode: "student" });
+    await cb({ text: "这道题我不会", final: true });
+    assert.ok(/不直接给最终答案/.test(looks[1][1].system), "学生模式：看屏幕也照引导的规矩");
+    RT.stop();
+    ok("看屏幕回答：「这道题怎么做」看一眼屏幕回答、念前两句、卡片上大字全文；学生模式下照引导的规矩");
+  }
   // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
   {
     const { createService } = require("../app/service");
