@@ -1,0 +1,54 @@
+// 实时模式的界面：⚡ 按钮 / Ctrl+Alt+空格 开关；第一次问同意；麦克风 → 16k 单声道小段 → 主进程（本机流式听写）
+//   声音只送到本机的听写小进程，不录、不存、不上传
+(function () {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  if (!$("#shRt")) return;
+  const call = (m, ...a) => window.lg.call(m, ...a);
+  const msgOf = (e) => String((e && e.message) || e).replace(/^Error invoking remote method '\w+': (Error: )?/, "");
+  const toast = (t, err) => { const el = $("#toast"); if (!el) return; el.textContent = t; el.className = "toast" + (err ? " err" : ""); el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), err ? 6000 : 3500); };
+  const mic = { on: false, stream: null, ctx: null, src: null, node: null };
+  let starting = false;
+  function paint(on) { $("#shRt").classList.toggle("on", !!on); $("#shRt").setAttribute("aria-pressed", on ? "true" : "false"); }
+  async function micOn() {
+    mic.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    // 直接按 16k 开：Chromium 自己把麦克风的声音换到 16k
+    mic.ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    mic.src = mic.ctx.createMediaStreamSource(mic.stream);
+    mic.node = mic.ctx.createScriptProcessor(1024, 1, 1);   // 64 毫秒一段
+    mic.node.onaudioprocess = (e) => { if (!mic.on) return; const x = e.inputBuffer.getChannelData(0); call("rtAudio", new Float32Array(x)).catch(() => {}); };
+    mic.src.connect(mic.node); mic.node.connect(mic.ctx.destination);   // 不接到输出 Chromium 不跑它（输出是静音的）
+    mic.on = true;
+  }
+  function micOff() {
+    mic.on = false;
+    try { mic.node.disconnect(); mic.src.disconnect(); } catch (e) {}
+    try { mic.stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+    try { mic.ctx.close(); } catch (e) {}
+    mic.stream = mic.ctx = mic.src = mic.node = null;
+  }
+  async function start(consent) {
+    if (starting || mic.on) return;
+    const st = await call("rtState").catch(() => ({}));
+    if (!st.win) return toast("实时模式现在只能在 Windows 电脑上用（要模拟按键）", true);
+    if (!st.consent && !consent) { $("#rtOk").hidden = false; return; }
+    starting = true; $("#rtOk").hidden = true;
+    try {
+      try { await micOn(); } catch (e) { throw new Error("用不了麦克风：" + (e.name === "NotAllowedError" ? "没有允许用麦克风" : e.name === "NotFoundError" ? "这台电脑没有麦克风" : msgOf(e))); }
+      toast("实时模式准备中…（第一次要下载本机听写模型）");
+      await call("rtStart", { consent: !!consent });
+      paint(true); toast("实时模式开了：说「下一页」「暂停」「回桌面」，或者直接说要做什么");
+    } catch (e) { micOff(); paint(false); toast(msgOf(e), true); }
+    finally { starting = false; }
+  }
+  async function stop() { micOff(); paint(false); try { await call("rtStop"); } catch (e) {} }
+  $("#shRt").onclick = () => (mic.on ? stop() : start(false));
+  $("#rtOkGo").onclick = () => start(true);
+  $("#rtOkNo").onclick = () => { $("#rtOk").hidden = true; };
+  window.lg.on("show", (e) => {
+    if (!e) return;
+    if (e.type === "rt" && e.on === false) { micOff(); paint(false); if (e.why) toast("实时模式关了：" + e.why); }
+    else if (e.type === "rt-prep" && e.text) toast(e.text + (e.pct != null && !e.done ? "" : ""));
+    else if (e.type === "rt-toggle") (mic.on ? stop() : start(false));
+  });
+})();

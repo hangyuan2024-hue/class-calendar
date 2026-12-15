@@ -1,0 +1,148 @@
+// 捞小智 · 实时模式的「反射」：上课最常用的那几句话，听到就按键，不经过大模型（几十毫秒）
+//   · 翻页：下一页 / 上一页 / 第 5 页 / 开始放映 / 从这页放 / 结束放映 / 黑屏 / 白屏
+//   · 媒体：暂停 / 播放 / 继续 / 下一首 / 上一首 / 音量大一点 / 小一点 / 静音
+//   · 窗口：回桌面 / 切换窗口 / 全屏 / 关掉这个窗口（这个要倒数确认，见 hand.js 的 RISKY）
+//   · 页面：往下翻 / 往上翻 / 撤销 / 保存 / 全选 / 复制 / 粘贴 / 确定 / 取消
+//   · 方向键：「左 下 左 上」这种一串方向（玩 2048、翻图片），每听到一个就按一个
+//   边听边做（流式听写一直在出字）：
+//   · 一句话里的命令一个一个认：认出一个、后面还有别的字（「下一页 下一页」「下一页然后暂停」）就马上做；
+//     在句尾的等它稳住一小会儿（STABLE 毫秒字没再变）或者这句话说完再做——免得「下一页的标题改一下」刚听到「下一页」就翻了
+//   · 命令后面跟的不是命令（「下一页的标题……」「暂停一下音乐然后打开微信」里的「打开微信」）：这句剩下的交给大模型（rest）
+//   · 方向键：这句话里已经有两个方向了（或者上一句就是方向）就进「方向模式」，之后每个方向一出来就按
+"use strict";
+
+const STABLE = 350;
+const FILL = "(?:请|麻烦|帮我|给我|帮忙|你|捞小智|小智|那个|嗯|呃|啊|哦|好|好的|快|再)*";
+const TAIL = "(?:一下|一点|吧|啊|呀|了|哈|呢|嘛|好吗|谢谢)*";
+const CN = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+// 中文数字（一百以内，页码够用）→ 数字
+function cnNum(s) {
+  s = String(s || "");
+  if (/^\d+$/.test(s)) return +s;
+  if (s === "十") return 10;
+  const m = /^([一二两三四五六七八九])?十([一二三四五六七八九])?$/.exec(s);
+  if (m) return (m[1] ? CN[m[1]] : 1) * 10 + (m[2] ? CN[m[2]] : 0);
+  if (/^[零〇一二两三四五六七八九]+$/.test(s)) return +s.split("").map((c) => CN[c]).join("");
+  return NaN;
+}
+const NUM = "(\\d{1,3}|[零〇一二两三四五六七八九十]{1,4})";
+const R = (src) => new RegExp("^" + FILL + "(?:" + src + ")" + TAIL);
+// 每条：正则（从这句当前位置开始匹配）、做什么、屏幕上怎么说
+const RULES = [
+  { re: R(`(?:翻|跳|切|转|去|到)?(?:到)?第${NUM}(?:页|张)|(?:翻|跳|切|转)(?:到)?${NUM}(?:页|张)`), act: (m) => { const n = cnNum(m.slice(1).find((x) => x)); return n > 0 && n < 1000 ? { kind: "goto", n } : null; }, say: (a) => `翻到第 ${a.n} 页` },
+  { re: R("(?:翻|翻到|到|去|切到|换到)?(?:下一页|下页|下一张|后一页)|往后翻一页|往后一页|翻页|翻一页|next"), act: () => ({ kind: "keys", combo: "pagedown" }), say: () => "下一页" },
+  { re: R("(?:翻|翻到|到|回到|回|去|切到|返回)?(?:上一页|上页|上一张|前一页)|往前翻一页|往回翻一页|往前一页"), act: () => ({ kind: "keys", combo: "pageup" }), say: () => "上一页" },
+  { re: R("从(?:这|当前|本)(?:一)?(?:页|张)(?:开始)?(?:放|放映|播放)"), act: () => ({ kind: "keys", combo: "shift+f5" }), say: () => "从这页开始放映" },
+  { re: R("开始放映|放映(?:幻灯片|PPT|ppt)?|从头(?:开始)?放(?:映)?|全屏放映|播放幻灯片"), act: () => ({ kind: "keys", combo: "f5" }), say: () => "开始放映" },
+  { re: R("结束放映|退出放映|停止放映|不放了|退出全屏"), act: () => ({ kind: "keys", combo: "esc" }), say: () => "结束放映" },
+  { re: R("黑屏"), act: () => ({ kind: "keys", combo: "b" }), say: () => "黑屏（再说一次「黑屏」恢复）" },
+  { re: R("白屏"), act: () => ({ kind: "keys", combo: "w" }), say: () => "白屏（再说一次「白屏」恢复）" },
+  { re: R("下一首|下一曲|切歌|换一首"), act: () => ({ kind: "media", action: "next" }), say: () => "下一首" },
+  { re: R("上一首|上一曲"), act: () => ({ kind: "media", action: "prev" }), say: () => "上一首" },
+  { re: R("(?:把)?(?:音量|声音)(?:调|开)?(?:大|高)(?:一点|点|些)?|大声(?:一)?点|大点声"), act: () => ({ kind: "media", action: "volume_up", n: 3 }), say: () => "音量大一点" },
+  { re: R("(?:把)?(?:音量|声音)(?:调|开)?(?:小|低)(?:一点|点|些)?|小声(?:一)?点|小点声"), act: () => ({ kind: "media", action: "volume_down", n: 3 }), say: () => "音量小一点" },
+  { re: R("静音|关掉声音|把声音关了"), act: () => ({ kind: "media", action: "mute" }), say: () => "静音" },
+  { re: R("暂停|停一下|先停|停下来|继续播放|继续放|接着放|继续|播放"), act: () => ({ kind: "media", action: "play_pause" }), say: () => "播放 / 暂停" },
+  { re: R("回到桌面|回桌面|显示桌面|返回桌面"), act: () => ({ kind: "keys", combo: "win+d" }), say: () => "回到桌面" },
+  { re: R("切换窗口|换个窗口|切到上一个窗口|切窗口"), act: () => ({ kind: "keys", combo: "alt+tab" }), say: () => "切换窗口" },
+  { re: R("全屏"), act: () => ({ kind: "keys", combo: "f11" }), say: () => "全屏" },
+  { re: R("关掉(?:这个)?窗口|关闭(?:这个)?窗口|把这个(?:窗口)?关(?:掉|了)"), act: () => ({ kind: "keys", combo: "alt+f4", risky: true }), say: () => "关掉这个窗口" },
+  { re: R("往下(?:翻|滚|滑|拉)|向下(?:翻|滚|滑|拉)(?:动)?|下滑|下拉"), act: () => ({ kind: "wheel", d: -600 }), say: () => "往下翻" },
+  { re: R("往上(?:翻|滚|滑|拉)|向上(?:翻|滚|滑|拉)(?:动)?|上滑|上拉"), act: () => ({ kind: "wheel", d: 600 }), say: () => "往上翻" },
+  { re: R("撤销|撤回刚才的|恢复刚才的"), act: () => ({ kind: "keys", combo: "ctrl+z" }), say: () => "撤销" },
+  { re: R("保存"), act: () => ({ kind: "keys", combo: "ctrl+s" }), say: () => "保存" },
+  { re: R("全选"), act: () => ({ kind: "keys", combo: "ctrl+a" }), say: () => "全选" },
+  { re: R("复制"), act: () => ({ kind: "keys", combo: "ctrl+c" }), say: () => "复制" },
+  { re: R("粘贴"), act: () => ({ kind: "keys", combo: "ctrl+v" }), say: () => "粘贴" },
+  { re: R("确定|回车|确认"), act: () => ({ kind: "keys", combo: "enter" }), say: () => "确定" },
+  { re: R("取消"), act: () => ({ kind: "keys", combo: "esc" }), say: () => "取消" },
+];
+// 方向：一个字一个键
+const DIR = { 上: "up", 下: "down", 左: "left", 右: "right" };
+const DIR_RE = /^(?:向|往)?([上下左右])(?:边|面)?/;
+// 连接词、停顿（流式听写不出标点，可能有空格）
+const SEP = /^(?:[\s,，。.、;；!！?？]+|然后|接着|再来|再|和|跟|还有)+/;
+
+const clean = (t) => String(t || "").replace(/[\s,，。.、;；!！?？“”"'：:]+/g, " ").trim();
+
+// 一个流（一次实时模式）：feed(这句话听写到现在的全部文字, 这句说完了没有, 现在的时间) → { acts: [要做的事], rest: 这句里要交给大模型的话（说完了才给）}
+function stream(o = {}) {
+  const stable = o.stable == null ? STABLE : o.stable;
+  let text = "", pos = 0, llm = false, arrow = !!o.arrow, arrowT = null, last = 0, pend = null, said = [];
+  const ARROW_KEEP = o.arrowKeep || 8000;   // 方向模式：8 秒没再说方向就退出（免得之后说「左边那个按钮」被当成方向键）
+  function reset() { text = ""; pos = 0; llm = false; pend = null; said = []; }
+  // 从 pos 往后认：能认的都认出来（atEnd = 这句话说完了，句尾的也算数）
+  function scan(now, atEnd) {
+    const out = [];
+    const s = text.replace(/\s+/g, "");
+    while (!llm && pos < s.length) {
+      const sep = SEP.exec(s.slice(pos)); if (sep) { pos += sep[0].length; continue; }
+      const rest = s.slice(pos);
+      // 方向键
+      const d = DIR_RE.exec(rest);
+      const dirRun = /^(?:(?:向|往)?[上下左右](?:边|面)?(?:[\s,，、]|然后|再|和)*)+$/.test(rest);
+      if (d && (arrow || (dirRun && rest.replace(/[^上下左右]/g, "").length >= 2) || (atEnd && dirRun))) {
+        // 「上一页」「下一首」「下滑」这种不是方向
+        if (!/^(?:向|往)?[上下](?:一|滑|拉|翻|滚)/.test(rest) && !/^(?:往|向)?[上下](?:页|张|首|曲)/.test(rest)) {
+          arrow = true; arrowT = now; pos += d[0].length; out.push({ kind: "keys", combo: DIR[d[1]], say: { up: "↑", down: "↓", left: "←", right: "→" }[DIR[d[1]]], arrow: true }); continue;
+        }
+      }
+      let hit = null;
+      for (const r of RULES) { const m = r.re.exec(rest); if (m && m[0].length && (!hit || m[0].length > hit.m[0].length)) hit = { r, m }; }
+      if (!hit) {
+        // 句首就不是命令（「帮我打开微信」）：等句子长一点再决定（刚出两个字可能还没说到命令）
+        if (atEnd || rest.length >= 6 || pos > 0) { llm = true; break; }
+        break;
+      }
+      const end = pos + hit.m[0].length, after = s.slice(end);
+      if (!after.length && !atEnd) {
+        // 在句尾：等字稳住
+        const key = pos + ":" + hit.m[0];
+        if (!pend || pend.key !== key) { pend = { key, at: now }; break; }
+        if (now - pend.at < stable) break;
+      } else if (after.length && !SEP.test(after) && !RULES.some((r) => r.re.test(after)) && !DIR_RE.test(after)) {
+        // 后面跟的不是命令、不是连接词：可能是「下一页的标题改一下」——等多听几个字：长了还是这样就整句交给大模型
+        if (!atEnd && after.length < 2) break;
+        llm = true; break;
+      }
+      const a = hit.r.act(hit.m);
+      pos = end; pend = null;
+      if (a) { a.say = hit.r.say(a); out.push(a); }
+    }
+    return out;
+  }
+  return {
+    // 这句话到现在的全部文字（流式听写的 partial / final）
+    feed(t, final = false, now = Date.now()) {
+      t = clean(t);
+      if (arrow && arrowT != null && now - arrowT > ARROW_KEEP && !text) arrow = false;
+      // 听写改了前面的字（流式听写偶尔会改）：已经做了的不重做，只从没做的地方接着认
+      if (!t.replace(/\s+/g, "").startsWith(text.replace(/\s+/g, "").slice(0, pos))) { /* 前面被改写：按新的接着认 */ pos = Math.min(pos, t.replace(/\s+/g, "").length); }
+      text = t; last = now;
+      const acts = scan(now, final);
+      said.push(...acts);
+      let rest = "";
+      if (final) {
+        const s = text.replace(/\s+/g, "");
+        rest = llm ? (said.length ? s.slice(pos) : s) : "";
+        if (rest && !said.length) rest = text;   // 整句都给大模型：用原文（带空格）
+        const done = { acts, rest, all: said.slice() };
+        // 一句话里全是方向：下一句也接着按方向模式听
+        arrow = said.length > 0 && said.every((x) => x.arrow);
+        reset();
+        return done;
+      }
+      return { acts, rest: "" };
+    },
+    // 没有新字进来也要定时叫一下：句尾的命令稳住了就做
+    tick(now = Date.now()) { if (!text || llm) return []; const acts = scan(now, false); said.push(...acts); return acts; },
+    get arrow() { return arrow; },
+    set arrow(v) { arrow = !!v; },
+    reset,
+  };
+}
+
+// 一句完整的话（不是流式）：认出全部命令 + 剩下要交给大模型的
+function parse(t) { const s = stream({ stable: 0 }); return s.feed(t, true, 0); }
+
+module.exports = { stream, parse, cnNum, RULES, STABLE };

@@ -1,0 +1,98 @@
+// 实时模式：听写（假的 sherpa）→ 反射按键（假的手）/ 交给大脑；字幕条；同意；危险操作要说「确定」
+"use strict";
+const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const ok = (m) => console.log("✓ " + m);
+
+(async () => {
+  // 1. 听写小进程：协议（假的 sherpa-onnx-node：按收到的声音长度吐字）
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-rt-"));
+    const md = path.join(tmp, "asr", "m"); fs.mkdirSync(md, { recursive: true });
+    fs.writeFileSync(path.join(md, "model.int8.onnx"), "x"); fs.writeFileSync(path.join(md, "tokens.txt"), "x");
+    const fake = path.join(tmp, "fake-sherpa.js");
+    fs.writeFileSync(fake, `
+      class OnlineRecognizer { constructor(c) { if (!c.modelConfig.zipformer2Ctc.model) throw new Error("no model"); this.c = c; }
+        createStream() { return { n: 0, sil: 0, acceptWaveform(w) { let loud = 0; for (const v of w.samples) if (Math.abs(v) > 0.1) loud++; if (loud > w.samples.length / 2) { this.n += w.samples.length; this.sil = 0; } else this.sil += w.samples.length; } }; }
+        isReady(s) { return false; } decode() {}
+        isEndpoint(s) { return s.n > 0 && s.sil >= 16000 * this.c.rule2MinTrailingSilence; }
+        getResult(s) { const words = ["下", "一", "页"]; return { text: words.slice(0, Math.min(3, Math.floor(s.n / 1600))).join("") }; }
+        reset(s) { s.n = 0; s.sil = 0; } }
+      module.exports = { OnlineRecognizer };`);
+    const RA = require("../app/rtasr");
+    const A = RA.create({ base: () => tmp, modelDir: md, node: process.execPath, workerScript: path.join(__dirname, "..", "app", "rtasr-worker.js"), env: { LG_SHERPA: fake, ELECTRON_RUN_AS_NODE: "" }, endSil: 0.3 });
+    const got = [];
+    await A.start((m) => got.push(m));
+    const loud = new Float32Array(1600).fill(0.5), quiet = new Float32Array(1600);
+    for (let i = 0; i < 3; i++) { A.feed(loud); await new Promise((r) => setTimeout(r, 30)); }
+    for (let i = 0; i < 4; i++) { A.feed(quiet); await new Promise((r) => setTimeout(r, 30)); }
+    await new Promise((r) => setTimeout(r, 200));
+    A.stop();
+    assert.deepEqual(got.filter((m) => !m.final).map((m) => m.text), ["下", "下一", "下一页"], JSON.stringify(got));
+    assert.ok(got.some((m) => m.final && m.text === "下一页"), "停顿 0.3 秒算一句说完");
+    ok("实时听写小进程：一边收声音一边出字（下 → 下一 → 下一页），停顿算一句说完；模型路径、停顿时长从界面那边给");
+  }
+
+  // 2. 实时模式：反射 → 按键；别的话交给大脑；危险操作要说确定；没同意不开
+  {
+    let cb = null; const fed = [];
+    const asr = { start: async (f) => { cb = f; }, feed: (x) => fed.push(x.length), stop: () => { cb = null; }, modelOk: () => true };
+    const sent = [], bars = [], inputs = [], sentLLM = [];
+    const driver = { input: async (ev) => { inputs.push(ev); return { sent: ev.length, failed: 0 }; } };
+    let t = 1000;
+    const RT = require("../app/realtime").create({ asr, driver, send: async (x) => sentLLM.push(x), bar: (s) => bars.push(s), emit: (e) => sent.push(e), now: () => t, stable: 300 });
+    await assert.rejects(RT.start({}), /同意/);
+    await RT.start({ consent: true });
+    assert.ok(RT.on && bars.length && bars[bars.length - 1].on, "字幕条出来了");
+    RT.audio(new Float32Array(1024)); assert.deepEqual(fed, [1024], "声音送去听写");
+    const say = async (x, fin, dt = 0) => { t += dt; await cb({ text: x, final: fin }); };
+    await say("下一", false); await say("下一页", false, 50);
+    assert.equal(inputs.length, 0, "句尾的等稳");
+    t += 400; await new Promise((r) => setTimeout(r, 120));   // 定时器叫一下
+    assert.equal(inputs.length, 1, "稳住就按：" + inputs.length);
+    assert.deepEqual(inputs[0].map((e) => [e.vk, e.down]), [[34, true], [34, false]], "PageDown");
+    await say("下一页", true, 50);
+    assert.equal(inputs.length, 1, "说完不重按");
+    await say("第十二页", true, 10);
+    assert.deepEqual(inputs[1].filter((e) => e.down).map((e) => e.vk), [49, 50, 13], "第十二页：按 1 2 回车");
+    await say("音量大一点", true, 10);
+    assert.equal(inputs[2].filter((e) => e.down).length, 3, "音量键按 3 下");
+    await say("暂停 然后打开网易云音乐放晴天", true, 10);
+    assert.equal(inputs[3][0].vk, 179, "先暂停"); assert.deepEqual(sentLLM, ["打开网易云音乐放晴天"], "剩下的交给捞小智：" + JSON.stringify(sentLLM));
+    await say("帮我把这页的标题改成红色", true, 10);
+    assert.equal(sentLLM[1], "帮我把这页的标题改成红色");
+    // 危险：关窗口要说确定
+    const n0 = inputs.length;
+    await say("关掉这个窗口", true, 10);
+    assert.equal(inputs.length, n0, "先不关"); assert.ok(/确定/.test(bars[bars.length - 1].risky), "字幕条上问「确定」");
+    await say("确定", true, 500);
+    assert.deepEqual(inputs[n0].filter((e) => e.down).map((e) => e.vk), [18, 115], "说了确定才按 Alt+F4（不按回车）");
+    await say("关掉这个窗口", true, 10); t += 6000; await new Promise((r) => setTimeout(r, 120)); await say("确定", true, 10);
+    assert.equal(inputs[inputs.length - 1].filter((e) => e.down)[0].vk, 13, "过了 5 秒没确认：取消，后来的「确定」就是回车");
+    // 方向：边说边按
+    const k0 = inputs.length;
+    await say("左", false, 10); await say("左下", false, 10); await say("左下左", false, 10);
+    assert.deepEqual(inputs.slice(k0).map((ev) => ev[0].vk), [37, 40, 37], "左 下 左 边说边按");
+    await say("左下左上", true, 10);
+    const st = RT.state(); assert.ok(st.stats.acts >= 9 && st.stats.llm === 2 && st.done.length, JSON.stringify(st.stats));
+    RT.stop("测试"); assert.ok(!RT.on && bars[bars.length - 1] === null && sent.some((e) => e.type === "rt" && e.on === false), "关了：字幕条收起，界面收到");
+    ok("实时模式：句尾命令稳住就按（PageDown）、跳页按数字加回车、音量 3 下、先暂停再把剩下的话交给大脑、关窗口要说「确定」（5 秒没说就取消）、方向键边说边按；没同意不开；关了字幕条收起");
+  }
+  // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
+  {
+    const { createService } = require("../app/service");
+    const calls = [];
+    const fakeRt = { start: async (x) => { calls.push(["start", x.consent]); if (!x.consent) throw new Error("要先勾选同意"); return { on: true }; }, stop: (w) => { calls.push(["stop", w]); return { on: false }; }, audio: (f) => calls.push(["audio", f.length]), text: async () => {}, state: () => ({ on: false }) };
+    const svc = createService({ user: fs.mkdtempSync(path.join(os.tmpdir(), "lg-rts-")), version: "t", python: "python3", send: () => {}, realtimeFactory: () => fakeRt, rtAsr: {}, rtBar: null, pcDriver: { available: () => true, input: async () => ({}) } });
+    let st = await svc.H.rtState(); assert.ok(!st.consent && st.win);
+    await assert.rejects(svc.H.rtStart({}), /同意/);
+    await svc.H.rtStart({ consent: true }); st = await svc.H.rtState(); assert.ok(st.consent, "记住同意");
+    await svc.H.rtStart({}); assert.deepEqual(calls.filter((c) => c[0] === "start").map((c) => c[1]), [false, true, true], "同意过的下次直接开");
+    await svc.H.rtAudio(new Float32Array(1024)); assert.ok(calls.some((c) => c[0] === "audio" && c[1] === 1024));
+    await svc.H.showStop("你连按了两下 Esc").catch(() => {}); assert.ok(calls.some((c) => c[0] === "stop" && c[1] === "Esc"), "连按两下 Esc 也关实时模式");
+    ok("接到捞小智里：界面开关、第一次要同意（记住）、麦克风的声音送进来、连按两下 Esc 也关");
+  }
+  console.log("实时模式：全部通过");
+})().catch((e) => { console.error(e); process.exit(1); });

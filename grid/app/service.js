@@ -781,6 +781,11 @@ function createService(o) {
     used: () => !!cfg.showUsed,
     llmName: async () => { const hit = (await llmMirror.model("llmMain"))[0]; return hit && hit.name; },
     gsvEnsure: (say) => gsv.ensure((m) => say(m)), base: () => base(), vram: () => (lastProbe && lastProbe.caps && lastProbe.caps.vram) || 0, ...(o.showOpt || {}) });
+  let rtInst = null;
+  const rt = () => rtInst || (rtInst = (o.realtimeFactory || require("./realtime").create)({
+    asr: o.rtAsr || require("./rtasr").create({ base: () => base(), mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "实时") }),
+    driver: o.pcDriver, send: (t) => show.send(t, [], {}), bar: o.rtBar !== undefined ? o.rtBar : (() => { try { return require("./rtbar").bar; } catch (e) { return null; } })(),
+    emit: (e) => send("show", e), log: (m) => L(m, "info", "实时") }), (() => { try { require("./rtbar").setOnStop(() => { try { rtInst.stop("点了字幕条上的「停」"); } catch (e) {} }); } catch (e) {} })(), rtInst);
   const showSt = async () => ({ ...(await show.state()), paused: cfg.manual === "off", joined: !!cfg.token, fullscreen: o.isFullscreen ? !!o.isFullscreen() : false });
   if (show) Object.assign(H, {
     showState: showSt,
@@ -800,7 +805,16 @@ function createService(o) {
     showFileOpen: async (name, how) => { const f = show.outFile(name); if (how === "reveal") o.reveal && o.reveal(f); else if (how === "save") return o.saveCopy ? o.saveCopy(f) : (o.reveal && o.reveal(f), null); else o.openPath && o.openPath(f); return true; },
     // 回答下面「这个来源不对」：网站信誉 -1、用过它的知识卡片作废（core/research.js）
     showSourceBad: async (u) => show.sourceBad(String(u || "")),
-    showStop: async (why) => show.stop(typeof why === "string" ? why : undefined),
+    showStop: async (why) => { if (/Esc/.test(String(why || ""))) { try { rt().stop("Esc"); } catch (e) {} } return show.stop(typeof why === "string" ? why : undefined); },
+    // ---- 实时模式（像 Skydive：一边说一边做）：耳朵 rtasr.js、反射 reflex.js、大脑 show.send、字幕条 rtbar.js ----
+    async rtStart(opt = {}) {
+      if (opt.consent) { cfg.rtConsent = true; save(); }
+      return rt().start({ consent: !!cfg.rtConsent });
+    },
+    rtStop: async () => rt().stop("老师关了"),
+    rtAudio: async (f32) => { rt().audio(f32 instanceof Float32Array ? f32 : new Float32Array(f32 || [])); return true; },
+    rtState: async () => ({ ...rt().state(), consent: !!cfg.rtConsent, win: !!(o.pcDriver && o.pcDriver.available && o.pcDriver.available()) }),
+    rtText: async (t, final) => { await rt().text(String(t || ""), final !== false); return rt().state(); },
     // 控制大屏（app/dash.js）：上面点的「还给它 / 借走」；开不开大屏（设置里的开关，默认开；Windows 10 2004 以前的电脑开不了）
     showDashAct: async (op) => show.dashAct(op),
     showActivity: () => !!(show.activity && show.activity()),

@@ -1521,3 +1521,7 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 .av-flow span.now { color: #fff; background: var(--cy); font-weight: 600; }
 .av-flow i { font-style: normal; opacity: .5; }
 .av-flow .btn { margin-left: auto; }
+
+/* 实时模式 */
+.rt-btn.on { color: #fff; background: var(--cy); }
+.rt-ok { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: rgba(255,122,47,.08); display: flex; flex-direction: column; gap: 6px; }

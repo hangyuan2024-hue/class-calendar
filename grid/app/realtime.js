@@ -1,0 +1,117 @@
+// 捞小智 · 实时模式（像 Skydive 那样：一边说一边做）
+//   耳朵：本机流式听写（rtasr.js），一直在出字
+//   反射：上课常用的话（reflex.js）听到就按键——不经过大模型，几十毫秒；一句里先做认得的
+//   大脑：别的话（「打开上次那个 PPT」「搜个讲光合作用的视频」）说完一停，交给捞小智（show.send：大模型 + 看屏幕 + 动手）
+//   字幕条：屏幕下方一直显示「听到了什么 → 做了什么」，有「停」；老师连按两下 Esc（手那边）也停
+//   安全：要老师在界面上打开（第一次要勾同意：会一直听麦克风、会直接按键）；关窗口这种要再说一次「确定」；
+//         声音只在内存里过，不录、不存、不上传（大脑那一步只发文字）
+"use strict";
+const path = require("path");
+const PPT = (f) => require(path.join(__dirname, "ppt", f));
+
+function create(o) {
+  const log = o.log || (() => {});
+  const RF = o.reflex || require("./reflex");
+  const PC = o.pcLib || PPT("pc.js");
+  const now = o.now || Date.now;
+  let on = false, s = null, timer = null, risky = null, hist = [], heard = "", busyLLM = false, startedAt = 0;
+  const stats = { utt: 0, acts: 0, llm: 0, lat: [] };
+  const emit = (ev) => { try { o.emit && o.emit(ev); } catch (e) {} };
+  // 字幕条：听到的、做了的（最近 3 条）
+  function caption() {
+    if (!on) return;
+    const st = { on: true, heard, done: hist.slice(-3), risky: risky ? risky.say : null, thinking: busyLLM };
+    try { o.bar && o.bar(st); } catch (e) {}
+    emit({ type: "rt", ...st });
+  }
+  const note = (t, kind = "ok") => { hist.push({ t, kind, at: now() }); if (hist.length > 20) hist.shift(); caption(); };
+
+  // 按键：组合键拆成「先按住修饰键 → 按键 → 松开」
+  function keyEvents(combo) {
+    const vks = PC.parseKeys(combo), ev = [];
+    for (const vk of vks) ev.push({ t: "key", vk, down: true });
+    for (const vk of vks.slice().reverse()) ev.push({ t: "key", vk, down: false });
+    return ev;
+  }
+  async function run(a, heardAt) {
+    const D = o.driver;
+    if (!D || !D.input) throw new Error("这台电脑上用不了模拟按键");
+    let ev = [];
+    if (a.kind === "keys") ev = keyEvents(a.combo);
+    else if (a.kind === "media") { const vk = PC.MEDIA[a.action]; for (let i = 0; i < (a.n || 1); i++) ev.push({ t: "key", vk, down: true }, { t: "key", vk, down: false }); }
+    else if (a.kind === "goto") { for (const c of String(a.n)) ev.push({ t: "key", vk: 48 + +c, down: true }, { t: "key", vk: 48 + +c, down: false }); ev.push(...keyEvents("enter")); }
+    else if (a.kind === "wheel") ev.push({ t: "wheel", d: a.d });
+    else if (a.kind === "type") ev.push({ t: "text", s: a.s });
+    const r = await D.input(ev);
+    if (r && r.failed && !r.sent) throw new Error("按键被系统拦下了（前面的软件是管理员身份打开的？）");
+    stats.acts++; if (heardAt) stats.lat.push(now() - heardAt); if (stats.lat.length > 50) stats.lat.shift();
+  }
+  async function doActs(acts, heardAt) {
+    for (const a of acts) {
+      if (a.risky) { risky = { a, at: now(), say: `要${a.say}？说「确定」，或者别管它（5 秒后取消）` }; caption(); continue; }
+      // 等着确认的危险操作：说了「确定」（反射成 enter）就做那个危险操作，不按回车
+      if (risky && a.kind === "keys" && a.combo === "enter" && now() - risky.at < 5000) { const x = risky.a; risky = null; try { await run(x, heardAt); note("✓ " + x.say); } catch (e) { note("✗ " + e.message, "err"); } continue; }
+      try { await run(a, heardAt); note("✓ " + a.say); } catch (e) { note("✗ " + a.say + "：" + e.message, "err"); }
+    }
+  }
+  let firstAt = 0, q = Promise.resolve();
+  // 按键排队一个个做（听写出字很快，前一个还没按完下一个就来了）；交给大脑的不占这个队（大脑做得慢，不挡后面的「下一页」）
+  const enqueue = (acts, at) => (q = q.then(() => doActs(acts, at)).catch(() => {}));
+  // 听写来字了
+  async function onText(m) {
+    if (!on) return;
+    if (!firstAt) firstAt = now();
+    heard = m.text;
+    const r = s.feed(m.text, !!m.final, now());
+    caption();
+    const mine = r.acts.length ? enqueue(r.acts, firstAt) : q;
+    if (m.final) {
+      stats.utt++; firstAt = 0;
+      const rest = String(r.rest || "").trim();
+      heard = ""; caption();
+      if (rest && rest.replace(/[\s啊嗯呃哦。，,.]/g, "").length >= 2) {
+        stats.llm++;
+        await mine;   // 这句里认得的先做完，再交给大脑
+        busyLLM = true; note("→ 交给捞小智：" + rest.slice(0, 30), "llm");
+        try { await o.send(rest); } catch (e) { note("✗ " + (e.message || e), "err"); }
+        finally { busyLLM = false; caption(); }
+        return;
+      }
+    }
+    await mine;
+  }
+  return {
+    // consent：老师在界面上勾了同意（一直听麦克风、直接按键）
+    async start(opt = {}) {
+      if (on) return this.state();
+      if (!opt.consent) throw new Error("要先勾选同意：实时模式会一直听麦克风（声音不录、不存、不上传），听到命令直接按键操作电脑");
+      if (!o.driver || !o.driver.input) throw new Error("实时模式现在只能在 Windows 电脑上用（要模拟按键）");
+      s = RF.stream({ stable: o.stable });
+      hist = []; heard = ""; risky = null; startedAt = now();
+      on = true; caption();
+      try {
+        await o.asr.start((m) => onText(m).catch((e) => log("实时模式：" + e.message)), (t, x) => emit({ type: "rt-prep", text: t, ...(x || {}) }));
+      } catch (e) { on = false; try { o.bar && o.bar(null); } catch (x) {} throw e; }
+      // 句尾的命令：字没再变也要叫一下，稳住了就做
+      timer = setInterval(() => { if (!on || !s) return; const acts = s.tick(now()); if (acts.length) enqueue(acts, firstAt); if (risky && now() - risky.at > 5000) { risky = null; caption(); } }, 60);
+      timer.unref && timer.unref();
+      note("实时模式开了：说「下一页」「暂停」「回桌面」试试", "tip");
+      return this.state();
+    },
+    stop(why) {
+      if (!on) return this.state();
+      on = false; clearInterval(timer); timer = null;
+      try { o.asr.stop(); } catch (e) {}
+      try { o.bar && o.bar(null); } catch (e) {}
+      emit({ type: "rt", on: false, why: why || "" });
+      return this.state();
+    },
+    // 麦克风来的一小段（16k 单声道 Float32Array）
+    audio(f32) { if (on) o.asr.feed(f32); },
+    // 测试 / 打字：直接当成听写出来的字
+    text: (t, final) => onText({ text: t, final }),
+    state() { const lat = stats.lat.slice().sort((a, b) => a - b); return { on, heard, done: hist.slice(-5), stats: { ...stats, lat: undefined, p50: lat.length ? lat[lat.length >> 1] : null }, model: o.asr.modelOk ? o.asr.modelOk() : null }; },
+    get on() { return on; },
+  };
+}
+module.exports = { create };

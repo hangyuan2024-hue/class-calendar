@@ -157,7 +157,9 @@
                 <label class="chip" title="用哪种声音：Kokoro 女声不用装别的；真人感、老师的声音要先装好声音组件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><select id="shVoicePick" aria-label="声音"><option value="kokoro">Kokoro 女声</option><option value="real">真人感</option><option value="teacher">老师的声音</option></select></label>
               </div>
               <span class="tok" id="shTok" title="云端模型今天的用量（估算）"></span>
+              <div class="rt-ok" id="rtOk" hidden><b>打开实时模式</b><span class="muted small">捞小智会一直听麦克风（声音只在这台电脑上识别，不录、不存、不上传），听到「下一页」「暂停」「回桌面」这类话直接按键；别的话说完一停交给捞小智去做。屏幕下方有字幕条，随时点「停」或连按两下 Esc。快捷键 Ctrl+Alt+空格。</span><div class="btns"><button class="btn small primary" id="rtOkGo">同意并打开</button><button class="btn small ghost" id="rtOkNo">先不用</button></div></div>
               <div class="sh-acts">
+                <button class="btn icon rt-btn" id="shRt" title="实时模式（Ctrl+Alt+空格）：一边说一边做——「下一页」「暂停」「回桌面」听到就做，别的话说完交给捞小智" aria-label="实时模式"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button>
                 <button class="btn icon" id="shCall" title="打电话：一直听着，你说完一停它就回答；它说话的时候你一开口就能打断" aria-label="打电话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4h3.2l1.8 4.6-2.3 1.4a11 11 0 0 0 5.8 5.8l1.4-2.3 4.6 1.8v3.2a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 3.5 6.2 2 2 0 0 1 5.5 4z"/></svg></button>
                 <button class="btn primary send" id="shSend">发送</button><button class="btn" id="shStop" hidden>停下</button>
             
@@ -778,6 +780,7 @@
 <script src="personas.js"></script>
 <script src="interact.js"></script>
 <script src="show.js"></script>
+<script src="rt-ui.js"></script>
 <script src="lightbox.js"></script>
 <script src="permit.js"></script>
 <script src="tasks.js"></script>
