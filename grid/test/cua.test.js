@@ -292,5 +292,20 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(/Do NOT click the magnifier/.test(CUA.SYS_QWEN) && /不是旁边的放大镜/.test(CUA.SYS_JSON), "搜东西：点输入框，不先点搜索按钮");
     ok("不卡、不认错：每步只截一张给模型看的图（不截整屏，别的都是小图）；灵动条那块抹掉、点到那里不点；老师挪鼠标就停（不装全局钩子）；搜东西点输入框不点按钮");
   }
+  // 17. 强模型（Qwen3.7-Plus）：第一步深想、定计划；后面每步带着计划、给「上一步之前」和「现在」两张图
+  {
+    const asked = []; let n = 0;
+    const C = CUA.create({ raster: R, grab: async () => R.make(1920, 1080, [240, 240, 240]), view: () => null, sleep: async () => {}, backends: async () => [{ model: "qwen3.7-plus", protocol: "qwen" }],
+      input: async () => ({ sent: 1 }), keyEvents: () => [], encode: () => "data:image/jpeg;base64,S" + n,
+      ask: async (m, model, opt) => { n++; asked.push([m, opt]); return n === 1 ? 'Plan: 1. 打开网易云 2. 搜晴天 3. 播放\nAction: 打开\n<tool_call>{"name":"computer_use","arguments":{"action":"key","keys":["win"]}}</tool_call>' : 'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>'; } });
+    const r = await C.run("在网易云放晴天");
+    assert.ok(r.ok);
+    assert.ok(asked[0][1].think && !asked[1][1].think, "第一步深想，后面不");
+    const u2 = asked[1][0][1].content;
+    assert.ok(/你定的计划：\n1\. 打开网易云/.test(u2[0].text), "后面每步带着计划");
+    assert.deepEqual(u2.filter((c) => c.type === "image_url").length, 2, "给两张图：上一步之前、现在");
+    assert.ok(/Plan:/.test(CUA.SYS_QWEN) && /two screenshots/.test(CUA.SYS_QWEN));
+    ok("强模型：第一步深想、定计划；后面每步带着计划、给「上一步之前」和「现在」两张图，看得出上一下有没有用");
+  }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

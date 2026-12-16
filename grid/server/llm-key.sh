@@ -29,7 +29,7 @@ if [ "${1:-}" = "--gui-ali" ] || [ "${1:-}" = "--gui-ark" ]; then
   unset GK
   systemctl restart laolao-grid
   echo "好了：${NAME}的 Key 存上了（试了一下：$CODE）。实时模式的「直驱」会优先用它操作电脑"
-  echo "顺序可以在 /etc/laolao-grid.env 里改：LAOLAO_GUI_MODELS=gui-plus,doubao-1-5-ui-tars-250428,glm-4.6v"
+  echo "顺序可以在 /etc/laolao-grid.env 里改：LAOLAO_GUI_MODELS=qwen3.7-plus,gui-plus,doubao-1-5-ui-tars-250428,glm-4.6v"
   exit 0
 fi
 if [ "${1:-}" = "--vision" ]; then

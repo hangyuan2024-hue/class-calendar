@@ -54,11 +54,14 @@ For each function call, return a json object with function name and arguments wi
 # Response format
 
 Response format for every step:
+0) Only in your FIRST response: "Plan:" followed by a short numbered plan (2-6 steps, Chinese) of how you will finish the whole task.
 1) Action: a short imperative describing what to do in the UI (in Chinese).
-2) A single <tool_call>...</tool_call> block containing only the JSON.
+2) <tool_call>...</tool_call> block(s) containing only the JSON.
+
+You may receive two screenshots: the first is the screen BEFORE your previous action, the second is the screen NOW. Compare them to see whether your previous action worked before deciding the next one.
 
 Rules:
-- Output exactly in the order: Action, <tool_call>.
+- Output exactly in the order: (Plan,) Action, <tool_call>.
 - Be brief: one line for Action.
 - Do only what the user asked. When the task is done, call terminate with status success; if it cannot be done (login, QR code, password needed), terminate with failure.
 - Before sending a message, deleting, paying or submitting, use interact to ask the user first.
@@ -488,10 +491,16 @@ function create(o = {}) {
     }
   }
 
+  let plan = "", prevUrl = null;   // 第一步定的计划、上一步之前那张图（每件事开始时清空）
   function msgsFor(proto, s, goal, hist, okConfirm) {
     const histTxt = hist.length ? hist.slice(-10).map((h, j) => `${hist.length - Math.min(10, hist.length) + j + 1}. ${h}`).join("\n") : "（还没做）";
     const ok = okConfirm ? `老师已经同意：${okConfirm}。现在去做。\n` : "";
-    if (proto === "qwen") return [{ role: "system", content: SYS_QWEN }, { role: "user", content: [{ type: "text", text: `任务：${clip(goal, 300)}\n${ok}之前的步骤：\n${histTxt}` }, { type: "image_url", image_url: { url: s.url } }] }];
+    if (proto === "qwen") {
+      const pl = plan ? `你定的计划：\n${plan}\n` : "";
+      // 上一步之前的画面 + 现在的画面：看得出上一下有没有用（第一步只有现在这张）
+      const imgs = prevUrl && prevUrl !== s.url ? [{ type: "text", text: "图 1：上一步之前的屏幕" }, { type: "image_url", image_url: { url: prevUrl } }, { type: "text", text: "图 2：现在的屏幕" }, { type: "image_url", image_url: { url: s.url } }] : [{ type: "image_url", image_url: { url: s.url } }];
+      return [{ role: "system", content: SYS_QWEN }, { role: "user", content: [{ type: "text", text: `任务：${clip(goal, 300)}\n${ok}${pl}之前的步骤：\n${histTxt}` }, ...imgs] }];
+    }
     if (proto === "tars") return [{ role: "system", content: SYS_TARS(clip(goal, 300)) }, { role: "user", content: [{ type: "text", text: `${ok}Action history:\n${histTxt}` }, { type: "image_url", image_url: { url: s.url } }] }];
     const marksTxt = s.marks.length ? "框出来的东西（编号：字）：" + s.marks.filter((m) => m.label).slice(0, 80).map((m) => `${m.n}:${m.label}`).join(" ") : "这次没框出东西，用 box 坐标点";
     return [{ role: "system", content: SYS_JSON }, { role: "user", content: [{ type: "image_url", image_url: { url: s.url } }, { type: "text", text: `老师说：「${clip(goal, 300)}」\n${ok}做过的：\n${histTxt}\n${marksTxt}\n下一步？只回 JSON。` }] }];
@@ -550,7 +559,7 @@ function create(o = {}) {
     let backs = [{ model: null, protocol: "json" }];
     try { const b = o.backends ? await o.backends() : null; if (Array.isArray(b) && b.length) backs = b; } catch (e) {}
     let bi = 0, lastSig = "", same = 0, okConfirm = null, bad = 0, used = "";
-    me0.hist = hist; me.steer = []; freshMiss = 0; let checked = 0;
+    me0.hist = hist; me.steer = []; freshMiss = 0; let checked = 0; plan = ""; prevUrl = null;
     const key = normGoal(goal), rec = []; let goalNow = x.before && !x.resume ? `${goal}（前面刚做过：${x.before}）` : goal, recBad = !!x.resume, stuck = 0;
     const learn = (say) => { if (recBad || !rec.length || rec.length > 20 || !key) return; const sk = skLoad(); sk[key] = { steps: rec, say: clip(say, 80), n: ((sk[key] && sk[key].n) || 0) + 1, at: now() }; skSave(); };
     try {
@@ -597,7 +606,10 @@ function create(o = {}) {
         if (me.stop) return stopped();
         let text = "";
         // 卡住了（连着两步屏幕没变 / 没做成）：这一步让它先深想再动手（慢一些，平时不开）
-        const think = stuck >= 2; if (think) step("卡住了，想深一点");
+        // 卡住了（连着两步屏幕没变 / 没做成）：这一步让它先深想再动手；强模型（Qwen3.7 这类）第一步也深想一下，定好计划
+        const deep = proto === "qwen" && /^qwen3\.\d/i.test(String(B.model || ""));
+        const think = stuck >= 2 || (deep && !plan && !x.once && hist.length === 0);
+        if (think) step(stuck >= 2 ? "卡住了，想深一点" : "想一下怎么做");
         const ask1 = async () => { const m = msgsFor(proto, s, goalNow, hist, okConfirm); if (!think) return o.ask(m, B.model, {}); try { return await o.ask(m, B.model, { think: true }); } catch (e) { log("直驱：深想用不了（" + clip(e.message, 30) + "），照常问"); return o.ask(m, B.model, {}); } };
         const askAt = now();
         try { text = await ask1(); used = B.model || used; }
@@ -609,6 +621,8 @@ function create(o = {}) {
         if (me.stop) return stopped();
         if (me.steerAt && me.steerAt >= askAt) { i--; continue; }   // 问的时候老师改主意了：这个回答作废，带上新的话重问
         const a = parseBy(proto, text);
+        if (!plan) { const pm = String(text || "").match(/Plan:\s*([\s\S]*?)\n\s*Action:/i); if (pm) plan = clip(pm[1].trim(), 400); }
+        prevUrl = s.url;
         if (!a) { if (++bad >= 3) return { ok: false, say: "看图模型的回答看不懂" }; hist.push("（上一步没按格式回答）"); continue; }
         log(`直驱 ${i}（${B.model || proto}）：${clip(a.think, 60)} → ${a.act}`);
         if (a.act === "done") {

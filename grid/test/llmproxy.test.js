@@ -145,7 +145,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
     const port3 = await app3.listen(0, "127.0.0.1");
     const inv3 = app3.core.invite({ maxUses: 1 }), me3 = app3.core.join({ code: inv3.code, name: "小绿", device: { host: "台式机" } });
     const g = await (await fetch(`http://127.0.0.1:${port3}/api/llm/v1/gui`, { headers: { authorization: "Bearer " + me3.token } })).json();
-    assert.deepEqual(g.models, [{ model: "gui-plus", protocol: "qwen" }, { model: "glm-4.6v", protocol: "json" }], JSON.stringify(g));
+    assert.deepEqual(g.models, [{ model: "qwen3.7-plus", protocol: "qwen" }, { model: "gui-plus", protocol: "qwen" }, { model: "glm-4.6v", protocol: "json" }], JSON.stringify(g));
     const n0 = got.length;
     const r3 = await fetch(`http://127.0.0.1:${port3}/api/llm/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + me3.token }, body: JSON.stringify({ model: "gui-plus", messages: [{ role: "user", content: "看屏幕" }] }) });
     assert.equal(r3.status, 200);
@@ -166,7 +166,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
     app4.close();
     app3.close();
     ok("视频直连：用服务器上的阿里 Key 换一把几分钟过期的临时钥匙发给捞小智（长期 Key 不出服务器）、连业务空间的实时地址；没登录不给");
-    ok("直驱的专门模型：/gui 按顺序报配好了的（GUI-Plus → 智谱兜底）；GUI-Plus 转给阿里百炼、用服务器上的 Key；没配 Key 的用不了");
+    ok("直驱的专门模型：/gui 按顺序报配好了的（Qwen3.7-Plus → GUI-Plus → 智谱兜底）；GUI-Plus 转给阿里百炼、用服务器上的 Key；没配 Key 的用不了");
   }
   app2.close(); ds.close();
   ok("服务器上还没填密钥：说清楚「还没开通」，提示先换本机模型或者自己的 Key");

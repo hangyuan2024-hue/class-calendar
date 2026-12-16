@@ -2250,7 +2250,10 @@ function create(o = {}) {
     uiAll: async (a = {}) => req("uiall", { max: Math.min(250, a.max || 200) }, 40000),
     // 原样大小的截图（BGRA，主屏幕的实际像素）：找位置时在上面裁、画格子、标号（core/raster.js）
     // 截主屏幕：maxW 给了就只要这么宽（直驱看屏幕 / 比两眼变没变用小图，省电脑，屏幕不卡）
-    grab: async (opt = {}) => aside(async () => {
+    grab: async (opt = {}) => {
+      // 先走录屏流（显卡出力、不卡）；录屏开不起来才用老办法截一张
+      if (o.tap) { try { const f = await o.tap.frame(opt); if (f && f.w) { lastSize = { width: f.w, height: f.h }; return f; } } catch (e) { log("录屏没拿到画面，改用截屏：" + e.message); } }
+      return aside(async () => {
       const { desktopCapturer, screen } = require("electron");
       const d = screen.getPrimaryDisplay(), FW = Math.round(d.size.width * d.scaleFactor), W = opt.maxW ? Math.min(FW, Math.round(opt.maxW)) : FW, H = Math.round((W * d.size.height) / d.size.width);
       const srcs = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: W, height: H } });
@@ -2258,7 +2261,7 @@ function create(o = {}) {
       if (!src || src.thumbnail.isEmpty()) throw new Error("截不到屏幕");
       const sz = src.thumbnail.getSize(); lastSize = sz;
       return { w: sz.width, h: sz.height, data: src.thumbnail.toBitmap() };
-    }),
+    }); },
     aspect: () => (lastSize ? lastSize.width / lastSize.height : 16 / 9),
     winRect: async (id = 0) => req("winrect", { hwnd: Number(id) || 0 }),
     // ---------- 慧眼 ----------

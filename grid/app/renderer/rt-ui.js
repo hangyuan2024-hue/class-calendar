@@ -59,6 +59,13 @@
     window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
     load();
   }
+  // 设置里「本机看屏幕」
+  if ($("#rtSight")) {
+    const load = () => call("rtSight").then((v) => { $("#rtSight").checked = !!v; }).catch(() => {});
+    $("#rtSight").addEventListener("change", () => call("rtSight", $("#rtSight").checked).then(() => toast("重开捞小智以后生效")).catch((e) => toast(msgOf(e), true)));
+    window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
+    load();
+  }
   // 设置里「视频直连」
   if ($("#rtLive")) {
     const load = () => call("rtLive").then((v) => { $("#rtLive").checked = !!v; }).catch(() => {});

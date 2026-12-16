@@ -29,12 +29,12 @@ function create(o = {}) {
   const models = () => [...dsModels(), ...(zkey() ? VISION() : [])];   // 对外只报免费的那个，付费兜底不摆出来（客户端不会主动点它）
   // 直驱（实时模式看着屏幕操作电脑）用的专门模型（可选，付费）：
   //   阿里百炼 GUI-Plus（LAOLAO_DASHSCOPE_KEY）、火山方舟 豆包 UI-TARS（LAOLAO_ARK_KEY）；没配就用智谱 GLM-4.6V
-  //   顺序：LAOLAO_GUI_MODELS（默认 gui-plus,doubao-1-5-ui-tars-250428,glm-4.6v），配了 Key 的才排进去；捞小智按顺序试
+  //   顺序：LAOLAO_GUI_MODELS（默认 qwen3.7-plus,gui-plus,doubao-1-5-ui-tars-250428,glm-4.6v），配了 Key 的才排进去；捞小智按顺序试
   const akey = () => String(env.LAOLAO_DASHSCOPE_KEY || "").trim();
   const abase = () => String(env.LAOLAO_DASHSCOPE_BASE || "https://dashscope.aliyuncs.com/compatible-mode/v1").replace(/\/+$/, "");
   const vkey = () => String(env.LAOLAO_ARK_KEY || "").trim();
   const vbase = () => String(env.LAOLAO_ARK_BASE || "https://ark.cn-beijing.volces.com/api/v3").replace(/\/+$/, "");
-  const GUI = () => String(env.LAOLAO_GUI_MODELS || "gui-plus,doubao-1-5-ui-tars-250428,glm-4.6v").split(/[,\s]+/).filter(Boolean);
+  const GUI = () => String(env.LAOLAO_GUI_MODELS || "qwen3.7-plus,gui-plus,doubao-1-5-ui-tars-250428,glm-4.6v").split(/[,\s]+/).filter(Boolean);
   const isAli = (m) => /^(gui-plus|qwen)/i.test(m), isArk = (m) => /^(doubao|ui-tars)/i.test(m);
   const protoOf = (m) => (isAli(m) ? "qwen" : /ui-tars/i.test(m) ? "tars" : "json");
   const isGuiX = (m) => GUI().includes(m) && ((isAli(m) && !!akey()) || (isArk(m) && !!vkey()));   // 走阿里 / 火山的那几个

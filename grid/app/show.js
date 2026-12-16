@@ -129,6 +129,8 @@ function create(o) {
   // 操控台（app/console.js）开着时：中间舞台、整块大区域在屏幕上的位置（屏幕像素）；几条线同时做时正在动的软件放舞台，老师「放大」时放大区域
   let stageRect = null, bigRect = null;
   const pc = () => pcInst || (pcInst = (o.pcFactory || PPT("pc.js").create)({ driver: o.pcDriver || null, log: (m) => log(m), notify: (m) => emit({ type: "note", text: "捞小智：" + m }), expShare,
+    // 轻量：默认不在本机开「慧眼 / 世界之眼」（本机一直看屏幕认字，只有 CPU 的电脑会卡死）；设置里打开「本机看屏幕」才开
+    ...(o.sightOn && !o.sightOn() ? { sight: false } : {}),
     // 听：语音消息交给本机听写（和「打电话」用的同一个，GPT-SoVITS 整合包里的 FunASR）；语音里像是让捞小智做事的，弹给老师，老师点「照做」才做
     hear: async (wav) => { const gd = o.gsvDir && o.gsvDir(); if (!gd) throw new Error("没装声音组件（GPT-SoVITS 整合包），听写用不了"); return fixAsr(await ear.hear(gd, wav)); },
     onHeard: (h) => emit({ type: "heard-ask", text: String(h.text || "").slice(0, 300), app: h.app || "", at: h.at || Date.now() }),
@@ -398,6 +400,7 @@ function create(o) {
   function eyesResident() {
     try {
       if (!eyesE || (o.busy && o.busy()) || !eyesE.ready()) return;
+      if (o.sightOn && !o.sightOn()) return;   // 轻量：不让本机看图模型常驻
       eyesE.warm().catch((e) => log("看图引擎（2B）常驻没开成：" + e.message));
     } catch (e) {}
   }

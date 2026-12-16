@@ -486,6 +486,14 @@ const ok = (m) => console.log("✓ " + m);
     d.close(); s.close();
     ok("意图层画的东西：画之前就报给世界引擎「这些地方不看」（目标、标签、整条轨迹），收起后再留 0.4 秒；截屏看不见它的时候不报");
   }
+  // 看屏幕走录屏流：有录屏就从流里拿一帧（要多大给多大），不再截整屏
+  {
+    const asks = [];
+    const P = require("../app/pcwin").create({ tap: { frame: async (q) => { asks.push(q.maxW); return { w: q.maxW || 1920, h: Math.round(((q.maxW || 1920) * 9) / 16), data: Buffer.alloc(4) }; } }, log: () => {} });
+    const f = await P.grab({ maxW: 480 });
+    assert.ok(f.w === 480 && f.h === 270 && asks[0] === 480, "从录屏流里拿 480 宽的一帧");
+    console.log("✓ 看屏幕走录屏流：要多大的画面就从流里取多大，不再截整屏");
+  }
   console.log("操作电脑（Windows 那层）：全部通过");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

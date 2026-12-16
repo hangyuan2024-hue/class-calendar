@@ -110,13 +110,15 @@ function create(o) {
       stats.acts++; return;
     }
     else if (a.kind === "screen") {
-      // 屏幕记忆：刚弹出来的那个、第几个——在世界之眼记住的里面找，直接点
-      if (!o.screen) throw new Error("这里用不了");
-      const said = await o.screen.run(a, {
-        keys: async (c) => { const r = await D.input(keyEvents(c)); if (r && r.failed && !r.sent) throw new Error("按键被系统拦下了"); },
-        click: async (x, y) => { const r = await D.input([{ t: "move", x, y }, { t: "down", b: 0, x, y }, { t: "up", b: 0, x, y }]); if (r && r.failed && !r.sent) throw new Error("点不了：前面的软件是管理员身份打开的？"); },
-      });
-      stats.acts++; if (heardAt) stats.lat.push(now() - heardAt); return said;
+      // 「关掉这个弹窗」「点刚才弹出来的那个」「点第二个」：截一眼交给云端看图找（本机不再一直认字记屏幕）
+      if (!o.cua || !o.cua.point) throw new Error("这里用不了");
+      const what = a.what === "close" ? "最上面那个弹窗 / 对话框 / 广告的关闭按钮（×、关闭、取消、我知道了），没有弹窗就算了"
+        : a.what === "pop" ? "刚弹出来的那个窗口 / 对话框里的主按钮（确定、允许、继续、打开）"
+        : a.n === -1 ? "列表 / 搜索结果里的最后一个" : `列表 / 搜索结果 / 菜单里的第 ${a.n} 个`;
+      const r = await o.cua.point(what, { confirm: askConfirm, onStep: (t) => { step = String(t || "").slice(0, 24); caption(); } });
+      step = "";
+      if (!r || !r.ok) throw new Error(String((r && r.say) || "没找到").slice(0, 40));
+      stats.acts++; if (heardAt) stats.lat.push(now() - heardAt); return r.say;
     }
     const r = await D.input(ev);
     if (r && r.failed && !r.sent) throw new Error("按键被系统拦下了（前面的软件是管理员身份打开的？）");
@@ -417,8 +419,6 @@ function create(o) {
         busyLLM = true; step = ""; answer = ""; spoke = ""; seg = ""; note("→ 交给捞小智：" + rest.slice(0, 30), "llm");
         // 带上现在在用哪个软件（老师说「这个」「这页」指的是哪儿），说明是语音说的（口语、可能有听错的字）
         let ctx = ""; try { const f = o.front ? await o.front() : null; if (f && (f.app || f.title)) ctx = `（老师现在用着：${[f.app, f.title].filter(Boolean).join(" · ").slice(0, 80)}）`; } catch (e) {}
-        // 刚弹出来的东西（老师说「刚才那个」「这个提示」多半指它）
-        try { const p = o.screen && o.screen.pops()[0]; if (p && now() - p.at < 20000 && p.labels.length) ctx += `（${Math.round((now() - p.at) / 1000)} 秒前屏幕上弹出来一块，上面有：${p.labels.join("、").slice(0, 80)}）`; } catch (e) {}
         try { await o.send(`${rest}\n\n（这是老师在实时模式里用语音说的：口语，可能有听错的字，照意思办；做完用一两句话说结果）${ctx}`); }
         catch (e) { note("✗ " + (e.message || e), "err"); }
         finally {
@@ -457,7 +457,6 @@ function create(o) {
         if (mode !== "student") { const acts = s.tick(now()); if (acts.length) enqueue(acts, firstAt); }
         if (tch && tch.on && tch.cancelled) { tch.cancel(); note("好，不学了（你连按了两下 Esc）"); }
         // 屏幕记忆：每秒看一眼，记住刚弹出来的东西
-        if (mode !== "student" && o.screen && now() - lookAt >= 1000) { lookAt = now(); try { o.screen.look(); } catch (e) {} }
         // 计时：每秒刷新一下小精灵；到点响一下、留着「时间到」8 秒
         if (clock) { const left = Math.ceil((clock.end - now()) / 1000); if (left !== lastSec) { lastSec = left; if (left <= 0 && !clock.rang) { caption(); clock.rang = true; note("⏰ 时间到"); } else caption(); } if (left < -8) { clock = null; caption(); } }
         if (call && now() > call.until) { call = null; caption(); } if (risky && now() - risky.at > (risky.ttl || 5000)) { if (risky.res) risky.res(false); risky = null; caption(); } }, 60);
@@ -480,7 +479,7 @@ function create(o) {
       try { live && live.close(); } catch (e) {} live = null; ring.length = 0;
       try { tch && tch.on && tch.cancel(); } catch (e) {} teachName = null;
       on = false; clearInterval(timer); timer = null; tutorHist = [];
-      try { tutorQ && tutorQ.abort && tutorQ.abort(); } catch (e) {} try { o.screen && o.screen.clear(); } catch (e) {} clearTimeout(cardT); cardSet(null);
+      try { tutorQ && tutorQ.abort && tutorQ.abort(); } catch (e) {} clearTimeout(cardT); cardSet(null);
       try { o.asr.stop(); } catch (e) {}
       try { o.bar && o.bar(null); } catch (e) {}
       emit({ type: "rt", on: false, why: why || "" });
