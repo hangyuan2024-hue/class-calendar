@@ -3310,6 +3310,20 @@ function create(o = {}) {
           say: (a) => `交给本机：${String(a.goal || "").slice(0, 40)}`,
           run: async (a) => {
             if (a.steps != null || a.program != null) return { ok: false, code: "INVALID", forModel: "不要写步骤：只交 goal（要做到什么）、scope（哪个软件）、done_condition（做完以后一定是什么样），本机自己看着做" };
+            // 直驱（宿主给的 o.direct：云端看图模型看着整张屏幕一步步点，和实时模式同一个）：有就先走它——快、不吃本机算力；
+            //   它用不了（没有看图模型 / 没联网）才走下面 GCA 的老路线
+            if (o.direct && !x.lane && String(a.goal || "").trim()) {
+              await need(`操作电脑上的软件：${String(a.goal).slice(0, 40)}`);
+              const confirm = async (what) => { if (!permit) return false; try { await permit.check({ kind: "pc", strict: true, title: "操作电脑：这一下收不回来，要你点头", detail: String(what || "").slice(0, 200), auto: false }); return true; } catch (e) { return false; } };
+              let r = null;
+              try { r = await o.direct({ goal: String(a.goal), scope: a.scope ? String(a.scope) : "", done: a.done_condition ? String(a.done_condition) : "" }, { onStep: (t) => { try { drv && drv.busy && drv.busy(String(t || "").slice(0, 30)); } catch (e) {} }, confirm }); }
+              catch (e) { log("直驱出错，换老路线：" + (e.message || e)); r = null; }
+              finally { try { drv && drv.idle && drv.idle(); } catch (e) {} }
+              if (r) {
+                const code = r.ok ? "OK" : r.stopped ? "INTERRUPTED" : /老师没说确定/.test(r.say || "") ? "DECLINED" : "FAILED";
+                return { ok: !!r.ok, code, ...(r.ok ? {} : { failed: { code } }), forModel: (r.ok ? "做成了：" : code === "INTERRUPTED" ? "老师接手了，停下了：" : code === "DECLINED" ? "老师没同意，没做：" : "没做成：") + (r.say || "") + (r.ok ? "" : "\n（这是看着整张屏幕一步步做的结果。别让老师自己动手，也别马上原样再交一次；可以把 goal 写具体一点（哪个软件、搜什么、点哪一个）再交一次，最多一次）") };
+              }
+            }
             // GCA v1.0：有云端规划、驱动能认字就走新路线（做完的样子写一句人话就行，不用字典语）；旧的世界引擎路线留着：create({ gca: false }) 或没联网时用
             if (gcaOn()) {
               if (!String(a.goal || "").trim()) return { ok: false, code: "INVALID", forModel: "goal 不能空：写要做到什么" };

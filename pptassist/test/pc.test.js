@@ -234,6 +234,19 @@ const by = (T, n) => T.find((t) => t.name === n);
   await assert.rejects(by(pc4.tools(), "pc_click").run({ x: 1, y: 1 }), /停下/);
   ok("捞小智：「放首歌」带操作电脑的工具、「装 python 写爬虫」带命令和文件、讲题不带；放首歌一步一步做完（找程序 → 打开 → 等 → 播放），整件事只问一次；点「停」鼠标键盘也停");
 
+  // 对话里的 pc_task 交给直驱（宿主给的 o.direct）：做成 / 没做成照实回；直驱用不了（回 null）才走老路线
+  {
+    const seen = []; let bar = [];
+    const d2 = { ...drv, busy: (t) => bar.push(t), idle: () => bar.push("idle") };
+    const pD = PC.create({ driver: d2, permit, workdir: work, direct: async (t, x) => { seen.push(t); x.onStep("点搜索框"); return t.goal.includes("坏") ? { ok: false, say: "没找到搜索框" } : { ok: true, say: "放起来了" }; } });
+    const TT = pD.tools({});
+    let r1 = await by(TT, "pc_task").run({ goal: "在酷狗里放《2002年的第一场雪》", scope: "酷狗音乐" });
+    assert.ok(r1.ok && /放起来了/.test(r1.forModel) && seen[0].scope === "酷狗音乐", JSON.stringify(r1));
+    assert.deepEqual(bar, ["点搜索框", "idle"], "步骤显示在状态上，做完收起：" + JSON.stringify(bar));
+    r1 = await by(TT, "pc_task").run({ goal: "坏的事" });
+    assert.ok(!r1.ok && r1.code === "FAILED" && /没找到搜索框/.test(r1.forModel), JSON.stringify(r1));
+    ok("对话里的 pc_task 交给直驱：做成 / 没做成照实回");
+  }
   console.log("操作电脑：全部通过");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

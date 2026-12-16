@@ -131,6 +131,8 @@ function create(o) {
   const pc = () => pcInst || (pcInst = (o.pcFactory || PPT("pc.js").create)({ driver: o.pcDriver || null, log: (m) => log(m), notify: (m) => emit({ type: "note", text: "捞小智：" + m }), expShare,
     // 轻量：默认不在本机开「慧眼 / 世界之眼」（本机一直看屏幕认字，只有 CPU 的电脑会卡死）；设置里打开「本机看屏幕」才开
     ...(o.sightOn && !o.sightOn() ? { sight: false } : {}),
+    // 直驱：对话里让捞小智操作电脑（pc_task）也走云端看图模型看着整张屏幕做（和实时模式同一个），用不了才走老路线
+    ...(o.direct ? { direct: (t, x) => o.direct(t, x) } : {}),
     // 听：语音消息交给本机听写（和「打电话」用的同一个，GPT-SoVITS 整合包里的 FunASR）；语音里像是让捞小智做事的，弹给老师，老师点「照做」才做
     hear: async (wav) => { const gd = o.gsvDir && o.gsvDir(); if (!gd) throw new Error("没装声音组件（GPT-SoVITS 整合包），听写用不了"); return fixAsr(await ear.hear(gd, wav)); },
     onHeard: (h) => emit({ type: "heard-ask", text: String(h.text || "").slice(0, 300), app: h.app || "", at: h.at || Date.now() }),

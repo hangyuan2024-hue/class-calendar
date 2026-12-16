@@ -763,7 +763,7 @@ function createService(o) {
       // 捞捞内置 DeepSeek：加入了捞捞算力用这台电脑的身份；没加入、登录了课程表老师账号用课程表账号
       llmServer: () => (cfg.token ? cfg.server : cfg.cal && cfg.cal.token ? cfg.cal.server : ""), llmToken: () => cfg.token || (cfg.cal && cfg.cal.token) || "",
       // 捞捞内置 DeepSeek 先走 HTTPS 域名（443 端口哪儿都通、口令加密）；不通再走调度中心的地址（http://IP:8787，有的网络连不上这个端口）
-      llmHttps: () => "https://dl.laolaokechengbiao.cn", llm, eyesLlm, sightOn: () => set().sight === true, log: (m) => L(m, "info", "展示"), send: (e) => { send("show", e); if (rtInst && rtInst.on) { try { rtInst.onShow(e); } catch (x) {} } },
+      llmHttps: () => "https://dl.laolaokechengbiao.cn", llm, eyesLlm, sightOn: () => set().sight === true, direct: (t, x) => cuaDirect(t, x), log: (m) => L(m, "info", "展示"), send: (e) => { send("show", e); if (rtInst && rtInst.on) { try { rtInst.onShow(e); } catch (x) {} } },
     pcDriver: o.pcDriver, documents: o.documents,
     // 控制大屏：设置里关掉了就当没有
     dash: o.dash ? { flow: (e) => { if (cfg.dash !== false) o.dash.flow(e); }, lend: (on, ms) => o.dash.lend(on, ms), agent: (e) => o.dash.agent(e), isOpen: () => o.dash.isOpen() } : null,
@@ -888,6 +888,13 @@ function createService(o) {
         ask: guiAsk, backends: guiBackends, open: (app) => show.pcDo("pc_open", { target: app }), log: (m) => L(m, "info", "直驱") });
     } catch (e) { L("直驱没建起来：" + e.message, "warn", "实时"); return null; }
   })();
+  // 对话里的 pc_task 交给直驱：返回 null = 用不了（没有看图模型 / 实时模式正占着手），照老路线做
+  async function cuaDirect(t, x = {}) {
+    if (!cuaInst || cuaInst.busy()) return null;
+    const goal = String(t.goal || "").trim() + (t.scope ? `（在「${t.scope}」里做）` : "") + (t.done ? `。做完的样子：${t.done}` : "");
+    try { return await cuaInst.run(goal.slice(0, 300), { onStep: x.onStep, confirm: x.confirm }); }
+    catch (e) { if (e && e.noModel) { L("直驱用不了：" + e.message, "warn", "直驱"); return null; } throw e; }
+  }
   // 口令：一个口令最多 12 个字、要做的事最多 120 个字、最多 50 条；同一个口令再教一次就换成新的
   function rtCmdsPut(c) {
     const say = String((c && c.say) || "").replace(/[\s。，,.!！?？「」“”"']/g, "").slice(0, 12);
