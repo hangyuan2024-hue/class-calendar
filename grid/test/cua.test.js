@@ -270,5 +270,27 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(r2.ok && n2 === 1 && ins2.filter((e) => e.some((q) => q.t === "down")).length === 1, JSON.stringify(r2));
     ok("看的时候到点之前那里弹出了东西：不点、重新看；说做好了先验收，没版权换了歌算没做成、接着做；做的时候老师改主意马上听；说哪里点哪里：看一眼点一下就完");
   }
+  // 16. 不卡、不认错：每一步只截一张大图给模型（其余都是小图）；灵动条那块抹掉、点到那里不点；老师挪鼠标就停（不装全局钩子）；搜东西点输入框
+  {
+    const sizes = []; let cur = { x: 0.5, y: 0.5 }; let n = 0; const ins = [], asked = [];
+    const grab = async (opt = {}) => { sizes.push(opt.maxW || "整屏"); const w = opt.maxW || 1920, h = Math.round((w * 1080) / 1920); const im = R.make(w, h, [240, 240, 240]); R.fill(im, Math.round(w * 0.45), 0, Math.round(w * 0.1), Math.round(h * 0.05), [0, 0, 0]); return im; };
+    const C = CUA.create({ raster: R, grab, view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      encode: (im) => { const k = ((0.03 * im.h) | 0) * im.w * 4 + ((0.5 * im.w) | 0) * 4; asked.push(["px", im.data[k]]); return "data:image/jpeg;base64,AA=="; },
+      masks: () => [{ x: 0.44, y: 0, w: 0.12, h: 0.06 }], cursor: () => cur,
+      input: async (ev) => { ins.push(ev); const m = ev.find((e) => e.x != null); if (m) cur = { x: m.x, y: m.y }; return { sent: 1 }; }, keyEvents: () => [],
+      ask: async (m) => { n++; asked.push(["q", m[1].content[0].text]);
+        if (n === 1) return 'Action: 点灵动条\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[500,15]}}</tool_call>';
+        if (n === 2) return 'Action: 点\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[300,300]}}</tool_call>';
+        cur = { x: 0.9, y: 0.9 }; await new Promise((q) => setTimeout(q, 450));   // 老师把鼠标挪走了
+        return 'Action: 点\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[400,300]}}</tool_call>'; } });
+    const r = await C.run("随便点点");
+    assert.ok(r.stopped && /动了鼠标/.test(r.say), "老师挪走鼠标：停（不装钩子）" + JSON.stringify(r));
+    assert.ok(asked.filter((q) => q[0] === "px").every((q) => q[1] === 240), "灵动条那块在截图上抹掉了");
+    assert.ok(/捞小智自己的灵动条/.test(asked.filter((q) => q[0] === "q")[1][1]), "点到灵动条：不点，告诉模型");
+    assert.equal(ins.filter((e) => e.some((q) => q.t === "down")).length, 1, "只点了一下（灵动条那下没点、老师接手后那下没点）");
+    assert.ok(!sizes.includes("整屏"), "不截整屏"); assert.equal(sizes.filter((x) => x === 1366).length, n, "每一步只截一张给模型看的大图，别的都是小图：" + sizes.join(","));
+    assert.ok(/Do NOT click the magnifier/.test(CUA.SYS_QWEN) && /不是旁边的放大镜/.test(CUA.SYS_JSON), "搜东西：点输入框，不先点搜索按钮");
+    ok("不卡、不认错：每步只截一张给模型看的图（不截整屏，别的都是小图）；灵动条那块抹掉、点到那里不点；老师挪鼠标就停（不装全局钩子）；搜东西点输入框不点按钮");
+  }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

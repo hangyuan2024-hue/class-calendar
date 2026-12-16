@@ -2249,9 +2249,10 @@ function create(o = {}) {
     ui: async (a = {}) => req("ui", { hwnd: 0, max: Math.min(200, a.max || 120), find: String(a.find || "") }, 30000),
     uiAll: async (a = {}) => req("uiall", { max: Math.min(250, a.max || 200) }, 40000),
     // 原样大小的截图（BGRA，主屏幕的实际像素）：找位置时在上面裁、画格子、标号（core/raster.js）
-    grab: async () => aside(async () => {
+    // 截主屏幕：maxW 给了就只要这么宽（直驱看屏幕 / 比两眼变没变用小图，省电脑，屏幕不卡）
+    grab: async (opt = {}) => aside(async () => {
       const { desktopCapturer, screen } = require("electron");
-      const d = screen.getPrimaryDisplay(), W = Math.round(d.size.width * d.scaleFactor), H = Math.round(d.size.height * d.scaleFactor);
+      const d = screen.getPrimaryDisplay(), FW = Math.round(d.size.width * d.scaleFactor), W = opt.maxW ? Math.min(FW, Math.round(opt.maxW)) : FW, H = Math.round((W * d.size.height) / d.size.width);
       const srcs = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: W, height: H } });
       const src = srcs.find((x) => x.display_id === String(d.id)) || srcs[0];
       if (!src || src.thumbnail.isEmpty()) throw new Error("截不到屏幕");

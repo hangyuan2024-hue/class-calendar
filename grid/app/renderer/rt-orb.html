@@ -76,7 +76,12 @@
   // 记录里的字前面带着小符号（✓ ✗ → 💬 🔑 ■ ⏰ 🙋），灵动条上换成右边的记号，字里不要
   const clean = (t) => String(t || "").replace(/^[^\p{L}\p{N}「]+/u, "").trim();
   // 宽度跟着内容走（CSS 过渡不了 auto，量一下再设）
-  function fit() { const r = $("row"); root.style.setProperty("--w", Math.min(580, Math.ceil(r.scrollWidth)) + "px"); }
+  function fit() {
+    const r = $("row"), w = Math.min(580, Math.ceil(r.scrollWidth)); root.style.setProperty("--w", w + "px");
+    // 告诉主进程胶囊有多大（长开要 0.4 秒：按长开后的大小报，宽一点也不要紧）
+    const z = +document.body.style.zoom || 1, isEl = $("is");
+    try { window.rtorb && window.rtorb.rect && window.rtorb.rect((window.innerWidth / z - Math.max(w, isEl.offsetWidth)) / 2 * z, 10 * z, Math.max(w, isEl.offsetWidth) * z, Math.max(44, isEl.offsetHeight) * z); } catch (e) {}
+  }
   window.setLevel = (l) => root.style.setProperty("--lv", Math.min(1, l * 2.2).toFixed(3));
   window.setFlip = () => {};
   // 老师说「灵动条放大 / 缩小」：整个放大（窗口那边也跟着变大了）

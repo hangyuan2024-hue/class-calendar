@@ -10,6 +10,9 @@ const path = require("path");
 const PPT = (f) => require(path.join(__dirname, "ppt", f));
 
 function create(o) {
+  // 开口说话只有一张嘴：视频直连开着时 Omni 自己说，这边不再另外念（除了「要发吗？说确定」「这件事叫什么」这种得让老师听见的）
+  const speak0 = o.speak;
+  o = { ...o, speak: speak0 ? (t, force) => { if (!force && liveOk()) return Promise.resolve(); try { if (live && live.busy()) live.interrupt(); } catch (e) {} return speak0(t); } : null };
   const log = o.log || (() => {});
   const RF = o.reflex || require("./reflex");
   const PC = o.pcLib || PPT("pc.js");
@@ -30,7 +33,7 @@ function create(o) {
     if (risky && risky.res) { try { risky.res(false); } catch (e) {} risky = null; caption(); }
   }
   // 直驱要做收不回来的事：灵动条上问一句，老师说「确定」（8 秒内）才做
-  const askConfirm = (what) => new Promise((res) => { if (risky && risky.res) risky.res(false); risky = { say: `${what}？说「确定」`, at: now(), res, ttl: 8000 }; caption(); if (o.speak) o.speak(`要${what}吗？说确定`).catch(() => {}); });
+  const askConfirm = (what) => new Promise((res) => { if (risky && risky.res) risky.res(false); risky = { say: `${what}？说「确定」`, at: now(), res, ttl: 8000 }; caption(); if (o.speak) o.speak(`要${what}吗？说确定`, true).catch(() => {}); });
   const firstSentence = (x) => { const t = String(x || "").replace(/[#*`>_\[\]]/g, "").replace(/\s+/g, " ").trim(); const m = t.match(/^.{4,80}?[。！？!?]/); return m ? m[0] : ""; };
   // 老师自己教的口令：整句话就是这个口令（前后带「请」「一下」也算）
   const normT = (x) => String(x || "").replace(/[\s。，,.!！?？「」“”"']/g, "");
@@ -135,7 +138,7 @@ function create(o) {
       teachName = null;
       tch.start({ onStep: () => caption() });
       note("在看你做：照常操作就行，做完说「好了」（打的字不记）", "tip");
-      if (o.speak) o.speak("好，你做吧，做完说好了").catch(() => {});
+      if (o.speak) o.speak("好，你做吧，做完说好了", true).catch(() => {});
       return;
     }
     if (a.name === "resume") {
@@ -246,7 +249,7 @@ function create(o) {
     teachName = { steps: r.steps, typed: r.typed, at: now() };
     const n = r.steps.filter((x) => x.act !== "wait").length;
     note(`记下了 ${n} 步${r.typed ? "（中间打的字没记）" : ""}。这件事叫什么？说「叫……」`, "tip");
-    if (o.speak) o.speak("记下了。这件事叫什么？").catch(() => {});
+    if (o.speak) o.speak("记下了。这件事叫什么？", true).catch(() => {});
     caption();
   }
   function saveTaught(name) {
@@ -256,7 +259,7 @@ function create(o) {
     // 也记成口令：以后说这个名字就照着做
     if (o.learn) Promise.resolve(o.learn({ say: name, do: name })).catch(() => {});
     note(`🔑 学会了「${name}」：${String(desc).slice(0, 30)}`, "ok"); lastSaid = `学会了「${name}」，以后说「${name}」我就照这样做`;
-    if (o.speak) o.speak(`学会了，以后说${name}，我就照这样做`).catch(() => {});
+    if (o.speak) o.speak(`学会了，以后说${name}，我就照这样做`, true).catch(() => {});
     caption();
   }
   // ---------- 视频直连（Qwen-Omni-Realtime）----------
@@ -293,7 +296,8 @@ function create(o) {
     live = o.omni({ tools: liveTools,
       onAudio: (b64) => { const dur = ((b64.length * 3) / 4 / 2 / 24000) * 1000; playUntil = Math.max(now(), playUntil) + dur; emit({ type: "rt-pcm", b64 }); },
       onAudioStop: () => { playUntil = 0; emit({ type: "rt-pcm-stop" }); },
-      onText: (t) => { step = t.slice(-24); caption(); },
+      // 灵动条上只显示它正在说的那一句的开头（每说完一句换一次，不跟着每个字跳）
+      onText: (t) => { const ss = String(t).split(/(?<=[。！？!?])/).filter((x) => x.trim()); const cur = (ss[ss.length - 1] || "").trim(); const want = cur ? `说「${cur.slice(0, 14)}${cur.length > 14 ? "…" : ""}」` : step; if (want !== step) { step = want; caption(); } },
       onDone: (t) => { const say = String(t).trim(); if (say) { note("💬 " + say.slice(0, 40), "llm"); lastSaid = say; } lastTalk = now(); },
       onState: (s) => { if (s && s.thinking === false && !s.speaking) { busyLLM = handsBusy; step = ""; caption(); } else if (s && s.tool) { step = "在做"; caption(); } },
       onError: (e) => { const m = String((e && (e.message || e.code)) || ""); if (/session|model|auth|key|权限|Invalid|not.?found|unsupported/i.test(m)) liveFail(new Error(m.slice(0, 50))); },

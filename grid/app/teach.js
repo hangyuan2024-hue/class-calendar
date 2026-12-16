@@ -12,12 +12,12 @@ for (let i = 48; i <= 57; i++) KEYN[i] = String(i - 48);
 // 收不回来的快捷键不学（关窗口、删东西、锁屏）
 const BAD = /^(alt\+f4|ctrl\+w|ctrl\+q|shift\+delete|delete|win\+l|ctrl\+shift\+w)$/;
 
-// 点的那一小块的「样子」：以点为中心 96×48 的灰度小图（隔一个像素取一个，48×24 字节），照着做的时候比一比还在不在原处
+// 点的那一小块的「样子」：以点为中心、屏幕宽 1/20 × 高 1/22 的一块，取 48×24 个点的灰度（和截图大小无关：大图小图都能比）
 function tplAt(im, x, y) {
   if (!im || !im.data) return null;
-  const cx = Math.round(x * im.w), cy = Math.round(y * im.h), out = Buffer.alloc(48 * 24);
+  const out = Buffer.alloc(48 * 24), rw = 0.05, rh = 0.045;
   for (let j = 0; j < 24; j++) for (let i = 0; i < 48; i++) {
-    const px = Math.max(0, Math.min(im.w - 1, cx - 48 + i * 2)), py = Math.max(0, Math.min(im.h - 1, cy - 24 + j * 2)), k = (py * im.w + px) * 4;
+    const px = Math.max(0, Math.min(im.w - 1, Math.round((x - rw / 2 + (rw * i) / 47) * im.w))), py = Math.max(0, Math.min(im.h - 1, Math.round((y - rh / 2 + (rh * j) / 23) * im.h))), k = (py * im.w + px) * 4;
     out[j * 48 + i] = (im.data[k] + im.data[k + 1] + im.data[k + 2]) / 3;
   }
   return out.toString("base64");

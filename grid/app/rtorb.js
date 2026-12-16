@@ -22,7 +22,16 @@ function savedPos() {
 function savePos(p) { try { if (p) fs.writeFileSync(posFile(), JSON.stringify(p)); else fs.rmSync(posFile(), { force: true }); } catch (e) {} }
 // 灵动条上显示什么：实时模式的状态（rt）+ 捞小智在别处替老师操作电脑时的那一步（task，以前是屏幕上方那条蓝框「捞小智正在操作电脑」）+ 一句话提醒（flash，以前是蓝色小气泡）
 //   三样都没有了就收起来
-let rt = null, task = null, flash = null, flashT = null, onTaskStop = null;
+let rt = null, task = null, flash = null, flashT = null, onTaskStop = null, capRect = null;
+// 捞小智自己的窗口在屏幕上占的地方（主屏幕上按 0～1 算）：直驱截图时抹掉，点到那里也不点
+function rects() {
+  const e = E(); if (!e) return [];
+  const d = e.screen.getPrimaryDisplay().bounds, out = [];
+  const add = (x, y, w, h) => { if (w > 0 && h > 0) out.push({ x: (x - d.x) / d.width, y: (y - d.y) / d.height, w: w / d.width, h: h / d.height }); };
+  if (win && !win.isDestroyed() && win.isVisible()) { const b = win.getBounds(), c = capRect || { x: (b.width - 160) / 2, y: 10, w: 160, h: 46 }; add(b.x + c.x - 6, b.y + c.y - 6, c.w + 12, c.h + 12); }
+  if (cwin && !cwin.isDestroyed() && cwin.isVisible()) { const b = cwin.getBounds(); add(b.x, b.y, b.width, b.height); }
+  return out;
+}
 function render() {
   let st = null;
   if (rt) st = { ...rt, ...(task ? { thinking: true, step: rt.thinking && rt.step ? rt.step : task } : {}) };
@@ -119,6 +128,7 @@ try {
     if (rt && onStop) { try { onStop(); } catch (e) {} }
   });
   // 指到「停」按钮上：能点；移开：又穿透。指着的时候小球别跑（不然按钮从手底下溜走）
+  ipcMain.on("rt-rect", (ev, x, y, w, h) => { if (win && !win.isDestroyed() && ev.sender === win.webContents) capRect = { x: +x, y: +y, w: +w, h: +h }; });
   ipcMain.on("rt-hover", (ev, on) => { if (win && !win.isDestroyed() && ev.sender === win.webContents) { hold = !!on; win.setIgnoreMouseEvents(!on, { forward: true }); } });
   // 拖动灵动条：按住拖到哪就在哪，松手记住；双击回到屏幕上方正中
   ipcMain.on("rt-drag", (ev, kind, x, y) => {
@@ -130,4 +140,4 @@ try {
     else if (kind === "home") { const h = home(); win.setBounds({ x: Math.round(h.x + W / 2 - b.width / 2), y: h.y, width: b.width, height: b.height }); savePos(null); }
   });
 } catch (e) {}
-module.exports = { orb, level, card, board, status, say, setOnStop: (f) => { onStop = f; }, setOnTaskStop: (f) => { onTaskStop = f; } };
+module.exports = { orb, level, card, board, status, say, rects, setOnStop: (f) => { onStop = f; }, setOnTaskStop: (f) => { onTaskStop = f; } };
