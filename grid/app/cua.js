@@ -243,6 +243,7 @@ function parsePlan(text) {
 }
 // 学会的事：同一句话（去掉语气词、标点）下次直接照着做
 const normGoal = (g) => String(g || "").replace(/[\s，。,.!！?？、「」“”"'：:]/g, "").replace(/^(请|麻烦|帮我|给我|你|捞小智|小智)+/, "").replace(/(一下|吧|啊|呀|了|哈)+$/, "").slice(0, 60);
+const TEACH = require("./teach");
 const normLabel = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
 // 一张缩略图的「样子」：比两次截屏变没变
 function thumbOf(R, im) { try { const s = R.scale(im, 64, 36), out = new Uint8Array(64 * 36); for (let i = 0; i < 64 * 36; i++) out[i] = (s.data[i * 4] + s.data[i * 4 + 1] + s.data[i * 4 + 2]) / 3; return out; } catch (e) { return null; } }
@@ -318,6 +319,16 @@ function create(o = {}) {
       if (st.do) { done.push(await planStep(st)); continue; }
       if (st.act === "confirm") { const yes = x.confirm ? await x.confirm(st.say) : false; if (!yes) return { ok: false, declined: st.say }; done.push(`问了老师「${st.say}」，老师同意了`); continue; }
       if (st.act === "click") {
+        // 快：那一小块还是当时的样子（窗口没挪），直接点老地方，不用找、不问模型
+        if (st.tpl && st.pos) {
+          let same = false;
+          for (let k = 0; k < 4 && !same; k++) { let im = null; try { im = await o.grab(); } catch (e) {} same = !!im && TEACH.tplDiff(TEACH.tplAt(im, st.pos.x, st.pos.y), st.tpl) < 0.1; if (!same) { await wait(500); alive(); } }
+          if (same) {
+            if (st.label && RISKY_RE.test(st.label) && !(steps[i - 1] && steps[i - 1].act === "confirm")) { const yes = x.confirm ? await x.confirm(st.label) : false; if (!yes) return { ok: false, declined: st.label }; }
+            await click(st.pos, st); await settle(); done.push(st.label ? `点了「${st.label}」` : "点了老地方"); continue;
+          }
+        }
+        if (!st.label) return { ok: false, at: i, why: "要点的地方和上次不一样了" };
         let hit = null;
         for (let k = 0; k < 5 && !hit; k++) {
           const s = await marksNow(), want = normLabel(st.label);
@@ -508,7 +519,8 @@ function create(o = {}) {
         const done = [], r = await replay(sk.steps, x, done, backs);
         if (r.ok) { sk.n = (sk.n || 0) + 1; sk.at = now(); skSave(); return { ok: true, say: sk.say || "好了", steps: sk.steps.length, ms: now() - t0, learned: true }; }
         if (r.declined) return { ok: false, say: `没有${r.declined}（老师没说确定）` };
-        delete skills[key]; skSave();
+        if (sk.taught) goalNow = `${goal}（这是老师教过的一件事，做法：${clip(sk.desc || "", 200)}）`;
+        if (!sk.taught) { delete skills[key]; skSave(); }   // 老师亲手教的不删，下次再试
         for (const d of done) hist.push(d);
         if (done.length) hist.push(`（照上次的做法做到一半对不上：${r.why || "屏幕不一样了"}，接着看屏幕做）`);
         recBad = true;   // 这次是半路接上的，不记
@@ -591,7 +603,7 @@ function create(o = {}) {
         if (me.stop) return stopped();
         if (x.once) return { ok: true, say: said, steps: i, ms: now() - t0, model: used };   // 只点一下（「点右上角的关闭」）
         // 记下这一步（下次照着做）：点的要知道按钮上的字，不知道的这次就不记
-        if (a.act === "click") { if (tg && tg.label) rec.push({ act: "click", label: tg.label, pos: tg.p, ...(a.double ? { double: true } : {}), ...(a.right ? { right: true } : {}) }); else recBad = true; }
+        if (a.act === "click") { if (tg && (tg.label || s.im)) rec.push({ act: "click", ...(tg.label ? { label: tg.label } : {}), pos: tg.p, tpl: TEACH.tplAt(s.im, tg.p.x, tg.p.y), ...(a.double ? { double: true } : {}), ...(a.right ? { right: true } : {}) }); else recBad = true; }
         else if (a.act === "type") { if (tg) recBad = true; else rec.push({ act: "type", text: clip(a.text, 500), enter: !!a.enter }); }
         else if (a.act === "key") rec.push({ act: "key", keys: a.keys });
         else if (a.act === "scroll") rec.push({ act: "scroll", dir: a.dir });
@@ -630,9 +642,16 @@ function create(o = {}) {
   const steer = (t) => { if (!cur || cur.stop) return false; cur.steer = cur.steer || []; cur.steer.push(clip(t, 100)); cur.steerAt = now(); return true; };
   // 说哪里点哪里：「点右上角的关闭」「点那个红色按钮」——看一眼、点一下就完
   const point = (desc, x = {}) => run(`只点一下屏幕上的「${clip(desc, 60)}」（老师说的位置或东西）。点完就算完成；找不到就说找不到`, { ...x, once: true, max: 2 });
-  return { run, resume, steer, point, canResume: () => !!(last && now() - last.at < 600000), stop: () => { if (cur) cur.stop = true; }, busy: () => !!cur,
+  // 老师亲手教的：直接记成「学会的事」
+  const teach = (name, steps, say) => {
+    const k = normGoal(name); if (!k || !steps || !steps.length) return false;
+    const desc = steps.filter((x) => x.act !== "wait").map((x) => x.act === "click" ? `点${x.label ? "「" + x.label + "」" : "一处"}` : x.act === "key" ? `按 ${x.keys}` : x.act === "scroll" ? `往${x.dir === "up" ? "上" : "下"}滚` : x.act).join(" → ");
+    const sk = skLoad(); sk[k] = { steps, say: clip(say || "照你教的做好了", 80), n: 0, at: now(), taught: true, desc: clip(desc, 300) }; skSave(); return desc;
+  };
+  const hasSkill = (name) => !!skLoad()[normGoal(name)];
+  return { run, resume, steer, point, teach, hasSkill, canResume: () => !!(last && now() - last.at < 600000), stop: () => { if (cur) cur.stop = true; }, busy: () => !!cur,
     // 学会的事：看 / 忘掉（老师说「忘掉刚才学的」，或者设置里清空）
-    learned: () => Object.entries(skLoad()).map(([k, v]) => ({ say: k, steps: v.steps.length, n: v.n || 0, at: v.at || 0 })),
+    learned: () => Object.entries(skLoad()).map(([k, v]) => ({ say: k, steps: v.steps.length, n: v.n || 0, at: v.at || 0, taught: !!v.taught })),
     forget: (k) => { skLoad(); if (k == null) skills = {}; else delete skills[normGoal(k)]; skSave(); return true; } };
 }
 

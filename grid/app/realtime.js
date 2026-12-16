@@ -49,7 +49,7 @@ function create(o) {
     const t = now();
     if (call && t > call.until) call = null;
     const timerSt = clock ? { left: Math.max(0, Math.ceil((clock.end - t) / 1000)), total: clock.total, rang: !!clock.rang } : null;
-    const st = { on: true, ...(mode === "student" ? { mode } : {}), heard, done: hist.slice(-3), risky: risky ? risky.say : null, thinking: busyLLM, ...(busyLLM && step ? { step } : {}), ...(timerSt ? { timer: timerSt } : {}), ...(call ? { call: call.text } : {}) };
+    const st = { on: true, ...(mode === "student" ? { mode } : {}), ...(tch && tch.on ? { teach: tch.count() } : {}), ...(teachName ? { teachAsk: true } : {}), heard, done: hist.slice(-3), risky: risky ? risky.say : null, thinking: busyLLM, ...(busyLLM && step ? { step } : {}), ...(timerSt ? { timer: timerSt } : {}), ...(call ? { call: call.text } : {}) };
     try { o.bar && o.bar(st); } catch (e) {}
     emit({ type: "rt", ...st });
   }
@@ -127,6 +127,15 @@ function create(o) {
       Promise.resolve(o.learn(a.name === "learn" ? { say: a.phrase, do: a.todo } : { say: a.phrase, del: true }))
         .then(() => note(a.name === "learn" ? `🔑 记住了：说「${a.phrase}」就${a.todo.slice(0, 20)}` : `🔑 口令「${a.phrase}」删掉了`))
         .catch((e) => note("✗ " + (e.message || e), "err"));
+      return;
+    }
+    if (a.name === "teach") {
+      if (!tch) { note("这里学不了（要在 Windows 上）"); return; }
+      if (busyLLM) { note("先等我把手上的做完"); return; }
+      teachName = null;
+      tch.start({ onStep: () => caption() });
+      note("在看你做：照常操作就行，做完说「好了」（打的字不记）", "tip");
+      if (o.speak) o.speak("好，你做吧，做完说好了").catch(() => {});
       return;
     }
     if (a.name === "resume") {
@@ -227,6 +236,29 @@ function create(o) {
     } catch (e) { note("✗ 看屏幕没成：" + String(e.message || e).slice(0, 40), "err"); cardSet(null); }
     finally { busyLLM = false; step = ""; lastTalk = now(); caption(); }
   }
+  // ---------- 看我做一遍 ----------
+  const tch = o.teacher || null; let teachName = null;
+  async function teachDone() {
+    note("学完了，认一下你点的都是什么…", "tip"); busyLLM = true; step = "认一下你点的是什么"; caption();
+    let r = null; try { r = await tch.stop(); } catch (e) { r = { steps: [] }; }
+    busyLLM = false; step = "";
+    if (!r.steps.filter((x) => x.act !== "wait").length) { note("没看到你点什么，这次不记了"); caption(); return; }
+    teachName = { steps: r.steps, typed: r.typed, at: now() };
+    const n = r.steps.filter((x) => x.act !== "wait").length;
+    note(`记下了 ${n} 步${r.typed ? "（中间打的字没记）" : ""}。这件事叫什么？说「叫……」`, "tip");
+    if (o.speak) o.speak("记下了。这件事叫什么？").catch(() => {});
+    caption();
+  }
+  function saveTaught(name) {
+    const t = teachName; teachName = null;
+    const desc = o.cua && o.cua.teach ? o.cua.teach(name, t.steps, "照你教的做好了") : false;
+    if (!desc) { note("没存上", "err"); caption(); return; }
+    // 也记成口令：以后说这个名字就照着做
+    if (o.learn) Promise.resolve(o.learn({ say: name, do: name })).catch(() => {});
+    note(`🔑 学会了「${name}」：${String(desc).slice(0, 30)}`, "ok"); lastSaid = `学会了「${name}」，以后说「${name}」我就照这样做`;
+    if (o.speak) o.speak(`学会了，以后说${name}，我就照这样做`).catch(() => {});
+    caption();
+  }
   // ---------- 视频直连（Qwen-Omni-Realtime）----------
   let live = null, liveDead = "", shotA = null, playUntil = 0; const ring = [];
   const liveOk = () => !!(o.liveOn && o.liveOn() && o.omni && !liveDead && mode !== "student");
@@ -286,6 +318,25 @@ function create(o) {
   async function onText(m) {
     if (!on) return;
     if (mode === "student") return onStudent(m);
+    // 看我做一遍：老师在示范，说的话都不当指令，只听「好了 / 算了」
+    if (tch && tch.on) {
+      heard = m.final ? "" : m.text; caption();
+      if (!m.final) return;
+      const t = String(m.text || "").replace(WAKE_RE, "").replace(/[\s，。,.!！?？]/g, "");
+      if (/^(好了|好啦|做完了|做好了|就这样|就这些|教完了|完了|完事了|ok|好|行了|可以了)(吧|啦|了)?$/i.test(t)) await teachDone();
+      else if (/^(算了|不教了|取消|不学了)/.test(t)) { tch.cancel(); note("好，不学了"); }
+      return;
+    }
+    // 刚学完：老师给这件事起名字（「叫上课准备」）
+    if (teachName && m.final) {
+      const t = String(m.text || "").replace(WAKE_RE, "").replace(/[\s，。,.!！?？「」“”]/g, "");
+      if (now() - teachName.at > 90000) teachName = null;
+      else if (/^(算了|不要了|不用了|取消)/.test(t)) { teachName = null; note("好，这次学的不要了"); caption(); return; }
+      else {
+        const name = t.replace(/^(就|它|这个|这件事)?(叫做|叫|起名叫|名字叫|就叫)/, "").replace(/(吧|啊|好了)$/, "").slice(0, 12);
+        if (name.length >= 2) { saveTaught(name); return; }
+      }
+    }
     if (!firstAt) { firstAt = now(); if (liveOk() && o.liveShot) { shotA = null; Promise.resolve().then(() => o.liveShot()).then((x) => { shotA = x; }).catch(() => {}); } }
     // 视频直连在说话：老师叫它名字或者喊停，马上闭嘴
     if (live && live.busy() && (WAKE_RE.test(m.text) || STOP_RE.test(String(m.text).replace(/[\s。，,.!！]/g, "")))) { try { live.interrupt(); } catch (e) {} }
@@ -303,6 +354,8 @@ function create(o) {
       // 口令：要做的事认得出来（「开始放映」「回桌面」）就直接按；认不出的（「打开第三课的 PPT 并放映」）交给大脑
       if (cm) {
         note(`🔑 口令「${cm.say}」`);
+        // 老师教过的事：照着做
+        if (o.cua && o.cua.hasSkill && o.cua.hasSkill(cm.do)) { await mine; await hands(cm.do); return; }
         const p = RF.parse(cm.do);
         if (p.acts.length && !String(p.rest || "").replace(/[\s，。,.]/g, "")) { await enqueue(p.acts, firstAt); return; }
         rest = cm.do;
@@ -398,6 +451,7 @@ function create(o) {
       timer = setInterval(() => {
         if (!on || !s) return;
         if (mode !== "student") { const acts = s.tick(now()); if (acts.length) enqueue(acts, firstAt); }
+        if (tch && tch.on && tch.cancelled) { tch.cancel(); note("好，不学了（你连按了两下 Esc）"); }
         // 屏幕记忆：每秒看一眼，记住刚弹出来的东西
         if (mode !== "student" && o.screen && now() - lookAt >= 1000) { lookAt = now(); try { o.screen.look(); } catch (e) {} }
         // 计时：每秒刷新一下小精灵；到点响一下、留着「时间到」8 秒
@@ -420,6 +474,7 @@ function create(o) {
       if (risky && risky.res) { try { risky.res(false); } catch (e) {} }
       risky = null;
       try { live && live.close(); } catch (e) {} live = null; ring.length = 0;
+      try { tch && tch.on && tch.cancel(); } catch (e) {} teachName = null;
       on = false; clearInterval(timer); timer = null; tutorHist = [];
       try { tutorQ && tutorQ.abort && tutorQ.abort(); } catch (e) {} try { o.screen && o.screen.clear(); } catch (e) {} clearTimeout(cardT); cardSet(null);
       try { o.asr.stop(); } catch (e) {}

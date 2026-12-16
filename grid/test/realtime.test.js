@@ -338,6 +338,28 @@ const ok = (m) => console.log("✓ " + m);
     }
     ok("视频直连：对它说的那句原声 + 开口时 / 说完时两张画面交给 Omni；前半截照反射做了的只交剩下的文字；它自己说话时听到的不算；叫名字马上打断");
   }
+  // 2.14 看我做一遍：老师示范时说的话都不当指令；说「好了」学完、问名字、存成学会的事 + 口令；以后说名字照着做
+  {
+    let cb; const sent = [], taught = [], learned = [], ran = []; let onT = false, cnt = 0;
+    const teacher = { get on() { return onT; }, cancelled: false, count: () => cnt, start: () => { onT = true; cnt = 0; }, stop: async () => { onT = false; return { steps: [{ act: "click", pos: { x: 0.1, y: 0.1 }, label: "PowerPoint" }, { act: "key", keys: "f5" }], typed: 0 }; }, cancel: () => { onT = false; } };
+    let cmds = [];
+    const cua = { stop: () => {}, canResume: () => false, steer: () => false, teach: (n, st) => { taught.push([n, st.length]); return "点「PowerPoint」 → 按 f5"; }, hasSkill: (n) => taught.some((x) => x[0] === n), run: async (g) => { ran.push(g); return { ok: true, say: "照你教的做好了" }; } };
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async () => ({ sent: 1 }) },
+      send: async (x) => sent.push(x), cua, teacher, cmds: () => cmds, learn: async (c) => { learned.push(c); cmds.push({ say: c.say, do: c.do }); }, bar: () => {}, now: () => 0, stable: 0 });
+    await RT.start({ consent: true });
+    await cb({ text: "小智看我做一遍", final: true });
+    assert.ok(onT, "开始看老师做");
+    await cb({ text: "先打开这个PPT然后下一页", final: true });
+    assert.equal(sent.length, 0, "示范的时候说的话都不当指令");
+    await cb({ text: "好了", final: true }); await new Promise((q) => setTimeout(q, 5));
+    assert.ok(!onT);
+    await cb({ text: "叫上课准备", final: true }); await new Promise((q) => setTimeout(q, 5));
+    assert.deepEqual(taught, [["上课准备", 2]]); assert.deepEqual(learned, [{ say: "上课准备", do: "上课准备" }], "也记成口令");
+    await cb({ text: "上课准备", final: true }); await new Promise((q) => setTimeout(q, 5));
+    assert.deepEqual(ran, ["上课准备"], "说名字：照教的做");
+    RT.stop();
+    ok("看我做一遍：示范时说的话不当指令；「好了」学完、问名字、存成学会的事 + 口令；以后说名字照着做");
+  }
   // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
   {
     const { createService } = require("../app/service");

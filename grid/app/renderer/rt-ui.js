@@ -80,7 +80,7 @@
       if (!list || !list.length) { box.textContent = "还没有"; return; }
       for (const it of list.slice(0, 50)) {
         const row = document.createElement("div"); row.className = "rt-skill";
-        const t = document.createElement("span"); t.textContent = `「${it.say}」 ${it.steps} 步 · 用过 ${it.n} 次`;
+        const t = document.createElement("span"); t.textContent = `「${it.say}」 ${it.steps} 步 · 用过 ${it.n} 次${it.taught ? " · 你教的" : ""}`;
         const x = document.createElement("button"); x.type = "button"; x.className = "btn small ghost"; x.textContent = "×"; x.title = "删掉这件（下次重新看着屏幕做）";
         x.onclick = () => call("rtForget", it.say).then(draw).catch((e) => toast(msgOf(e), true));
         row.append(t, x); box.append(row);

@@ -840,11 +840,33 @@ function createService(o) {
     for (const q of [65, 50, 38]) { const b = ni.toJPEG(q); if (b.length <= 190000) return b.toString("base64"); }
     return null;
   }
-  let cuaUser = null;
+  // 老师的手（真人的鼠标键盘）：直驱（老师一动就停）、看我做一遍（记下来）都要听；钩子有人听才开
+  const userFns = new Set(); let userHooked = false;
+  function watchUser(fn) {
+    const D = o.pcDriver; userFns.add(fn);
+    if (D && D.onUser && !userHooked) { userHooked = true; try { D.onUser((e) => { for (const f of [...userFns]) { try { f(e); } catch (x) {} } }); } catch (e) {} }
+    try { D && D.watch && Promise.resolve(D.watch(true)).catch(() => {}); } catch (e) {}
+    return () => { userFns.delete(fn); if (!userFns.size) { try { D && D.watch && Promise.resolve(D.watch(false)).catch(() => {}); } catch (e) {} } };
+  }
+  // 看我做一遍：点的那一处是什么（截一小块、框出来、问看图模型）
+  async function labelOf(im, p) {
+    const R = require(require("path").join(__dirname, "ppt", "raster.js"));
+    const cw = Math.min(im.w, 420), ch = Math.min(im.h, 200), cx = Math.round(p.x * im.w), cy = Math.round(p.y * im.h);
+    const x0 = Math.max(0, Math.min(im.w - cw, cx - cw / 2)), y0 = Math.max(0, Math.min(im.h - ch, cy - ch / 2));
+    const c = R.crop(im, x0, y0, cw, ch);
+    R.marks(c, [{ n: 1, x: Math.max(0, cx - x0 - 26), y: Math.max(0, cy - y0 - 16), w: 52, h: 32 }], 2);
+    const D = o.pcDriver, url = (D && D.encode && D.encode(c)) || R.toDataUrl(c);
+    const t = await guiAsk([{ role: "user", content: [{ type: "image_url", image_url: { url } }, { type: "text", text: "图里 1 号框框住的（框的正中间）是什么按钮、文字或图标？只回它上面的字；没有字就用不超过 6 个字说是什么（比如：关闭按钮、搜索图标、播放按钮）。别的什么都不说。" }] }], "glm-4.6v");
+    return String(t || "").split(/\n/)[0].slice(0, 16);
+  }
+  const teachInst = (() => {
+    if (o.teach !== undefined) return o.teach;
+    const D = o.pcDriver; if (!D || !D.grab || !D.onUser) return null;
+    try { return require("./teach").create({ watchUser, grab: () => D.grab(), labelOf: (im, p) => labelOf(im, p) }); } catch (e) { return null; }
+  })();
   const cuaInst = (() => {
     if (o.cua !== undefined) return o.cua;
     const D = o.pcDriver; if (!D || !D.grab || !D.input) return null;
-    try { D.onUser && D.onUser((e) => { if (cuaUser) { try { cuaUser(e); } catch (x) {} } }); } catch (e) {}
     try {
       const PPTX = (f) => require(require("path").join(__dirname, "ppt", f)), PC = PPTX("pc.js");
       return require("./cua").create({ raster: PPTX("raster.js"), grab: () => D.grab(), encode: (im) => (D.encode ? D.encode(im) : null), view: () => show.pcView(),
@@ -852,7 +874,7 @@ function createService(o) {
         // 高质量缩图（电脑版的 nativeImage）：屏幕缩小以后字还看得清
         scale: (im, w, h) => { const { nativeImage } = require("electron"); const ni = nativeImage.createFromBitmap(im.data, { width: im.w, height: im.h }).resize({ width: w, height: h, quality: "best" }); const z = ni.getSize(); return { w: z.width, h: z.height, data: ni.toBitmap() }; },
         // 老师接手：做的时候开着「老师的手」钩子（只报真人的鼠标键盘，模拟的不报），老师一动就停；做完关掉
-        watchUser: (fn) => { cuaUser = fn; try { D.watch && Promise.resolve(D.watch(true)).catch(() => {}); } catch (e) {} return () => { if (cuaUser === fn) cuaUser = null; try { D.watch && Promise.resolve(D.watch(false)).catch(() => {}); } catch (e) {} }; },
+        watchUser,
         check: (g, s) => guiCheck(g, s), plan: (m) => show.quick(m), skillsFile: require("path").join(o.user || base(), "cua-skills.json"),
         windows: async () => { try { return (await D.windows()) || []; } catch (e) { return []; } },
         ask: guiAsk, backends: guiBackends, open: (app) => show.pcDo("pc_open", { target: app }), log: (m) => L(m, "info", "直驱") });
@@ -871,7 +893,7 @@ function createService(o) {
     asr: o.rtAsr || require("./rtasr").create({ base: () => base(), mirrorOpt: { region: regionNow }, log: (m) => L(m, "info", "实时") }),
     // 省电脑：不再一开实时模式就让「世界之眼」一直截屏认字（最吃电脑的就是它）；点哪里交给云端看图模型找
     driver: o.pcDriver, send: (t) => show.send(t, [], {}), pcDo: (n, a) => show.pcDo(n, a), front: () => show.pcFront(),
-    screen: require("./screenmem").create({ view: () => show.pcView() }), tutor: (m) => show.tutor(m), cua: cuaInst, look: (q, opt) => lookAsk(q, opt),
+    screen: require("./screenmem").create({ view: () => show.pcView() }), tutor: (m) => show.tutor(m), cua: cuaInst, teacher: teachInst, look: (q, opt) => lookAsk(q, opt),
     abort: () => show.stop("老师说不用了"), speak: async (t) => { try { const r = await show.speak(String(t).slice(0, 300), { force: true }); if (r && r.wav) send("show", { type: "rt-say", wav: r.wav }); } catch (e) {} },
     roster: () => (Array.isArray(cfg.rtRoster) ? cfg.rtRoster : []),
     // 老师自己教的口令（存在这台电脑的设置里）

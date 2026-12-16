@@ -85,7 +85,9 @@
     const st = st0 || {}, t = $("t"), s = $("s");
     body.className = (body.classList.contains("hover") ? "hover " : "");
     let main = "", sub = "", cls = [];
-    if (st.call) { cls.push("big"); main = String(st.call).replace(/^请\s*/, "").replace(/\s*回答$/, ""); sub = "请这位同学回答"; }
+    if (st.teach != null) { cls.push("think"); main = `在看你做 · ${st.teach} 步`; sub = "做完说「好了」，不学了说「算了」"; }
+    else if (st.teachAsk) { main = "这件事叫什么？"; sub = "说「叫……」，比如「叫上课准备」"; }
+    else if (st.call) { cls.push("big"); main = String(st.call).replace(/^请\s*/, "").replace(/\s*回答$/, ""); sub = "请这位同学回答"; }
     else if (st.risky) { cls.push("risky"); main = String(st.risky).replace(/？?说「确定」$/, ""); sub = "说「确定」继续，不说就算了"; const k = Math.max(0, 1 - (Date.now() - riskyAt) / 5000); root.style.setProperty("--k", k.toFixed(3)); }
     else if (st.timer && st.timer.left != null) {
       cls.push("big", "timer"); main = st.timer.left > 0 ? mmss(st.timer.left) : "时间到"; sub = st.timer.left > 0 ? "计时中" : "";

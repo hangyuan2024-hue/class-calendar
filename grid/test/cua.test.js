@@ -186,7 +186,7 @@ const ok = (m) => console.log("✓ " + m);
     const script = ['Action: 点新建\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[83,63]}}</tool_call>',
       'Action: 打字\n<tool_call>{"name":"computer_use","arguments":{"action":"type","text":"你好"}}</tool_call>',
       'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"answer","text":"写好了"}}</tool_call>'];
-    const mk = () => CUA.create({ raster: R, grab: async () => shot(), view, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }], skillsFile: tmpf,
+    const mk = () => CUA.create({ raster: R, grab: async () => { const im = shot(); for (const e of ents) R.fill(im, e.box.x, e.box.y, e.box.w, e.box.h, [30, 30, 30]); return im; }, view, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }], skillsFile: tmpf,
       input: async (ev) => { ins.push(ev); screen++; return { sent: 1 }; }, keyEvents: () => [], ask: async () => { asks++; return script.shift(); } });
     let r = await mk().run("请新建一个写你好");
     assert.ok(r.ok && asks === 3, JSON.stringify(r));
