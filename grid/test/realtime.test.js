@@ -361,5 +361,22 @@ const ok = (m) => console.log("✓ " + m);
     assert.equal(await svc.H.rtCmds("上课 = 打开第三课并放映\n乱写的一行\n安静：计时一分钟\n上课 = 重复的"), "上课 = 打开第三课并放映\n安静 = 计时一分钟", "设置里的口令：一行一条，乱写的、重复的不要");
     ok("接到捞小智里：界面开关、第一次要同意（记住）、麦克风的声音送进来、连按两下 Esc 也关");
   }
+  // 2.15 「正在想」卡住：大脑一直不回，45 秒没进展自己收回来（灵动条不一直挂着「正在想」）
+  {
+    let cb = null, t = 0, aborted = 0; const bars = [];
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async () => ({ sent: 1 }) },
+      send: () => new Promise(() => {}), abort: () => { aborted++; }, bar: (x) => bars.push(x), now: () => t, stable: 0, stuckMs: 300 });
+    await RT.start({ consent: true });
+    cb({ text: "帮我想一下今天下午的安排", final: true });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.ok(bars[bars.length - 1] && bars[bars.length - 1].thinking, "交给大脑后显示在想");
+    t = 1000; await new Promise((r) => setTimeout(r, 150));
+    t = 2000; await new Promise((r) => setTimeout(r, 150));
+    const last = bars[bars.length - 1];
+    assert.ok(last && !last.thinking, "卡住太久自己收回来");
+    assert.ok(aborted >= 1, "顺手把大脑那边停掉");
+    RT.stop();
+    ok("「正在想」卡住：没进展太久自己收回来");
+  }
   console.log("实时模式：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

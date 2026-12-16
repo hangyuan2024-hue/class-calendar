@@ -301,7 +301,7 @@ function create(o) {
       // 灵动条上只显示它正在说的那一句的开头（每说完一句换一次，不跟着每个字跳）
       onText: (t) => { const ss = String(t).split(/(?<=[。！？!?])/).filter((x) => x.trim()); const cur = (ss[ss.length - 1] || "").trim(); const want = cur ? `说「${cur.slice(0, 14)}${cur.length > 14 ? "…" : ""}」` : step; if (want !== step) { step = want; caption(); } },
       onDone: (t) => { const say = String(t).trim(); if (say) { note("💬 " + say.slice(0, 40), "llm"); lastSaid = say; } lastTalk = now(); },
-      onState: (s) => { if (s && s.thinking === false && !s.speaking) { busyLLM = handsBusy; step = ""; caption(); } else if (s && s.tool) { step = "在做"; caption(); } },
+      onState: (s) => { if (s && s.thinking === false) { busyLLM = handsBusy; step = ""; caption(); } else if (s && s.tool) { step = "在做"; caption(); } },
       onError: (e) => { const m = String((e && (e.message || e.code)) || ""); if (/session|model|auth|key|权限|Invalid|not.?found|unsupported/i.test(m)) liveFail(new Error(m.slice(0, 50))); },
       log });
     return live;
@@ -451,9 +451,18 @@ function create(o) {
         await o.asr.start((m) => onText(m).catch((e) => log("实时模式：" + e.message)), (t, x) => emit({ type: "rt-prep", text: t, ...(x || {}) }));
       } catch (e) { on = false; try { o.bar && o.bar(null); } catch (x) {} throw e; }
       // 句尾的命令：字没再变也要叫一下，稳住了就做
-      let lastSec = -1;
+      let lastSec = -1, sig = "", sigAt = 0;
       timer = setInterval(() => {
         if (!on || !s) return;
+        // 看门狗：「正在想」一直不动（模型没回、连接断了、哪儿卡住了）——45 秒没任何进展就自己收回来，别一直挂着
+        if (busyLLM && !handsBusy && !/^认一下/.test(step)) {
+          const g = step + "|" + answer.length + "|" + (playUntil > now() ? 1 : 0);
+          if (g !== sig) { sig = g; sigAt = now(); }
+          else if (now() - sigAt > (o.stuckMs || 45000)) {
+            try { o.abort && o.abort(); } catch (e) {} try { tutorQ && tutorQ.abort && tutorQ.abort(); } catch (e) {} try { live && live.busy() && live.interrupt(); } catch (e) {}
+            busyLLM = false; step = ""; sig = ""; note("✗ 这次没等到回答，先停下了；再说一次试试", "err"); caption();
+          }
+        } else sig = "";
         if (mode !== "student") { const acts = s.tick(now()); if (acts.length) enqueue(acts, firstAt); }
         if (tch && tch.on && tch.cancelled) { tch.cancel(); note("好，不学了（你连按了两下 Esc）"); }
         // 屏幕记忆：每秒看一眼，记住刚弹出来的东西

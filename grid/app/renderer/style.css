@@ -1529,3 +1529,12 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 /* 实时模式：学会的事 */
 .rt-skill { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; }
 .rt-skill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 实时模式设置卡片：一项一行 */
+.rt-help { margin: 6px 0 10px; } .rt-help summary { cursor: pointer; color: var(--accent, #c2410c); } .rt-help p { margin: 6px 0; line-height: 1.6; }
+.rt-opts { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 14px; }
+.rt-opt { display: flex; align-items: flex-start; gap: 10px; } .rt-opt input[type=checkbox] { margin-top: 3px; flex: none; }
+.rt-opt > span { display: flex; flex-direction: column; gap: 2px; } .rt-opt-t { font-weight: 600; } .rt-opt select { flex: 1; min-width: 0; }
+.rt-opt:has(select) { align-items: center; } .rt-opt:has(select) .rt-opt-t { flex: none; }
+.rt-sec { display: flex; align-items: baseline; gap: 10px; margin: 14px 0 6px; }
+.rt-ta { width: 100%; box-sizing: border-box; }

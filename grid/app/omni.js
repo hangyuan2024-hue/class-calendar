@@ -39,7 +39,7 @@ function create(o = {}) {
       const sock = await (o.ws || require("./wsclient").connect)(`${t.url}?model=${encodeURIComponent(t.model)}`, { headers: { Authorization: "Bearer " + t.token } });
       ws = sock; sess = t; expires = (t.expires_at ? t.expires_at * 1000 : Date.now() + 25 * 60000) + 25 * 60000;   // 临时钥匙只管连上那一下；会话本身最长 2 小时
       sock.on("message", onMsg);
-      sock.on("close", (c, r) => { log(`视频直连断开了（${c} ${r || ""}）`); if (ws === sock) ws = null; speaking = false; st({ speaking: false }); });
+      sock.on("close", (c, r) => { log(`视频直连断开了（${c} ${r || ""}）`); if (ws === sock) ws = null; speaking = false; respId = null; st({ thinking: false, speaking: false }); });
       send({ type: "session.update", session: { modalities: ["text", "audio"], voice: o.voice || undefined, instructions: (o.instructions || SYS), input_audio_format: "pcm16", output_audio_format: "pcm24", turn_detection: null, tools: TOOLS.map((x) => ({ type: "function", ...x })), tool_choice: "auto", temperature: 0.6 } });
       return sock;
     })();
@@ -81,7 +81,7 @@ function create(o = {}) {
   function onMsg(raw) {
     let e; try { e = JSON.parse(raw); } catch (x) { return; }
     switch (e.type) {
-      case "error": log("视频直连出错：" + JSON.stringify(e.error || e).slice(0, 200)); try { o.onError && o.onError(e.error || e); } catch (x) {} break;
+      case "error": log("视频直连出错：" + JSON.stringify(e.error || e).slice(0, 200)); try { o.onError && o.onError(e.error || e); } catch (x) {} if (!toolBusy) { respId = null; st({ thinking: false, speaking }); } break;
       case "response.created": respId = (e.response && e.response.id) || "r"; break;
       case "response.audio.delta": if (e.delta) { speaking = true; try { o.onAudio && o.onAudio(e.delta); } catch (x) {} } break;
       case "response.audio_transcript.delta": case "response.text.delta": if (e.delta) { text += e.delta; try { o.onText && o.onText(text); } catch (x) {} } break;
@@ -89,7 +89,7 @@ function create(o = {}) {
       case "response.function_call_arguments.done": if (e.call_id && !calls.has(e.call_id)) { calls.set(e.call_id, 1); runTool({ call_id: e.call_id, name: e.name, arguments: e.arguments }); } break;
       case "response.output_item.done": { const it = e.item || {}; if (it.type === "function_call" && it.call_id && !calls.has(it.call_id)) { calls.set(it.call_id, 1); runTool({ call_id: it.call_id, name: it.name, arguments: it.arguments }); } break; }
       case "response.done": respId = null; if (text) { try { o.onDone && o.onDone(text); } catch (x) {} } st({ thinking: toolBusy > 0, speaking }); break;
-      case "response.audio.done": speaking = false; break;
+      case "response.audio.done": speaking = false; if (!respId && !toolBusy) st({ thinking: false, speaking: false }); break;
       default: break;
     }
   }

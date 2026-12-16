@@ -247,7 +247,7 @@ function parsePlan(text) {
   return { steps, then: clip(String(p.then || "").trim(), 200), say: clip(String(p.say || "").trim(), 80) };
 }
 // 学会的事：同一句话（去掉语气词、标点）下次直接照着做
-const normGoal = (g) => String(g || "").replace(/[\s，。,.!！?？、「」“”"'：:]/g, "").replace(/^(请|麻烦|帮我|给我|你|捞小智|小智)+/, "").replace(/(一下|吧|啊|呀|了|哈)+$/, "").slice(0, 60);
+const normGoal = (g) => String(g || "").replace(/[\s，。,.!！?？、「」“”"'：:]/g, "").replace(/^(请|麻烦|帮我|给我|你|捞小智|小智|来来来|来来|嗯|呃|那个|好的|好)+/, "").replace(/(一下|吧|啊|呀|了|哈)+$/, "").slice(0, 60);
 const TEACH = require("./teach");
 const normLabel = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
 // 一张缩略图的「样子」：比两次截屏变没变
