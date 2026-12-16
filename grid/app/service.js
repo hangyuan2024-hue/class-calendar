@@ -823,6 +823,23 @@ function createService(o) {
     const m = String(t || "").match(/\{[\s\S]*\}/); if (!m) return null;
     try { const j = JSON.parse(m[0]); return { ok: j.ok !== false, why: String(j.why || "").slice(0, 80) }; } catch (e) { return null; }
   }
+  // 视频直连的临时钥匙（调度中心发，几分钟过期）
+  async function liveToken() {
+    const w = guiWho();
+    const r = await (o.fetch || fetch)(w.base + "/api/llm/v1/rt-token", { method: "POST", headers: { authorization: "Bearer " + w.tk, "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(15000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.token) throw new Error((j.error && (j.error.message || j.error)) || "调度中心没给钥匙（" + r.status + "）");
+    return j;
+  }
+  // 说话那一刻的屏幕：缩到 1280 宽的 JPEG（不超过 190KB），只在内存里
+  async function liveShot() {
+    const D = o.pcDriver; if (!D || !D.grab) return null;
+    const im = await D.grab();
+    const { nativeImage } = require("electron");
+    let ni = nativeImage.createFromBitmap(im.data, { width: im.w, height: im.h }); if (im.w > 1280) ni = ni.resize({ width: 1280, quality: "good" });
+    for (const q of [65, 50, 38]) { const b = ni.toJPEG(q); if (b.length <= 190000) return b.toString("base64"); }
+    return null;
+  }
   let cuaUser = null;
   const cuaInst = (() => {
     if (o.cua !== undefined) return o.cua;
@@ -865,6 +882,10 @@ function createService(o) {
     board: o.rtBar !== undefined ? null : (() => { try { return require("./rtorb").board; } catch (e) { return null; } })(),
     // 哪些话是对捞小智说的：smart 自动判断（叫名字的一定听、刚说过话的十几秒里接着说的听、别的先判断是不是在讲课）/ name 只听叫名字的 / all 都听
     wake: () => cfg.rtWake || "smart", addressed: (m) => show.quick(m),
+    // 视频直连（Qwen-Omni-Realtime）：设置里打开才用；钥匙每次问调度中心要一把几分钟过期的
+    liveOn: () => !!cfg.rtLive,
+    omni: o.omniFactory || ((x) => require("./omni").create({ ...x, token: liveToken })),
+    liveShot: () => liveShot(),
     // 小精灵：跟着鼠标的小球 + 胶囊（rtorb.js）
     bar: o.rtBar !== undefined ? o.rtBar : (() => { try { return require("./rtorb").orb; } catch (e) { return null; } })(),
     level: o.rtBar !== undefined ? null : (() => { try { return require("./rtorb").level; } catch (e) { return null; } })(),
@@ -912,6 +933,7 @@ function createService(o) {
     // 直驱学会的事：看、删一件、全清
     rtLearned: async () => (cuaInst && cuaInst.learned ? cuaInst.learned().sort((a, b) => b.at - a.at) : []),
     rtForget: async (k) => { if (cuaInst && cuaInst.forget) cuaInst.forget(k == null || k === "" ? null : String(k)); return cuaInst && cuaInst.learned ? cuaInst.learned().sort((a, b) => b.at - a.at) : []; },
+    rtLive: async (v) => { if (v != null) { cfg.rtLive = !!v; save(); } return !!cfg.rtLive; },
     rtWake: async (v) => { if (v != null && ["smart", "name", "all"].includes(String(v))) { cfg.rtWake = String(v); save(); } return cfg.rtWake || "smart"; },
     rtRoster: async (txt) => { if (txt != null) { cfg.rtRoster = String(txt).split(/[\s,，、;；]+/).map((x) => x.trim()).filter(Boolean).slice(0, 200); save(); } return (cfg.rtRoster || []).join("\n"); },
     rtText: async (t, final) => { await rt().text(String(t || ""), final !== false); return rt().state(); },

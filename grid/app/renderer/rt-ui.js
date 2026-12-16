@@ -42,7 +42,7 @@
     } catch (e) { micOff(); paint(false); toast(msgOf(e), true); }
     finally { starting = false; }
   }
-  async function stop() { micOff(); paint(false); try { await call("rtStop"); } catch (e) {} }
+  async function stop() { stopPcm(); micOff(); paint(false); try { await call("rtStop"); } catch (e) {} }
   $("#shRt").onclick = () => (mic.on ? stop() : start(false));
   $("#rtOkGo").onclick = () => start(true);
   // 学生模式：这台电脑记住选的是哪个（开着的时候改了，下次开才算）
@@ -56,6 +56,13 @@
     let t = 0;
     const load = () => call("rtRoster").then((v) => { if (document.activeElement !== $("#rtRoster")) $("#rtRoster").value = v || ""; }).catch(() => {});
     $("#rtRoster").addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => call("rtRoster", $("#rtRoster").value).catch(() => {}), 500); });
+    window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
+    load();
+  }
+  // 设置里「视频直连」
+  if ($("#rtLive")) {
+    const load = () => call("rtLive").then((v) => { $("#rtLive").checked = !!v; }).catch(() => {});
+    $("#rtLive").addEventListener("change", () => call("rtLive", $("#rtLive").checked).then(() => toast(mic.on ? "关掉再开 ⚡ 就换过去了" : "好了")).catch((e) => toast(msgOf(e), true)));
     window.addEventListener("lg-page", (e) => { if (e.detail === "xset") load(); });
     load();
   }
@@ -92,11 +99,27 @@
     load();
   }
   let sayQ = Promise.resolve();
+  // 视频直连的声音：24k 单声道 16 位，一段一段接着放；老师一开口就全停
+  const pl = { ctx: null, t: 0, srcs: [] };
+  function playPcm(b64) {
+    try {
+      const b = atob(b64), n = b.length >> 1, f = new Float32Array(n);
+      for (let i = 0; i < n; i++) { let v = b.charCodeAt(2 * i) | (b.charCodeAt(2 * i + 1) << 8); if (v >= 32768) v -= 65536; f[i] = v / 32768; }
+      pl.ctx = pl.ctx || new AudioContext({ sampleRate: 24000 });
+      const buf = pl.ctx.createBuffer(1, n, 24000); buf.copyToChannel(f, 0);
+      const s = pl.ctx.createBufferSource(); s.buffer = buf; s.connect(pl.ctx.destination);
+      const at = Math.max(pl.ctx.currentTime + 0.04, pl.t); s.start(at); pl.t = at + buf.duration;
+      pl.srcs.push(s); s.onended = () => { pl.srcs = pl.srcs.filter((x) => x !== s); };
+    } catch (e) {}
+  }
+  function stopPcm() { for (const s of pl.srcs) { try { s.stop(); } catch (e) {} } pl.srcs = []; pl.t = 0; }
   window.lg.on("show", (e) => {
     if (!e) return;
     if (e.type === "rt" && e.on === false) { micOff(); paint(false); if (e.why) toast("实时模式关了：" + e.why); }
     else if (e.type === "rt-prep" && e.text) toast(e.text + (e.pct != null && !e.done ? "" : ""));
     else if (e.type === "rt-toggle") (mic.on ? stop() : start(false));
+    else if (e.type === "rt-pcm" && e.b64 && mic.on) playPcm(e.b64);
+    else if (e.type === "rt-pcm-stop") stopPcm();
     // 大脑做完了：把结果念一句（和麦克风在同一个页面放，回声消除能把它从麦克风里去掉，不会自己听到自己）
     else if (e.type === "rt-say" && e.wav && mic.on) {
       try { const b = atob(e.wav), u8 = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i); const url = URL.createObjectURL(new Blob([u8], { type: "audio/wav" }));

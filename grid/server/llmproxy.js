@@ -75,6 +75,26 @@ function create(o = {}) {
   async function handle(req, res, dev, u) {
     const p = u.pathname.replace(/^\/api\/llm/, "").replace(/^\/v1/, "");
     if (req.method === "GET" && p === "/gui") return json(res, 200, { models: guiList() });
+    // 视频直连（Qwen-Omni-Realtime）：发一把几分钟过期的临时钥匙，捞小智自己连阿里的实时接口（长期 Key 不出服务器）
+    if (req.method === "POST" && p === "/rt-token") {
+      req.resume();
+      if (!akey()) return err(res, 503, "视频直连还没开通（管理员还没在服务器上填阿里百炼的 Key）", "not_configured");
+      const who = dev.member_name || ("设备" + dev.id), s = slot(who);
+      s.rt = (s.rt || 0) + 1;
+      if (s.rt > num(env.LAOLAO_RT_DAILY, 300)) return err(res, 429, "今天用视频直连的次数到上限了，明天再用", "quota");
+      save();
+      const ab = abase(), host = /maas\.aliyuncs\.com/.test(ab) ? new URL(ab).host : "dashscope.aliyuncs.com";
+      const ttl = Math.max(60, Math.min(1800, num(env.LAOLAO_RT_TTL, 300)));
+      const r = await new Promise((resolve) => {
+        const uu = new URL(`${env.LAOLAO_RT_TOKEN_URL || `https://${host}/api/v1/tokens`}?expire_in_seconds=${ttl}`), L = uu.protocol === "http:" ? http : https;
+        const rq = L.request(uu, { method: "POST", timeout: 15000, ...(o.agent ? { agent: o.agent } : {}), headers: { authorization: "Bearer " + akey(), "content-length": 0 } }, (rr) => { const cs = []; rr.on("data", (c) => cs.push(c)); rr.on("end", () => resolve({ status: rr.statusCode, buf: Buffer.concat(cs).toString("utf8") })); });
+        rq.on("timeout", () => rq.destroy(new Error("timeout"))); rq.on("error", () => resolve({ status: 502, buf: "" })); rq.end();
+      });
+      let j = {}; try { j = JSON.parse(r.buf); } catch (e) {}
+      if (r.status >= 400 || !j.token) { log(`视频直连：拿临时钥匙没成（${r.status}）`); return err(res, 502, "阿里那边没给临时钥匙（" + r.status + "）"); }
+      log(`视频直连：给 ${who} 发了一把临时钥匙（${ttl} 秒）`);
+      return json(res, 200, { token: j.token, expires_at: j.expires_at, url: `wss://${host}/api-ws/v1/realtime`, model: String(env.LAOLAO_OMNI_MODEL || "qwen3-omni-flash-realtime") });
+    }
     if (req.method === "GET" && p === "/models") return json(res, 200, { object: "list", data: models().map((id) => ({ id, object: "model", owned_by: "laolao" })) });
     if (req.method !== "POST" || p !== "/chat/completions") return err(res, 404, "没有这个接口");
     if (!key() && !zkey() && !akey() && !vkey()) return err(res, 503, "捞捞内置的 DeepSeek 还没开通（管理员还没在服务器上填密钥）：先在「设置 → 大脑」里换成本机模型或者填自己的 Key", "not_configured");

@@ -227,6 +227,47 @@ function create(o) {
     } catch (e) { note("✗ 看屏幕没成：" + String(e.message || e).slice(0, 40), "err"); cardSet(null); }
     finally { busyLLM = false; step = ""; lastTalk = now(); caption(); }
   }
+  // ---------- 视频直连（Qwen-Omni-Realtime）----------
+  let live = null, liveDead = "", shotA = null, playUntil = 0; const ring = [];
+  const liveOk = () => !!(o.liveOn && o.liveOn() && o.omni && !liveDead && mode !== "student");
+  function liveFail(e) { liveDead = String((e && e.message) || e || "连不上").slice(0, 60); note("视频直连用不了（" + liveDead + "），先用普通模式", "err"); try { live && live.close(); } catch (x) {} }
+  // 从某个时刻到现在的原声：16k Int16
+  function pcmSince(t0) {
+    const parts = ring.filter((c) => c.t >= t0 - 100); if (!parts.length) return null;
+    const n = parts.reduce((a, c) => a + c.d.length, 0); if (n < 3200) return null;
+    const out = new Int16Array(n); let k = 0; for (const c of parts) for (let i = 0; i < c.d.length; i++) out[k++] = Math.max(-32768, Math.min(32767, Math.round(c.d[i] * 32767)));
+    return out;
+  }
+  // Omni 要动电脑时调的工具：都走这边已有的手（直驱、说哪点哪、按键、讲解板……）
+  const BADK = /alt\+f4|ctrl\+w\b|ctrl\+q\b|shift\+delete|(?:^|\+)delete$|win\+l\b/i;
+  const liveTools = {
+    do_task: async (a) => { if (!o.cua) return "这里做不了"; const r = await hands(String(a.goal || "").slice(0, 200)); return r ? (r.ok ? "做好了：" : r.stopped ? "停下了：" : "没做成：") + (r.say || "") : "没做成"; },
+    click: async (a) => { if (!o.cua || !o.cua.point) return "这里点不了"; step = "点" + String(a.target || "").slice(0, 10); caption(); const r = await o.cua.point(String(a.target || ""), { confirm: askConfirm }); return r && r.ok ? "点了" : "没点成：" + ((r && r.say) || ""); },
+    open: async (a) => {
+      const C = require("./cua");
+      if (a.site && a.q && C.SITES[a.site]) { await o.pcDo("pc_open", { target: C.SITES[a.site](String(a.q)) }); return "打开了搜索结果"; }
+      const t = String(a.target || "").trim(); if (!t) return "没说打开什么";
+      if (/^https?:/i.test(t) && !/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(t)) return "这个网址不对";
+      const r = await o.pcDo("pc_open", { target: t }); return r && r.ok === false ? "没打开：" + (r.error || r.note || "") : "打开了";
+    },
+    keys: async (a) => { const k = String(a.keys || "").toLowerCase(); if (!/^[a-z0-9+]{1,30}$/.test(k) || BADK.test(k)) return "这个键不能按"; await run({ kind: "keys", combo: k }); return "按了"; },
+    type: async (a) => { await run({ kind: "type", s: String(a.text || "").slice(0, 500) }); if (a.enter) await run({ kind: "keys", combo: "enter" }); return "打好了"; },
+    media: async (a) => { const k = String(a.action || ""); if (!PC.MEDIA[k]) return "没有这个媒体键"; await run({ kind: "media", action: k, n: /volume/.test(k) ? 3 : 1 }); return "按了"; },
+    window: async (a) => { const m = { max: "win+up", min: "win+down", left: "win+left", right: "win+right" }[a.op]; if (m) await run({ kind: "keys", combo: m }); else if (["bigger", "smaller", "center"].includes(a.op)) await run({ kind: "win", op: a.op }); else return "不认识"; return "好了"; },
+    board: async (a) => { if (!o.board) return "这里没有讲解板"; if (a.op === "text") { o.board({ op: "text", a: String(a.text || "").slice(0, 600) }); return "写上了"; } o.board({ op: a.op, pos: a.pos, d: a.d }); return "好了"; },
+  };
+  function liveMake() {
+    if (live || !o.omni) return live;
+    live = o.omni({ tools: liveTools,
+      onAudio: (b64) => { const dur = ((b64.length * 3) / 4 / 2 / 24000) * 1000; playUntil = Math.max(now(), playUntil) + dur; emit({ type: "rt-pcm", b64 }); },
+      onAudioStop: () => { playUntil = 0; emit({ type: "rt-pcm-stop" }); },
+      onText: (t) => { step = t.slice(-24); caption(); },
+      onDone: (t) => { const say = String(t).trim(); if (say) { note("💬 " + say.slice(0, 40), "llm"); lastSaid = say; } lastTalk = now(); },
+      onState: (s) => { if (s && s.thinking === false && !s.speaking) { busyLLM = handsBusy; step = ""; caption(); } else if (s && s.tool) { step = "在做"; caption(); } },
+      onError: (e) => { const m = String((e && (e.message || e.code)) || ""); if (/session|model|auth|key|权限|Invalid|not.?found|unsupported/i.test(m)) liveFail(new Error(m.slice(0, 50))); },
+      log });
+    return live;
+  }
   // 直驱：看着屏幕做一件事（resume：接着上一件停在半路的做）
   let handsAt = null, handsBusy = false, lastTalk = -1e15;
   async function hands(goal, resume) {
@@ -245,7 +286,9 @@ function create(o) {
   async function onText(m) {
     if (!on) return;
     if (mode === "student") return onStudent(m);
-    if (!firstAt) firstAt = now();
+    if (!firstAt) { firstAt = now(); if (liveOk() && o.liveShot) { shotA = null; Promise.resolve().then(() => o.liveShot()).then((x) => { shotA = x; }).catch(() => {}); } }
+    // 视频直连在说话：老师叫它名字或者喊停，马上闭嘴
+    if (live && live.busy() && (WAKE_RE.test(m.text) || STOP_RE.test(String(m.text).replace(/[\s。，,.!！]/g, "")))) { try { live.interrupt(); } catch (e) {} }
     heard = m.text; heardBusy = String(m.text || "").replace(/\s+/g, "");
     let r = s.feed(m.text, !!m.final, now());
     // 刚用直驱做完事（2 分钟内）：「点第二个视频」「点下载」这类接着说的，交给直驱（它知道刚才在做什么），不用屏幕记忆 / 找着点
@@ -254,7 +297,7 @@ function create(o) {
     const cm = m.final ? matchCmd(m.text) : null;
     const mine = r.acts.length && !cm ? enqueue(r.acts, firstAt) : q;
     if (m.final) {
-      stats.utt++; firstAt = 0;
+      stats.utt++; const uttAt = firstAt || now(); firstAt = 0;
       let rest = String(r.rest || "").trim();
       heard = ""; caption();
       // 口令：要做的事认得出来（「开始放映」「回桌面」）就直接按；认不出的（「打开第三课的 PPT 并放映」）交给大脑
@@ -278,6 +321,30 @@ function create(o) {
         const W2 = require("./cua").wantsHands;
         const isNew = W2(rest) && !/^(不对|不是|错了|换|改|应该|我说的是|是|再|另外|还有|顺便|先别|别|把它|那个|这个)/.test(rest) && !/它|刚才|第.{1,3}(个|首|条|集)/.test(rest);
         if (!isNew && o.cua.steer(rest)) { note("↪ 收到：" + rest.slice(0, 24), "llm"); await mine; return; }
+      }
+      // 视频直连：这句话的原声 + 说话时的画面交给 Omni，它直接开口回答、要动电脑就调工具
+      //   它自己在说话的时候听到的（多半是它自己的声音从喇叭里出来又进了麦克风）不算，除非叫名字 / 喊停
+      if (rest && liveOk() && playUntil > 0 && uttAt < playUntil + 300 && !WAKE_RE.test(m.text)) { await mine; return; }
+      if (rest && liveOk() && rest.replace(/[\s啊嗯呃哦。，,.]/g, "").length >= 2) {
+        await mine;
+        try {
+          let shotB = null; try { shotB = o.liveShot ? await o.liveShot() : null; } catch (e) {}
+          const imgs = [shotA, shotB].filter(Boolean);
+          // 这句里前半截已经照反射做了（「暂停，然后……」）：只把剩下的话用文字交过去，免得它再做一遍
+          const usedReflex = r.acts.length > 0 || !!cm;
+          const pcm = usedReflex ? null : pcmSince(uttAt - 500);
+          if (live.busy()) live.interrupt();
+          note("→ " + rest.slice(0, 28), "llm"); busyLLM = true; step = "在想"; caption();
+          await live.turn({ pcm, images: imgs, text: usedReflex || !pcm ? rest : "" });
+          lastTalk = now(); return;
+        } catch (e) {
+          // 钥匙 / 开通 / 次数的问题：这次实时模式里不再用视频直连；网络抖一下：这句先用普通模式做，下句再连
+          const msg = String((e && e.message) || e);
+          if (/401|403|不让连|没开通|not_configured|没给钥匙|上限|登录/.test(msg)) liveFail(e);
+          else { note("视频直连这句没连上，先用普通模式做", "err"); try { live.close(); } catch (x) {} }
+          busyLLM = false; step = ""; caption();
+        }
+        // 没送出去：照下面的普通办法做这一句（不丢）
       }
       if (rest && rest.replace(/[\s啊嗯呃哦。，,.]/g, "").length >= 2) {
         stats.llm++;
@@ -337,6 +404,9 @@ function create(o) {
         if (clock) { const left = Math.ceil((clock.end - now()) / 1000); if (left !== lastSec) { lastSec = left; if (left <= 0 && !clock.rang) { caption(); clock.rang = true; note("⏰ 时间到"); } else caption(); } if (left < -8) { clock = null; caption(); } }
         if (call && now() > call.until) { call = null; caption(); } if (risky && now() - risky.at > (risky.ttl || 5000)) { if (risky.res) risky.res(false); risky = null; caption(); } }, 60);
       timer.unref && timer.unref();
+      // 视频直连：先连上（说第一句话时不用再等连接）
+      liveDead = ""; ring.length = 0;
+      if (o.liveOn && o.liveOn() && o.omni && mode !== "student") { try { liveMake(); live.open().then(() => note("视频直连连上了：直接跟我说话就行", "tip")).catch((e) => liveFail(e)); } catch (e) { liveFail(e); } }
       if (mode === "student") { note("学生模式开了：直接说你哪道题不会", "tip"); cardSet({ a: "我是捞小智。哪道题不会？直接说给我听" }); return this.state(); }
       note("实时模式开了：说「下一页」「暂停」「回桌面」试试", "tip");
       if (o.warm) Promise.resolve().then(() => o.warm()).catch(() => {});   // 眼睛先睁开：之后「点发送」不用现截现认
@@ -349,6 +419,7 @@ function create(o) {
       if (busyLLM) { try { o.abort && o.abort(); } catch (e) {} }
       if (risky && risky.res) { try { risky.res(false); } catch (e) {} }
       risky = null;
+      try { live && live.close(); } catch (e) {} live = null; ring.length = 0;
       on = false; clearInterval(timer); timer = null; tutorHist = [];
       try { tutorQ && tutorQ.abort && tutorQ.abort(); } catch (e) {} try { o.screen && o.screen.clear(); } catch (e) {} clearTimeout(cardT); cardSet(null);
       try { o.asr.stop(); } catch (e) {}
@@ -360,6 +431,8 @@ function create(o) {
     audio(f32) {
       if (!on) return;
       o.asr.feed(f32);
+      // 视频直连：最近 20 秒的原声留在内存里（一句话说完把这一句的原声交给 Omni；不存盘）
+      if (liveOk()) { ring.push({ t: now(), d: Float32Array.from(f32) }); while (ring.length && now() - ring[0].t > 20000) ring.shift(); }
       // 小精灵跟着声音动：大约 15 次一秒
       if (o.level && now() - lvAt > 66) { lvAt = now(); let e = 0; for (let i = 0; i < f32.length; i++) e += f32[i] * f32[i]; try { o.level(Math.min(1, Math.sqrt(e / Math.max(1, f32.length)) * 6)); } catch (x) {} }
     },

@@ -302,6 +302,42 @@ const ok = (m) => console.log("✓ " + m);
     RT.stop();
     ok("上课：讲课的话不当指令（一点不像的连问都不问，像的问一句）、叫「小智」的一定听、可以设成只听叫名字的；做事时「先把音乐关了」马上做、「不对是…」并进去；讲解板写上刚才的话、挪地方；窗口放大");
   }
+  // 2.13 视频直连：判断是对它说的那句，原声 + 说话时的画面交给 Omni；前半截照反射做了的只交剩下的文字；它自己说话时听到的不算；叫名字打断
+  {
+    let cb, t = 1000; const turns = [], sent = [], emits = []; let interrupts = 0, opened = 0, shots = 0, busy = false, cbs = null;
+    const omni = (x) => { cbs = x; return { open: async () => { opened++; }, turn: async (q) => { turns.push(q); }, interrupt: () => { interrupts++; }, close: () => {}, busy: () => busy }; };
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async () => ({ sent: 1 }) },
+      send: async (x) => sent.push(x), omni, liveOn: () => true, liveShot: async () => "IMG" + ++shots, emit: (e) => emits.push(e), bar: () => {}, now: () => t, stable: 0 });
+    await RT.start({ consent: true }); await new Promise((q) => setTimeout(q, 5));
+    assert.equal(opened, 1, "开实时模式就先连上");
+    for (let i = 0; i < 20; i++) { RT.audio(new Float32Array(1600).fill(0.05)); t += 100; }
+    await cb({ text: "帮我看看", final: false }); t += 1000; for (let i = 0; i < 10; i++) { RT.audio(new Float32Array(1600).fill(0.05)); t += 100; }
+    await cb({ text: "帮我看看这道题怎么做", final: true });
+    assert.equal(turns.length, 1); assert.ok(turns[0].pcm instanceof Int16Array && turns[0].pcm.length >= 16000, "交的是这一句的原声"); assert.deepEqual(turns[0].images, ["IMG1", "IMG2"], "开口时一张、说完一张");
+    assert.equal(sent.length, 0, "不再交给原来的大脑");
+    await cb({ text: "暂停然后打开网易云音乐放晴天", final: true });
+    assert.ok(!turns[1].pcm && /打开网易云音乐放晴天/.test(turns[1].text), "前半截照反射做了（暂停）：只把剩下的话用文字交过去");
+    // 它在说话：喇叭里的声音又进了麦克风，不算；叫名字打断
+    cbs.onAudio("A".repeat(64000)); busy = true;
+    await cb({ text: "好的我来打开网易云", final: true }); assert.equal(turns.length, 2, "它自己说话时听到的不算");
+    await cb({ text: "小智等一下", final: false }); assert.ok(interrupts >= 1, "叫名字：马上打断");
+    assert.ok(emits.some((e) => e.type === "rt-pcm"), "它的声音交给界面放");
+    RT.stop();
+    // 网络抖一下：这句照普通办法做（不丢），下句还用视频直连
+    {
+      let cb2; const sent2 = [], turns2 = []; let fail = true;
+      const omni2 = () => ({ open: async () => {}, turn: async (q) => { turns2.push(q); if (fail) throw new Error("断开了"); }, interrupt: () => {}, close: () => {}, busy: () => false });
+      const R2 = require("../app/realtime").create({ asr: { start: async (f) => { cb2 = f; }, feed: () => {}, stop: () => {} }, driver: { input: async () => ({ sent: 1 }) },
+        send: async (x) => sent2.push(x), omni: omni2, liveOn: () => true, liveShot: async () => null, bar: () => {}, now: () => 0, stable: 0 });
+      await R2.start({ consent: true });
+      await cb2({ text: "给我讲讲光合作用", final: true });
+      assert.equal(turns2.length, 1); assert.ok(/^给我讲讲光合作用/.test(sent2[0] || ""), "这句照普通办法交给大脑");
+      fail = false; await cb2({ text: "再讲讲呼吸作用", final: true });
+      assert.equal(turns2.length, 2, "下句还用视频直连"); assert.equal(sent2.length, 1);
+      R2.stop();
+    }
+    ok("视频直连：对它说的那句原声 + 开口时 / 说完时两张画面交给 Omni；前半截照反射做了的只交剩下的文字；它自己说话时听到的不算；叫名字马上打断");
+  }
   // 3. 接到捞小智里：界面能开关、记住同意、Esc 也停
   {
     const { createService } = require("../app/service");

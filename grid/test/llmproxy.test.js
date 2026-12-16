@@ -15,6 +15,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
   let flashBusy = false;   // true:免费看图模型(glm-4.6v-flash)挤爆,回 1305
   const ds = http.createServer((q, r) => {
     let s = ""; q.on("data", (c) => (s += c)); q.on("end", () => {
+      if (/^\/tok/.test(q.url)) { got.push({ auth: q.headers.authorization, path: q.url }); r.writeHead(200, { "content-type": "application/json" }); return r.end(JSON.stringify({ token: "st-temp", expires_at: 1999999999 })); }
       const j = JSON.parse(s); got.push({ auth: q.headers.authorization, j, path: q.url });
       if (/\/zp\//.test(q.url) && j.model === "glm-4.6v-flash" && flashBusy) {   // 免费的挤爆了
         r.writeHead(200, { "content-type": "application/json" }); return r.end(JSON.stringify({ error: { code: "1305", message: "该模型当前访问量过大，请您稍后再试" } }));
@@ -152,7 +153,19 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
     assert.ok(hit.length === 1 && /^\/ali\//.test(hit[0].path) && hit[0].auth === "Bearer sk-ali-secret-9999" && hit[0].j.model === "gui-plus", JSON.stringify(hit.map((h) => h.path)));
     const r4 = await fetch(`http://127.0.0.1:${port3}/api/llm/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + me3.token }, body: JSON.stringify({ model: "doubao-1-5-ui-tars-250428", messages: [{ role: "user", content: "看屏幕" }] }) });
     assert.ok(r4.status >= 400, "没配火山的 Key：豆包用不了");
+    // 视频直连：发临时钥匙（长期 Key 不出服务器）
+    const env4 = { ...env3, LAOLAO_RT_TOKEN_URL: `http://127.0.0.1:${ds.address().port}/tok`, LAOLAO_DASHSCOPE_BASE: "https://ws-abc.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" };
+    const app4 = Server.create({ data: path.join(tmp, "server4"), env: env4, noTick: true });
+    const port4 = await app4.listen(0, "127.0.0.1");
+    const inv4 = app4.core.invite({ maxUses: 1 }), me4 = app4.core.join({ code: inv4.code, name: "小紫", device: { host: "台式机" } });
+    const t4 = await (await fetch(`http://127.0.0.1:${port4}/api/llm/v1/rt-token`, { method: "POST", headers: { authorization: "Bearer " + me4.token } })).json();
+    assert.ok(t4.token === "st-temp" && t4.url === "wss://ws-abc.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime" && /omni/.test(t4.model), JSON.stringify(t4));
+    const tk = got.find((g) => /^\/tok/.test(g.path)); assert.ok(tk && tk.auth === "Bearer sk-ali-secret-9999" && /expire_in_seconds=300/.test(tk.path), "用服务器上的 Key 换临时钥匙");
+    assert.ok(!JSON.stringify(t4).includes("sk-ali"), "长期 Key 不发出去");
+    const r5 = await fetch(`http://127.0.0.1:${port4}/api/llm/v1/rt-token`, { method: "POST" }); assert.equal(r5.status, 401, "没登录不给");
+    app4.close();
     app3.close();
+    ok("视频直连：用服务器上的阿里 Key 换一把几分钟过期的临时钥匙发给捞小智（长期 Key 不出服务器）、连业务空间的实时地址；没登录不给");
     ok("直驱的专门模型：/gui 按顺序报配好了的（GUI-Plus → 智谱兜底）；GUI-Plus 转给阿里百炼、用服务器上的 Key；没配 Key 的用不了");
   }
   app2.close(); ds.close();
