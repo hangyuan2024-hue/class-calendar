@@ -20,7 +20,7 @@ const { spawn } = require("child_process");
 // 画立绘的描述：老师在捞小智里能定制（风格、衣服、发型、表情、补充说明）；只认这里列的选项，自己写的部分限长、去掉换行
 //   为了做 3D 好看：A 字站姿（胳膊离开身体，绑骨骼不粘连）、平光（贴图里不带阴影，脸不会显老显脏）、颜色明亮干净
 const STYLES = {
-  q: "Q 版 3D 公仔，头大身小（约 2.5 头身），眼睛只比真人略大一点，圆润可爱",
+  q: "Q 版 3D 公仔，盲盒潮玩的质感，头大身小（约 2.5 头身），圆润可爱",
   cartoon: "3D 动画电影里的卡通人物风格，约 4 头身，比例协调，亲切自然",
   clay: "黏土质感的 3D 小人，约 3 头身，手工捏制的柔和质感",
   real: "写实风格的 3D 卡通人物，约 5 头身，五官更像本人",
@@ -46,18 +46,22 @@ function drawPrompt(st = {}, f = {}) {
   const facts = Object.keys(LOOK).filter((k) => f[k] && !(hair && /^hair/.test(k)) && !(cloth && k === "clothes")).map((k) => `${LOOK[k]}：${noGlassWords(f[k])}`).filter((s) => !/：$/.test(s));
   return [
     `把参考照片里的这个人画成${style}。`,
-    `最要紧的是像本人：熟悉的人一眼就能认出来。只改头和身体的比例，脸不要换成通用的娃娃脸；脸型轮廓、眉形、眼形、鼻子、嘴唇厚薄、额头和发际线${hair ? "" : "、发型、发色、碎发"}、肤色都照着照片画。照片里没有的配饰一律不要加。`,
+    "画全身：从头顶到鞋底完整出现在画面里，两只脚和鞋子都看得见，头顶上方和脚下面都留出空白，不要裁切。",
+    // 又要像、又不能怪：真人的脸直接安在小身子上很吓人，所以五官要画成公仔的样子，像不像靠发型、脸型、眉眼的特点
+    st.style === "real" ? `最要紧的是像本人：熟悉的人一眼就能认出来。脸型轮廓、眉形、眼形、鼻子、嘴唇厚薄、额头和发际线${hair ? "" : "、发型、发色"}、肤色都照着照片画。照片里没有的配饰一律不要加。`
+      : `脸要重新画成公仔的脸，和身体是同一种画风：眼睛画大、黑亮有神，鼻子小小的、简单一点，嘴巴小巧，脸颊圆润，皮肤是光滑的公仔质感；不要把真人照片的脸直接放上去。同时要认得出是这个人：保留本人的脸型、眉形、眼形特点、嘴唇颜色、额头和发际线${hair ? "" : "、发型、发色"}、肤色。照片里没有的配饰一律不要加。`,
+    "头发是整块的造型，边缘干净；耳边的碎发贴着脸颊，不要有悬空的细发丝。",
     facts.length ? `照片里这个人的样子：${facts.join("；")}。` : "",
     g ? (f.glasses && f.glassesLook ? `戴着眼镜：${clean(f.glassesLook, 40)}。` : "戴着眼镜，镜框样子和照片一致。") : g === false ? "眉眼完全露出来，眼睛周围干干净净，没有任何遮挡。" : "",
-    "全身正面站立，两只胳膊向身体两侧斜下方自然张开（A 字站姿，胳膊和手不贴着身体），双脚微微分开，整个人完整出现在画面中间。",
-    `${FACES[st.face] || FACES.smile}。`,
+    "正面站直，两只胳膊向身体两侧斜下方自然张开（A 字站姿，胳膊和手不贴着身体），胳膊不要太长，放下来手到大腿中间；双脚微微分开，穿着鞋。",
+    `${FACES[st.face] || FACES.smile}。`, clean(st.fix, 80),
     hair ? `发型和发色：${hair}。` : "",
     cloth ? `衣服：${cloth}。` : "衣服照着照片里的领型、颜色画，简化一点。",
     extra ? `另外：${extra}。` : "",
     "皮肤光滑细腻、气色好，颜色明亮干净；均匀柔和的正面平光，身上和脸上没有明显阴影；纯白背景，只有这一个人物，没有文字和其他物品，高清。",
   ].filter(Boolean).join("");
 }
-const negPrompt = (st, f) => (wearGlasses(st, f) === false ? "眼镜，镜框，镜片，墨镜，" : "") + "通用娃娃脸，五官走样，多余的配饰，多余的手指，文字，水印，复杂背景，低质量";
+const negPrompt = (st, f) => (wearGlasses(st, f) === false ? "眼镜，镜框，镜片，墨镜，" : "") + (st.style === "real" ? "" : "真人照片的脸，写实的毛孔和皱纹，") + "脚被裁掉，没有脚，身体不完整，画面裁切，悬空的发丝，胳膊太长，五官走样，多余的配饰，多余的手指，文字，水印，复杂背景，低质量";
 // 看图模型的回答 → 只留认识的几项
 function parseLook(t) {
   const m = /\{[\s\S]*\}/.exec(String(t || "")); if (!m) return {};
@@ -164,7 +168,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     fs.mkdirSync(jd(id), { recursive: true });
     fs.writeFileSync(path.join(jd(id), png ? "in.png" : "in.jpg"), img);
     const token = crypto.randomBytes(18).toString("hex");
-    const opt = kind === "draw" ? { style: b.style || {}, pub, ...(useAli ? { ali: true } : {}), ...(b.ali === true && ali && ali.key ? { look: true } : {}) } : { pbr: b.pbr !== false, ...(useTp ? { tripo: true } : { why: noTripo(b, pub) }), pub };
+    const opt = kind === "draw" ? { style: { ...(b.style || {}), fix: "" }, pub, ...(useAli ? { ali: true } : {}), ...(b.ali === true && ali && ali.key ? { look: true } : {}) } : { pbr: b.pbr !== false, ...(useTp ? { tripo: true } : { why: noTripo(b, pub) }), ...(b.ali === true && ali && ali.key ? { look: true } : {}), pub };
     db.prepare("insert into avcloud(id,device_id,kind,status,step,token,at,opt,tries) values(?,?,?,?,?,?,?,?,0)").run(id, dev.id, kind, "queue", useAli ? "交给千问画" : useTp ? "交给 Tripo 做" : "排队交给腾讯云", token, now(), JSON.stringify(opt));
     return advance(row(id)).then((j) => { if (j.status === "fail") throw new Error(j.error); return { id }; });
   }
@@ -243,7 +247,8 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
   }
   async function tpSubmit(r) {
     const src = inFile(r.id); if (!src) return fail(r.id, "照片不见了（服务器重启过？）：重新做一次");
-    const o = optOf(r), model = ali.tripo || "Tripo/Tripo-H3.1"; let image = "", last = null;
+    if (await noFeet(r, src)) return;
+    const o = optOf(row(r.id)), model = ali.tripo || "Tripo/Tripo-H3.1"; let image = "", last = null;
     for (const via of viasOf(o)) {
       try { image = await imgUrl(r, o, via, src, model); o.via = via; break; }
       catch (e) { last = e; o.bad = [...(o.bad || []), via]; log(`云端做形象 ${r.id} 图片走 ${via} 没成：${String(e.message || e).slice(0, 120)}`); }
@@ -282,13 +287,24 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     catch (e) { o.facts = {}; log(`云端做形象 ${r.id} 看照片没成（${String(e.message || e).slice(0, 80)}），直接画`); }
     set(r.id, { opt: JSON.stringify(o) }); return o;
   }
-  // 画完对一眼：眼镜戴错了（没戴的画上了、戴着的没画）就自动重画一次；只重画一次，不来回花钱
+  // 画完对一眼：眼镜戴错了、脚被裁掉了、真人的脸安在小身子上 → 自动重画一次，并告诉它上一张错在哪；只重画一次，不来回花钱
   async function wrong(r, file) {
-    const o = optOf(row(r.id)), want = wearGlasses(o.style, o.facts); if (!o.look || o.redo || want === null) return false;
-    try { const m = /"glasses"\s*:\s*(true|false)/.exec(await see([file], '图里的人脸上戴没戴眼镜？只输出 JSON：{"glasses":true 或 false}')); if (!m || (m[1] === "true") === want) return false; }
-    catch (e) { return false; }
-    o.redo = 1; set(r.id, { opt: JSON.stringify(o), status: "queue", tc_job: null, next_at: 0, step: want ? "漏画了眼镜，重画一张" : "多画了眼镜，重画一张" }); fs.rmSync(file, { force: true });
-    log(`云端做形象 ${r.id} 眼镜画错了，重画一次`); return true;
+    const o = optOf(row(r.id)), s = o.style || {}, want = wearGlasses(s, o.facts); if (!o.look || o.redo) return false;
+    let v; try { v = JSON.parse(/\{[\s\S]*\}/.exec(await see([file], '检查这张卡通人物立绘。只输出 JSON：{"glasses":脸上戴没戴眼镜 true/false,"feet":两只脚（鞋子）是不是都完整画出来了、没有被画面边缘裁掉 true/false,"photoface":脸是不是像真人照片、和卡通身体不是一种画风 true/false}'))[0]); } catch (e) { return false; }
+    const bad = []; if (want !== null && typeof v.glasses === "boolean" && v.glasses !== want) bad.push(want ? "漏画了眼镜" : "多画了眼镜");
+    if (v.feet === false) bad.push("脚没画全"); if (v.photoface === true && s.style !== "real") bad.push("脸太像照片");
+    if (!bad.length) return false;
+    const fix = [v.feet === false ? "人要画小一点，鞋底下面留出空白" : "", v.photoface === true && s.style !== "real" ? "脸要更卡通、更简化" : ""].filter(Boolean).join("，");
+    o.redo = 1; o.style = { ...s, ...(fix ? { fix: "特别注意：" + fix + "。" } : {}) }; set(r.id, { opt: JSON.stringify(o), status: "queue", tc_job: null, next_at: 0, step: bad.join("、") + "，重画一张" }); fs.rmSync(file, { force: true });
+    log(`云端做形象 ${r.id} ${bad.join("、")}，重画一次`); return true;
+  }
+  // 做 3D 要花钱：立绘没画脚的，先拦一下说清楚（做出来也没有脚）；老师坚持，再点一次就照做
+  const warned = new Map();
+  async function noFeet(r, src) {
+    const o = optOf(r); if (!o.look || o.seen) return false; o.seen = 1; set(r.id, { opt: JSON.stringify(o) });
+    const h = r.device_id + crypto.createHash("sha1").update(fs.readFileSync(src)).digest("hex"); if (warned.get(h) > now() - 30 * 60e3) return false;
+    try { const v = JSON.parse(/\{[\s\S]*\}/.exec(await see([src], '这张图要拿去做 3D 小人。只输出 JSON：{"drawing":是不是画出来的卡通人物全身像（不是真人照片）true/false,"feet":两只脚（鞋子）是不是都完整画出来了、没有被画面边缘裁掉 true/false}'))[0]); if (!(v.drawing === true && v.feet === false)) return false; } catch (e) { return false; }
+    if (warned.size > 500) warned.clear(); warned.set(h, now()); fail(r.id, "这张立绘的脚没画全，做成 3D 也会没有脚，先没做（没花钱）。换一张有脚的，或者点「再画立绘」；一定要用这张，就再点一次"); return true;
   }
   // ---- 阿里千问画立绘：一次请求直接出图（二三十秒到两分钟），放后台等 ----
   const drawing = new Set();
@@ -300,7 +316,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
   async function aliDraw(r) {
     const src = inFile(r.id); if (!src) return fail(r.id, "照片不见了（服务器重启过？）：重新做一次");
     const o = await withFacts(r), mime = src.endsWith(".png") ? "image/png" : "image/jpeg";
-    const body = { model: ali.model || "qwen-image-3.0", input: { messages: [{ role: "user", content: [{ image: `data:${mime};base64,${fs.readFileSync(src).toString("base64")}` }, { text: drawPrompt(o.style || {}, o.facts) }] }] }, parameters: { negative_prompt: negPrompt(o.style || {}, o.facts || {}), size: "1536*1536", n: 1, prompt_extend: false, watermark: false } };
+    const body = { model: ali.model || "qwen-image-3.0", input: { messages: [{ role: "user", content: [{ image: `data:${mime};base64,${fs.readFileSync(src).toString("base64")}` }, { text: drawPrompt(o.style || {}, o.facts) }] }] }, parameters: { negative_prompt: negPrompt(o.style || {}, o.facts || {}), size: "1152*1728", n: 1, prompt_extend: false, watermark: false } };
     const q = await fetchFn(`${ali.base}/api/v1/services/aigc/multimodal-generation/generation`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + ali.key }, body: JSON.stringify(body), signal: AbortSignal.timeout(240000) });
     let R = {}; try { R = await q.json(); } catch (e) {}
     if (!q.ok || R.code) throw Object.assign(new Error(String(R.message || "HTTP " + q.status).slice(0, 160)), { code: R.code || "HTTP " + q.status, http: q.status });

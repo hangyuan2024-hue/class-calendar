@@ -1092,6 +1092,43 @@
         dU: E0.clone().sub(S0).normalize(), dF: W0.clone().sub(E0).normalize(), dH: H0.clone().sub(W0).normalize() };
     };
     A.arms = [arm(-1), arm(1)];
+    // Q版头大，脸颊、头发离肩膀很近，绑骨骼时会沾上胳膊：一抬手半边脸被扯歪。脖子往上的皮不跟胳膊和身子动，只跟头动
+    const neckY = lao.landmarks && +lao.landmarks.neck;
+    if (neckY > 0) {
+      scene.updateMatrixWorld(true); const toRoot = new T.Matrix4().copy(scene.matrixWorld).invert(), p = V(0, 0, 0);
+      scene.traverse((m) => {
+        if (!m.isSkinnedMesh || !m.geometry.attributes.skinIndex || m.geometry.userData.headFixed) return;
+        const g = m.geometry, P = g.attributes.position, I = g.attributes.skinIndex, G = g.attributes.skinWeight, bs = m.skeleton.bones, hd = bs.findIndex((b) => b.name === "head"), M = new T.Matrix4().multiplyMatrices(toRoot, m.matrixWorld);
+        if (hd < 0) return; g.userData.headFixed = true;
+        const off = bs.map((b) => /^(shoulder|elbow|wrist)_|^(spine|chest|hips)$/.test(b.name)), gs = ["getX", "getY", "getZ", "getW"], ss = ["setX", "setY", "setZ", "setW"];
+        for (let i = 0; i < P.count; i++) {
+          p.fromBufferAttribute(P, i).applyMatrix4(M); const k = clamp((p.y - neckY + 0.005) / 0.035, 0, 1); if (k <= 0) continue;
+          let mv = 0, slot = -1; for (let c = 0; c < 4; c++) { const b = I[gs[c]](i), w = G[gs[c]](i); if (b === hd && w > 0) slot = c; else if (off[b] && w > 0) mv += w; }
+          if (!mv) continue; if (slot < 0) for (let c = 0; c < 4; c++) if (!(G[gs[c]](i) > 0)) { slot = c; break; }
+          if (slot < 0) { if (k > 0.5) for (let c = 0; c < 4; c++) if (off[I[gs[c]](i)]) I[ss[c]](i, hd); continue; }
+          for (let c = 0; c < 4; c++) if (c !== slot && off[I[gs[c]](i)]) G[ss[c]](i, G[gs[c]](i) * (1 - k));
+          const had = I[gs[slot]](i) === hd ? G[gs[slot]](i) : 0; I[ss[slot]](i, hd); G[ss[slot]](i, had + mv * k);
+        }
+        I.needsUpdate = G.needsUpdate = true;
+      });
+    }
+    // 平时手自然垂在身边：模型是张着胳膊做的（好绑骨骼），一直张着看着很怪。垂到多靠里看身子、裤子、裙子有多宽，手不能插进去
+    if (!soft) {
+      const bw = [0, 0], trunk = new Set(["hips", "spine", "chest", "hip_L", "hip_R", "knee_L", "knee_R"]), p = V(0, 0, 0), S = A.arms[1].S0, L = A.arms[1].a + A.arms[1].b, lo = S.y - L * 1.25, hi = S.y - L * 0.45;
+      scene.updateMatrixWorld(true); const toRoot = new T.Matrix4().copy(scene.matrixWorld).invert();
+      scene.traverse((m) => {
+        if (!m.isSkinnedMesh || !m.geometry.attributes.skinIndex) return;
+        const g = m.geometry, P = g.attributes.position, I = g.attributes.skinIndex, G = g.attributes.skinWeight, names = m.skeleton.bones.map((b) => trunk.has(b.name)), M = new T.Matrix4().multiplyMatrices(toRoot, m.matrixWorld);
+        for (let i = 0; i < P.count; i++) {
+          let k = 0; for (const c of ["getX", "getY", "getZ", "getW"]) if (names[I[c](i)]) k += G[c](i);
+          if (k < 0.6) continue; p.fromBufferAttribute(P, i).applyMatrix4(M); if (p.y > lo && p.y < hi) { const j = p.x > 0 ? 1 : 0; bw[j] = Math.max(bw[j], Math.abs(p.x)); }
+        }
+      });
+      for (const a of A.arms) {
+        const L = a.a + a.b, x = Math.max(Math.abs(a.S0.x) + L * 0.16, bw[a.s > 0 ? 1 : 0] + a.hl * 0.45 + 0.012), dx = Math.min(x - Math.abs(a.S0.x), Math.abs(a.W0.x - a.S0.x)), r = L * 0.975;
+        a.R0 = dx < r ? V(a.S0.x + a.s * dx, a.S0.y - Math.sqrt(r * r - dx * dx) , a.S0.z + L * 0.07) : a.W0;
+      }
+    }
     A.legs = ["L", "R"].map((nm) => ({ s: nm === "L" ? 1 : -1, hip: bones["hip_" + nm], knee: bones["knee_" + nm], ankle: bones["ankle_" + nm] }));
     const modelRoot = scene;
     const inv = new T.Matrix4(), mtx = new T.Matrix4(), q1 = new T.Quaternion(), q2 = new T.Quaternion(), qc = new T.Quaternion(), tv = new T.Vector3(), sv = new T.Vector3();
@@ -1156,7 +1193,7 @@
       for (const a of A.arms) {
         const s = a.s, L = a.a + a.b, S = a.S0, ph = t * 2.2 + (s > 0 ? 0 : 1.7);
         // 平时：手垂在原来的位置，轻轻晃
-        let Tg = a.W0.clone().add(V(0, Math.sin(t * 1.2 + s) * 0.004, Math.sin(t * 1.2 + s) * 0.006)), pole = V(s * 0.25, 0, -1), hand = null, wave = 0;
+        let Tg = (a.R0 || a.W0).clone().add(V(0, Math.sin(t * 1.2 + s) * 0.004, Math.sin(t * 1.2 + s) * 0.006)), pole = V(s * 0.25, 0, -1), hand = null, wave = 0;
         // 边讲边比划：小臂往前，手在胸前上下动
         const gT = S.clone().add(V(s * 0.25 * L, -0.5 * L, 0.6 * L)).add(V(0, 0.05 * Math.sin(ph) * L, 0.04 * Math.cos(ph * 1.3) * L));
         Tg = lerpV(Tg, gT, G2); pole = lerpV(pole, V(s * 0.6, -1, -0.3), G2);

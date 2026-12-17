@@ -7,12 +7,12 @@ const ok = (m) => console.log("✓ " + m);
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(3000, 1)]);
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-avali-")), db = new DatabaseSync(":memory:");
-  let mode = "ok", tcNo = false, T = 1.8e12; let photoG = false, outG = [false], seeBad = false; const reqs = [], tcs = [], sees = [];
+  let mode = "ok", tcNo = false, T = 1.8e12; let photoG = false, outG = [false], feet = [true], seeBad = false; const reqs = [], tcs = [], sees = [];
   const J = (code, o) => ({ ok: code < 400, status: code, json: async () => o });
   const fetchFn = async (u, o = {}) => {
     if (u === "https://oss.example/a.png") return { ok: true, status: 200, arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.length) };
     if (u === "https://tc.example/b.png") return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(png).buffer };
-    if (/chat\/completions$/.test(u)) { const B = JSON.parse(o.body); sees.push(B); if (seeBad) return J(500, { error: { message: "x" } }); return J(200, { choices: [{ message: { content: /照着画/.test(B.messages[0].content.at(-1).text) ? '```json\n{"glasses":' + photoG + ',"glassesLook":"黑色细圆框","hair":"高丸子头，没有刘海，耳边有碎发","faceShape":"鹅蛋脸，下巴略尖","marks":"无","clothes":"黑色 V 领上衣"}\n```' : '{"glasses":' + (outG.length > 1 ? outG.shift() : outG[0]) + "}" } }] }); }
+    if (/chat\/completions$/.test(u)) { const B = JSON.parse(o.body); sees.push(B); if (seeBad) return J(500, { error: { message: "x" } }); return J(200, { choices: [{ message: { content: /照着画/.test(B.messages[0].content.at(-1).text) ? '```json\n{"glasses":' + photoG + ',"glassesLook":"黑色细圆框","hair":"高丸子头，没有刘海，耳边有碎发","faceShape":"鹅蛋脸，下巴略尖","marks":"无","clothes":"黑色 V 领上衣"}\n```' : '{"glasses":' + (outG.length > 1 ? outG.shift() : outG[0]) + ',"feet":' + (feet.length > 1 ? feet.shift() : feet[0]) + ',"photoface":false}' } }] }); }
     reqs.push({ u, o, b: JSON.parse(o.body) });
     if (mode === "quota") return J(403, { code: "AllocationQuota.FreeTierOnly", message: "The free tier of the model has been exhausted." });
     if (mode === "busy") return J(429, { code: "Throttling.RateQuota", message: "Requests rate limit exceeded" });
@@ -41,7 +41,8 @@ const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), jpg = Buffer
   assert.ok(!/丸子头/.test(db.prepare("select opt from avcloud where id=?").get(d.id).opt), "长相描述跟照片一起删");
   reqs.length = 0; outG = [true, false]; d = await C.start(dev, { ...b, ali: true }, ""); j = await wait(C, d.id); assert.equal(j.status, "done"); assert.equal(reqs.length, 2, "多画了眼镜：自动重画一次");
   reqs.length = 0; outG = [true]; d = await C.start(dev, { ...b, ali: true }, ""); await wait(C, d.id); assert.equal(reqs.length, 2, "最多重画一次");
-  reqs.length = 0; photoG = true; d = await C.start(dev, { ...b, ali: true }, ""); await wait(C, d.id); assert.equal(reqs.length, 1); assert.match(reqs[0].b.input.messages[0].content[1].text, /戴着眼镜：黑色细圆框/); assert.ok(!/眼镜/.test(reqs[0].b.parameters.negative_prompt));
+  reqs.length = 0; outG = [false]; feet = [false, true]; d = await C.start(dev, { ...b, ali: true }, ""); j = await wait(C, d.id); assert.equal(j.status, "done"); assert.equal(reqs.length, 2, "脚没画全：自动重画"); assert.ok(!/特别注意/.test(reqs[0].b.input.messages[0].content[1].text)); assert.match(reqs[1].b.input.messages[0].content[1].text, /特别注意：人要画小一点/);
+  outG = [true]; reqs.length = 0; photoG = true; d = await C.start(dev, { ...b, ali: true }, ""); await wait(C, d.id); assert.equal(reqs.length, 1); assert.match(reqs[0].b.input.messages[0].content[1].text, /戴着眼镜：黑色细圆框/); assert.ok(!/眼镜/.test(reqs[0].b.parameters.negative_prompt));
   reqs.length = 0; outG = [false]; d = await C.start(dev, { ...b, style: { glasses: "no" }, ali: true }, ""); await wait(C, d.id); assert.ok(!/镜/.test(reqs[0].b.input.messages[0].content[1].text), "老师选了不戴"); photoG = false;
   reqs.length = 0; seeBad = true; d = await C.start(dev, { ...b, ali: true }, ""); j = await wait(C, d.id); assert.equal(j.status, "done", "看不成照样画"); assert.ok(!/镜/.test(reqs[0].b.input.messages[0].content[1].text)); seeBad = false;
   for (const [x, w] of [["去掉眼镜", false], ["不要戴眼镜", false], ["眼镜不要", false], ["戴黑框眼镜", true]]) assert.equal(/戴着眼镜/.test(AC.drawPrompt({ extra: x })), w, x);
@@ -62,10 +63,11 @@ const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), jpg = Buffer
 
   // 做 3D 走 Tripo：要新授权；交图片网址；查进度不重交；没开通换腾讯；都没有说清楚
   {
-    const glb = Buffer.concat([Buffer.from("glTF"), Buffer.alloc(40)]), log = []; let polOk = false, badVia = []; const up = []; let m3 = "ok", polls = 0, tcMakeNo = false, netBad = 0;
+    const glb = Buffer.concat([Buffer.from("glTF"), Buffer.alloc(40)]), log = []; let look3 = { drawing: true, feet: true }, polOk = false, badVia = []; const up = []; let m3 = "ok", polls = 0, tcMakeNo = false, netBad = 0;
     const f3 = async (u, o = {}) => {
       if (u === "https://oss.example/p.glb") return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(glb).buffer };
       if (u === "https://oss.example/p.png" || u === "https://tc.example/m.glb") return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(u.endsWith("glb") ? glb : png).buffer };
+      if (/chat\/completions$/.test(u)) return J(200, { choices: [{ message: { content: JSON.stringify(look3) } }] });
       if (/getPolicy/.test(u)) return polOk ? J(200, { data: { policy: "P", signature: "S", upload_dir: "dashscope-instant/x", upload_host: "https://oss-up.example", oss_access_key_id: "K", x_oss_object_acl: "private", x_oss_forbid_overwrite: "true" } }) : J(400, { code: "InvalidParameter" });
       if (u === "https://oss-up.example") { up.push(["oss", o.body.get("key"), [...o.body.keys()].pop()]); return { ok: true, status: 200 }; }
       if (/^https:\/\/cos\.example/.test(u)) { up.push([o.method, u]); return { ok: true, status: 200 }; }
@@ -99,6 +101,7 @@ const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), jpg = Buffer
     polls = 0; log.length = 0; j3 = await go({ ...B, tripo: true }); assert.deepEqual(imgs(), ["https://cos.example"], "走通的下次先走");
     polls = 0; badVia = ["oss://", "https://cos"]; log.length = 0; K = k4(); j3 = await go({ ...B, tripo: true }); assert.equal(j3.status, "done"); assert.equal(imgs()[2], "https://g.example");
     badVia = ["oss://", "https://"]; tcMakeNo = true; log.length = 0; K = k4(); j3 = await go({ ...B, tripo: true }); assert.match(j3.error, /Tripo.*not accessible; please verify the URL is publicly reachable/); assert.equal(imgs().length, 3); tcMakeNo = false;
+    look3 = { drawing: true, feet: false }; badVia = []; polls = 0; log.length = 0; K = k4(); j3 = await go({ ...B, tripo: true }); assert.match(j3.error, /脚没画全/); assert.equal(imgs().length, 0, "没画脚：先不花钱"); j3 = await go({ ...B, tripo: true }); assert.equal(j3.status, "done", "再点一次就照做"); assert.equal(imgs().length, 1);
     ok("Tripo 打不开图片：自动换三条路，走通的记住，临时图做完就删");
     ok("做 3D 走 Tripo：请求对、不重复花钱、没开通 / 做不出来换腾讯、都没额度说清楚");
   }
