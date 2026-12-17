@@ -95,6 +95,21 @@ function create(o) {
       if (a.op === "last") { if (!lastSaid) throw new Error("我刚才还没说什么"); o.board({ op: "text", a: lastSaid }); return; }
       o.board(a); return;
     }
+    else if (a.kind === "win" && /^(min|max|restore|front)$/.test(a.op)) {
+      // 最小化 / 最大化 / 还原 / 放到前面：按名字找到那个软件的窗口直接操作（不靠快捷键：快捷键只管当前窗口，还常被别的窗口抢走）
+      if (!D.windows) throw new Error("这台电脑上管不了窗口");
+      const w = await findWin(a.app, a.op !== "min");
+      if (!w) {
+        if (a.op === "front" && a.app && D.open) { const r = await D.open(a.app); if (r && r.ok === false) throw new Error(`没找到「${a.app}」`); stats.acts++; note(`「${a.app}」没开着，打开它`); return; }
+        throw new Error(a.app ? `没找到「${a.app}」的窗口` : "最前面没有窗口");
+      }
+      let ok;
+      if (a.op === "front") ok = D.show ? await D.show(w.id) : await D.focus(w.id);
+      else if (D.winCmd) ok = await D.winCmd(w.id, a.op);
+      else { if (D.focus) await D.focus(w.id); await o.driver.input(keyEvents(a.op === "min" ? "win+down" : a.op === "max" ? "win+up" : "win+down")); ok = true; }
+      if (ok === false && a.op === "front") throw new Error(`「${w.title.slice(0, 16)}」切不到前面（可能是管理员身份开的）`);
+      stats.acts++; return;
+    }
     else if (a.kind === "win") {
       // 窗口放大缩小、放中间：量一下最前面的窗口，按屏幕夹住
       if (!D.winRect || !D.place) throw new Error("这台电脑上挪不了窗口");
@@ -180,6 +195,21 @@ function create(o) {
   // 像是在叫电脑做事的话（不像的直接当讲课，不用问大脑）
   const CUE_RE = /帮我|给我|请你|你帮|你给|你去|你把|麻烦|打开|关掉|关闭|点一?下|点开|搜|播放|放一?首|放个|切到|切换|放大|缩小|发给|发到|下载|保存|看一?下|读一?下|念一?下|翻译|这道题|这一?页|屏幕|窗口|讲解板|讲解版|音量|声音|暂停|下一|上一/;
   const recentUtt = [];
+  // 按名字找窗口：「微信」「网易云」「PPT」「浏览器」……标题或程序名里有就算；没说名字 = 最前面那个（最小化了的不算）
+  const WIN_ALIAS = { 微信: "wechat|weixin|微信", qq: "qq\\b|qq.exe|^qq$", 网易云: "cloudmusic|网易云", 网易云音乐: "cloudmusic|网易云", 酷狗: "kugou|酷狗", 酷狗音乐: "kugou|酷狗", qq音乐: "qqmusic|qq音乐",
+    谷歌浏览器: "chrome", 谷歌: "chrome", chrome: "chrome", 浏览器: "chrome|msedge|firefox|360se|qqbrowser|sogouexplorer", edge: "msedge", 火狐: "firefox",
+    ppt: "powerpnt|wps|\\.pptx?|演示", powerpoint: "powerpnt", 幻灯片: "powerpnt|wps|\\.pptx?", word: "winword|\\.docx?", 文档: "winword|wps|\\.docx?", excel: "excel|\\.xlsx?", 表格: "excel|et\\b|\\.xlsx?",
+    wps: "wps|\\bet\\b|wpp", 记事本: "notepad|记事本", 文件管理器: "explorer|文件资源管理器", 资源管理器: "explorer", 我的电脑: "explorer|此电脑", 此电脑: "explorer|此电脑", 设置: "systemsettings|^设置$",
+    计算器: "calculator|计算器", 钉钉: "dingtalk|钉钉", 腾讯会议: "wemeet|腾讯会议", 希沃: "easinote|希沃|seewo", 白板: "easinote|whiteboard|白板", 捞小智: "\\b\\B" };
+  async function findWin(app, withMin) {
+    let ws = []; try { ws = (await o.driver.windows()) || []; } catch (e) {}
+    ws = ws.filter((w) => w && w.id && w.title && !w.self);
+    if (!app) return ws.find((w) => !w.min) || null;
+    const k = String(app).replace(/\s/g, "").toLowerCase(), pat = WIN_ALIAS[k] || WIN_ALIAS[app] || "";
+    const re = new RegExp(pat ? `${pat}|${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}` : k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    const hit = ws.filter((w) => re.test(String(w.title)) || re.test(String(w.app || "")));
+    return hit.find((w) => !w.min) || (withMin ? hit[0] : null) || hit[0] || null;
+  }
   async function addressed(t, named) {
     recentUtt.push(t); if (recentUtt.length > 4) recentUtt.shift();
     const wm = o.wake ? o.wake() : "all";

@@ -397,5 +397,21 @@ const ok = (m) => console.log("✓ " + m);
     RT.stop();
     ok("自动判断的模型没回 / 太慢：像命令的照做；判成不是对我说的，提示先叫「小智」");
   }
+  // 2.17 窗口：「最小化」「把微信最小化」「切到网易云」「把 PPT 放到前台」「最大化」「窗口还原」：按名字找窗口直接操作；没开着的「切到」就打开
+  {
+    let cb; const cmds = [], shows = [], opens = [];
+    const wins = [{ id: 11, title: "网易云音乐", app: "cloudmusic", min: false }, { id: 12, title: "微信", app: "WeChat", min: false }, { id: 13, title: "第三课.pptx - PowerPoint", app: "POWERPNT", min: true }];
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} },
+      driver: { input: async () => ({ sent: 1 }), windows: async () => wins, winCmd: async (id, how) => { cmds.push([id, how]); return true; }, show: async (id) => { shows.push(id); return true; }, open: async (t) => { opens.push(t); return { ok: true }; } },
+      bar: () => {}, now: () => 0, stable: 0 });
+    await RT.start({ consent: true });
+    const say = async (t) => { await cb({ text: t, final: true }); await new Promise((r) => setTimeout(r, 30)); };
+    await say("最小化"); await say("把微信最小化"); await say("切到网易云"); await say("把PPT放到前台"); await say("最大化"); await say("窗口还原"); await say("切到钉钉");
+    assert.deepEqual(cmds, [[11, "min"], [12, "min"], [11, "max"], [11, "restore"]], "最前面的 / 说了名字的窗口：" + JSON.stringify(cmds));
+    assert.deepEqual(shows, [11, 13], "切到网易云、把最小化了的 PPT 拿到前面：" + JSON.stringify(shows));
+    assert.deepEqual(opens, ["钉钉"], "没开着的：打开它");
+    RT.stop();
+    ok("窗口：最小化 / 最大化 / 还原 / 切到某个软件，按名字找窗口直接操作；没开着就打开");
+  }
   console.log("实时模式：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

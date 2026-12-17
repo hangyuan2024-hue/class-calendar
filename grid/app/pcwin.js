@@ -183,6 +183,14 @@ public static class LgPc {
     return b.Append(']').ToString();
   }
   // 把藏到托盘里的窗口叫出来（不重新开一个，免得要重新登录），再切到前面
+  // 窗口：6 最小化、3 最大化、9 还原（最大化 / 最小化的变回原来大小）
+  public static bool WinCmd(long id, int cmd) {
+    IntPtr h = new IntPtr(id); if (!IsWindow(h)) return false;
+    if (cmd != 6 && cmd != 3 && cmd != 9) return false;
+    ShowWindow(h, cmd);
+    if (cmd != 6) { keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); BringWindowToTop(h); SetForegroundWindow(h); }
+    return true;
+  }
   public static bool Show(long id) {
     IntPtr h = new IntPtr(id); if (!IsWindow(h)) return false;
     if (!IsWindowVisible(h)) ShowWindow(h, 5);
@@ -1727,6 +1735,7 @@ while ($true) {
     switch ($q.op) {
       'windows' { Reply $q.id $true ([LgPc]::Windows([bool]$q.all)) }
       'show'    { Reply $q.id $true ([string]([LgPc]::Show([long]$q.hwnd))).ToLower() }
+      'wincmd'  { Reply $q.id $true ([string]([LgPc]::WinCmd([long]$q.hwnd, [int]$q.cmd))).ToLower() }
       'focus'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Focus([long]$q.hwnd))).ToLower() } else { Reply $q.id $true ([string]([LgPc]::Focus([long]$q.hwnd))).ToLower() } }
       'place'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Place([long]$q.hwnd, [int]$q.x, [int]$q.y, [int]$q.w, [int]$q.h))).ToLower() } else { Reply $q.id $true 'false' } }
       'alive'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Alive([long]$q.hwnd, [int]$q.ms))) } else { Reply $q.id $true '1' } }
@@ -2261,6 +2270,8 @@ function create(o = {}) {
     available: () => isWin,
     windows: async (o) => { const r = await req("windows", o && o.all ? { all: 1 } : undefined); return (Array.isArray(r) ? r : r ? [r] : []); },
     show: async (id) => !!(await req("show", { hwnd: Number(id) || 0 })),
+    // 窗口最小化 / 最大化 / 还原：how = "min" | "max" | "restore"
+    winCmd: async (id, how) => { const cmd = { min: 6, max: 3, restore: 9 }[how]; if (!cmd || !(Number(id) > 0)) return false; return !!(await req("wincmd", { hwnd: Number(id), cmd })); },
     // 工作区（屏幕去掉任务栏），0～1：窗口最大化、贴半边以后应该占的地方
     workArea: async () => { try { const d = require("electron").screen.getPrimaryDisplay(), B = d.bounds, a = d.workArea; return { fx: (a.x - B.x) / B.width, fy: (a.y - B.y) / B.height, fw: a.width / B.width, fh: a.height / B.height }; } catch (e) { return null; } },
     setDash: (d) => { dash = d || null; return !!dash; }, dashOn,
