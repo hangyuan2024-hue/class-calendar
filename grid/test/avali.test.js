@@ -62,13 +62,17 @@ const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), jpg = Buffer
 
   // 做 3D 走 Tripo：要新授权；交图片网址；查进度不重交；没开通换腾讯；都没有说清楚
   {
-    const glb = Buffer.concat([Buffer.from("glTF"), Buffer.alloc(40)]), log = []; let m3 = "ok", polls = 0, tcMakeNo = false, netBad = 0;
+    const glb = Buffer.concat([Buffer.from("glTF"), Buffer.alloc(40)]), log = []; let polOk = false, badVia = []; const up = []; let m3 = "ok", polls = 0, tcMakeNo = false, netBad = 0;
     const f3 = async (u, o = {}) => {
       if (u === "https://oss.example/p.glb") return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(glb).buffer };
       if (u === "https://oss.example/p.png" || u === "https://tc.example/m.glb") return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(u.endsWith("glb") ? glb : png).buffer };
+      if (/getPolicy/.test(u)) return polOk ? J(200, { data: { policy: "P", signature: "S", upload_dir: "dashscope-instant/x", upload_host: "https://oss-up.example", oss_access_key_id: "K", x_oss_object_acl: "private", x_oss_forbid_overwrite: "true" } }) : J(400, { code: "InvalidParameter" });
+      if (u === "https://oss-up.example") { up.push(["oss", o.body.get("key"), [...o.body.keys()].pop()]); return { ok: true, status: 200 }; }
+      if (/^https:\/\/cos\.example/.test(u)) { up.push([o.method, u]); return { ok: true, status: 200 }; }
       log.push({ u, o });
       if (/3d-generation$/.test(u)) { if (m3 === "off") return J(403, { code: "AccessDenied.Unpurchased", message: "Access to model denied." }); if (m3 === "rate") return J(429, { code: "Throttling.RateQuota", message: "rate" }); return J(200, { output: { task_id: "T-1", task_status: "PENDING" } }); }
       if (netBad-- > 0) throw new Error("fetch failed");
+      { const g = log.filter((x) => /generation$/.test(x.u)).pop(), im = g && JSON.parse(g.o.body).input.image; if (badVia.some((p) => im.startsWith(p))) return J(200, { output: { task_status: "FAILED", code: "InvalidParameter", message: "input image URL is not accessible; please verify the URL is publicly reachable" } }); }
       polls++; return J(200, { output: polls < 3 ? { task_id: "T-1", task_status: "RUNNING" } : m3 === "fail" ? { task_status: "FAILED", code: "InternalError", message: "boom" } : { task_status: "SUCCEEDED", results: [{ model_url: "https://oss.example/x.glb", pbr_model_url: "https://oss.example/p.glb", rendered_image_url: "https://oss.example/p.png" }] } });
     };
     const t3 = []; const tc3 = { ok: () => true, call: async (svc, act) => { t3.push(act); if (tcMakeNo) throw Object.assign(new Error("腾讯云：资源不足"), { code: "ResourceInsufficient" }); return act.startsWith("Submit") ? { JobId: "m1" } : { Status: "DONE", ResultFile3Ds: [{ Type: "GLB", Url: "https://tc.example/m.glb" }] }; } };
@@ -77,7 +81,7 @@ const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), jpg = Buffer
     const B = { kind: "make", consent: true, image: png.toString("base64"), ali: true }; let K = mk3(), d3, j3;
     d3 = await K.start(dev, B, "https://g.example"); j3 = await w3(K, d3.id); assert.equal(j3.status, "done"); assert.equal(log.length, 0, "没有 Tripo 那条授权：不交给它");
     t3.length = 0; netBad = 2; d3 = await K.start(dev, { ...B, tripo: true }, "https://g.example");
-    const s = log[0], body = JSON.parse(s.o.body); assert.equal(s.u, "https://dashscope.aliyuncs.com/api/v1/services/aigc/video-generation/3d-generation"); assert.equal(s.o.headers["x-dashscope-async"], "enable"); assert.equal(body.model, "Tripo/Tripo-H3.1"); assert.equal(body.parameters.face_limit, 40000);
+    const s = log.find((x) => /generation$/.test(x.u)), body = JSON.parse(s.o.body); assert.equal(s.u, "https://dashscope.aliyuncs.com/api/v1/services/aigc/video-generation/3d-generation"); assert.equal(s.o.headers["x-dashscope-async"], "enable"); assert.equal(body.model, "Tripo/Tripo-H3.1"); assert.equal(body.parameters.face_limit, 40000);
     const im = /^https:\/\/g\.example\/api\/avatar\/cloud\/img\/(\w+\.png)$/.exec(body.input.image); assert.ok(im && K.image(im[1]), "图片网址打得开");
     K = mk3(); j3 = await w3(K, d3.id);   // 服务器重启过
     assert.deepEqual([j3.status, j3.files], ["done", ["raw.glb", "preview.png"]], j3.error); assert.equal(log.filter((x) => /generation$/.test(x.u)).length, 1, "断网、重启都不重交（不多花钱）"); assert.equal(t3.length, 0); assert.equal(K.image(im[1]), null, "做完网址失效");
@@ -87,6 +91,15 @@ const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), jpg = Buffer
     K = mk3(); assert.match((await go(B)).error, /还没勾带 Tripo 的新授权/); K = mk3(); assert.match((await go({ ...B, tripo: true })).error, /Unpurchased/); assert.match((await go({ ...B, tripo: true })).error, /Unpurchased/, "马上再点一次也说得清");
     assert.equal(K.info(dev, { tripo: true }).can.make, false);
     T += 11 * 60e3; assert.equal(K.info(dev, { tripo: true }).can.make, true, "开通 Tripo 后十分钟内自动能用"); m3 = "fail"; polls = 0; K = mk3(); tcMakeNo = false; t3.length = 0; log.length = 0; d3 = await K.start(dev, { ...B, tripo: true }, "https://g.example"); j3 = await w3(K, d3.id); assert.equal(j3.status, "done"); assert.equal(log.filter((x) => /generation$/.test(x.u)).length, 3); assert.ok(t3.length);
+    // 图片网址打不开：阿里临时存储 → 腾讯云存储 → 自己的网址，一条条换；走通的下次先走；临时图删掉
+    const cos = { url: (m, k) => `https://cos.example/${k}?m=${m}` }, k4 = () => AC.create({ db, dir, tc: tc3, fetchFn: f3, now: () => T, retryMs: 1000, python: "/bin/false", limits: { make: 99 }, cos, ali: { key: "sk-test", base: "https://dashscope.aliyuncs.com" } });
+    const imgs = () => log.filter((x) => /generation$/.test(x.u)).map((x) => JSON.parse(x.o.body).input.image.split("/")[0] + "//" + JSON.parse(x.o.body).input.image.split("/")[2]);
+    m3 = "ok"; polls = 0; polOk = true; badVia = []; log.length = t3.length = up.length = 0; K = k4(); j3 = await go({ ...B, tripo: true }); assert.equal(j3.status, "done"); assert.equal(imgs().length, 1); assert.match(JSON.parse(log[0].o.body).input.image, /^oss:\/\/dashscope-instant\/x\/\w+\.png$/); assert.equal(log[0].o.headers["x-dashscope-ossresourceresolve"], "enable"); assert.equal(up[0][2], "file", "file 要放最后");
+    polls = 0; badVia = ["oss://"]; log.length = up.length = 0; j3 = await go({ ...B, tripo: true }); assert.equal(j3.status, "done", j3.error); assert.deepEqual(imgs(), ["oss://dashscope-instant", "https://cos.example"]); assert.equal(t3.length, 0); assert.ok(up.some((x) => x[0] === "DELETE"), "临时图删掉");
+    polls = 0; log.length = 0; j3 = await go({ ...B, tripo: true }); assert.deepEqual(imgs(), ["https://cos.example"], "走通的下次先走");
+    polls = 0; badVia = ["oss://", "https://cos"]; log.length = 0; K = k4(); j3 = await go({ ...B, tripo: true }); assert.equal(j3.status, "done"); assert.equal(imgs()[2], "https://g.example");
+    badVia = ["oss://", "https://"]; tcMakeNo = true; log.length = 0; K = k4(); j3 = await go({ ...B, tripo: true }); assert.match(j3.error, /Tripo.*not accessible; please verify the URL is publicly reachable/); assert.equal(imgs().length, 3); tcMakeNo = false;
+    ok("Tripo 打不开图片：自动换三条路，走通的记住，临时图做完就删");
     ok("做 3D 走 Tripo：请求对、不重复花钱、没开通 / 做不出来换腾讯、都没额度说清楚");
   }
   C = mk({ tc: { ok: () => false } }); assert.ok(!C.info(dev, {}).on && C.info(dev, { ali: true }).on); mode = "ok"; d = await C.start(dev, { ...b, ali: true }, ""); assert.equal((await wait(C, d.id)).status, "done");

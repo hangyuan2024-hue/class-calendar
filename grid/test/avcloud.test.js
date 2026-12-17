@@ -79,6 +79,7 @@ const ok = (m) => console.log("✓ " + m);
   const d = await A("/api/avatar/cloud/start", { kind: "draw", consent: true, image: jpg.toString("base64") });
   assert.ok(refImg && refImg.startsWith("https://grid.example/api/avatar/cloud/img/"), refImg);
   const tok = refImg.split("/").pop();
+  const hd = await fetch(`${url}/api/avatar/cloud/img/${tok}.jpg`, { method: "HEAD" }); assert.equal(hd.status, 200); assert.equal(+hd.headers.get("content-length"), jpg.length);
   const got = await fetch(`${url}/api/avatar/cloud/img/${tok}`); assert.equal(got.status, 200); assert.ok(Buffer.from(await got.arrayBuffer()).equals(jpg), "腾讯云拿到的就是老师传的那张");
   const sub = seen.find((x) => x.act === "SubmitTextToImageJob");
   assert.ok(/Q 版 3D 公仔/.test(sub.b.Prompt) && sub.b.LogoAdd === 0 && /^TC3-HMAC-SHA256 Credential=AKIDtest\//.test(sub.auth));

@@ -87,7 +87,7 @@ function unzipFind(buf, test) {
 
 // allow(dev)：谁能用（默认只给老师：用捞捞课程表的老师账号登录的，或者捞捞的管理员）；不能用时返回原因
 const TEACHER_ONLY = "云端做形象现在只给老师用：在捞小智「捞小智的形象」里用捞捞课程表的老师账号登录";
-function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, log = () => {}, limits = {}, ali = null, retryMs = 20000, allow = (dev) => (dev && (dev.cal || dev.role === "admin") ? null : TEACHER_ONLY) }) {
+function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, log = () => {}, limits = {}, ali = null, cos = null, retryMs = 20000, allow = (dev) => (dev && (dev.cal || dev.role === "admin") ? null : TEACHER_ONLY) }) {
   db.exec("create table if not exists avcloud(id text primary key, device_id integer, kind text, tc_job text, status text, step text, error text, credits integer, raw text, token text, at integer, done_at integer)");
   try { db.exec("alter table avcloud add column taken integer"); } catch (e) {}
   try { db.exec("alter table avcloud add column opt text"); } catch (e) {}     // 交给腾讯云要的参数（排队的时候先存着）
@@ -100,7 +100,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
   const day0 = () => { const d = new Date(now()); d.setHours(0, 0, 0, 0); return d.getTime(); };
   const used = (dev, kind) => db.prepare("select count(*) n from avcloud where device_id=? and kind=? and at>=? and status!='fail'").get(dev.id, kind, day0()).n;
   const set = (id, o) => { const k = Object.keys(o); db.prepare(`update avcloud set ${k.map((x) => x + "=?").join(",")} where id=?`).run(...k.map((x) => o[x]), id); };
-  const dropInput = (id) => { for (const f of ["in.jpg", "in.png"]) fs.rmSync(path.join(jd(id), f), { force: true }); const r = row(id), o = r ? optOf(r) : {}; if (o.facts) { delete o.facts; set(id, { opt: JSON.stringify(o) }); } };   // 照片、从照片里看出来的长相，一起删
+  const dropInput = (id) => { cosDrop({ id }); for (const f of ["in.jpg", "in.png"]) fs.rmSync(path.join(jd(id), f), { force: true }); const r = row(id), o = r ? optOf(r) : {}; if (o.facts) { delete o.facts; set(id, { opt: JSON.stringify(o) }); } };   // 照片、从照片里看出来的长相，一起删
   let pyOk = null;
   async function rigReady() {
     if (pyOk !== null) return pyOk;
@@ -189,7 +189,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     return R.output || {};
   }
   const tpToTc = (r, why) => {
-    const o = optOf(row(r.id)); delete o.tripo; o.why = tpWhy = why;
+    const o = optOf(row(r.id)); cosDrop(r); delete o.tripo; delete o.via; o.why = tpWhy = why;
     if (!tcMake()) return fail(r.id, why + "；腾讯混元生3D 也没有额度");
     log(`云端做形象 ${r.id} Tripo 没做成（${why}），换混元生3D`); set(r.id, { status: "queue", tc_job: null, opt: JSON.stringify(o), tries: 0, next_at: 0, step: "换腾讯混元做" });
   };
@@ -207,14 +207,54 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     if (e.http === 400) return tpToTc(r, "Tripo 不收这张图（" + m.slice(0, 60) + "）");
     tpAgain(r, m);
   }
+  // 图片怎么给 Tripo：它只收网址，而且要它那边打得开。三条路，打不开就自动换下一条（失败的不收钱）：
+  //   oss：阿里百炼自己的临时存储（同一个账号才能用，48 小时自动删），不用从外面访问捞捞的服务器
+  //   cos：捞捞的腾讯云存储（有的话）发一个一小时的临时链接，做完就删
+  //   own：捞捞服务器自己的一次性网址
+  const VIAS = ["oss", "cos", "own"]; let goodVia = "";   // 上次哪条路走通了，下次先走它
+  const viasOf = (o) => [...new Set([goodVia, ...VIAS])].filter((v) => v && !(o.bad || []).includes(v) && !(v === "cos" && !cos) && !(v === "own" && !o.pub));
+  const cosKey = (r, src) => `avtmp/${r.token}${path.extname(src)}`;
+  const cosDrop = (r) => { const o = optOf(row(r.id)); if (cos && o.cosKey) fetchFn(cos.url("DELETE", o.cosKey, 600), { method: "DELETE", signal: AbortSignal.timeout(30000) }).catch(() => {}); };
+  async function imgUrl(r, o, via, src, model) {
+    const b = fs.readFileSync(src), type = src.endsWith(".png") ? "image/png" : "image/jpeg";
+    if (via === "own") return `${o.pub}/api/avatar/cloud/img/${r.token}${path.extname(src)}`;
+    if (via === "cos") {
+      const key = cosKey(r, src), q = await fetchFn(cos.url("PUT", key, 600), { method: "PUT", body: b, headers: { "content-type": type }, signal: AbortSignal.timeout(90000) });
+      if (!q.ok) throw new Error("传到腾讯云存储没成（" + q.status + "）");
+      o.cosKey = key; set(r.id, { opt: JSON.stringify(o) }); return cos.url("GET", key, 3600);
+    }
+    const q = await fetchFn(`${ali.base}/api/v1/uploads?action=getPolicy&model=${encodeURIComponent(model)}`, { headers: tpHead(), signal: AbortSignal.timeout(30000) });
+    let R = {}; try { R = await q.json(); } catch (e) {} const d = R.data || {};
+    if (!q.ok || !d.upload_host || !d.upload_dir) throw new Error("阿里百炼不给上传（" + (R.code || q.status) + "）");
+    const key = `${d.upload_dir}/${r.token}${path.extname(src)}`, fd = new FormData();
+    for (const [k, v] of [["OSSAccessKeyId", d.oss_access_key_id], ["Signature", d.signature], ["policy", d.policy], ["x-oss-object-acl", d.x_oss_object_acl], ["x-oss-forbid-overwrite", d.x_oss_forbid_overwrite], ["key", key], ["success_action_status", "200"]]) fd.append(k, String(v));
+    fd.append("file", new Blob([b], { type }), path.basename(key));
+    const p = await fetchFn(d.upload_host, { method: "POST", body: fd, signal: AbortSignal.timeout(90000) }); if (!p.ok) throw new Error("传到阿里百炼没成（" + p.status + "）");
+    return "oss://" + key;
+  }
+  // 是不是「图片网址打不开」这一类（不是图片本身不行）
+  const urlErr = (e) => /url|download|access|fetch|oss:|schem/i.test(String(e.message || e)) && !/DataInspection|inappropriate/i.test(String(e.code || "") + e.message) && !(e.http === 401 || e.http === 403 || e.http === 404);
+  // 这条路不通：记下来，换下一条重新交；都不通返回 false
+  function nextVia(r, e) {
+    const o = optOf(row(r.id)); if (!o.via) return false; cosDrop(r); if (goodVia === o.via) goodVia = "";
+    o.bad = [...(o.bad || []), o.via]; log(`云端做形象 ${r.id} Tripo 打不开图片（${o.via}）：${String(e.message || e).slice(0, 160)}`); delete o.via;
+    if (!viasOf(o).length) return false;
+    set(r.id, { status: "queue", tc_job: null, next_at: 0, opt: JSON.stringify(o), step: "Tripo 打不开图片，换个办法再交" }); return true;
+  }
   async function tpSubmit(r) {
     const src = inFile(r.id); if (!src) return fail(r.id, "照片不见了（服务器重启过？）：重新做一次");
-    const o = optOf(r);
+    const o = optOf(r), model = ali.tripo || "Tripo/Tripo-H3.1"; let image = "", last = null;
+    for (const via of viasOf(o)) {
+      try { image = await imgUrl(r, o, via, src, model); o.via = via; break; }
+      catch (e) { last = e; o.bad = [...(o.bad || []), via]; log(`云端做形象 ${r.id} 图片走 ${via} 没成：${String(e.message || e).slice(0, 120)}`); }
+    }
+    set(r.id, { opt: JSON.stringify(o) });
+    if (!image) return tpToTc(r, "图片送不到 Tripo 那边（" + String((last && last.message) || "没有能用的网址").slice(0, 60) + "）");
     try {
-      const R = await tpCall("/api/v1/services/aigc/video-generation/3d-generation", { method: "POST", headers: { ...tpHead(), "x-dashscope-async": "enable" }, body: JSON.stringify({ model: ali.tripo || "Tripo/Tripo-H3.1", input: { image: `${o.pub}/api/avatar/cloud/img/${r.token}${path.extname(src)}` }, parameters: { texture: true, pbr: o.pbr !== false, texture_quality: ali.tripoTex === "standard" ? "standard" : "detailed", geometry_quality: "standard", face_limit: FACES_3D } }) });
+      const R = await tpCall("/api/v1/services/aigc/video-generation/3d-generation", { method: "POST", headers: { ...tpHead(), "x-dashscope-async": "enable", ...(image.startsWith("oss://") ? { "x-dashscope-ossresourceresolve": "enable" } : {}) }, body: JSON.stringify({ model, input: { image }, parameters: { texture: true, pbr: o.pbr !== false, texture_quality: ali.tripoTex === "standard" ? "standard" : "detailed", geometry_quality: "standard", face_limit: FACES_3D } }) });
       if (!R.task_id) throw new Error("没给任务号");
       set(r.id, { tc_job: "tp:" + R.task_id, status: "run", step: "Tripo 在做 3D", next_at: now() + 10000 });
-    } catch (e) { tpErr(r, e); }
+    } catch (e) { if (!(urlErr(e) && nextVia(r, e))) tpErr(r, e); }
   }
   async function tpPoll(r) {
     if (r.next_at > now()) return; set(r.id, { next_at: now() + 12000 });
@@ -223,7 +263,8 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     catch (e) { throw Object.assign(e, { net: true }); }   // 查不到进度：任务还在做，下一轮再查，不重交（重交要再花一次钱）
     if (["PENDING", "RUNNING"].includes(R.task_status)) { if (now() - r.at > 60 * 60e3) fail(r.id, "Tripo 做了一个小时还没好：过一会儿再试"); return; }
     set(r.id, { raw: JSON.stringify({ by: "tripo", status: R.task_status, code: R.code, message: R.message }).slice(0, 4000) });
-    if (R.task_status !== "SUCCEEDED") { const e = Object.assign(new Error(R.message || R.task_status || "没做出来"), { code: R.code || "" }); return /InvalidParameter/i.test(e.code) ? tpToTc(r, "Tripo 没做出来（" + e.message.slice(0, 60) + "）") : tpErr(r, e); }
+    if (R.task_status !== "SUCCEEDED") { const e = Object.assign(new Error(R.message || R.task_status || "没做出来"), { code: R.code || "" }); if (urlErr(e) && nextVia(r, e)) return; return /InvalidParameter/i.test(e.code) ? tpToTc(r, "Tripo 没做出来（" + e.message.slice(0, 160) + "）") : tpErr(r, e); }
+    goodVia = optOf(r).via || goodVia;
     const x = [].concat(R.results || [])[0] || {}, url = x.pbr_model_url || x.model_url;
     if (!url) return tpToTc(r, "Tripo 说做好了，但没有 3D 文件");
     await got3d(r, url, x.rendered_image_url, "Tripo ");
