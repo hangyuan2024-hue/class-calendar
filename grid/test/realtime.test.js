@@ -413,5 +413,22 @@ const ok = (m) => console.log("✓ " + m);
     RT.stop();
     ok("窗口：最小化 / 最大化 / 还原 / 切到某个软件，按名字找窗口直接操作；没开着就打开");
   }
+  // 2.18 直驱不懂就问：念出问题，老师下一句话就是回答（不当指令、不去打断手上的事），带着回答接着做；说「算了」就不做了
+  {
+    let cb; const said = [], answers = [];
+    const cua = { stop: () => {}, canResume: () => false, steer: () => true, hasSkill: () => false,
+      run: async (g, x) => { const a1 = await x.askUser("有两个叫张老师的，发给哪一个？"); answers.push(a1); const a2 = await x.askUser("要用哪个账号？"); answers.push(a2); return { ok: true, say: "好了" }; } };
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async () => ({ sent: 1 }) }, cua,
+      speak: async (t) => { said.push(t); }, bar: () => {}, now: () => 0, stable: 0 });
+    await RT.start({ consent: true });
+    const p = cb({ text: "帮我在微信里给张老师发个文件", final: true });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(said.some((t) => /发给哪一个/.test(t)), "把问题念出来：" + JSON.stringify(said));
+    await cb({ text: "数学组的那个", final: true }); await new Promise((r) => setTimeout(r, 40));
+    await cb({ text: "算了", final: true }); await p; await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(answers, ["数学组的那个", null], "第一句是回答；说算了 = 不做了：" + JSON.stringify(answers));
+    RT.stop();
+    ok("直驱不懂就问：念出问题，老师下一句话就是回答，带着回答接着做；说「算了」不做了");
+  }
   console.log("实时模式：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

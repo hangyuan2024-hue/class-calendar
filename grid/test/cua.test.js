@@ -87,7 +87,7 @@ const ok = (m) => console.log("✓ " + m);
   u2 = CUA.parseTars("Thought: 打字\nAction: type(content='bilibili.com\\n')"); assert.ok(u2.act === "type" && u2.text === "bilibili.com" && u2.enter);
   u2 = CUA.parseTars("Thought: x\nAction: hotkey(key='ctrl l')"); assert.equal(u2.keys, "ctrl+l");
   u2 = CUA.parseTars("Thought: 好了\nAction: finished(content='已经打开B站')"); assert.ok(u2.act === "done" && u2.say === "已经打开B站");
-  u2 = CUA.parseTars("Thought: 需要扫码登录\nAction: call_user()"); assert.equal(u2.act, "fail");
+  u2 = CUA.parseTars("Thought: 需要扫码登录\nAction: call_user()"); assert.equal(u2.act, "ask");
   u2 = CUA.parseTars("Thought: 要发送消息了，先问老师\nAction: call_user()"); assert.equal(u2.act, "confirm");
   ok("专门模型的说法都认得：GUI-Plus 的 <tool_call>（点、打字带回车、按键、完成、先问）、UI-TARS 的 Thought/Action（点、打字、热键、完成、要人帮忙）");
 
@@ -350,6 +350,21 @@ const ok = (m) => console.log("✓ " + m);
     const flat = sent.flat();
     assert.ok(flat.some((e) => e.c === "win") && flat.some((e) => e.t === "text" && e.s === "文件管理器") && flat.some((e) => e.c === "enter"), "按 win 搜名字回车：" + JSON.stringify(flat));
     ok("打开程序：直接开太慢 / 开不了，改成按 Windows 键搜名字回车，不卡在「正在打开」");
+  }
+  // 21. 不懂就问：模型 interact 一个问题（不是发 / 删）→ 问老师，回答写进历史接着做；没地方问（对话里）→ 把问题交回去
+  {
+    let n = 0; const asked = [], qs = [];
+    const mk = (askUser) => CUA.create({ raster: R, grab: async () => R.make(800, 600, [200 - n, 200, 200]), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      input: async () => ({ sent: 1 }), keyEvents: () => [],
+      ask: async (m) => { n++; asked.push(m[1].content[0].text); return /数学组/.test(m[1].content[0].text) ? 'Action: 好\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>'
+        : 'Action: 问\n<tool_call>{"name":"computer_use","arguments":{"action":"interact","text":"有两个张老师，发给哪一个？"}}</tool_call>'; } });
+    let r = await mk().run("给张老师发文件", { askUser: async (q) => { qs.push(q); return "数学组的那个"; } });
+    assert.ok(r.ok && /哪一个/.test(qs[0]) && /老师回答：「数学组的那个」/.test(asked[asked.length - 1]), JSON.stringify(r));
+    r = await mk().run("给张老师发文件");
+    assert.ok(!r.ok && /哪一个/.test(r.ask), "对话里：把问题交回去 " + JSON.stringify(r));
+    const c = CUA.parseQwen('<tool_call>{"name":"computer_use","arguments":{"action":"interact","text":"要发送吗？"}}</tool_call>');
+    assert.equal(c.act, "confirm", "发 / 删之前那种还是「说确定」");
+    ok("不懂就问：问老师、带着回答接着做；对话里把问题交回去；发删之前照旧要确定");
   }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

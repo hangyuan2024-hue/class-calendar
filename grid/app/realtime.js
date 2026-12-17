@@ -31,8 +31,16 @@ function create(o) {
     try { o.abort && o.abort(); } catch (e) {}
     try { o.cua && o.cua.stop(); } catch (e) {}
     if (risky && risky.res) { try { risky.res(false); } catch (e) {} risky = null; caption(); }
+    if (askQ) { try { askQ.res(null); } catch (e) {} askQ = null; caption(); }
   }
   // 直驱要做收不回来的事：灵动条上问一句，老师说「确定」（8 秒内）才做
+  // 直驱不懂就问老师：念出问题，灵动条上显示，老师下一句话就是回答（不当指令）；40 秒没回答 / 说「算了」就不等了
+  let askQ = null;
+  const askUser = (q) => new Promise((res) => {
+    if (askQ) askQ.res(null);
+    askQ = { q: String(q || ""), res, at: now() }; lastTalk = now(); caption();
+    if (o.speak) o.speak(String(q || ""), true).catch(() => {});
+  });
   const askConfirm = (what) => new Promise((res) => { if (risky && risky.res) risky.res(false); risky = { say: `${what}？说「确定」`, at: now(), res, ttl: 8000 }; caption(); if (o.speak) o.speak(`要${what}吗？说确定`, true).catch(() => {}); });
   const firstSentence = (x) => { const t = String(x || "").replace(/[#*`>_\[\]]/g, "").replace(/\s+/g, " ").trim(); const m = t.match(/^.{4,80}?[。！？!?]/); return m ? m[0] : ""; };
   // 老师自己教的口令：整句话就是这个口令（前后带「请」「一下」也算）
@@ -52,7 +60,7 @@ function create(o) {
     const t = now();
     if (call && t > call.until) call = null;
     const timerSt = clock ? { left: Math.max(0, Math.ceil((clock.end - t) / 1000)), total: clock.total, rang: !!clock.rang } : null;
-    const st = { on: true, ...(mode === "student" ? { mode } : {}), ...(tch && tch.on ? { teach: tch.count() } : {}), ...(teachName ? { teachAsk: true } : {}), heard, done: hist.slice(-3), risky: risky ? risky.say : null, thinking: busyLLM, ...(busyLLM && step ? { step } : {}), ...(timerSt ? { timer: timerSt } : {}), ...(call ? { call: call.text } : {}) };
+    const st = { on: true, ...(mode === "student" ? { mode } : {}), ...(tch && tch.on ? { teach: tch.count() } : {}), ...(teachName ? { teachAsk: true } : {}), heard, done: hist.slice(-3), risky: risky ? risky.say : askQ ? "❓ " + askQ.q.slice(0, 40) : null, thinking: busyLLM, ...(busyLLM && step ? { step } : {}), ...(timerSt ? { timer: timerSt } : {}), ...(call ? { call: call.text } : {}) };
     try { o.bar && o.bar(st); } catch (e) {}
     emit({ type: "rt", ...st });
   }
@@ -348,7 +356,7 @@ function create(o) {
     busyLLM = true; handsBusy = true; step = resume ? "接着做" : "看一下屏幕"; if (!resume) lastHands = goal; handsAt = now();
     note(resume ? "→ 接着做：" + lastHands.slice(0, 24) : "→ 动手：" + goal.slice(0, 30), "llm");
     let r = null;
-    const x = { onStep: (t) => { step = String(t || "").slice(0, 24); caption(); }, confirm: askConfirm };
+    const x = { onStep: (t) => { step = String(t || "").slice(0, 24); caption(); }, confirm: askConfirm, askUser };
     try { r = resume ? await o.cua.resume(x) : await o.cua.run(goal, x); }
     catch (e) { r = { ok: false, say: String(e.message || e).slice(0, 60), noModel: !!e.noModel }; }
     finally { busyLLM = false; handsBusy = false; step = ""; handsAt = now(); lastTalk = now(); }
@@ -360,6 +368,16 @@ function create(o) {
   async function onText(m) {
     if (!on) return;
     if (mode === "student") return onStudent(m);
+    // 正在等老师回答直驱的问题：这句话就是回答（「算了 / 不用了 / 停」= 不做了）
+    if (askQ) {
+      heard = m.final ? "" : m.text; caption();
+      if (!m.final) return;
+      const t = String(m.text || "").replace(WAKE_RE, "").replace(/^[，,\s]+/, "").trim(), tt = t.replace(/[\s。，,.!！?？]/g, "");
+      if (!tt) return;
+      const x = askQ; askQ = null;
+      if (STOP_RE.test(tt) || ABORT_RE.test(tt)) { x.res(null); note("好，不做了"); caption(); return; }
+      note("💬 " + t.slice(0, 30)); x.res(t); caption(); return;
+    }
     // 看我做一遍：老师在示范，说的话都不当指令，只听「好了 / 算了」
     if (tch && tch.on) {
       heard = m.final ? "" : m.text; caption();
@@ -508,7 +526,7 @@ function create(o) {
         // 屏幕记忆：每秒看一眼，记住刚弹出来的东西
         // 计时：每秒刷新一下小精灵；到点响一下、留着「时间到」8 秒
         if (clock) { const left = Math.ceil((clock.end - now()) / 1000); if (left !== lastSec) { lastSec = left; if (left <= 0 && !clock.rang) { caption(); clock.rang = true; note("⏰ 时间到"); } else caption(); } if (left < -8) { clock = null; caption(); } }
-        if (call && now() > call.until) { call = null; caption(); } if (risky && now() - risky.at > (risky.ttl || 5000)) { if (risky.res) risky.res(false); risky = null; caption(); } }, 60);
+        if (call && now() > call.until) { call = null; caption(); } if (risky && now() - risky.at > (risky.ttl || 5000)) { if (risky.res) risky.res(false); risky = null; caption(); } if (askQ && now() - askQ.at > (o.askMs || 40000)) { const x = askQ; askQ = null; x.res(null); caption(); } }, 60);
       timer.unref && timer.unref();
       // 视频直连：先连上（说第一句话时不用再等连接）
       liveDead = ""; ring.length = 0;
@@ -524,7 +542,7 @@ function create(o) {
       try { o.cua && o.cua.stop(); } catch (e) {}
       if (busyLLM) { try { o.abort && o.abort(); } catch (e) {} }
       if (risky && risky.res) { try { risky.res(false); } catch (e) {} }
-      risky = null;
+      risky = null; if (askQ) { try { askQ.res(null); } catch (e) {} askQ = null; }
       try { live && live.close(); } catch (e) {} live = null; ring.length = 0;
       try { tch && tch.on && tch.cancel(); } catch (e) {} teachName = null;
       on = false; clearInterval(timer); timer = null; tutorHist = [];

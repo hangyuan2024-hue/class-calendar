@@ -43,7 +43,7 @@ You may call one or more functions to assist with the user query.
 
 You are provided with function signatures within <tools></tools> XML tags:
 <tools>
-{"type": "function", "function": {"name": "computer_use", "description": "Use a mouse and keyboard to interact with a computer, and take screenshots.\\n* This is an interface to a desktop GUI (Windows). You do not have access to a terminal.\\n* Some applications may take time to start or process actions, so you may need to wait and take successive screenshots to see the results of your actions.\\n* The screen's resolution is 1000x1000.\\n* Whenever you intend to move the cursor to click on an element, you should consult a screenshot to determine the coordinates of the element before moving the cursor.\\n* Make sure to click any buttons, links, icons, etc with the cursor tip in the center of the element.", "parameters": {"properties": {"action": {"description": "The action to perform. key: press keys in order then release in reverse. type: type a string of text on the keyboard. mouse_move: move the cursor. left_click / right_click / double_click / triple_click: click at coordinate. left_click_drag: drag to coordinate. scroll: scroll the mouse wheel (pixels: positive up, negative down). wait: wait some seconds. terminate: end the task and report status. answer: answer a question about the screen. interact: ask the user (use it BEFORE anything irreversible such as sending a message, deleting, paying or submitting).", "enum": ["key", "type", "mouse_move", "left_click", "left_click_drag", "right_click", "middle_click", "double_click", "triple_click", "scroll", "wait", "terminate", "answer", "interact"], "type": "string"}, "keys": {"description": "Required only by action=key.", "type": "array"}, "text": {"description": "Required only by action=type, answer and interact.", "type": "string"}, "coordinate": {"description": "(x, y) on the 1000x1000 screen.", "type": "array"}, "pixels": {"description": "Scroll amount. Positive scrolls up, negative scrolls down. Required only by action=scroll.", "type": "number"}, "time": {"description": "Seconds to wait. Required only by action=wait.", "type": "number"}, "status": {"description": "The status of the task. Required only by action=terminate.", "type": "string", "enum": ["success", "failure"]}}, "required": ["action"], "type": "object"}}}
+{"type": "function", "function": {"name": "computer_use", "description": "Use a mouse and keyboard to interact with a computer, and take screenshots.\\n* This is an interface to a desktop GUI (Windows). You do not have access to a terminal.\\n* Some applications may take time to start or process actions, so you may need to wait and take successive screenshots to see the results of your actions.\\n* The screen's resolution is 1000x1000.\\n* Whenever you intend to move the cursor to click on an element, you should consult a screenshot to determine the coordinates of the element before moving the cursor.\\n* Make sure to click any buttons, links, icons, etc with the cursor tip in the center of the element.", "parameters": {"properties": {"action": {"description": "The action to perform. key: press keys in order then release in reverse. type: type a string of text on the keyboard. mouse_move: move the cursor. left_click / right_click / double_click / triple_click: click at coordinate. left_click_drag: drag to coordinate. scroll: scroll the mouse wheel (pixels: positive up, negative down). wait: wait some seconds. terminate: end the task and report status. answer: answer a question about the screen. interact: ask the user in short Chinese (BEFORE anything irreversible such as sending a message, deleting, paying or submitting; OR when you are not sure what the user means / which one to pick / need a name, number or account; OR when the user must do something themselves such as scanning a QR code or typing a password). The user answers by voice and you continue.", "enum": ["key", "type", "mouse_move", "left_click", "left_click_drag", "right_click", "middle_click", "double_click", "triple_click", "scroll", "wait", "terminate", "answer", "interact"], "type": "string"}, "keys": {"description": "Required only by action=key.", "type": "array"}, "text": {"description": "Required only by action=type, answer and interact.", "type": "string"}, "coordinate": {"description": "(x, y) on the 1000x1000 screen.", "type": "array"}, "pixels": {"description": "Scroll amount. Positive scrolls up, negative scrolls down. Required only by action=scroll.", "type": "number"}, "time": {"description": "Seconds to wait. Required only by action=wait.", "type": "number"}, "status": {"description": "The status of the task. Required only by action=terminate.", "type": "string", "enum": ["success", "failure"]}}, "required": ["action"], "type": "object"}}}
 </tools>
 
 For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
@@ -65,6 +65,7 @@ Rules:
 - Be brief: one line for Action.
 - Do only what the user asked. When the task is done, call terminate with status success; if it cannot be done (login, QR code, password needed), terminate with failure.
 - Before sending a message, deleting, paying or submitting, use interact to ask the user first.
+- If the task is unclear or there are several possible choices (which song version, which contact, which file, which account), do not guess: use interact to ask the user a short question in Chinese, then continue with the answer. If login, a QR code or a password is needed, use interact to ask the user to do it and say 好了; do not give up.
 - If a popup, ad, login box or dark/grey overlay appears, deal with it first (click ×, 关闭, 跳过, 我知道了, or press Esc). Never click the dimmed area behind a dialog or greyed-out (disabled) items.
 - Songs or videos shown in grey, or marked 无版权 / 仅限VIP / 暂无音源, usually cannot play: pick one that can play. After it starts, check that what is playing is really what the user asked for.
 - You may output up to 3 <tool_call> blocks in one response when the later actions do not need a new screenshot (for example: left_click the search box, type the text, key enter). Never chain anything after an action that opens a new page, window or menu.
@@ -134,9 +135,10 @@ function parseQwen(text) {
   const blocks = [...t.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)].map((m) => m[1]);
   if (!blocks.length) { const m = t.match(/(\{[\s\S]*"arguments"[\s\S]*\})/); if (m) blocks.push(m[1]); }
   const acts = [];
-  for (const b of blocks.slice(0, 3)) { let j; try { j = JSON.parse(b); } catch (e) { break; } const a = qwenOne(j, think); if (!a) break; acts.push(a); if (a.act === "done" || a.act === "fail" || a.act === "confirm") break; }
+  for (const b of blocks.slice(0, 3)) { let j; try { j = JSON.parse(b); } catch (e) { break; } const a = qwenOne(j, think); if (!a) break; acts.push(a); if (a.act === "done" || a.act === "fail" || a.act === "confirm" || a.act === "ask") break; }
   if (!acts.length) return null;
-  const first = acts[0]; if (acts.length > 1 && first.act !== "done" && first.act !== "fail" && first.act !== "confirm") first.next = acts.slice(1).filter((a) => a.act !== "done" && a.act !== "fail" && a.act !== "confirm");
+  const first = acts[0], END = (a) => a.act === "done" || a.act === "fail" || a.act === "confirm" || a.act === "ask";
+  if (acts.length > 1 && !END(first)) first.next = acts.slice(1).filter((a) => !END(a));
   return first;
 }
 function qwenOne(j, think) {
@@ -156,7 +158,7 @@ function qwenOne(j, think) {
     case "wait": return { act: "wait", s: +g.time || 1, think };
     case "terminate": return g.status === "failure" ? { act: "fail", say: think || "做不了", think } : { act: "done", say: think || "好了", think };
     case "answer": return { act: "done", say: clip(g.text, 120) || think, think };
-    case "interact": return { act: "confirm", say: clip(g.text || think, 40), think };
+    case "interact": { const q = String(g.text || think || ""); return RISKY_RE.test(q) && !/哪|什么|谁|几个|多少|怎么/.test(q) ? { act: "confirm", say: clip(q, 40), think } : { act: "ask", say: clip(q, 80), think }; }
     default: return null;
   }
   }
@@ -178,7 +180,7 @@ function parseTars(text) {
     case "scroll": return { act: "scroll", dir: /up/.test(arg("direction") || "") ? "up" : "down", pt: box("start_box"), think };
     case "wait": return { act: "wait", s: 3, think };
     case "finished": return { act: "done", say: clip(arg("content") || think || "好了", 120), think };
-    case "call_user": return RISKY_RE.test(think) ? { act: "confirm", say: clip(think, 40), think } : { act: "fail", say: clip(think || "要你帮一下", 120), think };
+    case "call_user": return RISKY_RE.test(think) ? { act: "confirm", say: clip(think, 40), think } : { act: "ask", say: clip(think || "要你帮一下", 80), think, orFail: true };
     default: return null;
   }
 }
@@ -600,7 +602,10 @@ function create(o = {}) {
       else if (e.k === "m") { const t = now(); moves = moves.filter((q) => t - q < 1000); moves.push(t); if (moves.length >= 6) { me.user = true; me.stop = true; } }
     }); } catch (e) {} }
     // 总时长上限：3 分钟
-    const lateT = setTimeout(() => { me.late = true; me.stop = true; }, maxMs); if (lateT.unref) lateT.unref();
+    let lateT = null, lateLeft = maxMs, lateFrom = now();
+    const lateArm = () => { lateFrom = now(); lateT = setTimeout(() => { me.late = true; me.stop = true; }, Math.max(10, lateLeft)); if (lateT.unref) lateT.unref(); };
+    const latePause = () => { clearTimeout(lateT); lateLeft -= now() - lateFrom; };   // 等老师回答的时间不算
+    lateArm();
     let lastPt = null, spot = 0;
     const step = (t) => { try { x.onStep && x.onStep(t); } catch (e) {} };
     // 用哪个模型：调度中心给的顺序；一个用不了换下一个
@@ -688,6 +693,16 @@ function create(o = {}) {
         let tg = null; try { tg = target(a, s); } catch (e) { stuck++; hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
         // 收不回来的事先问老师：模型自己要问的；或者这一步像是在发 / 删 / 付（点的按钮上的字、模型说的打算、带回车的打字）
         const looksRisky = !okConfirm && a.act !== "confirm" && ((a.act === "click" && RISKY_RE.test(((tg && tg.label) || "") + " " + (a.think || ""))) || (a.act === "type" && a.enter && /发送|发给|发到|send/i.test(a.think || "")) || (a.act === "key" && /enter/.test(a.keys || "") && /发送|发给|发到|send/i.test(a.think || "")));
+        // 不懂就问：念出问题、等老师一句话，带着回答接着做（没地方问 = 对话里：把问题交回去）
+        if (a.act === "ask") {
+          const q = clip(a.say || a.think || "要你帮一下", 80);
+          if (!x.askUser) return { ok: false, say: `要问你一下：${q}`, ask: q, steps: i, model: used };
+          step("等你回答");
+          latePause(); const ans = await x.askUser(q); lateArm();
+          if (me.stop) return stopped();
+          if (ans == null || !String(ans).trim()) return { ok: false, say: `问了「${clip(q, 30)}」，没等到回答，先停下了`, steps: i, model: used };
+          hist.push(`你问老师「${q}」，老师回答：「${clip(String(ans), 80)}」（照这个接着做）`); goalNow = `${goalNow}（老师补充：${clip(String(ans), 60)}）`; stuck = 0; recBad = true; continue;
+        }
         if (a.act === "confirm" || looksRisky) {
           const what = clip(a.act === "confirm" ? a.say || a.think || "继续" : (tg && tg.label && RISKY_RE.test(tg.label) ? tg.label : a.think || "继续"), 30);
           step("等老师说「确定」");
@@ -761,7 +776,7 @@ function create(o = {}) {
 }
 
 // 老师这句话是不是「让电脑去做件事」（交给直驱），而不是问问题、做课件（交给大脑）
-const DO_RE = /打开|点(?:一下|开|进)?|搜(?:一下|索)?|查一下|发(?:给|到|送)|播放|放(?![映大假学心])|想听|来(?:一)?首|听(?:一首|首)|关(?:掉|闭)|进入|登录|下载|切换|切到|输入|填|复制|粘贴|保存|删(?:掉|除)|新建|设置|调(?:大|小|到)|找(?:到|一下)|去(?:网上|百度|B站|b站)|上网|拖|最小化|最大化|全屏|截图|返回|后退|刷新/;
+const DO_RE = /打开|点(?:一下|开|进)?|搜(?:一下|索)?|查一下|发(?:给|到|送|个|一个|条|一条|一下)|在(?:微信|QQ|qq|钉钉|企业微信|浏览器|网易云|酷狗)里|播放|放(?![映大假学心])|想听|来(?:一)?首|听(?:一首|首)|关(?:掉|闭)|进入|登录|下载|切换|切到|输入|填|复制|粘贴|保存|删(?:掉|除)|新建|设置|调(?:大|小|到)|找(?:到|一下)|去(?:网上|百度|B站|b站)|上网|拖|最小化|最大化|全屏|截图|返回|后退|刷新/;
 const THINK_RE = /^(?:什么|为什么|怎么|如何|是不是|有没有|谁|哪|多少|几)|(?:是什么|为什么|怎么样|吗|呢)$|做(?:一份|一个|个|份)?(?:PPT|ppt|课件|幻灯片|教案|试卷|思维导图)|生成|写(?:一篇|一段|个|一份)|出(?:几道|道|一套)题|讲(?:解|一下)|总结|翻译|润色|批改|改成|改一下|变成/;
 // 老师问的是屏幕上的东西（「这道题怎么做」「这页讲的什么」）：看一眼屏幕回答，不动手
 const LOOK_RE = /屏幕上|画面上|这一?页|这道题|这个题|这几道题|这张图|这幅图|这段话?|这句话|这个词|这个字|图上|上面写|上面的?字|这是什么|看一?下(?:这|屏幕)|帮我看看|读一下|念一下|翻译一下这|解释一下这|讲一?下这/;

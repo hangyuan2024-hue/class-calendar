@@ -3319,6 +3319,7 @@ function create(o = {}) {
               try { r = await o.direct({ goal: String(a.goal), scope: a.scope ? String(a.scope) : "", done: a.done_condition ? String(a.done_condition) : "" }, { onStep: (t) => { try { drv && drv.busy && drv.busy(String(t || "").slice(0, 30)); } catch (e) {} }, confirm }); }
               catch (e) { log("直驱出错，换老路线：" + (e.message || e)); r = null; }
               finally { try { drv && drv.idle && drv.idle(); } catch (e) {} }
+              if (r && r.ask) return { ok: false, code: "NEED_USER", failed: { code: "NEED_USER" }, forModel: `做到一半有个地方拿不准，要问老师：${r.ask}\n（直接用一句话问老师；老师回答以后，把回答写进 goal 再交一次 pc_task）` };
               if (r) {
                 const code = r.ok ? "OK" : r.stopped ? "INTERRUPTED" : /老师没说确定/.test(r.say || "") ? "DECLINED" : "FAILED";
                 return { ok: !!r.ok, code, ...(r.ok ? {} : { failed: { code } }), forModel: (r.ok ? "做成了：" : code === "INTERRUPTED" ? "老师接手了，停下了：" : code === "DECLINED" ? "老师没同意，没做：" : "没做成：") + (r.say || "") + (r.ok ? "" : "\n（这是看着整张屏幕一步步做的结果。别让老师自己动手，也别马上原样再交一次；可以把 goal 写具体一点（哪个软件、搜什么、点哪一个）再交一次，最多一次）") };
