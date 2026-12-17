@@ -6,6 +6,7 @@ const path = require("path");
 const crypto = require("crypto");
 const PPTX = require("./pptx");
 const MEDIA = require("./media");
+const BACKDROP = require("./backdrop");
 const VOICE = require("./voice");
 const SYSTTS = require("./systts");
 const DRAFT = require("./draft");
@@ -38,12 +39,19 @@ function createService(env) {
   const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { return d; } };
 
   // 老师的资料：形象（捏脸数据）、照片、参考录音、GPT-SoVITS 在哪
-  let profile = { avatar: null, photo: null, voice: null, gsvDir: null, side: "right", scale: 0.6, ...readJson(P("profile.json"), {}) };
+  let profile = { avatar: null, photo: null, voice: null, gsvDir: null, side: "auto", scale: 0.6, ...readJson(P("profile.json"), {}) };
   const saveProfile = () => fs.writeFileSync(P("profile.json"), JSON.stringify(profile, null, 2));
   // 捞捞模型仓库（core/modelstore.js）：大模型文件和别的捞捞软件共用一份；声音组件、3D 引擎、AI 引擎别的软件装过就直接用
   const STORE = env.store || (env.sharedStore ? require("./modelstore").create({ app: "捞捞PPT助手" }) : null);
   const voice = VOICE.create({ onState: (s) => send("voice", s) });
   let doc = null;   // 打开的 PPT：{ file, info }
+  // 换了一份 PPT：上一份的录音、视频、形象图片都清掉（它们按「第几页」存，不清的话新 PPT 的第 1 页会用上旧 PPT 第 1 页的录音）
+  const newDoc = (f, info) => {
+    const k = P("cache", "doc.json"), st = (() => { try { return fs.statSync(f).size; } catch (e) { return 0; } })(), old = readJson(k, {});
+    if (old.file && old.file !== f) { try { for (const n of fs.readdirSync(P("cache"))) if (/^(rec|vid|seg|still)-/.test(n)) fs.rmSync(P("cache", n), { force: true, recursive: true }); } catch (e) {} }
+    try { fs.mkdirSync(P("cache"), { recursive: true }); fs.writeFileSync(k, JSON.stringify({ file: f, size: st })); } catch (e) {}
+    doc = { file: f, info };
+  };
   // AI 3D 形象：工坊的文件都放在 用户目录/ai3d 下面（立绘候选 cands/、生成的模型 gen/、绑好骨骼的 out/）
   const ai = AI3D.create(env.ai3dOpt || {});
   const A3 = () => (profile.ai3d = profile.ai3d || {});
@@ -622,7 +630,7 @@ function createService(env) {
     aiavOpenPage(k) { if (ENGINE.PAGES[k]) env.openExternal(ENGINE.PAGES[k]); return true; },
     // ---------- 我的形象 ----------
     saveAvatar(spec) { if (!spec || typeof spec !== "object" || JSON.stringify(spec).length > 6000) throw new Error("形象数据不对"); profile.avatar = spec; saveProfile(); return true; },
-    saveLayout(o) { if (o && (o.side === "left" || o.side === "right")) profile.side = o.side; if (o && +o.scale >= 0.25 && +o.scale <= 0.8) profile.scale = +o.scale; saveProfile(); return true; },
+    saveLayout(o) { if (o && ["left", "right", "auto"].includes(o.side)) profile.side = o.side; if (o && +o.scale >= 0.25 && +o.scale <= 0.9) profile.scale = +o.scale; saveProfile(); return true; },
     // 照片做的脸（界面里做好的 1024×1024 png）和标的三个点
     saveFace(png, marks) {
       const b = Buffer.from(png || []);
@@ -754,7 +762,7 @@ function createService(env) {
     async openPpt() {
       const f = await env.pickFile(["pptx"], "打开一个 PPT（.pptx）", "PowerPoint"); if (!f) return null;
       const info = await PPTX.read(fs.readFileSync(f));
-      doc = { file: f, info };
+      newDoc(f, info);
       edit = null; agent.reset();   // 换了一份 PPT：AI 助手从头来
       return { file: f, info };
     },
@@ -764,9 +772,25 @@ function createService(env) {
       if (!/\.pptx$/i.test(f) || !fs.existsSync(f)) throw new Error("只能打开 .pptx 文件");
       if (fs.statSync(f).size > 300 * 1024 * 1024) throw new Error("PPT 太大了（超过 300M）");
       const info = await PPTX.read(fs.readFileSync(f));
-      doc = { file: f, info };
+      newDoc(f, info);
       edit = null; agent.reset();
       return { file: f, info };
+    },
+    // 形象站的那一块，页面上原来是什么样（背景 + 压在下面的图、色块）：界面先照着画一遍再画人，放进 PPT 就没有方框
+    //   kind："n" 讲解（站页面角上）、"q" 回答页。side 是这一页站哪边（auto：挡字少的那边），cover 挡住了多少（0～1）
+    async backdrop(no, kind) {
+      if (!doc) throw new Error("先打开一个 PPT");
+      if (!doc.bd) { const d = await PPTX.open(fs.readFileSync(doc.file)); doc.bd = { d, B: BACKDROP.create(d, PPTX) }; }
+      const { d, B } = doc.bd, s = d.slides.find((x) => x.no === no); if (!s) throw new Error("没有这一页");
+      if (kind === "q") return { side: "right", cover: 0, ...(await B.at({ layoutPart: s.layout ? PPTX.resolve(s.part, s.layout) : null }, BACKDROP.answerRect(d.size))) };
+      const pk = await B.pickSide(s, profile.scale), side = profile.side === "left" || profile.side === "right" ? profile.side : pk.side;
+      return { side, cover: side === "left" ? pk.left : pk.right, ...(await B.at(s, BACKDROP.avatarRect(d.size, side, profile.scale))) };
+    },
+    // 形象图片（透明底 PNG，不说话的那种）
+    putStill(key, bytes, w, h) {
+      if (!keyOk(key)) throw new Error("编号不对");
+      const b = Buffer.from(bytes || []); if (b.length < 100 || b.toString("ascii", 1, 4) !== "PNG" || !(w > 0 && h > 0)) throw new Error("形象图片不对");
+      fs.writeFileSync(P("cache", `still-${key}.png`), b); fs.writeFileSync(P("cache", `still-${key}.json`), JSON.stringify({ w, h })); return true;
     },
     // 这一段的声音由捞小智念好送过来（用捞小智现在选的声音：老师的声音、训练的声音、轻量版…）
     segFromWav(key, bytes) {
@@ -778,7 +802,7 @@ function createService(env) {
       fs.mkdirSync(path.dirname(wav), { recursive: true });
       fs.writeFileSync(wav, b);
       const w = MEDIA.readWav(b);
-      const r = { key, src: "xz", wav, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipLevels(w.samples, w.rate, 25) };
+      const r = { key, src: "xz", wav, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipLevels(w.samples, w.rate, 25), rounds: MEDIA.lipRounds(w.samples, w.rate, 25) };
       fs.writeFileSync(P("cache", `seg-${key}.json`), JSON.stringify({ wav, ms: r.ms }));
       return r;
     },
@@ -816,7 +840,7 @@ function createService(env) {
         }
       }
       const w = MEDIA.readWav(fs.readFileSync(wav));
-      const r = { key, src, wav, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipLevels(w.samples, w.rate, 25) };
+      const r = { key, src, wav, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipLevels(w.samples, w.rate, 25), rounds: MEDIA.lipRounds(w.samples, w.rate, 25) };
       fs.writeFileSync(P("cache", `seg-${key}.json`), JSON.stringify({ wav, ms: r.ms }));
       return r;
     },
@@ -872,7 +896,8 @@ function createService(env) {
         if (!fs.existsSync(v) || !fs.existsSync(p)) throw new Error("视频还没生成：" + key);
         return { video: fs.readFileSync(v), poster: fs.readFileSync(p), ms: s ? s.ms + 600 : 10000 };
       };
-      const items = (plan || []).map((it) => ({ no: it.no, narration: it.narration ? segOf(it.narration) : null, qa: (it.qa || []).filter((q) => q.key).map((q) => ({ q: q.q, a: q.a, ...segOf(q.key) })) }));
+      const stillOf = (key) => { const p = P("cache", `still-${key}.png`); if (!keyOk(key) || !fs.existsSync(p)) throw new Error("形象图片还没画好：" + key); return { png: fs.readFileSync(p), ...readJson(P("cache", `still-${key}.json`), { w: 9, h: 16 }) }; };
+      const items = (plan || []).map((it) => ({ no: it.no, side: it.side, still: it.still ? stillOf(it.still) : null, narration: it.narration ? segOf(it.narration) : null, qa: (it.qa || []).filter((q) => q.key).map((q) => ({ q: q.q, a: q.a, ...segOf(q.key) })) }));
       const { buf, report } = await PPTX.write(fs.readFileSync(doc.file), items, { side: profile.side, scale: profile.scale });
       const base = path.basename(doc.file, path.extname(doc.file)).replace(/（捞捞助手）$/, "");
       let dir = path.dirname(doc.file), out = path.join(dir, `${base}（捞捞助手）.pptx`);

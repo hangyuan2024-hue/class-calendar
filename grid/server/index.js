@@ -180,6 +180,8 @@ function create(opt = {}) {
   const calPath = (p) => p.startsWith("/api/avatar/cloud/") || p.startsWith("/api/cal/");
   const avcloud = require("./avatarcloud").create({ db: core.db, dir: dataDir,
     ...(env.GRID_AV_TEACHER_ONLY === "0" ? { allow: () => null } : {}), tc: opt.tencent || require("./tencent").create(), fetchFn: opt.avFetch || fetch,
+    // 画立绘用的阿里千问：和快模型同一个百炼密钥；LAOLAO_IMAGE_MODEL 换型号，写 off 就不用阿里画
+    ali: String(env.LAOLAO_DASHSCOPE_KEY || "").trim() && env.LAOLAO_IMAGE_MODEL !== "off" ? { key: String(env.LAOLAO_DASHSCOPE_KEY).trim(), model: env.LAOLAO_IMAGE_MODEL || "", base: (() => { try { return new URL(env.LAOLAO_DASHSCOPE_BASE || "").origin; } catch (e) { return "https://dashscope.aliyuncs.com"; } })() } : null,
     python: env.GRID_PYTHON || "python3", ...(+env.GRID_AV_RETRY_MS > 0 ? { retryMs: +env.GRID_AV_RETRY_MS } : {}), lao3d: path.resolve(__dirname, "..", "..", "pptassist", "ai3d"), log: (m) => console.log(m) });
   if (!opt.noTick) { const t = setInterval(() => { try { avcloud.sweep(); } catch (e) {} }, 30 * 60e3); t.unref && t.unref(); }
   // 云端做形象：服务器自己隔一会儿查一次腾讯云、取结果、绑骨骼——老师把捞小智关了也照样做完，下次打开再取
@@ -194,7 +196,7 @@ function create(opt = {}) {
     "POST /api/avatar/list": (req, b, dev) => ({ items: avatars.list(dev) }),
     "POST /api/avatar/get": (req, b, dev) => avatars.get(dev, b),
     "POST /api/avatar/unshare": (req, b, dev) => avatars.unshare(dev, b),
-    "POST /api/avatar/cloud/info": (req, b, dev) => avcloud.info(dev),
+    "POST /api/avatar/cloud/info": (req, b, dev) => avcloud.info(dev, b || {}),
     "POST /api/avatar/cloud/start": (req, b, dev) => avcloud.start(dev, b, pubOf(req)),
     "POST /api/avatar/cloud/job": (req, b, dev) => avcloud.job(dev, b),
     "POST /api/avatar/cloud/pending": (req, b, dev) => avcloud.pending(dev),

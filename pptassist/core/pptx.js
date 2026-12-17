@@ -5,6 +5,7 @@
 //   原文件不动，写出一个新文件。
 "use strict";
 const JSZip = require("jszip");
+const { avatarRect, answerRect } = require("./backdrop");
 
 const NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const REL = {
@@ -91,7 +92,7 @@ async function open(buf) {
     const sh = shapes(xml);
     const title = (sh.find((x) => x.ph === "title" || x.ph === "ctrTitle") || {}).text || [];
     const texts = sh.filter((x) => x.ph !== "title" && x.ph !== "ctrTitle" && x.ph !== "sldNum" && x.ph !== "dt" && x.ph !== "ftr").flatMap((x) => x.text);
-    const laolao = /name="捞捞讲解"|name="捞捞问答/.test(xml);
+    const laolao = /name="捞捞讲解"|name="捞捞形象"|name="捞捞问答/.test(xml);
     slides.push({ no: i + 1, part, sldId: s.id, rid: s.rid, title: title.join(" ") || "", texts, hidden: /<p:sld\b[^>]*\sshow="0"/.test(xml), bg: bg || "#ffffff", layout: lay ? lay.target : null, laolao });
   }
   return { zip, size, slides, pres, presRels };
@@ -108,8 +109,13 @@ function maxCtnId(xml) { let n = 0; for (const m of String(xml).matchAll(/<p:cTn
 const box = (x, y, cx, cy) => `<a:xfrm><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.round(cx)}" cy="${Math.round(cy)}"/></a:xfrm>`;
 
 function picXml(id, name, rVid, rMedia, rImg, x, y, cx, cy) {
-  return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${esc(name)}"><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>` +
+  return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${esc(name)}" descr="老师的 Q版形象讲解视频（AI生成）"><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>` +
     `<p:nvPr><a:videoFile r:link="${rVid}"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="${rMedia}"/></p:ext></p:extLst></p:nvPr></p:nvPicPr>` +
+    `<p:blipFill><a:blip r:embed="${rImg}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${box(x, y, cx, cy)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+}
+// 形象图片（透明底的 PNG，不说话）
+function stillXml(id, name, descr, rImg, x, y, cx, cy) {
+  return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${esc(name)}" descr="${esc(descr)}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
     `<p:blipFill><a:blip r:embed="${rImg}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${box(x, y, cx, cy)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
 }
 function textRun(t, { sz = 1400, color = "1E2A4A", bold = false } = {}) {
@@ -177,10 +183,7 @@ async function write(buf, plan, opt = {}) {
   let maxSld = 255; for (const m of pres.matchAll(/<p:sldId\b[^>]*\sid="(\d+)"/g)) maxSld = Math.max(maxSld, +m[1]);
   let slideN = 0; for (const f of taken) { const m = /^ppt\/slides\/slide(\d+)\.xml$/.exec(f); if (m) slideN = Math.max(slideN, +m[1]); }
   const W = size.cx, H = size.cy;
-  const AR = 432 / 768;   // 视频是竖的 9:16（真人比例的形象）
-  const avH = H * (opt.scale || 0.6), avW = avH * AR, margin = W * 0.012;
-  const side = opt.side === "left" ? "left" : "right";
-  const avX = side === "right" ? W - avW - margin : margin, avY = H - avH;
+  const margin = W * 0.012;
   const report = [];
 
   // 视频的三条关系（视频、媒体、封面图）
@@ -195,6 +198,9 @@ async function write(buf, plan, opt = {}) {
   for (const item of plan) {
     const s = d.slides.find((x) => x.no === item.no);
     if (!s) throw new Error(`没有第 ${item.no} 页`);
+    // 站哪边：这一页自己挑的优先（哪边挡字少站哪边），没有就按设置
+    const side = (item.side || opt.side) === "left" ? "left" : "right", r0 = avatarRect(size, side, opt.scale);
+    const avX = r0.x * W, avY = r0.y * H, avW = r0.w * W, avH = r0.h * H;
     let xml = await zip.file(s.part).async("string");
     const rp = relsPath(s.part);
     const rels = parseRels(zip.file(rp) ? await zip.file(rp).async("string") : "");
@@ -208,6 +214,12 @@ async function write(buf, plan, opt = {}) {
       add += picXml(spid, "捞捞讲解", r.vid, r.media, r.img, avX, avY, avW, avH);
       const a = addAutoplay(xml, spid, item.narration.ms || 10000); xml = a.xml; rec.narration = true; rec.auto = a.auto;
     }
+    if (item.still && item.still.png) {
+      const it = addMedia(item.still.png, "png"), im = rid(); rels.push({ id: im, type: REL.image, target: it });
+      // 图片按人裁过：高度不变、贴着页面底边，靠着那一边
+      const h = avH, w = Math.min(W * 0.6, h * (item.still.w / item.still.h)), x = side === "right" ? W - w - margin : margin;
+      add += stillXml(++id, "捞捞形象", "老师的 Q版形象（AI生成）", im, x, H - h, w, h); rec.still = true;
+    }
     // 问题按钮：竖着排在形象旁边（从下往上）
     const qa = (item.qa || []).filter((q) => q && q.q && q.video);
     const bw = W * 0.26, bh = H * 0.07, gap = H * 0.022;
@@ -220,7 +232,7 @@ async function write(buf, plan, opt = {}) {
       const arels = []; const arid = nextRid(arels);
       if (s.layout) arels.push({ id: arid(), type: REL.layout, target: s.layout });
       const vr = videoRels(arels, arid, q);
-      const vh = H * 0.86, vw = vh * AR, vx = W - vw - W * 0.06, vy = H - vh - H * 0.04;
+      const ar = answerRect(size), vh = ar.h * H, vw = ar.w * W, vx = ar.x * W, vy = ar.y * H;
       const body =
         textBoxXml(2, "捞捞问题", ["问：" + q.q], W * 0.05, H * 0.07, W * 0.6, H * 0.16, { sz: 2600, color: "0E7490", bold: true }) +
         textBoxXml(3, "捞捞回答", String(q.a || "").split(/\n+/).filter(Boolean), W * 0.05, H * 0.26, W * 0.55, H * 0.5, { sz: 1800, color: "33415C", fill: "F4FBFF" }) +

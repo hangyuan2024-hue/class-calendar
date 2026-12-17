@@ -59,7 +59,27 @@ function lipLevels(samples, rate, fps = 25) {
   return out;
 }
 
+// 嘴形：这一帧是圆嘴（u、o：+1）、扁嘴（i、e：-1）还是中间（a）。看三段频率谁响（Goertzel，只算十来个频率，很快）
+function lipRounds(samples, rate, fps = 25) {
+  const hop = rate / fps, n = Math.ceil(samples.length / hop), N = Math.min(1024, Math.max(256, Math.round(rate * 0.03))), out = new Array(n).fill(0);
+  const pow = (a, hz) => { const c = 2 * Math.cos((2 * Math.PI * hz) / rate); let p = 0, q = 0; for (let i = 0; i < N; i++) { const s = (samples[a + i] || 0) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1))) + c * p - q; q = p; p = s; } return p * p + q * q - c * p * q; };
+  const band = (a, L) => L.reduce((s, h) => s + pow(a, h), 0) / L.length;
+  let v = 0;
+  for (let f = 0; f < n; f++) {
+    const a = Math.max(0, Math.floor((f + 0.5) * hop - N / 2)), lo = band(a, [280, 360, 450, 560]), mi = band(a, [900, 1080, 1260, 1440]), hi = band(a, [1950, 2200, 2450, 2700]);
+    let r = 0; if (lo + mi + hi > 1e-4) r = hi > mi * 1.3 ? -Math.min(1, Math.log10(hi / (mi + 1e-9))) : Math.max(0, Math.min(1, (Math.log10(lo / (mi + hi + 1e-9)) - 0.7) / 0.9));
+    v += (r - v) * 0.55; out[f] = Math.round(v * 100) / 100;
+  }
+  return out;
+}
+
 // ---------- ffmpeg ----------
+// 颜色：画面是 JPEG / PNG（全范围），出片按高清视频的标准（BT.709、有限范围）换算并写明——不写的话播放器按自己的猜，
+//   形象后面的底色就和 PPT 页面差一点点，看得出一个框
+const SF = "flags=accurate_rnd+full_chroma_int+full_chroma_inp";
+const TO_RGB = `scale=in_color_matrix=bt601:in_range=full:out_range=full:${SF},format=gbrp`;
+const COLOR = `scale=out_color_matrix=bt709:out_range=limited:${SF},format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709`;
+const COLOR_TAGS = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"];
 function run(args, { input } = {}) {
   return new Promise((resolve, reject) => {
     // 没有要从标准输入送的东西：-nostdin，免得 ffmpeg 等键盘输入
@@ -138,10 +158,12 @@ function frameEncoder(out, { fps = 25, wav, codec = "png", label = LABEL, meta =
       if (!n) { clean(); throw new Error("一帧画面都没有"); }
       const args = ["-framerate", String(fps), "-i", path.join(dir, `f%06d.${ext}`)];
       if (wav) args.push("-i", wav);
-      if (label) args.push("-i", label, "-filter_complex", `[0:v][${wav ? 2 : 1}:v]overlay=24:24:format=auto[v]`, "-map", "[v]", ...(wav ? ["-map", "1:a"] : []));
-      args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", ...metaArgs(meta));
-      if (wav) args.push("-c:a", "aac", "-b:a", "128k", "-af", "apad");
-      args.push("-shortest", out);
+      if (label) args.push("-i", label);
+      args.push("-filter_complex", label ? `[0:v]${TO_RGB}[a];[a][${wav ? 2 : 1}:v]overlay=24:24:format=gbrp,${COLOR}[v]` : `[0:v]${TO_RGB},${COLOR}[v]`, "-map", "[v]", ...(wav ? ["-map", "1:a"] : []));
+      args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", ...COLOR_TAGS, ...metaArgs(meta));
+      if (wav) args.push("-c:a", "aac", "-b:a", "160k", "-af", "apad");
+      // 长度写死成画面的长度：只靠 -shortest 的话，补的静音会多出好几秒，放映时形象讲完还要愣着
+      args.push("-t", (n / fps).toFixed(3), out);
       try { await run(args); } catch (e) { throw new Error("合成视频出错：" + String(e.message || e).split("\n").pop()); } finally { clean(); }
       return { out, frames: n };
     },
@@ -159,7 +181,7 @@ async function finalize(video, wav, out, { label = LABEL, meta = null, size = nu
   await run(["-i", video, "-i", wav, ...f, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", ...metaArgs(meta), out]);
 }
 // 视频的第一帧存成 png（PPT 里视频没开始放时显示的封面，也带着标识）
-const poster = (video, out) => run(["-i", video, "-frames:v", "1", out]);
+const poster = (video, out) => run(["-i", video, "-frames:v", "1", "-vf", `scale=${SF},format=rgb24`, out]);
 // 图片转成 png（jpg、webp 的形象图）
 const toPng = (src, out) => run(["-i", src, "-frames:v", "1", out]);
 
@@ -200,4 +222,4 @@ function makeTemplate(src, t0, t1, out, { cx = 0.5, cy = 0.45, w = 0.6 } = {}) {
   return run(["-ss", String(t0), "-to", String(t1), "-i", src, "-an", "-vf", `${crop},scale=720:1280,fps=25`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", out]);
 }
 
-module.exports = { ffmpegPath, readWav, writeWav, lipLevels, toWav, encoder, frameEncoder, run, LABEL, aigc, finalize, poster, toPng, probe, extractVideo, frameAt, cutWav, makeTemplate };
+module.exports = { ffmpegPath, readWav, writeWav, lipLevels, lipRounds, toWav, encoder, frameEncoder, run, LABEL, aigc, finalize, poster, toPng, probe, extractVideo, frameAt, cutWav, makeTemplate };

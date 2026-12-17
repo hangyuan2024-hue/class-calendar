@@ -426,10 +426,10 @@
   // 镶边、盘扣的颜色：深色衣服配金色，浅色配朱红，红衣服配金色
   const trimOf = (hex) => { const l = labOf(hex); return l[0] < 55 || (l[1] > 30 && l[0] < 70) ? 0xd8b06a : 0xc63a2f; };
   // 手办的皮肤：保留色相（老师本来的肤色），往瓷白的方向靠一点、更干净
-  const figSkin = (hex) => { const r = ((hex >> 16) & 255) / 255, g = ((hex >> 8) & 255) / 255, b = (hex & 255) / 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; let h = 0, s = 0; if (mx !== mn) { const d = mx - mn; s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn); h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h /= 6; } return { h: clamp(h, 0.02, 0.1), s: clamp(s, 0.35, 0.62), l: clamp(lerp(l, 0.8, 0.4), 0.5, 0.87) }; };
+  const figSkin = (hex) => { const r = ((hex >> 16) & 255) / 255, g = ((hex >> 8) & 255) / 255, b = (hex & 255) / 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; let h = 0, s = 0; if (mx !== mn) { const d = mx - mn; s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn); h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h /= 6; } return { h: clamp(h, 0.02, 0.1), s: clamp(s * 1.12, 0.5, 0.78), l: clamp(lerp(l, 0.8, 0.4), 0.5, 0.855) }; };
   // 头发：太黑的头发在灯下看不出形状，提一点点亮、带一点暖
   // 浅色、棕色的头发（照片里常常发灰）：颜色饱和一点、亮一点，金发就是金色
-  const figHair = (hex) => { const r = (hex >> 16) & 255, g = (hex >> 8) & 255, b = hex & 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 510; if (l < 0.13) return mixHex(hex, 0x3a2a24, 0.55); if (l < 0.22) return hex; const m = (r + g + b) / 3, k = 1.45, f = (c) => clamp(Math.round(m + (c - m) * k + (l > 0.35 ? 18 : 6)), 0, 255); return (f(r) << 16) | (f(g) << 8) | f(b); };
+  const figHair = (hex) => { const r = (hex >> 16) & 255, g = (hex >> 8) & 255, b = hex & 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 510; if (l < 0.13) return mixHex(hex, 0x4a3730, 0.6); if (l < 0.22) return hex; const m = (r + g + b) / 3, k = 1.45, f = (c) => clamp(Math.round(m + (c - m) * k + (l > 0.35 ? 18 : 6)), 0, 255); return (f(r) << 16) | (f(g) << 8) | f(b); };
 
   // ---------- 捏头和头发（距离场），做好的网格按发型存起来，换颜色不用重算 ----------
   const SHAPES = new Map();
@@ -605,12 +605,13 @@
     const mw = F ? clamp(0.03 * (F.mw / 0.12), 0.026, 0.036) : 0.03, my = FIG.mouthY, mx = look[0] * 0.002 + think * 0.006;
     const curve = 0.006 + (F ? clamp(F.smile, 0, 0.2) * 0.02 : 0.003) - think * 0.006;
     const grin = F && F.open > 0.012 ? 1 - talk : 0;   // 照片里是露齿笑的老师：平时就是张嘴笑
-    const opn = clamp(talk * 0.022 + happy * 0.008 + grin * 0.008, 0, 0.026), lip = "#8a3a34";
+    const round = clamp(st.round || 0, -1, 1) * clamp(talk * 3, 0, 1);
+    const opn = clamp(talk * 0.022 * (1 - 0.25 * Math.max(0, -round)) + happy * 0.008 + grin * 0.008, 0, 0.026), lip = "#8a3a34";
     if (opn < 0.003) {
       ctx.strokeStyle = lip; ctx.lineWidth = Lw(0.0042);
       ctx.beginPath(); ctx.moveTo(X(mx - mw / 2), Y(my + curve * 0.4)); ctx.quadraticCurveTo(X(mx), Y(my - curve), X(mx + mw / 2), Y(my + curve * 0.4)); ctx.stroke();
     } else {
-      const w2 = mw * (0.85 + 0.25 * Math.max(happy, grin * 0.8)), top = my + 0.004, bot = my - opn * 1.6;
+      const w2 = mw * (0.85 + 0.25 * Math.max(happy, grin * 0.8)) * (round > 0 ? 1 - 0.42 * round : 1 - 0.22 * round), top = my + 0.004, bot = my - opn * 1.6;
       const mouth = () => { ctx.beginPath(); ctx.moveTo(X(mx - w2 / 2), Y(top)); ctx.quadraticCurveTo(X(mx), Y(top - 0.004 * (1 - happy)), X(mx + w2 / 2), Y(top)); ctx.bezierCurveTo(X(mx + w2 / 2), Y(bot), X(mx - w2 / 2), Y(bot), X(mx - w2 / 2), Y(top)); ctx.closePath(); };
       mouth(); ctx.fillStyle = "#7a2630"; ctx.fill();
       ctx.save(); mouth(); ctx.clip(); ctx.fillStyle = "#ee8a92"; ctx.beginPath(); ctx.ellipse(X(mx), Y(bot + opn * 0.3), Lw(w2 * 0.34), Lw(Math.max(0.003, opn * 0.5)), 0, 0, Math.PI * 2); ctx.fill();
@@ -641,9 +642,9 @@
     const skinHSL = figSkin(P.skin), skinCol = new T.Color().setHSL(skinHSL.h, skinHSL.s, skinHSL.l).getHex();
     const hairCol = figHair(P.hair);
     // 皮肤：哑光的软胶，边上一点暖暖的透光
-    const skinM = physM(skinCol, { roughness: 0.6, sheen: 0.5, sheenRoughness: 0.45, sheenColor: C(0xffc2a8), emissive: C(skinCol).multiplyScalar(0.06) });
+    const skinM = physM(skinCol, { roughness: 0.6, sheen: 0.5, sheenRoughness: 0.45, sheenColor: C(0xffc2a8), emissive: C(skinCol).multiplyScalar(0.07) });
     // 头发：半哑光，一束束的边上有柔柔的光
-    const hairM = physM(hairCol, { roughness: 0.55, clearcoat: 0.15, clearcoatRoughness: 0.55, sheen: 0.4, sheenRoughness: 0.35, sheenColor: C(mixHex(hairCol, 0xa8b0c8, 0.55)) }); hairM.userData.envK = 0.5;
+    const hairM = physM(hairCol, { roughness: 0.46, clearcoat: 0.35, clearcoatRoughness: 0.42, sheen: 0.6, sheenRoughness: 0.4, sheenColor: C(mixHex(hairCol, 0xa8b0c8, 0.55)) }); hairM.userData.envK = 0.5;
     const trimM = physM(trim, { roughness: 0.35, metalness: trim === 0xd8b06a ? 0.55 : 0.05, clearcoat: 0.4 });
     // 上衣：画一张贴图——底色、下摆一圈祥云、前襟中间一道镶边
     const jacketTex = (() => {
@@ -698,7 +699,7 @@
       // 马面裙：一圈褶子，下摆一道织金的襕边
       const sk = lathe([[0.001, -0.25 * LS / 0.6], [0.23, -0.25 * LS / 0.6], [0.222, -0.19 * LS / 0.6], [0.19, -0.05], [0.165, 0.05], [0.001, 0.07]], pantsM, hips, 0.84, 144);
       const pos = sk.geometry.attributes.position;
-      for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i), y = pos.getY(i), r = Math.hypot(x, z); if (r < 1e-4) continue; const a = Math.atan2(x, z), k = 1 + 0.03 * Math.max(0, -y / 0.25) * Math.abs(Math.sin(a * 18)); pos.setXYZ(i, x * k, y, z * k); }
+      for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i), y = pos.getY(i), r = Math.hypot(x, z); if (r < 1e-4) continue; const a = Math.atan2(x, z), k = (1 + 0.03 * Math.max(0, -y / 0.25) * Math.abs(Math.sin(a * 18))) * (MOD ? 1 + 0.09 * Math.exp(-Math.pow((y + 0.055) / 0.05, 2)) : 1); pos.setXYZ(i, x * k, y, z * k); }
       pos.needsUpdate = true; sk.geometry.computeVertexNormals();
       if (!MOD) { const band = lathe([[0.226, -0.215 * LS / 0.6], [0.229, -0.2 * LS / 0.6], [0.225, -0.18 * LS / 0.6]], goldM, hips, 0.845, 144); band.castShadow = false; }
     }
@@ -709,6 +710,7 @@
       lathe(sy(skirt ? [[0.001, 0.01], [0.046, 0.0], [0.044, -0.09], [0.04, -0.17], [0.038, -0.3], [0.001, -0.31]] : [[0.001, 0.012], [0.07, 0.0], [0.072, -0.08], [0.076, -0.2], [0.079, -0.3], [0.074, -0.322], [0.001, -0.323]], LS), legM, hip, 0.95, 40, 48);
       const knee = grp(hip, 0, -0.17 * LS, 0);
       const ankle = grp(knee, 0, -0.16 * LS, 0);
+      if (!skirt) lathe([[0.001, 0.05], [0.05, 0.05], [0.05, -0.05], [0.001, -0.055]], soleM, ankle, 0.95, 28);
       // 布鞋：黑色的鞋面、圆头，白色的千层底
       lathe([[0.058, -0.075], [0.062, -0.05], [0.06, -0.03], [0.05, -0.025]], shoeM, ankle, 1.0, 32);
       const toe = mesh(G.ball, shoeM, ankle); toe.scale.set(0.066, 0.042, 0.1); toe.position.set(0, -0.08, 0.034);
@@ -741,7 +743,7 @@
       lathe(sy([[0.001, 0.02], [0.05, 0.012], [0.058, -0.02], [0.06, -0.09], [0.06, -0.15], [0.05, -0.175], [0.001, -0.18]], AS), sleeveM, sh, 1, 40);
       const el = grp(sh, 0, -0.155 * AS, 0);
       mesh(G.ball, sleeveM, el).scale.setScalar(0.058);
-      lathe(sy([[0.001, 0.02], [0.056, 0.012], [0.06, -0.02], [0.064, -0.08], [0.068, -0.118], [0.066, -0.126], [0.001, -0.128]], AS), sleeveM, el, 1, 40);
+      lathe(sy(MOD ? [[0.001, 0.02], [0.056, 0.012], [0.059, -0.02], [0.057, -0.075], [0.052, -0.112], [0.051, -0.134], [0.044, -0.144], [0.034, -0.14], [0.001, -0.134]] : [[0.001, 0.02], [0.056, 0.012], [0.06, -0.02], [0.064, -0.08], [0.068, -0.118], [0.066, -0.126], [0.001, -0.128]], AS), sleeveM, el, 1, 40);
       if (!MOD) lathe([[0.062, -0.112 * AS], [0.07, -0.118 * AS], [0.07, -0.126 * AS], [0.064, -0.13 * AS]], trimM, el, 1, 40);
       const wr = grp(el, 0, -0.152 * AS, 0); wr.scale.setScalar(1.35);
       const seg = (len, r, parent) => { const b = mesh(G.cap(r, len), skinM, parent); b.position.y = -len / 2 - r * 0.6; return b; };
@@ -786,8 +788,8 @@
       } }
     if (P.glasses) {
       const gm = physM(P.glassesColor, { metalness: 0.5, roughness: 0.3 }), gz = (x, y) => frontZ(HF, x, y) + 0.016;
-      for (const sd of [-1, 1]) { const x = sd * FIG.eyeX, l = mesh(G.torus(0.04, 0.0036), gm, head, false); l.scale.set(1.02, 0.92, 1); l.position.set(x, FIG.eyeY, gz(x, FIG.eyeY)); l.lookAt(l.position.clone().add(new T.Vector3(sd * 0.25, 0, 1))); }
-      const br = mesh(G.cap(0.0026, 0.044), gm, head, false); br.rotation.z = Math.PI / 2; br.position.set(0, FIG.eyeY + 0.008, gz(0, FIG.eyeY + 0.008) + 0.004);
+      for (const sd of [-1, 1]) { const x = sd * FIG.eyeX, l = mesh(G.torus(0.045, 0.0038), gm, head, false); l.scale.set(1.0, 0.94, 1); l.position.set(x, FIG.eyeY, gz(x, FIG.eyeY)); l.lookAt(l.position.clone().add(new T.Vector3(sd * 0.25, 0, 1))); }
+      const br = mesh(G.cap(0.0028, Math.max(0.01, 2 * (FIG.eyeX - 0.046))), gm, head, false); br.rotation.z = Math.PI / 2; br.position.set(0, FIG.eyeY + 0.008, gz(0, FIG.eyeY + 0.008) + 0.004);
     }
     // 头发
     const hairOn = P.hairStyle !== "none";
@@ -811,7 +813,7 @@
 
     const NECK_Y = HIP + 0.08 + 0.27 + 0.03;
     A.height = NECK_Y + (0.375 + (hairOn ? 0.03 : 0) + (P.hairStyle === "bun" ? 0.08 : 0)) * HS;
-    A.faceY = NECK_Y + 0.17 * HS; A.faceSpan = 0.5 * HS; A.srgb = !managed; A.fullTall = true;
+    A.faceY = NECK_Y + 0.17 * HS; A.faceSpan = 0.5 * HS; A.srgb = true; A.fullTall = true;
     A.palette = { top: topG.name, bottom: botG.name };
 
     // ---------- 动起来（和别的样子同一套动作，按公仔的短胳膊调过角度）----------
@@ -827,7 +829,7 @@
     A.update = (dt) => {
       dt = Math.min(dt, 0.1); st.t += dt; const t = st.t, W = st.w;
       if (st.moodT > 0) { st.moodT -= dt; if (st.moodT <= 0) st.mood = "idle"; }
-      st.talkS = lerp(st.talkS, st.talk, 1 - Math.exp(-dt * 30));
+      st.talkS = lerp(st.talkS, st.talk, 1 - Math.exp(-dt * 30)); st.roundS = lerp(st.roundS || 0, st.round || 0, 1 - Math.exp(-dt * 22));
       st.talkSlow = lerp(st.talkSlow, st.talk > 0.08 ? 1 : 0, 1 - Math.exp(-dt * 2.5));
       for (const k in W) W[k] = lerp(W[k], st.mood === k ? 1 : 0, 1 - Math.exp(-dt * 5));
       const talkG = st.talkSlow * (1 - W.wave) * (1 - W.point) * (1 - W.think), G2 = Math.max(W.gesture, talkG * 0.55);
@@ -849,7 +851,7 @@
       if (face) {
         const idle = [Math.sin(t * 0.37) * 0.25 * (1 - W.point) - W.point * 0.9 + W.think * 0.5, Math.sin(t * 0.29) * 0.15 - W.think * 0.8 + W.tilt * 0.3];
         const look = [lerp(idle[0], st.lookC[0], LW), lerp(idle[1], -st.lookC[1], LW)];
-        dollFaceDraw(face.ctx, face.S, P, { talk: st.talkS, blink: 1 - ey, look, happy: Math.max(W.wave, W.nod * 0.6, W.happy), think: Math.max(W.think, W.tilt * 0.35), t });
+        dollFaceDraw(face.ctx, face.S, P, { talk: st.talkS, round: st.roundS, blink: 1 - ey, look, happy: Math.max(W.wave, W.nod * 0.6, W.happy), think: Math.max(W.think, W.tilt * 0.35), t });
         face.tex.needsUpdate = true;
       }
       head.rotation.set(
@@ -868,7 +870,7 @@
         shX = lerp(shX, 0.1, W.bow); shZ = lerp(shZ, s * 0.08, W.bow); elX = lerp(elX, -0.05, W.bow);
         if (s < 0) {
           // 挥手：胳膊举起来，小臂在头旁边左右摆
-          shZ = lerp(shZ, -2.35, W.wave); shX = lerp(shX, -0.15, W.wave); elZ = lerp(elZ, -0.55 + Math.sin(t * 8) * 0.38, W.wave); elX = lerp(elX, 0, W.wave); wrY = lerp(wrY, 0, W.wave); curl = lerp(curl, 0.05, W.wave);
+          shZ = lerp(shZ, -1.95, W.wave); shX = lerp(shX, -0.3, W.wave); elZ = lerp(elZ, -0.38 + Math.sin(t * 8) * 0.3, W.wave); elX = lerp(elX, 0, W.wave); wrY = lerp(wrY, 0, W.wave); curl = lerp(curl, 0.05, W.wave);
           // 指幻灯片：胳膊往左上方伸，食指指出去
           shZ = lerp(shZ, -1.7, W.point); shX = lerp(shX, 0, W.point); shY = lerp(shY, -0.2, W.point); elX = lerp(elX, -0.9, W.point); elZ = lerp(elZ, -0.75, W.point); wrZ = lerp(wrZ, -0.15, W.point); if (W.point > 0.3) idx = 0.05; curl = lerp(curl, 1.4, W.point);
           // 想一想：手托下巴
@@ -954,11 +956,11 @@
         ctx.beginPath(); ctx.ellipse(cx, cy, rw * 0.6, rh * 0.62, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
         if (blink > 0.45) { ctx.save(); ctx.globalAlpha = clamp((blink - 0.45) / 0.4, 0, 1); ctx.strokeStyle = e.color || "#2a1b14"; ctx.lineCap = "round"; ctx.lineWidth = Math.max(1.5, rh * 0.09); ctx.beginPath(); ctx.moveTo(cx - rw * 0.42, cy + rh * 0.12); ctx.quadraticCurveTo(cx, cy + rh * 0.28, cx + rw * 0.42, cy + rh * 0.12); ctx.stroke(); ctx.restore(); }
       });
-      const M = F.mouth, opn = clamp(talk * 1.1, 0, 1);
+      const M = F.mouth, opn = clamp(talk * 1.1, 0, 1), rk = clamp(st.round || 0, -1, 1), wk = rk > 0 ? 1 - 0.34 * rk : 1 - 0.14 * rk;
       if (M && opn >= 0.06) {
         const [x0, y0, x1, y1] = M.box, rx = X(x0), ry = Y(y1), rw = X(x1) - rx, rh = Y(y0) - ry, cx = rx + rw / 2, top = ry + rh * 0.4;
         ctx.save(); ctx.fillStyle = skin; ctx.shadowColor = skin; ctx.shadowBlur = Math.max(2, rw * 0.1); ctx.beginPath(); ctx.ellipse(cx, ry + rh / 2, rw * 0.56, rh * 0.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-        const w2 = rw * (0.6 + 0.12 * (1 - opn)), hgt = rw * (0.1 + 0.34 * opn);
+        const w2 = rw * (0.6 + 0.12 * (1 - opn)) * wk, hgt = rw * (0.1 + 0.34 * opn);
         const path = () => { ctx.beginPath(); ctx.moveTo(cx - w2 / 2, top); ctx.quadraticCurveTo(cx, top + hgt * 0.12, cx + w2 / 2, top); ctx.bezierCurveTo(cx + w2 / 2, top + hgt * 1.25, cx - w2 / 2, top + hgt * 1.25, cx - w2 / 2, top); ctx.closePath(); };
         path(); ctx.fillStyle = "#5e1a26"; ctx.fill();
         ctx.save(); path(); ctx.clip(); ctx.fillStyle = "#e07a88"; ctx.beginPath(); ctx.ellipse(cx, top + hgt * 0.95, w2 * 0.3, Math.max(1, hgt * 0.42), 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
@@ -985,11 +987,11 @@
     const M = F.mouth;
     if (M) {
       const [x0, y0, x1, y1] = M.box, rx = X(x0), ry = Y(y1), rw = X(x1) - rx, rh = Y(y0) - ry, im = img.mouth;
-      const opn = clamp(talk * 1.1 + happy * 0.12, 0, 1);
+      const opn = clamp(talk * 1.1 + happy * 0.12, 0, 1), rk = clamp(st.round || 0, -1, 1), wk = rk > 0 ? 1 - 0.34 * rk : 1 - 0.14 * rk;
       if (opn < 0.06 && im) ctx.drawImage(im, rx, ry, rw, rh);
       else {
         // 张开的嘴：上边几乎平、下边圆，里面深红，底下一点粉色的舌头，嘴唇边用原来的嘴色
-        const cx = rx + rw / 2, top = ry + rh * 0.42, w2 = rw * (0.62 + 0.12 * (1 - opn)), hgt = rw * (0.1 + 0.36 * opn);
+        const cx = rx + rw / 2, top = ry + rh * 0.42, w2 = rw * (0.62 + 0.12 * (1 - opn)) * wk, hgt = rw * (0.1 + 0.36 * opn);
         const path = () => { ctx.beginPath(); ctx.moveTo(cx - w2 / 2, top); ctx.quadraticCurveTo(cx, top + hgt * 0.12, cx + w2 / 2, top); ctx.bezierCurveTo(cx + w2 / 2, top + hgt * 1.25, cx - w2 / 2, top + hgt * 1.25, cx - w2 / 2, top); ctx.closePath(); };
         path(); ctx.fillStyle = "#5e1a26"; ctx.fill();
         ctx.save(); path(); ctx.clip(); ctx.fillStyle = "#e07a88"; ctx.beginPath(); ctx.ellipse(cx, top + hgt * 0.95, w2 * 0.3, Math.max(1, hgt * 0.42), 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
@@ -1023,8 +1025,8 @@
         const m = o.material; if (m && m.isMeshStandardMaterial) {
           m.metalness = 0; m.roughness = 0.66; own.push(m);
           // Blender 里导入的写实人物：贴图本身偏暗（按 Blender 的灯光调的），在捞小智的灯下发灰——让贴图自己亮一点，颜色不变
-          if (cloud && !soft) { m.roughness = 0.7; if (m.map) { m.emissiveMap = m.map; m.emissive = new T.Color(0.22, 0.22, 0.22); } m.needsUpdate = true; }
-          if (soft) { m.roughness = 0.72; if (m.map) { m.emissiveMap = m.map; m.emissive = new T.Color(0.32, 0.32, 0.32); } else m.emissive = m.color.clone().multiplyScalar(0.25); m.needsUpdate = true; }
+          if (cloud && !soft) { m.roughness = 0.7; if (m.map) { m.emissiveMap = m.map; m.emissive = new T.Color(0.1, 0.1, 0.1); } m.needsUpdate = true; }
+          if (soft) { m.roughness = 0.72; if (m.map) { m.emissiveMap = m.map; m.emissive = new T.Color(0.12, 0.12, 0.12); } else m.emissive = m.color.clone().multiplyScalar(0.1); m.needsUpdate = true; }
         }
         if (o.isSkinnedMesh) skinned.push(o);
       }
@@ -1079,7 +1081,8 @@
     const top = J.headTop ? J.headTop.y : A.height;
     A.faceY = F && F.face ? (F.face[1] + F.face[3]) / 2 : (J.head.y + top) / 2;
     A.faceSpan = Math.max(0.3, (top - J.neck.y) * 1.35);
-    A.srgb = !managed; A.fullTall = true;
+    A.srgb = true; A.fullTall = true; A.ai = true;
+    { const S = J.shoulder_R, E = J.elbow_R, w = J.wrist_R, h = J.handTip_R || w; if (S && E && w) A.reach = -S.x + (S.distanceTo(E) + E.distanceTo(w)) * 0.78 + w.distanceTo(h) * 1.35; }   // 胳膊往旁边伸直指东西能伸多远：取景要放得下（手长的形象以前手会被画面边切掉）
     A.setEnv = (tex, k = 1) => { for (const m of own) { m.envMap = tex || null; m.envMapIntensity = 0.8 * k; m.needsUpdate = true; } };
     // ---- 胳膊的 IK
     const V = (x, y, z) => new T.Vector3(x, y, z);
@@ -1128,7 +1131,7 @@
     A.update = (dt) => {
       dt = Math.min(dt, 0.1); st.t += dt; const t = st.t, W = st.w;
       if (st.moodT > 0) { st.moodT -= dt; if (st.moodT <= 0) st.mood = "idle"; }
-      st.talkS = lerp(st.talkS, st.talk, 1 - Math.exp(-dt * 30));
+      st.talkS = lerp(st.talkS, st.talk, 1 - Math.exp(-dt * 30)); st.roundS = lerp(st.roundS || 0, st.round || 0, 1 - Math.exp(-dt * 22));
       st.talkSlow = lerp(st.talkSlow, st.talk > 0.08 ? 1 : 0, 1 - Math.exp(-dt * 2.5));
       for (const k in W) W[k] = lerp(W[k], st.mood === k ? 1 : 0, 1 - Math.exp(-dt * 5));
       const talkG = st.talkSlow * (1 - W.wave) * (1 - W.point) * (1 - W.think), G2 = Math.max(W.gesture, talkG * 0.55);
@@ -1186,7 +1189,7 @@
       if (face) {
         const idle = [Math.sin(t * 0.37) * 0.25 * (1 - W.point) - W.point * 0.9, Math.sin(t * 0.29) * 0.15];
         const look = [lerp(idle[0], st.lookC[0], LW), lerp(idle[1], -st.lookC[1], LW)];
-        aiFaceDraw(face.ctx, face.CW, face.CH, F, AI.img, { talk: st.talkS, blink: bl, look, happy: Math.max(W.wave, W.nod * 0.6, W.happy) });
+        aiFaceDraw(face.ctx, face.CW, face.CH, F, AI.img, { talk: st.talkS, round: st.roundS, blink: bl, look, happy: Math.max(W.wave, W.nod * 0.6, W.happy) });
         face.tex.needsUpdate = true;
       }
     };
@@ -1498,7 +1501,7 @@
     A.update = (dt) => {
       dt = Math.min(dt, 0.1); st.t += dt; const t = st.t, W = st.w;
       if (st.moodT > 0) { st.moodT -= dt; if (st.moodT <= 0) st.mood = "idle"; }
-      st.talkS = lerp(st.talkS, st.talk, 1 - Math.exp(-dt * 30));
+      st.talkS = lerp(st.talkS, st.talk, 1 - Math.exp(-dt * 30)); st.roundS = lerp(st.roundS || 0, st.round || 0, 1 - Math.exp(-dt * 22));
       st.talkSlow = lerp(st.talkSlow, st.talk > 0.08 ? 1 : 0, 1 - Math.exp(-dt * 2.5));
       for (const k in W) W[k] = lerp(W[k], st.mood === k ? 1 : 0, 1 - Math.exp(-dt * 5));
       const talkG = st.talkSlow * (1 - W.wave) * (1 - W.point) * (1 - W.think);   // 说话时默认也比划一点
@@ -1521,7 +1524,7 @@
       if (faceU) { faceU.uTalk.value = st.talkS; faceU.uBlink.value = 1 - ey; faceU.uTime.value = t; }
       if (scr) {   // 屏幕脸：看方向（指幻灯片时看过去，想事情时往上看），开心（挥手、笑）
         const look = [Math.sin(t * 0.37) * 0.25 * (1 - W.point) - W.point * 0.9 + W.think * 0.5, Math.sin(t * 0.29) * 0.15 - W.think * 0.8];
-        drawScreen(scr.ctx, scr.S, P, { talk: st.talkS, blink: 1 - ey, look, happy: Math.max(W.wave, W.nod * 0.6, W.gesture * 0.25), think: W.think, t });
+        drawScreen(scr.ctx, scr.S, P, { talk: st.talkS, round: st.roundS, blink: 1 - ey, look, happy: Math.max(W.wave, W.nod * 0.6, W.gesture * 0.25), think: W.think, t });
         scr.tex.needsUpdate = true;
       }
       // 嘴：一排灯条跟着声音跳
@@ -1571,11 +1574,18 @@
 
   // ---------- 小舞台：一个形象站在那里 ----------
   //   opt.transparent：背景透明（叠在别的东西上）；opt.bg：背景色；opt.view："full" 全身、"bust" 半身
+  function blobTex(T) {
+    const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d"), r = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+    r.addColorStop(0, "rgba(30,34,52,0.42)"); r.addColorStop(0.45, "rgba(30,34,52,0.2)"); r.addColorStop(1, "rgba(30,34,52,0)"); g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+    return new T.CanvasTexture(c);
+  }
   function create(el, spec, opt = {}) {
     const T = root.THREE; if (!T) return null;
     const W = () => Math.max(1, el.clientWidth || opt.width || 400), H = () => Math.max(1, el.clientHeight || opt.height || 400);
     const ren = new T.WebGLRenderer({ antialias: true, alpha: !!opt.transparent, preserveDrawingBuffer: !!opt.capture });
-    ren.setPixelRatio(opt.pixelRatio || Math.min(2, root.devicePixelRatio || 1));
+    // 没有显卡、用 CPU 画的电脑：实时显示的小舞台画粗一点、一秒最多十来帧（不然一直占满 CPU，别的都跟着卡；生成视频不受影响）
+    let soft = false; try { const gl = ren.getContext(), x = gl.getExtension("WEBGL_debug_renderer_info"); soft = !!x && /swiftshader|llvmpipe|software|basic render/i.test(gl.getParameter(x.UNMASKED_RENDERER_WEBGL)); } catch (e) {}
+    ren.setPixelRatio(opt.pixelRatio || (soft ? 1 : Math.min(2, root.devicePixelRatio || 1)));
     ren.setSize(W(), H());
     ren.toneMapping = T.ACESFilmicToneMapping; ren.toneMappingExposure = 1.15;
     ren.shadowMap.enabled = true; ren.shadowMap.type = T.PCFSoftShadowMap;
@@ -1589,6 +1599,8 @@
     const rim = new T.DirectionalLight(0xcfe6ff, 0.45); rim.position.set(-2, 1.6, -2); scene.add(rim);
     const fill = new T.DirectionalLight(0xfff1e6, 0.45); fill.position.set(-1.5, 1.2, 2.4); scene.add(fill);
     const floor = new T.Mesh(new T.CircleGeometry(1.2, 40), new T.ShadowMaterial({ opacity: 0.14 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+    // 公仔风脚下的影子：一小团软软的（以前是主光照出来的长影子，拖到画面外面、被切掉一截，放进 PPT 里像一块灰斑）
+    const blob = new T.Mesh(new T.PlaneGeometry(0.78, 0.5), new T.MeshBasicMaterial({ map: blobTex(T), transparent: true, depthWrite: false })); blob.rotation.x = -Math.PI / 2; blob.position.set(0, 0.002, 0.02); blob.renderOrder = -1; scene.add(blob);
     let face = opt.face || null, ai = opt.ai && opt.ai.gltf ? opt.ai : null;
     let A = build(spec, { face, ai }); scene.add(A.root);
     // 公仔风按 sRGB 输出（颜色正、不发灰），像拍手办一样打光：环境柔光 + 右前上方暖色主光（带软阴影）+ 背后冷色轮廓光；别的样子还是原来的设定
@@ -1596,9 +1608,9 @@
       const doll = !!A.fullTall;
       // 公仔风不用 ACES 色调映射（它会把浅肤色、亮颜色压灰），灯光总量控制在不过曝的范围里
       ren.toneMapping = doll ? T.NoToneMapping : T.ACESFilmicToneMapping; floor.material.needsUpdate = true;
-      ren.outputEncoding = A.srgb ? T.sRGBEncoding : T.LinearEncoding; ren.toneMappingExposure = A.srgb ? 1.0 : 1.15;
-      hemi.intensity = doll ? 0.12 : 0.85; key.intensity = doll ? 0.8 : 0.9; key.color.set(doll ? 0xfff2e6 : 0xffffff); key.position.set(doll ? 1.2 : 0.9, doll ? 3.2 : 4, 3.2);
-      fill.intensity = doll ? 0.26 : 0.45; rim.intensity = doll ? 0.55 : 0.45; rim.position.set(doll ? -1.6 : -2, doll ? 2.2 : 1.6, -2);
+      ren.outputEncoding = A.srgb || (T.ColorManagement && T.ColorManagement.legacyMode === false) ? T.sRGBEncoding : T.LinearEncoding; ren.toneMappingExposure = A.srgb ? 1.0 : 1.15;
+      hemi.intensity = doll ? 0.36 : 0.85; hemi.groundColor.set(doll ? 0xffd9c4 : 0x8a8f9e); hemi.color.set(doll ? 0xffffff : 0xf4f7ff); key.intensity = doll ? 0.62 : 0.9; key.shadow.radius = doll ? 6 : 1; key.color.set(doll ? 0xfff2e6 : 0xffffff); key.position.set(doll ? 1.2 : 0.9, doll ? 3.2 : 4, 3.2);
+      fill.intensity = doll ? 0.3 : 0.45; floor.visible = !doll; blob.visible = doll; rim.intensity = doll ? 0.55 : 0.45; rim.position.set(doll ? -1.6 : -2, doll ? 2.2 : 1.6, -2);
       if (doll && A.setEnv) A.setEnv(envFor(ren), 0.4);
     };
     look();
@@ -1611,15 +1623,25 @@
       //   课堂版：竖的画面拍到大腿往上（脸大一点，坐在 PPT 角落里也看得清），指幻灯片是斜着往左上指，宽度放得下
       const tall = cam.aspect < 0.75 && !bust;
       //   公仔风：本来就是全身的手办样子，竖的画面拍全身（脚下留一点地方）
-      const sp = tall ? (A.fullTall ? Math.max(h + 0.16, 0.66 / cam.aspect) : Math.max(h * 0.86, 0.8 / cam.aspect)) : span, cy = tall ? (A.fullTall ? h / 2 + 0.03 : h + 0.13 - sp / 2) : ty;
+      let R0 = 0.3, L0 = 0.42;
+      if (tall && A.fullTall) { const bb = new T.Box3(); A.root.updateMatrixWorld(true); A.root.traverse((o) => { if (o.isMesh && o.visible && o !== A.ring && o !== A.ring2 && o !== A.halo && o.geometry) { if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } }); if (!bb.isEmpty()) { R0 = clamp(bb.max.x, 0.2, 0.6); L0 = Math.max(0.44, clamp(-bb.min.x, 0.2, 0.6), Math.min(0.8, A.reach || 0)); } }
+      const sp = tall ? (A.fullTall ? Math.max(h + 0.1, (L0 + R0 + 0.07) / cam.aspect) : Math.max(h * 0.86, 0.8 / cam.aspect)) : span;
+      const cy = tall ? (A.fullTall ? sp / 2 - 0.045 : h + 0.13 - sp / 2) : ty;   // 脚踩在画面底下（放进 PPT 就是站在页面底边上）
       const dist = sp / 2 / Math.tan((cam.fov * Math.PI) / 360) / (tall ? 1 : Math.min(1, cam.aspect * 1.05));
-      const ox = tall ? (A.fullTall ? -0.08 : -0.13) : 0;
+      const ox = tall ? (A.fullTall ? (R0 - L0) / 2 : -0.13) : 0;
       cam.position.set(ox, cy + 0.06, dist); cam.lookAt(ox, cy, 0); cam.updateProjectionMatrix();
     }
     frameCam();
     let raf = 0, last = 0, dead = false, manual = !!opt.manual;
+    // CPU 画的电脑：上一帧真的画完了、再歇一会儿（歇的时间比画的时间长）才画下一帧。不然一帧帧堆着，整个界面点什么都没反应
+    let fence = null, t0 = 0, wake = 0;
+    function mark(now) { t0 = now; wake = now + 85; const gl = ren.getContext(); if (gl.fenceSync) { fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); } }
+    function rested(now) {
+      if (fence) { const gl = ren.getContext(); if (!gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED && now - t0 < 5000) return false; gl.deleteSync(fence); fence = null; wake = Math.max(wake, now + Math.min(1500, (now - t0) * 1.5)); }
+      return now >= wake;
+    }
     // 看不见的时候（换到别的页、换成了 Q版动画）不画，省显卡
-    function loop(now) { if (dead || manual) return; raf = requestAnimationFrame(loop); if (ren.domElement.offsetParent === null) { last = now; return; } const dt = last ? (now - last) / 1000 : 0.016; last = now; A.update(dt); ren.render(scene, cam); }
+    function loop(now) { if (dead || manual) return; raf = requestAnimationFrame(loop); if (ren.domElement.offsetParent === null) { last = now; return; } if (soft && last && !rested(now)) return; const dt = last ? (now - last) / 1000 : 0.016; last = now; A.update(dt); ren.render(scene, cam); if (soft) mark(now); }
     if (!manual) raf = requestAnimationFrame(loop);
     const ro = root.ResizeObserver ? new ResizeObserver(() => { ren.setSize(W(), H()); frameCam(); }) : null; if (ro) ro.observe(el);
     const api = {
@@ -1637,10 +1659,10 @@
       beat(k) { if (A.beat) A.beat(k); },
       get moods() { return A.look ? MOODS.slice() : MOODS.slice(0, 5); },
       // 导出视频：手动一帧一帧画（dt 秒，这一帧的音量）
-      frame(dt, level, mood) { if (mood !== undefined && mood !== A.state.mood) A.mood(mood); A.talk(level || 0); A.update(dt); ren.render(scene, cam); return ren.domElement; },
+      frame(dt, level, mood, round) { A.state.round = round || 0; if (mood !== undefined && mood !== A.state.mood) A.mood(mood); A.talk(level || 0); A.update(dt); ren.render(scene, cam); return ren.domElement; },
       setManual(on) { manual = !!on; if (!manual && !dead) { last = 0; raf = requestAnimationFrame(loop); } },
       resize(w, h) { ren.setSize(w, h); cam.aspect = w / h; frameCam(); },
-      dispose() { dead = true; cancelAnimationFrame(raf); if (ro) ro.disconnect(); A.dispose(); if (ai) ai.gltf.scene.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); ren.dispose(); ren.domElement.remove(); },
+      dispose() { dead = true; cancelAnimationFrame(raf); if (ro) ro.disconnect(); A.dispose(); if (ai) ai.gltf.scene.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); blob.material.map.dispose(); blob.material.dispose(); blob.geometry.dispose(); ren.dispose(); try { ren.forceContextLoss(); } catch (e) {} ren.domElement.remove(); },
     };
     return api;
   }

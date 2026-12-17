@@ -445,7 +445,7 @@
           <div class="small lv-who" id="lvWho"></div>
           <div class="lv-pick" id="lvPick"><label class="small">形象 <select id="lvAvatar" title="用哪个形象讲：老师做的 / 导入的 / 大家分享的 3D 小人，或者机器人捞小智"></select></label><label class="small">声音 <select id="lvVoice" title="用谁的声音讲"></select></label></div>
           <div class="muted small">形象和声音在这里换就行（和插件「捞小智的形象」里是同一个设置）；哪一段想用自己的录音，在那一段点「用我录的音频」。</div>
-          <div class="lv-opts"><label class="small">形象在 <select id="lvSide"><option value="right">右边</option><option value="left">左边</option></select></label><label class="small">大小 <input type="range" id="lvScale" min="0.3" max="0.9" step="0.05"> <span id="lvScaleV"></span></label></div>
+          <div class="lv-opts"><label class="small">形象在 <select id="lvSide"><option value="auto">自动（站挡字少的那边）</option><option value="right">右边</option><option value="left">左边</option></select></label><label class="small">大小 <input type="range" id="lvScale" min="0.3" max="0.9" step="0.05"> <span id="lvScaleV"></span></label></div>
           <button class="btn primary" id="lvGo" disabled>开始生成</button>
           <div class="lv-jobs" id="lvJobs"></div>
           <div class="lv-done" id="lvDone" hidden></div>
@@ -520,7 +520,7 @@
                 <div class="av-cal" id="avCalBox" hidden><b class="small">用捞捞课程表的老师账号登录</b><span class="muted small">云端做形象只给老师用（会花钱）。账号密码和捞捞课程表网站、小程序一样；密码只用来登录，捞小智不保存。</span>
                   <div class="av-cal-row"><input id="avCalAcct" maxlength="40" placeholder="课程表账号" autocomplete="username"><input id="avCalPw" type="password" maxlength="64" placeholder="密码" autocomplete="current-password"><button class="btn small primary" id="avCalGo">登录</button></div></div>
                 <div class="muted small" id="avCalWho" hidden></div>
-                <label class="check small"><input type="checkbox" id="avCloudConsent"> 照片里是我本人，或者我已经得到照片里的人同意；照片会上传到捞捞的服务器和腾讯云（腾讯混元）处理，只用来做捞小智的形象，做完就删</label>
+                <label class="check small"><input type="checkbox" id="avCloudConsent"> 照片里是我本人，或者我已经得到照片里的人同意；照片会上传到捞捞的服务器，以及阿里云（通义千问，画立绘）和腾讯云（腾讯混元，画立绘、做 3D）处理，只用来做捞小智的形象，捞捞的服务器做完就删</label>
                 <details class="av-more av-style" id="avStyleBox" open><summary class="small">定制形象（风格、衣服、发型、表情）</summary>
                   <div class="av-style-g">
                     <label class="small">风格<select id="avStStyle"><option value="q">Q版萌（大头小身）</option><option value="cartoon">卡通动画（比例更协调）</option><option value="clay">黏土小人</option><option value="real">写实卡通（更像本人）</option></select></label>

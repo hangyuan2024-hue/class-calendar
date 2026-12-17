@@ -124,7 +124,7 @@ function sineWav(sec = 1.4, rate = 16000) {
     await pg.waitForSelector("#lvNarr");
     const narr = await pg.inputValue("#lvNarr"); assert.ok(narr.length > 4, "打好了草稿：" + narr);
     await pg.fill("#lvNarr", "同学们好，这一页我们看一个例子。");
-    while (await pg.$("#lvEdit [data-del]")) await pg.click("#lvEdit [data-del]");   // 测试只做讲解这一段（软件渲染很慢）
+    while (await pg.$("#lvEdit [data-del]")) { await pg.click("#lvEdit [data-del]", { timeout: 2000 }).catch(() => {}); await pg.waitForTimeout(150); }   // 测试只做讲解这一段（软件渲染很慢）
     await pg.evaluate(() => { window.__lvRatio = 0.25; });
     await pg.waitForSelector("#lvGo:not([disabled])");
     await pg.waitForFunction(() => document.querySelector("#lvStage canvas"), null, { timeout: 20000 });   // 右边的形象出来了

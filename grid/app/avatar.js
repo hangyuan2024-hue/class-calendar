@@ -193,7 +193,7 @@ function create(o) {
     need(fs.statSync(f).size <= 20e6, "照片太大了（超过 20MB）");
     for (const e of IMG) fs.rmSync(F("photo." + e), { force: true });
     fs.copyFileSync(f, F("photo." + path.extname(f).slice(1).toLowerCase().replace("jpeg", "jpg")));
-    load().consent = { at: Date.now(), by: String(consent.by || "").slice(0, 40), ...(consent.cloud ? { cloud: Date.now() } : {}) }; save();
+    load().consent = { at: Date.now(), by: String(consent.by || "").slice(0, 40), ...(consent.cloud ? { cloud: Date.now() } : {}), ...(consent.ali ? { ali: Date.now() } : {}) }; save();
     return state();
   }
   // AI 画 3 张 Q版立绘（要 NVIDIA 显卡，几分钟）
@@ -456,7 +456,7 @@ function create(o) {
   async function cloudInfo() {
     if (!cloudReady()) return { on: false, needLogin: true, why: "云端做形象只给老师用：用捞捞课程表的老师账号登录就能用" };
     try {
-      const r = await capi("/api/avatar/cloud/info", {});
+      const r = await capi("/api/avatar/cloud/info", { ali: true });
       if (r.needLogin) return r;
       return r.on ? { ...r, who: r.who || (o.cloudWho ? o.cloudWho() : null) } : { ...r, why: r.why || "服务器还没开通云端做形象（管理员要先配腾讯云密钥）" };
     } catch (e) { return { on: false, why: "连不上调度中心：" + e.message, needLogin: /登录/.test(e.message) }; }
@@ -479,7 +479,7 @@ function create(o) {
   }
   async function cloudRun(kind, file, keepPng, say, label, then) {
     const img = shrink(file, keepPng), st = style();
-    const { id } = await capi("/api/avatar/cloud/start", { kind, consent: true, image: img.toString("base64"), ...(kind === "draw" ? { style: { style: st.style, face: st.face, clothes: st.clothes, hair: st.hair, extra: st.extra } } : { pbr: st.pbr }) });
+    const { id } = await capi("/api/avatar/cloud/start", { kind, consent: true, ...(((load().consent || {}).ali) ? { ali: true } : {}), image: img.toString("base64"), ...(kind === "draw" ? { style: { style: st.style, face: st.face, clothes: st.clothes, hair: st.hair, extra: st.extra } } : { pbr: st.pbr }) });
     notePend(id, { kind, at: Date.now(), ...(then || {}) });
     return waitJob(id, kind, say, label);
   }
@@ -510,10 +510,10 @@ function create(o) {
   let cancelled = false;
   // 云端画立绘：一张（不满意再画）
   // 授权：界面上勾的「云端」那一条（opt.consent.cloud）记下来；以前勾过的也算
-  function cloudConsent(opt) { const c = load(); if (opt && opt.consent && opt.consent.cloud) { c.consent = { ...(c.consent || { at: Date.now() }), cloud: Date.now() }; save(); } return !!(c.consent && c.consent.cloud); }
+  function cloudConsent(opt) { const c = load(); if (opt && opt.consent && opt.consent.cloud) { c.consent = { ...(c.consent || { at: Date.now() }), cloud: Date.now(), ...(opt.consent.ali ? { ali: Date.now() } : {}) }; save(); } return !!(c.consent && c.consent.cloud); }
   async function cloudDraw(say = () => {}, opt = {}) {
     need(photo(), "先选一张老师的照片");
-    const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和腾讯云处理");
+    const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和云端（阿里云、腾讯云）处理");
     cancelled = false;
     // 画几张（定制里选，1～3 张，每张算一次）；第一张设成要做 3D 的那张，老师可以换
     const n = Math.max(1, Math.min(3, +(opt.n || (opt.then && opt.then.auto ? 1 : style().n)) || 1)), first = cands().length;
@@ -537,7 +537,7 @@ function create(o) {
   async function cloudBuild(opt = {}, say = () => {}) {
     const src = opt.src || figure();
     need(src, "先有一张 Q版立绘");
-    const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和腾讯云处理");
+    const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和云端（阿里云、腾讯云）处理");
     cancelled = false;
     const j = await cloudRun("make", src, true, say, "做 3D", opt.voice ? { voice: opt.voice } : null);
     return takeMake(j, opt, say);
@@ -585,7 +585,7 @@ function create(o) {
     if (opt.cloud) {
       // 云端：选照片 → 云端画立绘 → 云端做 3D、调度中心绑骨骼 → 换上
       const ci = await cloudInfo(); need(ci.on, ci.why || "云端做形象现在用不了");
-      need(opt.consent && opt.consent.ok && opt.consent.cloud, "要先勾选授权：照片会上传到捞捞的服务器和腾讯云处理");
+      need(opt.consent && opt.consent.ok && opt.consent.cloud, "要先勾选授权：照片会上传到捞捞的服务器和云端（阿里云、腾讯云）处理");
       if (!photo() || opt.newPhoto) { const s = await setPhoto(opt.consent); if (!s) return null; }
       // 混元生图没额度（它没有免费额度）：跳过画立绘——之前画好的立绘还在就用它，没有就直接拿照片做 3D（写实一些，不是 Q版）
       const noQuota = (e) => (e && e.code === "NOQUOTA") || /没有额度|资源不足|资源包/.test(String((e && e.message) || e));
@@ -616,7 +616,8 @@ function create(o) {
     if (opt.voice && r.added) { try { await setVoice(r.added.id, opt.voice); } catch (e) { log("配声音没成：" + e.message); } }
     return { ...state(), added: r.added, cands: urls, notes: r.notes || [] };
   }
-  return { state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, voices, setVoice, share, unshare, sharedList, fetchShared, auto, cloudInfo, cloudDraw, cloudBuild, cloudResume, style, look, lookFor, dollNew, dollSave, dollFromPhoto, cleanDoll, parseLook, calLogin, calLogout, cancel: () => { cancelled = true; return ai.cancel(); }, cands: () => cands().map(dataUrl) };
+  const figureUrl = () => { const f = figure() || cands()[0]; return f ? dataUrl(f) : null; };   // 挑好的那张立绘（还没挑就第一张）
+  return { figureUrl, state, install, setPhoto, stylize, choose, build, importGlb, importFile, use, rename, remove, bind, model, modelFor, restoreBlender, exportItem, wipe, voices, setVoice, share, unshare, sharedList, fetchShared, auto, cloudInfo, cloudDraw, cloudBuild, cloudResume, style, look, lookFor, dollNew, dollSave, dollFromPhoto, cleanDoll, parseLook, calLogin, calLogout, cancel: () => { cancelled = true; return ai.cancel(); }, cands: () => cands().map(dataUrl) };
 }
 
 // 界面用的几个功能（算力客户端、捞小智电脑版共用）：进度用 send({ type: "avatar", text, p }) 报给界面
@@ -628,6 +629,7 @@ function handlers(av, send) {
     showAvatarPhoto: async (consent) => av.setPhoto(consent),
     showAvatarStylize: async (opt) => av.stylize(opt || {}, say),
     showAvatarCands: async () => av.cands(),
+    showAvatarFigure: async () => av.figureUrl(),
     showAvatarChoose: async (i) => av.choose(i),
     showAvatarBuild: async (opt) => av.build(opt || {}, say),
     showAvatarImport: async () => av.importGlb(),
