@@ -223,9 +223,9 @@
   // 配音：这一段老师传了自己的录音就用录音；不然用捞小智现在选的声音念
   async function voiceFor(job) {
     if (await P("hasRecording", job.key)) return P("synth", job.key, job.text);
-    const r = await call("showSpeakFor", job.text);
+    const v = $("#lvVoice") && $("#lvVoice").value, r = await call("showSpeakFor", job.text, v || "");   // 就用「声音」里选的那个，念不了会报错，不会换人
     if (!r || !r.wav) throw new Error((r && r.skip) || "捞小智现在念不出来：在插件「声音」里点「试一下声音」看看原因");
-    return P("segFromWav", job.key, unb64(r.wav));
+    const seg = await P("segFromWav", job.key, unb64(r.wav)); return { ...seg, who: r.who || "", note: r.note || "" };
   }
   const VW = 720, VH = 1280;
   // 没有显卡、用 CPU 画 3D 的电脑：画小一点、两帧画一次，快三四倍
@@ -336,7 +336,7 @@
         // 嘴比声音早一点点张开（一帧），看着才对得上；CPU 画的电脑两帧画一次
         const skip = soft && f % 2 === 1;
         if (!skip) {
-          const pic = st.frame((soft ? 2 : 1) / fps, Math.max(seg.levels[f + 1] || 0, (seg.levels[f] || 0) * 0.7), t > dur - 0.6 ? "idle" : moodAt(job, first, t, dur), (seg.rounds && seg.rounds[f + 1]) || 0);
+          const pic = st.frame((soft ? 2 : 1) / fps, seg.levels[f + 1] || 0, t > dur - 0.6 ? "idle" : moodAt(job, first, t, dur), (seg.rounds && seg.rounds[f + 1]) || 0);
           if (back) og.drawImage(back, 0, 0); else { og.fillStyle = job.bg || "#ffffff"; og.fillRect(0, 0, VW, VH); }
           og.drawImage(pic, 0, 0, VW, VH);
         }
@@ -375,7 +375,7 @@
           const seg = await voiceFor(j);
           status(j.key, "画视频…", "", 0.15);
           await renderVideo(j, seg, firstKey && firstKey.key === j.key, (p, eta) => status(j.key, `画视频 ${Math.round(p * 100)}%${eta ? " · " + eta : ""}`, "", 0.15 + p * 0.85));
-          status(j.key, `好了 · ${(seg.ms / 1000).toFixed(1)} 秒`, "ok", 1);
+          status(j.key, `好了 · ${(seg.ms / 1000).toFixed(1)} 秒${seg.who ? " · " + seg.who : ""}${seg.note ? "（" + seg.note + "）" : ""}`, "ok", 1);
         } catch (e) { failed++; status(j.key, msg(e), "err"); }
       }
       if (failed) throw new Error(`有 ${failed} 段没做好（看红字），改好再点一次；做好的不会重做`);

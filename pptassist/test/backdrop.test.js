@@ -40,6 +40,10 @@ const ok = (m) => console.log("✓ " + m);
   const mp4 = path.join(user, "v.mp4"), enc = M.frameEncoder(mp4, { fps: 25, wav }), fr = fs.readFileSync(pf); for (let i = 0; i < 25; i++) await enc.write(fr); await enc.end();
   const info = require("child_process").spawnSync(M.ffmpegPath(), ["-hide_banner", "-i", mp4], { encoding: "utf8" }).stderr, t = /Duration: 00:00:([\d.]+)/.exec(info);
   assert.ok(+t[1] < 1.15, "多停了：" + t[1]); assert.match(info, /bt709/); ok("视频：" + t[1] + " 秒，颜色标准 bt709");
+  // 嘴：一个字一开一合；连着念的两个字中间要收一下；安静时闭上
+  { const sr = 16000, sm = new Float32Array(sr * 2); for (let i = 0; i < sm.length; i++) { const t = i / sr, e = t < 1.2 ? 0.45 + 0.55 * Math.abs(Math.sin(Math.PI * 4 * t)) : 0; sm[i] = e * 0.5 * Math.sin(2 * Math.PI * 220 * t); }
+    const a = M.lipTrack(sm, sr, 25), b = M.lipLevels(sm, sr, 25), sp = (v) => v.slice(5, 28), rg = (v) => Math.max(...v) - Math.min(...v); assert.ok(rg(sp(a)) > 0.45 && Math.min(...sp(a)) < Math.min(...sp(b)), JSON.stringify(sp(a))); assert.ok(a.slice(34).every((v) => v === 0)); assert.ok(Math.max(...a) <= 0.92); ok("口型：一字一开合，停下来就闭上"); }
+  { const D = require("../core/draft"), s = { no: 1, title: "注意事项", texts: ["上岗之前", "本课件由 AI（捞小智）生成，请老师核对后使用", "3 / 12"] }, x = D.narration(s) + JSON.stringify(D.questions(s)); assert.ok(/上岗之前/.test(x) && !/本课件|核对|12/.test(x), x); ok("打草稿：页脚和页码不当成内容"); }
   // 装好的程序里标识图在 app.asar 压缩包里，ffmpeg 读不到：先拷出来（这里用一个名字像 asar 的文件夹代替）
   const inA = path.join(user, "app.asar", "assets", "x.png"); fs.mkdirSync(path.dirname(inA), { recursive: true }); fs.copyFileSync(pf, inA); const r1 = M.realFile(inA); assert.ok(!/asar/.test(r1) && fs.readFileSync(r1).equals(fs.readFileSync(inA))); assert.equal(M.realFile(pf), pf); assert.equal(M.realFile(r1), r1);
   await assert.rejects(M.run(["-i", path.join(user, "没有.png"), path.join(user, "z.png")]), /没有\.png/); ok("压缩包里的标识图先拷出来；打不开哪个文件说清楚");

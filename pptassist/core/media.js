@@ -233,4 +233,11 @@ function makeTemplate(src, t0, t1, out, { cx = 0.5, cy = 0.45, w = 0.6 } = {}) {
   return run(["-ss", String(t0), "-to", String(t1), "-i", src, "-an", "-vf", `${crop},scale=720:1280,fps=25`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", out]);
 }
 
-module.exports = { ffmpegPath, readWav, writeWav, lipLevels, lipRounds, toWav, encoder, frameEncoder, run, LABEL, realFile, aigc, finalize, poster, toPng, probe, extractVideo, frameAt, cutWav, makeTemplate };
+// 嘴张多大（给讲课视频）：照着音量，但像人说话那样——一个字一开一合，字和字之间收一下，不一直张着，也不一帧开一帧关
+function lipTrack(samples, rate, fps = 25) {
+  const L = lipLevels(samples, rate, fps), n = L.length, at = (a, i) => a[Math.max(0, Math.min(n - 1, i))], out = new Array(n);
+  const deep = L.map((v, i) => { let lo = 1; for (let k = -4; k <= 4; k++) lo = Math.min(lo, at(L, i + k)); const b = lo * 0.85; return Math.max(0, (v - b) / (1 - b || 1)); });   // 把字之间的低谷拉深
+  for (let i = 0; i < n; i++) { const v = at(deep, i - 1) * 0.25 + deep[i] * 0.5 + at(deep, i + 1) * 0.25; out[i] = v < 0.05 ? 0 : Math.round(v * 0.92 * 100) / 100; }
+  return out;
+}
+module.exports = { ffmpegPath, readWav, writeWav, lipLevels, lipTrack, lipRounds, toWav, encoder, frameEncoder, run, LABEL, realFile, aigc, finalize, poster, toPng, probe, extractVideo, frameAt, cutWav, makeTemplate };

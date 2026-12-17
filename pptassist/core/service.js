@@ -802,7 +802,7 @@ function createService(env) {
       fs.mkdirSync(path.dirname(wav), { recursive: true });
       fs.writeFileSync(wav, b);
       const w = MEDIA.readWav(b);
-      const r = { key, src: "xz", wav, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipLevels(w.samples, w.rate, 25), rounds: MEDIA.lipRounds(w.samples, w.rate, 25) };
+      const r = { key, src: "xz", wav, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipTrack(w.samples, w.rate, 25), rounds: MEDIA.lipRounds(w.samples, w.rate, 25) };
       fs.writeFileSync(P("cache", `seg-${key}.json`), JSON.stringify({ wav, ms: r.ms }));
       return r;
     },
@@ -840,7 +840,7 @@ function createService(env) {
         }
       }
       const w = MEDIA.readWav(fs.readFileSync(wav));
-      const r = { key, src, wav, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipLevels(w.samples, w.rate, 25), rounds: MEDIA.lipRounds(w.samples, w.rate, 25) };
+      const r = { key, src, wav, ms: Math.round(w.seconds * 1000), levels: MEDIA.lipTrack(w.samples, w.rate, 25), rounds: MEDIA.lipRounds(w.samples, w.rate, 25) };
       fs.writeFileSync(P("cache", `seg-${key}.json`), JSON.stringify({ wav, ms: r.ms }));
       return r;
     },

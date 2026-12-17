@@ -1050,7 +1050,7 @@ function createService(o) {
     showMapTree: async (m) => show.mapTree(m),
     showMm: async (op, ...args) => show.mmOp(String(op || ""), args),
     showMmAi: async (op, b) => show.mmAi(String(op || ""), b),
-    showSpeakFor: async (text) => show.speak(String(text || "").slice(0, 2000), { force: true }),
+    showSpeakFor: async (text, voice) => show.speakFor(String(text || "").slice(0, 2000), voice),
     showLastPpt: async () => { const l = show.lastPpt(); return l && l.file ? { file: l.file, title: l.title, pages: l.pages } : null; },
     showHear: async (b64) => show.hear(b64),
     async showCall(on) { show.setCall(!!on); return showSt(); },

@@ -503,6 +503,48 @@ function create(o) {
   }
   // 临时声音：Kokoro，不行再电脑自带
   const speakTemp = async (t) => (await speakKokoro(t)) || (await speakSys(t));
+  // 给讲课视频配音：指定用谁的声音念，念不了就说原因，绝不悄悄换成别人的声音
+  //   平时聊天用轻量版（CPU 实时念，快，但有点机器味）；做视频不赶时间：装了声音组件就用完整版（更像本人）
+  //   长讲稿一句一句念再接起来（一次念太长会被截断，后半段也容易走调）
+  function sentences(t, max = 90) {
+    const out = []; let cur = "";
+    for (const s of t.match(/[^。！？!?；;\n]+[。！？!?；;\n]*/g) || [t]) for (let p = s; p; ) { const a = p.length > max ? (() => { const k = Math.max(p.lastIndexOf("，", max), p.lastIndexOf(",", max), p.lastIndexOf("、", max)); return k > 15 ? k + 1 : max; })() : p.length; const x = p.slice(0, a); p = p.slice(a); if (cur && (cur + x).length > max) { out.push(cur); cur = ""; } cur += x; }
+    if (cur.trim()) out.push(cur); return out.map((x) => x.trim()).filter(Boolean);
+  }
+  function joinWavs(bufs, gap = 0.2) {
+    const ws = bufs.map((b) => MEDIA.readWav(b)), rate = ws[0].rate, pad = Math.round(rate * gap); if (ws.some((w) => w.rate !== rate)) throw new Error("几句话的声音格式不一样");
+    const all = new Float32Array(ws.reduce((n, w) => n + w.samples.length, 0) + pad * (ws.length - 1)); let o = 0; for (const w of ws) { all.set(w.samples, o); o += w.samples.length + pad; }
+    return MEDIA.writeWav(all, rate);
+  }
+  async function speakFor(text, v) {
+    v = String(v || ""); if (!v) v = voicePref === "teacher" ? "teacher" : speakerNow();
+    const t = sayable(text, 1500); if (!t) throw new Error("这一段没有能念的字");
+    const gsv = o.gsvDir ? o.gsvDir() : null, parts = sentences(t), md = S().models;
+    const done = (bufs, x) => pack(bufs.length > 1 ? joinWavs(bufs) : bufs[0], t, x), each = async (fn) => { const out = []; for (const p of parts) out.push(await fn(p)); return out; };
+    const up = async () => { if (voice.state.state !== "ready") await voice.start(gsv, o.voiceOpt || {}); };
+    if (v === "teacher") {
+      if (!tv.ready()) throw new Error("还没有老师的录音：在「捞小智的形象」里传一段，或者换一个声音");
+      if (!gsv) throw new Error("用老师自己的录音要先装声音组件（设置里装），或者换一个声音");
+      await up(); return done(await each(async (p) => Buffer.from((await speakTeacher(p)).wav, "base64")), { who: "老师的声音", kind: "teacher" });
+    }
+    if (!GM.isSpeaker(v)) throw new Error("没有这个声音：在「声音」里重新选一个");
+    const name = speakerLabel(v) + "的声音", whole = (m) => !!(m && m.files && m.files.gpt && m.files.sovits && m.files.ref); let why = "", note = "";
+    if (gsv) {
+      const m = md.use(v);
+      if (whole(m)) {
+        try {
+          await up(); let prompt = "", vp = {}; try { prompt = fs.readFileSync(m.files.reftext, "utf8").trim(); } catch (x) {} try { if (m.files.params) vp = JSON.parse(fs.readFileSync(m.files.params, "utf8")) || {}; } catch (x) {}
+          const extra = {}; for (const k of ["temperature", "top_p", "top_k"]) if (typeof vp[k] === "number") extra[k] = vp[k];
+          return done(await each((p) => cached(p, (v !== "laolao-voice" ? v + "|v" : "v") + m.version, () => voice.tts({ text: p, refWav: m.files.ref, promptText: prompt, gpt: m.files.gpt, sovits: m.files.sovits, speed: typeof vp.speed === "number" ? vp.speed : 1.0, extra }))), { who: name + " · 完整版", kind: "trained", note: "" });
+        } catch (x) { why = x.message; log(`讲课视频：${name}完整版念不了（${why}），试轻量版`); note = "完整版这次没开起来：" + String(why).slice(0, 60); }
+      } else if (!md.has || md.has(v)) { if (md.add) md.add(v); note = "完整版正在后台下载，下好后重新生成会更像本人"; }
+    } else note = "轻量版有点机器味；装上声音组件（要显卡）后重新生成，会用更像本人的完整版";
+    if (liteOk(v)) {
+      try { const lv = L(v), tag = liteName(v) + (lv.state().version || "srv"); return done(await each((p) => cached(p, tag, async () => (await lv.tts(p)).wav)), { who: name + " · 轻量版", kind: "lite", note }); }
+      catch (x) { why = x.message; }
+    }
+    throw new Error(`${name}现在念不了${why ? "（" + String(why).slice(0, 80) + "）" : "：还在下载，等几分钟再点一次"}。没有替你换成别的声音；着急的话在「声音」里选另一个`);
+  }
   async function speak(text, opt) {
     if (!speakOn && !(opt && opt.force)) return null;   // force：讲课视频配音，不管「念出来」开没开
     const t = sayable(text, opt && opt.force ? 1500 : 200); if (!t) return null;
@@ -1020,7 +1062,7 @@ function create(o) {
         claudeDesktop: { mcpServers: { "laolao-blender": { command: exe, args: [stdio, o.dir()], env: { ELECTRON_RUN_AS_NODE: "1" } } } } };
     },
     apiConnect: async () => { if (!mm()) throw new Error("没有带思维导图的接入"); return api.connect(mm()); }, apiDisconnect: async () => api.disconnect(mm()),
-    state, send, speak, fuse, product, setActive, hear, setCall, prepStatus, prepRun, setVoicePref, setSpeaker, useVoice, voiceInfo, freeGpu: () => { if (eyesE) eyesE.stop(); }, personaGlb, voiceTest, voiceExam,
+    state, send, speak, speakFor, fuse, product, setActive, hear, setCall, prepStatus, prepRun, setVoicePref, setSpeaker, useVoice, voiceInfo, freeGpu: () => { if (eyesE) eyesE.stop(); }, personaGlb, voiceTest, voiceExam,
     // 知识库：捞小智「先核对再回答」查的本机资料（一个文件夹，放 .txt / .md）
     kb: async () => { const x = S().xz, k = x.kb; fs.mkdirSync(k.dir, { recursive: true }); let maps = null; try { maps = x.mindmap ? (await x.mindmap.list()).maps.map((m) => m.title) : null; } catch (e) {}
       let r = null; try { r = await k.refresh({}); } catch (e) {}

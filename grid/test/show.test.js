@@ -128,6 +128,7 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
   const sp = await show.speak("**先设**未知数 $x$。");
   assert.ok(sp.wav.length > 1000 && Buffer.from(sp.wav, "base64").slice(0, 4).toString() === "RIFF" && sp.ms > 0 && sp.levels.length > 5 && sp.version === 1);
   assert.equal(sp.text, "先设未知数 （公式）。");
+  { const full = await show.speakFor("先设未知数。再列方程。", "laolao-voice"); assert.equal(full.who, "捞捞的声音 · 完整版"); assert.equal(full.kind, "trained"); assert.equal(full.note, ""); }   // 装了声音组件：讲课视频用完整版
   assert.equal((await show.state()).voice.gsv, true); assert.match((await show.state()).voice.label, /捞捞的声音（第 1 版）/);
   assert.equal(show.setSpeak(false).on, false); assert.equal(await show.speak("你好"), null); show.setSpeak(true);
   ok("开口说话：用最新发布的捞捞声音，一句一段，带口型响度；去掉公式和 markdown；能关");
@@ -394,6 +395,9 @@ module.exports = { OfflineTts, GenerationConfig, writeWave };`);
     const ls = await show3.speak("我们来看这道题。");
     assert.equal(ls.kind, "lite"); assert.equal(ls.where, "local"); assert.ok(ls.ms > 700 && ls.levels.length > 5);
     assert.match((await show3.state()).voice.label, /这台电脑念/);
+    // 讲课视频配音：指定谁就是谁；长的一句一句念再接起来；念不了就报原因，不悄悄换人
+    const lf = await show3.speakFor("我们来看这道题。".repeat(30), "speaker-zhao"); assert.match(lf.who, /赵老师的声音 · 轻量版/); assert.match(lf.note, /声音组件/); assert.ok(lf.ms > 22000, "没有被截断：" + lf.ms);
+    await assert.rejects(show3.speakFor("你好。", "laolao-voice"), /念不了.*没有替你换成别的声音/s); await assert.rejects(show3.speakFor("你好。", "teacher"), /还没有老师的录音/);
     show3.shutdown();
     // 赵老师的 3D 形象发布了（照片做的几个 Q版 3D 公仔）：下到本机，「换造型」在里面换；不是另一个演说人
     publish("speaker-zhao-avatar", 1, { glb1: ["a1.glb", "glTF-1"], glb2: ["a2.glb", "glTF-2"], glb3: ["a3.glb", "glTF-2"], glb4: ["a4.glb", "glTF-2"], fig1: ["f1.png", "p"], fig2: ["f2.png", "p"], fig3: ["f3.png", "p"], fig4: ["f4.png", "p"], info: ["info.json", JSON.stringify({ count: 2 })] });

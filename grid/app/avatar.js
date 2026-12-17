@@ -283,7 +283,7 @@ function create(o) {
     save();
     // 机器人没单独配过声音：从配了别的声音的形象换回机器人时，用回捞小智的声音
     const it = c.use === "3d" ? L.find((x) => x.id === c.current) : null, v = it ? it.voice : c.robotVoice || (c.voice ? "laolao-voice" : null);
-    if (v && v !== c.voice) { const ok = await applyVoice(v); if (ok !== null) { c.voice = v; save(); } }
+    if (v) { const ok = await applyVoice(v); if (ok !== null && v !== c.voice) { c.voice = v; save(); } }   // 每次都真的换一下：别处改过声音的话，这里记的和实际用的会对不上
     return state();
   }
   function rename(id, name) {

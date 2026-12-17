@@ -3,11 +3,13 @@
 
 const isCode = (t) => /[;{}]|^\s*(#include|int |for\s*\(|while\s*\(|if\s*\(|printf|return\b)/.test(t) || (t.match(/[=<>+\-*/%&|]/g) || []).length >= 3;
 const clean = (t) => String(t).replace(/\s+/g, " ").replace(/^[•·\-*\d.、)）\s]+/, "").trim();
+// 页脚里的「本课件由 AI 生成，请核对」、页码、网址不是这一页要讲的内容
+const real = (t) => !!t && !/本课件由|由\s*AI.{0,12}生成|请(老师)?核对后?使用|^第?\s*\d*\s*(页|\/\s*\d+)?$|^https?:\/\//.test(t);
 const endPunct = (t) => (/[。！？!?.;；…]$/.test(t) ? t : t + "。");
 
 function narration(slide, { first = false, hasQa = false } = {}) {
   const title = clean(slide.title || "");
-  const lines = (slide.texts || []).map(clean).filter(Boolean);
+  const lines = (slide.texts || []).map(clean).filter(real);
   const words = lines.filter((t) => !isCode(t)), code = lines.length - words.length;
   const out = [];
   if (first) out.push("同学们好！");
@@ -22,7 +24,7 @@ function narration(slide, { first = false, hasQa = false } = {}) {
 
 function questions(slide) {
   const title = clean(slide.title || "");
-  const words = (slide.texts || []).map(clean).filter((t) => t && !isCode(t));
+  const words = (slide.texts || []).map(clean).filter((t) => real(t) && !isCode(t));
   const hasCode = (slide.texts || []).some(isCode);
   const qs = [];
   if (title) qs.push({ q: `「${title}」是什么意思？`, a: words.length ? words.slice(0, 2).map(endPunct).join("") : `「${title}」就是这一页要讲的内容，我们一起来看。` });

@@ -234,7 +234,7 @@ async function write(buf, plan, opt = {}) {
       const vr = videoRels(arels, arid, q);
       const ar = answerRect(size), vh = ar.h * H, vw = ar.w * W, vx = ar.x * W, vy = ar.y * H;
       const body =
-        textBoxXml(2, "捞捞问题", ["问：" + q.q], W * 0.05, H * 0.07, W * 0.6, H * 0.16, { sz: 2600, color: "0E7490", bold: true }) +
+        textBoxXml(2, "捞捞问题", ["问：" + q.q], W * 0.05, H * 0.07, W * 0.6, H * 0.16, { sz: 2600, color: "0E7490", bold: true, fill: "F4FBFF" }) +
         textBoxXml(3, "捞捞回答", String(q.a || "").split(/\n+/).filter(Boolean), W * 0.05, H * 0.26, W * 0.55, H * 0.5, { sz: 1800, color: "33415C", fill: "F4FBFF" }) +
         picXml(4, "捞捞讲解", vr.vid, vr.media, vr.img, vx, vy, vw, vh) +
         buttonXml(5, "捞捞返回", "← 返回", `<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=lastslideviewed"/>`, W * 0.05, H * 0.82, W * 0.14, H * 0.08, { fill: "FFFFFF" });

@@ -940,6 +940,65 @@
     return { gltf, lao, img };
   }
 
+  // 嘴：不另画一张卡通嘴，用她自己的嘴唇——沿着唇缝分成上下两片，下唇往下走、上唇抬一点点，中间露出口腔、上牙、舌头
+  //   先在嘴的小图上找唇缝（两片嘴唇之间最暗的那条线），拟合成一条平滑的弧；只算一次，记在图上
+  function lipSeam(im) {
+    if (im._seam !== undefined) return im._seam;
+    im._seam = null;
+    try {
+      const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height; if (w < 8 || h < 4) return null;
+      const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d"); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, w, h).data, pts = []; let xa = w, xb = -1;
+      for (let x = 0; x < w; x++) {
+        let a = -1, b = -1; for (let y = 0; y < h; y++) if (d[(y * w + x) * 4 + 3] > 120) { if (a < 0) a = y; b = y; }
+        if (a < 0) continue; xa = Math.min(xa, x); xb = Math.max(xb, x); if (b - a < 3) continue;
+        let best = 1e9, by = (a + b) / 2; const lo = a + (b - a) * 0.2, hi = a + (b - a) * 0.72;
+        for (let y = Math.ceil(lo); y <= hi; y++) { const i = (y * w + x) * 4, L = d[i] * 0.4 + d[i + 1] * 0.45 + d[i + 2] * 0.15 + Math.abs(y - (a + (b - a) * 0.45)) / (b - a) * 14; if (L < best) { best = L; by = y; } }
+        pts.push([x, by + 0.5, b - a]);
+      }
+      if (xb - xa < 6 || pts.length < 5) return null;
+      // 加权二次拟合：y = p + q·u + r·u²（u：-1 左嘴角 … 1 右嘴角），两遍，第二遍丢掉离得远的点
+      const cx = (xa + xb) / 2, hw = (xb - xa) / 2; let co = null, use = pts;
+      for (let k = 0; k < 2; k++) {
+        const S = [0, 0, 0, 0, 0], B = [0, 0, 0]; for (const [x, y, t] of use) { const u = (x - cx) / hw; let v = t; for (let i = 0; i < 5; i++) { S[i] += v; if (i < 3) B[i] += v * y; v *= u; } }
+        const M = [[S[0], S[1], S[2], B[0]], [S[1], S[2], S[3], B[1]], [S[2], S[3], S[4], B[2]]];
+        for (let i = 0; i < 3; i++) { const p = M[i][i]; if (Math.abs(p) < 1e-9) return null; for (let j = i; j < 4; j++) M[i][j] /= p; for (let r = 0; r < 3; r++) if (r !== i) { const q = M[r][i]; for (let j = i; j < 4; j++) M[r][j] -= q * M[i][j]; } }
+        co = [M[0][3], M[1][3], M[2][3]]; const at = (x) => { const u = (x - cx) / hw; return co[0] + co[1] * u + co[2] * u * u; };
+        const near = pts.filter(([x, y]) => Math.abs(y - at(x)) < h * 0.12); if (near.length > 5) use = near;
+      }
+      im._seam = { w, h, cx, hw, at: (u) => Math.max(1, Math.min(h - 1, co[0] + co[1] * u + co[2] * u * u)) };
+    } catch (e) {}
+    return im._seam;
+  }
+  function drawLips(ctx, im, rx, ry, rw, rh, opn, rk) {
+    const S = lipSeam(im); if (!S) return false;
+    const kx = rw / S.w, ky = rh / S.h, cx = rx + (S.cx + 0.5) * kx, hw = (S.hw + 0.5) * kx, W = hw * 2;
+    const half = 0.93 - 0.2 * Math.max(0, rk), o = W * 0.27 * opn * (rk > 0 ? 1 + 0.12 * rk : 1 + 0.22 * rk);   // o：张开多高；圆嘴窄一点高一点，扁嘴宽一点矮一点
+    const gap = (u) => { const v = Math.abs(u) / half; return v >= 1 ? 0 : o * Math.pow(1 - Math.pow(v, 2.2), 0.72); };
+    const N = Math.max(24, Math.ceil(W)), up = 0.2, pts = [];
+    for (let i = 0; i <= N; i++) { const u = -1 + (2 * i) / N, d = gap(u), y = ry + S.at(u) * ky; pts.push([cx + u * hw, y - d * up, y + d * (1 - up), d]); }
+    // 口腔
+    ctx.save(); ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1] - 0.6) : ctx.moveTo(p[0], p[1] - 0.6))); for (let i = N; i >= 0; i--) ctx.lineTo(pts[i][0], pts[i][2] + 0.6); ctx.closePath(); ctx.clip();
+    const t0 = Math.min(...pts.map((p) => p[1])), t1 = Math.max(...pts.map((p) => p[2])), gr = ctx.createLinearGradient(0, t0, 0, t1); gr.addColorStop(0, "#2c0b12"); gr.addColorStop(0.55, "#4a141f"); gr.addColorStop(1, "#6d2431");
+    ctx.fillStyle = gr; ctx.fillRect(cx - hw, t0 - 2, W, t1 - t0 + 4);
+    const mid = pts[N >> 1], oh = mid[2] - mid[1];
+    if (oh > W * 0.1) { const a = clamp((oh / W - 0.1) / 0.1, 0, 1); ctx.globalAlpha = a * 0.9; const tg = ctx.createRadialGradient(cx, mid[2] + oh * 0.12, 1, cx, mid[2] + oh * 0.12, W * 0.3); tg.addColorStop(0, "#c9606c"); tg.addColorStop(0.75, "#a84a58"); tg.addColorStop(1, "rgba(110,36,49,0)"); ctx.fillStyle = tg; ctx.beginPath(); ctx.ellipse(cx, mid[2] + oh * 0.1, W * 0.28, oh * 0.42, 0, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
+    if (oh > W * 0.05) {   // 上牙：一条柔和的白边，跟着上唇的弧，越往嘴角越窄
+      const th = Math.min(oh * 0.34, W * 0.075), tw = half * 0.74; ctx.globalAlpha = clamp((oh / W - 0.05) / 0.05, 0, 1) * 0.94; ctx.fillStyle = "#f1ebe6"; ctx.beginPath(); let st = false; const low = [];
+      for (let i = 0; i <= N; i++) { const u = -1 + (2 * i) / N; if (Math.abs(u) > tw) continue; const p = pts[i]; if (!st) { ctx.moveTo(p[0], p[1] - 1); st = true; } else ctx.lineTo(p[0], p[1] - 1); low.push([p[0], p[1] + th * Math.pow(1 - Math.pow(Math.abs(u) / tw, 3), 0.5)]); }
+      for (let i = low.length - 1; i >= 0; i--) ctx.lineTo(low[i][0], low[i][1]); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+      const sh = ctx.createLinearGradient(0, mid[1], 0, mid[1] + th); sh.addColorStop(0, "rgba(60,20,28,.55)"); sh.addColorStop(0.6, "rgba(60,20,28,0)"); ctx.fillStyle = sh; ctx.fillRect(cx - hw, t0 - 2, W, t1 - t0);
+    }
+    ctx.restore();
+    // 嘴唇：一列一列挪（列之间连着，嘴角不动）
+    for (let i = 0; i < N; i++) {
+      const u = -1 + (2 * i + 1) / N, d = gap(u), sx = S.cx + 0.5 + u * (S.hw + 0.5), sy = S.at(u), sw = Math.max(0.5, (2 * (S.hw + 0.5)) / N), x = cx + u * hw - W / N / 2, dw = W / N + 0.6;
+      const s0 = clamp(sx - sw / 2, 0, S.w - sw);
+      ctx.drawImage(im, s0, 0, sw, sy, x, ry - d * up, dw, sy * ky);
+      ctx.drawImage(im, s0, sy, sw, S.h - sy, x, ry + sy * ky + d * (1 - up), dw, (S.h - sy) * ky * (1 - 0.12 * opn));
+    }
+    return true;
+  }
   // 脸上的画布：眼睛、嘴画回原位，会眨、会说话
   function aiFaceDraw(ctx, CW, CH, F, img, st) {
     const [fx0, fy0, fx1, fy1] = F.face;
@@ -957,7 +1016,8 @@
         if (blink > 0.45) { ctx.save(); ctx.globalAlpha = clamp((blink - 0.45) / 0.4, 0, 1); ctx.strokeStyle = e.color || "#2a1b14"; ctx.lineCap = "round"; ctx.lineWidth = Math.max(1.5, rh * 0.09); ctx.beginPath(); ctx.moveTo(cx - rw * 0.42, cy + rh * 0.12); ctx.quadraticCurveTo(cx, cy + rh * 0.28, cx + rw * 0.42, cy + rh * 0.12); ctx.stroke(); ctx.restore(); }
       });
       const M = F.mouth, opn = clamp(talk * 1.1, 0, 1), rk = clamp(st.round || 0, -1, 1), wk = rk > 0 ? 1 - 0.34 * rk : 1 - 0.14 * rk;
-      if (M && opn >= 0.06) {
+      const lipOk = M && img && img.mouth && opn >= 0.03 && drawLips(ctx, img.mouth, X(M.box[0]), Y(M.box[3]), X(M.box[2]) - X(M.box[0]), Y(M.box[1]) - Y(M.box[3]), opn, rk);
+      if (M && !lipOk && opn >= 0.06) {   // 找不到唇缝（嘴太小、没抠出来）：退回画一张嘴
         const [x0, y0, x1, y1] = M.box, rx = X(x0), ry = Y(y1), rw = X(x1) - rx, rh = Y(y0) - ry, cx = rx + rw / 2, top = ry + rh * 0.4;
         ctx.save(); ctx.fillStyle = skin; ctx.shadowColor = skin; ctx.shadowBlur = Math.max(2, rw * 0.1); ctx.beginPath(); ctx.ellipse(cx, ry + rh / 2, rw * 0.56, rh * 0.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
         const w2 = rw * (0.6 + 0.12 * (1 - opn)) * wk, hgt = rw * (0.1 + 0.34 * opn);
@@ -988,7 +1048,8 @@
     if (M) {
       const [x0, y0, x1, y1] = M.box, rx = X(x0), ry = Y(y1), rw = X(x1) - rx, rh = Y(y0) - ry, im = img.mouth;
       const opn = clamp(talk * 1.1 + happy * 0.12, 0, 1), rk = clamp(st.round || 0, -1, 1), wk = rk > 0 ? 1 - 0.34 * rk : 1 - 0.14 * rk;
-      if (opn < 0.06 && im) ctx.drawImage(im, rx, ry, rw, rh);
+      if (opn < 0.03 && im) ctx.drawImage(im, rx, ry, rw, rh);
+      else if (im && drawLips(ctx, im, rx, ry, rw, rh, opn, rk)) { /* 用自己的嘴唇 */ }
       else {
         // 张开的嘴：上边几乎平、下边圆，里面深红，底下一点粉色的舌头，嘴唇边用原来的嘴色
         const cx = rx + rw / 2, top = ry + rh * 0.42, w2 = rw * (0.62 + 0.12 * (1 - opn)) * wk, hgt = rw * (0.1 + 0.36 * opn);
@@ -1066,10 +1127,11 @@
         const fg = new T.BufferGeometry();
         fg.setAttribute("position", new T.Float32BufferAttribute(P0, 3)); fg.setAttribute("normal", new T.Float32BufferAttribute(N0, 3)); fg.setAttribute("uv", new T.Float32BufferAttribute(U0, 2));
         fg.setAttribute("skinIndex", new T.Uint16BufferAttribute(SI, 4)); fg.setAttribute("skinWeight", new T.Float32BufferAttribute(SW, 4)); fg.setIndex(I);
-        const ar = (fx1 - fx0) / (fy1 - fy0), CH = 512, CW = Math.max(64, Math.round(CH * ar));
+        const ar = (fx1 - fx0) / (fy1 - fy0), CH = 1024, CW = Math.max(64, Math.round(CH * ar));
         const cv = document.createElement("canvas"); cv.width = CW; cv.height = CH;
         const tex = new T.CanvasTexture(cv); tex.flipY = false; tex.encoding = T.sRGBEncoding; tex.anisotropy = 8;
         const fm = new T.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.66, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+        if (cloud && !soft) { fm.roughness = 0.7; fm.emissiveMap = tex; fm.emissive = new T.Color(0.1, 0.1, 0.1); }   // 和脸上的皮同样的亮度，不然说话时嘴那一块发暗
         own.push(fm); mats.push(fm);
         const fmsh = new T.SkinnedMesh(fg, fm); fmsh.frustumCulled = false; fmsh.renderOrder = 2;
         src.parent.add(fmsh); fmsh.bind(src.skeleton, src.bindMatrix);
