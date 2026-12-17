@@ -378,5 +378,24 @@ const ok = (m) => console.log("✓ " + m);
     RT.stop();
     ok("「正在想」卡住：没进展太久自己收回来");
   }
+  // 2.16 「自动判断」的模型没回 / 太慢：像命令的照做（以前一律当讲课，说了命令没反应）；判成不是对我说的，灵动条提示一句
+  {
+    let cb, mode = "slow"; const looks = [], bars = [];
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, driver: { input: async () => ({ sent: 1 }) },
+      look: async (q) => { looks.push(q); return "好的"; }, wake: () => "smart", addressedMs: 50,
+      addressed: async () => { if (mode === "slow") return new Promise(() => {}); if (mode === "err") throw new Error("没联网"); return "否"; },
+      bar: (x) => bars.push(JSON.stringify(x || {})), now: () => clk, stable: 0 });
+    let clk = 0;
+    await RT.start({ consent: true });
+    await cb({ text: "帮我看一下这道题", final: true });
+    assert.equal(looks.length, 1, "判断太慢：像命令的照做");
+    clk += 60000; mode = "err"; await cb({ text: "看一下这一页讲什么", final: true });
+    assert.equal(looks.length, 2, "判断出错：像命令的照做");
+    clk += 60000; mode = "no"; await cb({ text: "帮我看一下这道题", final: true });
+    assert.equal(looks.length, 2, "判成不是对我说的：不做");
+    assert.ok(bars.some((b) => /先叫一声/.test(b)), "灵动条提示要先叫小智");
+    RT.stop();
+    ok("自动判断的模型没回 / 太慢：像命令的照做；判成不是对我说的，提示先叫「小智」");
+  }
   console.log("实时模式：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

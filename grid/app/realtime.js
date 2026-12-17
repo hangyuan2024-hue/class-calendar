@@ -185,15 +185,21 @@ function create(o) {
     const wm = o.wake ? o.wake() : "all";
     if (named || wm === "all" || handsBusy) return true;
     if (wm === "name") return false;
-    if (!CUE_RE.test(t) || t.length > 60) return false;
-    if (now() - lastTalk < 10000) return true;   // 捞小智刚说完话 10 秒内，接着说的像指令的话直接算
-    if (!o.addressed) return true;
+    if (t.length > 60) return false;
+    const cue = CUE_RE.test(t);
+    if (!cue && t.length > 10) return false;   // 长的、不像让电脑做事的：当讲课
+    if (cue && now() - lastTalk < 10000) return true;   // 捞小智刚说完话 10 秒内，接着说的像指令的话直接算
+    if (!o.addressed) return cue;
     let tm = null;
     try {
       const a = await Promise.race([o.addressed([{ role: "system", content: "老师在教室里上课，电脑上开着语音助手「捞小智」，它会听到老师说的所有话。判断老师刚说的这一句是不是要捞小智（电脑助手）去做事或回答，而不是在给学生讲课、跟学生说话、读课本、自言自语。拿不准就算不是。只回一个字：是 或 否。" },
-        { role: "user", content: `前面几句：${recentUtt.slice(0, -1).join(" / ") || "（没有）"}\n这一句：${t}` }]), new Promise((_, no) => { tm = setTimeout(() => no(new Error("慢")), 3500); })]);
+        { role: "user", content: `前面几句：${recentUtt.slice(0, -1).join(" / ") || "（没有）"}\n这一句：${t}` }]), new Promise((_, no) => { tm = setTimeout(() => no(new Error("慢")), o.addressedMs || 2500); })]);
       return /^\s*是/.test(String(a || ""));
-    } catch (e) { return false; } finally { clearTimeout(tm); }
+    } catch (e) {
+      // 判断的模型没回 / 太慢：像指令的（带「打开」「播放」「下一页」这类词）照做，别的不做——以前一律当讲课，老师说了命令没反应
+      log("判断是不是对我说的没成（" + (e.message || e) + "），" + (cue ? "像指令，照做" : "当讲课"));
+      return cue;
+    } finally { clearTimeout(tm); }
   }
   const STOP_RE = /^(?:请|你|捞小智|小智)*(?:停|停停|停下|停止|等等|等一下|别动|住手|别说了|不用说了)[吧啊了]*$/;
   const ABORT_RE = /^(?:算了|不用了|别做了|不要做了|不问了|换一题|换个问题)[吧啊了]*$/;
@@ -371,7 +377,11 @@ function create(o) {
       // 是不是对捞小智说的（上课时老师在讲课，不当指令）
       if (rest && !cm && rest.replace(/[\s啊嗯呃哦。，,.]/g, "").length >= 2) {
         const named = WAKE_RE.test(rest);
-        if (!(await addressed(rest, named))) { log("当讲课 / 不是对我说的：" + rest.slice(0, 30)); await mine; return; }
+        if (!(await addressed(rest, named))) {
+          log("当讲课 / 不是对我说的：" + rest.slice(0, 30));
+          // 像是命令却没做：灵动条上轻轻提示一句（讲课的长句不提示，免得一直闪）
+          if (CUE_RE.test(rest) && rest.length <= 30) note("没当成对我说的：要我做，先叫一声「小智」");
+          await mine; return; }
         rest = rest.replace(WAKE_RE, "").trim(); lastTalk = now();
         if (!rest) { note("我在听", "tip"); await mine; return; }
       }
