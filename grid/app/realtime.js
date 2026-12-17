@@ -226,7 +226,7 @@ function create(o) {
   const FIX_RE = /^(?:不对|不是|错了|换|改|应该|我说的是|是第|再|另外|还有|顺便|先别|别|把它|那个|这个|第.{1,3}(?:个|首|条|集))/;
   function getAhead() {
     const raw = partT.trim(), t = raw.replace(WAKE_RE, "").trim(), key = normT(raw);
-    if (!t || busyLLM || handsBusy || askQ || teachName || (tch && tch.on) || mode === "student" || liveOk() || (early && early.key === key)) return;
+    if (!t || busyLLM || handsBusy || askQ || teachName || (tch && tch.on) || mode === "student" || playUntil > now() || (early && early.key === key)) return;
     if (!o.cua || !o.cua.prime || t.replace(/\s/g, "").length < 4) return;
     const W = require("./cua");
     if (!(o.wantsHands || W.wantsHands)(t) || W.wantsLook(t)) return;
@@ -241,7 +241,7 @@ function create(o) {
   }
   // 「小智，打开微信给张老师发……」：软件名一出来就先打开，后面的话还在说（只对确定是叫它的；只打开，别的不提前做）
   function openAhead(text) {
-    if (opened || busyLLM || handsBusy || askQ || mode === "student" || liveOk() || (tch && tch.on) || teachName) return;
+    if (opened || busyLLM || handsBusy || askQ || mode === "student" || playUntil > now() || (tch && tch.on) || teachName) return;
     const raw = String(text || "").replace(/[\s，,。]/g, "");
     if (!(WAKE_RE.test(raw) || (o.wake && o.wake() === "all"))) return;
     const m = raw.replace(WAKE_RE, "").match(/^(?:请|帮我|给我|你|麻烦)*(?:打开|启动)(.{1,12})$/); if (!m) return;
@@ -398,7 +398,7 @@ function create(o) {
     finally { busyLLM = false; handsBusy = false; step = ""; handsAt = now(); lastTalk = now(); }
     if (r && r.noModel) return r;
     if (r && r.stopped) { if (/接手|动了鼠标/.test(r.say || "")) note("■ 你接手了。弄好了说「你接着做」，我从这里接着", "tip"); }
-    else if (r) { note((r.ok ? "✓ " : "✗ ") + r.say, r.ok ? "ok" : "err"); lastSaid = r.say || lastSaid; if (o.speak && on) o.speak(r.say).catch(() => {}); }
+    else if (r) { note((r.ok ? "✓ " : "✗ ") + r.say, r.ok ? "ok" : "err"); lastSaid = r.say || lastSaid; if (o.speak && on) o.speak(r.say, liveOk() && !(live && live.busy())).catch(() => {}); }
     caption(); return r;
   }
   async function onText(m) {
@@ -492,7 +492,9 @@ function create(o) {
       // 视频直连：这句话的原声 + 说话时的画面交给 Omni，它直接开口回答、要动电脑就调工具
       //   它自己在说话的时候听到的（多半是它自己的声音从喇叭里出来又进了麦克风）不算，除非叫名字 / 喊停
       if (rest && liveOk() && playUntil > 0 && uttAt < playUntil + 300 && !WAKE_RE.test(m.text)) { await mine; return; }
-      if (rest && liveOk() && rest.replace(/[\s啊嗯呃哦。，,.]/g, "").length >= 2) {
+      //   清楚是要动手的（「在网易云放晴天」）：不绕 Omni 一圈，直接交给直驱（快一个来回）；聊天、问屏幕上的东西、别的还是它
+      const W3 = require("./cua"), direct = !!o.cua && !W3.wantsLook(rest) && ((o.wantsHands || W3.wantsHands)(rest) || (!!o.cua.show && W3.wantsShow(rest)));
+      if (rest && liveOk() && !direct && rest.replace(/[\s啊嗯呃哦。，,.]/g, "").length >= 2) {
         await mine;
         try {
           let shotB = null; try { shotB = o.liveShot ? await o.liveShot() : null; } catch (e) {}
@@ -524,7 +526,7 @@ function create(o) {
           busyLLM = true; handsBusy = true; step = "找一下在哪"; note("→ 指给你看：" + rest.slice(0, 24), "llm");
           let r = null; try { r = await o.cua.show(rest, { onStep: (t) => { step = t; caption(); } }); } catch (e) { r = { ok: false, say: String(e.message || e).slice(0, 40) }; }
           busyLLM = false; handsBusy = false; step = ""; handsAt = now(); lastTalk = now();
-          if (!r.stopped) { note((r.ok ? "👉 " : "✗ ") + r.say, r.ok ? "ok" : "err"); lastSaid = r.say; if (o.speak && on) o.speak(r.say).catch(() => {}); }
+          if (!r.stopped) { note((r.ok ? "👉 " : "✗ ") + r.say, r.ok ? "ok" : "err"); lastSaid = r.say; if (o.speak && on) o.speak(r.say, true).catch(() => {}); }
           caption(); return;
         }
         if (o.cua && (o.wantsHands || require("./cua").wantsHands)(rest)) {

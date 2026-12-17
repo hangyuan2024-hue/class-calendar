@@ -789,7 +789,7 @@ function createService(o) {
   async function guiBackends() {
     if (guiBacks && Date.now() - guiBacks.at < 300000) return guiBacks.list;
     let list = null;
-    try { const w = guiWho(); const r = await (o.fetch || fetch)(w.base + "/api/llm/v1/gui", { headers: { authorization: "Bearer " + w.tk }, signal: AbortSignal.timeout(10000) }); const j = await r.json().catch(() => ({})); if (r.ok && Array.isArray(j.models) && j.models.length) list = j.models; } catch (e) {}
+    try { const w = guiWho(); const r = await (o.fetch || fetch)(w.base + "/api/llm/v1/gui", { headers: { authorization: "Bearer " + w.tk }, signal: AbortSignal.timeout(10000) }); const j = await r.json().catch(() => ({})); if (r.ok && Array.isArray(j.models) && j.models.length) { list = j.models; if (j.fast && j.fast.model) list.fast = j.fast; } } catch (e) {}
     list = list || [{ model: "glm-4.6v", protocol: "json" }];   // 老的调度中心没有这个接口：照旧用智谱
     if (cfg.guiModel) list = [{ model: cfg.guiModel, protocol: /^(gui-plus|qwen)/i.test(cfg.guiModel) ? "qwen" : /ui-tars/i.test(cfg.guiModel) ? "tars" : "json" }, ...list.filter((x) => x.model !== cfg.guiModel)];
     guiBacks = { at: Date.now(), list }; return list;

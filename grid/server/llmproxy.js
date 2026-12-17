@@ -37,7 +37,9 @@ function create(o = {}) {
   const GUI = () => String(env.LAOLAO_GUI_MODELS || "qwen3.7-plus,gui-plus,doubao-1-5-ui-tars-250428,glm-4.6v").split(/[,\s]+/).filter(Boolean);
   const isAli = (m) => /^(gui-plus|qwen)/i.test(m), isArk = (m) => /^(doubao|ui-tars)/i.test(m);
   const protoOf = (m) => (isAli(m) ? "qwen" : /ui-tars/i.test(m) ? "tars" : "json");
-  const isGuiX = (m) => GUI().includes(m) && ((isAli(m) && !!akey()) || (isArk(m) && !!vkey()));   // 走阿里 / 火山的那几个
+  // 快的那个：直驱普通的步骤用它（看一眼、点一下），卡住 / 出错才换上面排第一的强模型。LAOLAO_GUI_FAST= 留空就不用
+  const FAST = () => { const m = (env.LAOLAO_GUI_FAST != null ? String(env.LAOLAO_GUI_FAST) : "qwen3.8-flash").trim(); return m && isAli(m) && akey() && isAli(GUI()[0] || "") ? m : ""; };
+  const isGuiX = (m) => (GUI().includes(m) || m === FAST()) && ((isAli(m) && !!akey()) || (isArk(m) && !!vkey()));   // 走阿里 / 火山的那几个
   const route = (m) => (isGuiX(m) ? (isAli(m) ? { key: akey(), url: abase() + "/chat/completions" } : { key: vkey(), url: vbase() + "/chat/completions" })
     : isVision(m) && zkey() ? { key: zkey(), url: zbase() + "/chat/completions" } : dsModels().includes(m) ? { key: key(), url: base() + "/chat/completions" } : null);
   const guiList = () => GUI().filter((m) => isGuiX(m) || (isVision(m) && zkey())).map((m) => ({ model: m, protocol: protoOf(m) }));
@@ -74,7 +76,7 @@ function create(o = {}) {
   // dev：core.auth 认出来的设备（带 member_name）
   async function handle(req, res, dev, u) {
     const p = u.pathname.replace(/^\/api\/llm/, "").replace(/^\/v1/, "");
-    if (req.method === "GET" && p === "/gui") return json(res, 200, { models: guiList() });
+    if (req.method === "GET" && p === "/gui") return json(res, 200, { models: guiList(), ...(FAST() ? { fast: { model: FAST(), protocol: protoOf(FAST()) } } : {}) });
     // 视频直连（Qwen-Omni-Realtime）：发一把几分钟过期的临时钥匙，捞小智自己连阿里的实时接口（长期 Key 不出服务器）
     if (req.method === "POST" && p === "/rt-token") {
       req.resume();

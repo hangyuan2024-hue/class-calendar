@@ -598,7 +598,7 @@ function create(o = {}) {
   const memoTxt = () => { const t = now(); memo = memo.filter((m) => t - m.at < 600000).slice(-3); return memo.map((m) => `「${clip(m.goal, 40)}」→ ${m.ok ? "做好了" : "没做完"}：${clip(m.say, 40)}`).join("；"); };
   // ---------- 抢跑：老师话音刚落（听写还没断句）就先想着，断了句、确认是对它说的，直接拿结果 ----------
   //   只想、不动手；话变了就作废
-  let pre = null;
+  let pre = null, fastOff = -1e15;
   const FOLLOW = (goal, before) => !!before && !/打开|去|上网|搜|启动|新建/.test(goal);
   async function askPlan(goal, before, signal) {
     let wins = ""; try { const w = o.windows ? await o.windows() : []; wins = (w || []).slice(0, 12).map((q) => `${q.active ? "（最前面）" : ""}${q.app || ""} · ${clip(q.title, 40)}`).join("\n"); } catch (e) {}
@@ -674,6 +674,8 @@ function create(o = {}) {
     // 用哪个模型：调度中心给的顺序；一个用不了换下一个
     let backs = [{ model: null, protocol: "json" }];
     try { const b = o.backends ? await o.backends() : null; if (Array.isArray(b) && b.length) backs = b; } catch (e) {}
+    // 快模型：普通的步骤用它；屏幕没变、没做成、看不懂、它说做不了，就换回强模型做几步
+    const fastB = backs.fast && backs.fast.model && !x.once ? backs.fast : null; let slowTill = 0;
     let bi = 0, lastSig = "", same = 0, okConfirm = null, bad = 0, used = "";
     me0.hist = hist; freshMiss = 0; seen = null; let checked = 0, fails = 0, okLeft = 0; plan = ""; prevUrl = null;
     // 老师要的是「发出去」：在聊天里按回车 = 发出去，打字带回车也算，先问
@@ -732,17 +734,16 @@ function create(o = {}) {
         if (me.stop) return stopped();
         // 老师中途补充、改主意（「不对，是第二首」）：马上并进要做的事里
         if (me.steer.length) { const t = me.steer.splice(0).join("；"); goalNow = `${goalNow}（老师刚补充：${t}）`; hist.push(`（老师中途说：${t}，照这个改）`); stuck = 0; spot = 0; same = 0; }
-        const B = backs[bi], proto = B.protocol || "json";
+        const top = backs[bi], hard = !planned || goal.length > 24 || /然后|接着|再把|最后|每个|所有|分别|整理|依次/.test(goal);   // 大脑已经安排过、事情又简单：不用再深想（深想一次要十几秒）
+        // 卡住了（连着两步屏幕没变 / 没做成）：这一步让它先深想再动手；强模型（Qwen3.7 这类）第一步也深想一下，定好计划
+        const think = stuck >= 2 || (top.protocol === "qwen" && isRel(top.model) && hard && !plan && !x.once && hist.length === 0);
+        const quick = !!fastB && now() > fastOff && bi === 0 && !think && stuck === 0 && i > slowTill && (i > 1 || !hard);
+        const B = quick ? fastB : top, proto = B.protocol || "json";
         step(i === 1 ? "看一下屏幕" : "看结果");
         const s = await shoot(proto, B.model);
         if (me.stop) return stopped();
         if (me.steer.length) { i--; continue; }
         let text = "", early = null, whole = null;
-        // 卡住了（连着两步屏幕没变 / 没做成）：这一步让它先深想再动手（慢一些，平时不开）
-        // 卡住了（连着两步屏幕没变 / 没做成）：这一步让它先深想再动手；强模型（Qwen3.7 这类）第一步也深想一下，定好计划
-        const deep = proto === "qwen" && isRel(B.model);
-        const hard = !planned || goal.length > 24 || /然后|接着|再把|最后|每个|所有|分别|整理|依次/.test(goal);   // 大脑已经安排过、事情又简单：不用再深想（深想一次要十几秒）
-        const think = stuck >= 2 || (deep && hard && !plan && !x.once && hist.length === 0);
         if (think) step(stuck >= 2 ? "卡住了，想深一点" : "想一下怎么做");
         const askAt = now(), ac = new AbortController(); me.ac = ac;
         // 边写边认：第一个动作一写完整就先做，后面的动作等它写完再接着做
@@ -760,6 +761,7 @@ function create(o = {}) {
         catch (e) {
           if (me.stop) return stopped();
           if (me.steer.length) { i--; continue; }
+          if (quick) { log(`直驱：快模型 ${B.model} 用不了（${clip(e.message, 40)}），10 分钟内都用 ${top.model}`); fastOff = now() + 600000; i--; continue; }
           if (bi < backs.length - 1) { log(`直驱：${B.model} 用不了（${clip(e.message, 40)}），换 ${backs[bi + 1].model}`); bi++; i--; continue; }
           if (i === 1 || !used) throw Object.assign(new Error("看图模型用不了：" + (e.message || e)), { noModel: true });
           hist.push("（这一步模型没回答：" + clip(e.message, 30) + "）"); continue;
@@ -770,6 +772,7 @@ function create(o = {}) {
         const a = early || parseBy(proto, text);
         if (!plan) { const pm = String(text || "").match(/Plan:\s*([\s\S]*?)\n\s*Action:/i); if (pm) plan = clip(pm[1].trim(), 400); }
         prevUrl = s.prev ? s.prev() : s.url; prevOf = s.url;
+        if (quick && (!a || a.act === "fail")) { log(`直驱：快模型${a ? "说做不了" : "的回答看不懂"}，换 ${top.model} 再看一眼`); slowTill = max; i--; continue; }
         if (!a) { if (++bad >= 3) return { ok: false, say: "看图模型的回答看不懂" }; hist.push("（上一步没按格式回答）"); continue; }
         log(`直驱 ${i}（${B.model || proto}）：${clip(a.think, 60)} → ${a.act}`);
         if (a.act === "done") {
@@ -782,7 +785,7 @@ function create(o = {}) {
             let v = null; try { v = await withTimeout(o.check(goal, await shoot("json", null, true)), 15000); } catch (e) { v = null; }
             if (me.stop) return stopped();
             if (me.steer.length) { i--; continue; }
-            if (v && v.ok === false) { fails++; hist.push(`（你说做好了，但再看一眼没做成：${clip(v.why, 60)}。接着做）`); stuck = 0; continue; }
+            if (v && v.ok === false) { fails++; slowTill = max; hist.push(`（你说做好了，但再看一眼没做成：${clip(v.why, 60)}。接着做）`); stuck = 0; continue; }
           }
           learn(say); return { ok: true, say, steps: i, ms: now() - t0, model: used };
         }
@@ -831,7 +834,7 @@ function create(o = {}) {
         // 一直点同一个地方（不管屏幕有没有一点变化）：第 3 次提醒它换办法，第 5 次停
         if (a.act === "click" && tg) { spot = lastPt && Math.abs(lastPt.x - tg.p.x) < 0.012 && Math.abs(lastPt.y - tg.p.y) < 0.012 ? spot + 1 : 0; lastPt = tg.p; if (spot >= 4) return { ok: false, say: "同一个地方点了好几次都不对，我先停下了", steps: i, model: used }; }
         else if (a.act !== "wait") { spot = 0; lastPt = null; }
-        try { said = await act(a, s, tg); } catch (e) { if (e === STOP) return stopped(); if (e === STEER) { ac.abort(); i--; continue; } if (!e.fresh) { stuck++; fails++; } hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
+        try { said = await act(a, s, tg); } catch (e) { if (e === STOP) return stopped(); if (e === STEER) { ac.abort(); i--; continue; } if (!e.fresh) { stuck++; fails++; slowTill = Math.max(slowTill, i + 3); } hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
         if (me.stop) return stopped();
         if (x.once) { ac.abort(); return { ok: true, say: said, steps: i, ms: now() - t0, model: used }; }   // 只点一下（「点右上角的关闭」）
         // 记下这一步（下次照着做）：点的要知道按钮上的字，不知道的这次就不记
@@ -844,7 +847,7 @@ function create(o = {}) {
         else recBad = true;
         let after = lastThumb || thumbOf(R, (await grabSmall().catch(() => null)) || s.im), changed = diff(s.thumb, after) >= 0.004;
         if (!changed && stuck >= 1 && !a.quick) { const im = await grabSmall(true).catch(() => null); if (im) { after = thumbOf(R, im); changed = diff(s.thumb, after) >= 0.004; } wantFresh = true; }
-        same = sig === lastSig && !changed ? same + 1 : 0; lastSig = sig; stuck = changed || a.quick ? 0 : stuck + 1;
+        same = sig === lastSig && !changed ? same + 1 : 0; lastSig = sig; stuck = changed || a.quick ? 0 : stuck + 1; if (stuck && a.act !== "wait") slowTill = Math.max(slowTill, i + 3);
         hist.push(`${a.think ? "（想：" + clip(a.think, 30) + "）" : ""}${said}${changed ? "，屏幕变了" : a.quick ? "" : "，屏幕没变化"}${same >= 2 || spot >= 2 ? "（同一个地方点了好几次都没用，换个办法：比如按 win 键搜、用快捷键、换一个按钮）" : ""}`);
         if (same >= 4) return { ok: false, say: "试了好几次都没反应，我先停下了", steps: i, model: used };
         // 连着的几个动作（点输入框 → 打字 → 回车）：不用重新看屏幕，接着做；屏幕已经变了就不再点（位置可能不对了），像是在发 / 删 / 付就留给下一步先问

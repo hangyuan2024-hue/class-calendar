@@ -451,5 +451,18 @@ const ok = (m) => console.log("✓ " + m);
     for (const t of ["发送按钮在哪", "教我怎么插入图片", "指给我看保存在哪里"]) assert.ok(CUA.wantsShow(t), t); for (const t of ["北京在哪里", "打开设置", "教我读这个词"]) assert.ok(!CUA.wantsShow(t), t);
     ok("「发送按钮在哪」：在屏幕上圈出来，不替他点");
   }
+  // 30. 快模型做普通步骤；屏幕没变换强模型；快模型说做不了、用不了也换强模型
+  {
+    const go = async (f) => { const used = []; let v = 240; const list = [{ model: "qwen3.7-plus", protocol: "qwen" }]; list.fast = { model: "qwen3.8-flash", protocol: "qwen" };
+      const C = mk({ backends: async () => list, plan: async () => '{"steps":[],"then":"点那个","say":""}', grab: async () => R.make(480, 270, [v, v, v]), input: async () => ({ sent: 1 }), ask: async (m, model) => { used.push(model === "qwen3.8-flash" ? "快" : "强"); return f(used.length, model, () => { v -= 40; }); } });
+      return [await C.run("点那个"), used.join(""), C, used]; };
+    const K = (n) => TC({ action: "left_click", coordinate: [100 * n, 300] }), END = TC({ action: "terminate", status: "success" }, "好了");
+    let [r, u] = await go((n, m, change) => { if (n <= 2) { change(); return K(n); } return END; }); assert.ok(r.ok && u === "快快快", u);
+    [r, u] = await go((n) => (n <= 2 ? K(n) : END)); assert.ok(r.ok && /^快强/.test(u), "屏幕没变：换强的 " + u);
+    [r, u] = await go((n) => (n === 1 ? TC({ action: "terminate", status: "failure" }, "找不到") : END)); assert.ok(r.ok && u === "快强", "快的说做不了：强的再看 " + u);
+    let C, used; [r, u, C, used] = await go((n, m) => { if (m === "qwen3.8-flash") throw new Error("没开通"); return END; }); assert.ok(r.ok && u === "快强", u);
+    used.length = 0; await C.run("点那边"); assert.equal(used.join(""), "强", "用不了：10 分钟内不再试");
+    ok("快模型做普通的步骤；屏幕没变、说做不了、用不了：换强模型，不会因为快就做错");
+  }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -146,6 +146,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
     const inv3 = app3.core.invite({ maxUses: 1 }), me3 = app3.core.join({ code: inv3.code, name: "小绿", device: { host: "台式机" } });
     const g = await (await fetch(`http://127.0.0.1:${port3}/api/llm/v1/gui`, { headers: { authorization: "Bearer " + me3.token } })).json();
     assert.deepEqual(g.models, [{ model: "qwen3.7-plus", protocol: "qwen" }, { model: "gui-plus", protocol: "qwen" }, { model: "glm-4.6v", protocol: "json" }], JSON.stringify(g));
+    assert.deepEqual(g.fast, { model: "qwen3.8-flash", protocol: "qwen" }, "快模型单独报");
     const n0 = got.length;
     const r3 = await fetch(`http://127.0.0.1:${port3}/api/llm/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + me3.token }, body: JSON.stringify({ model: "gui-plus", messages: [{ role: "user", content: "看屏幕" }] }) });
     assert.equal(r3.status, 200);
