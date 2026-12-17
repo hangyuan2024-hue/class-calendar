@@ -82,7 +82,10 @@ const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), jpg = Buffer
     K = mk3(); j3 = await w3(K, d3.id);   // 服务器重启过
     assert.deepEqual([j3.status, j3.files], ["done", ["raw.glb", "preview.png"]], j3.error); assert.equal(log.filter((x) => /generation$/.test(x.u)).length, 1, "断网、重启都不重交（不多花钱）"); assert.equal(t3.length, 0); assert.equal(K.image(im[1]), null, "做完网址失效");
     m3 = "off"; d3 = await K.start(dev, { ...B, tripo: true }, "https://g.example"); j3 = await w3(K, d3.id); assert.equal(j3.status, "done"); assert.ok(t3.length, "没开通：换腾讯");
-    T += 11 * 60e3; tcMakeNo = true; d3 = await K.start(dev, { ...B, tripo: true }, "https://g.example").catch((e) => ({ e })); j3 = d3.e ? { error: d3.e.message } : await w3(K, d3.id); assert.match(j3.error, /额度/); assert.equal(K.info(dev, { tripo: true }).can.make, false);
+    T += 11 * 60e3; tcMakeNo = true; d3 = await K.start(dev, { ...B, tripo: true }, "https://g.example").catch((e) => ({ e })); j3 = d3.e ? { error: d3.e.message } : await w3(K, d3.id); assert.match(j3.error, /Tripo 没用上|Tripo 用不了/); assert.match(j3.error, /Unpurchased/, "说得出 Tripo 为什么没用上：" + j3.error); assert.equal(K.info(dev, { tripo: true }).by.make, "Tripo");
+    const go = async (x) => { const d = await K.start(dev, x, "https://g.example").catch((e) => ({ e })); return d.e ? { error: d.e.message } : w3(K, d.id); };
+    K = mk3(); assert.match((await go(B)).error, /还没勾带 Tripo 的新授权/); K = mk3(); assert.match((await go({ ...B, tripo: true })).error, /Unpurchased/); assert.match((await go({ ...B, tripo: true })).error, /Unpurchased/, "马上再点一次也说得清");
+    assert.equal(K.info(dev, { tripo: true }).can.make, false);
     T += 11 * 60e3; assert.equal(K.info(dev, { tripo: true }).can.make, true, "开通 Tripo 后十分钟内自动能用"); m3 = "fail"; polls = 0; K = mk3(); tcMakeNo = false; t3.length = 0; log.length = 0; d3 = await K.start(dev, { ...B, tripo: true }, "https://g.example"); j3 = await w3(K, d3.id); assert.equal(j3.status, "done"); assert.equal(log.filter((x) => /generation$/.test(x.u)).length, 3); assert.ok(t3.length);
     ok("做 3D 走 Tripo：请求对、不重复花钱、没开通 / 做不出来换腾讯、都没额度说清楚");
   }

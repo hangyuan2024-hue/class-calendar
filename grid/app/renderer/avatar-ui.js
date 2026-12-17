@@ -139,7 +139,7 @@
     // 已经有照片 / 立绘（比如在这台电脑上画好的）：可以单独云端再画一张、或者直接拿这张立绘去云端做 3D
     $("#avCloudRedraw").hidden = !(on && A.photo); $("#avCloudRedraw").disabled = busy;
     $("#avCloudMake").hidden = !(on && A.figure); $("#avCloudMake").disabled = busy;
-    $("#avCloudWhy").textContent = !CI ? "" : on ? `今天还能画 ${CI.left.draw} 次立绘、做 ${CI.left.make} 次 3D` + (CI.can && CI.can.draw === false ? "（画立绘的额度用完了：一键做会直接用照片做 3D，不是 Q版）" : "") + (CI.can && CI.can.make === false ? "（做 3D 现在没有额度：管理员在阿里百炼开通 Tripo，或者给腾讯混元生3D 买资源包）" : "") : CI.why || "云端做现在用不了";
+    $("#avCloudWhy").textContent = !CI ? "" : on ? `今天还能画 ${CI.left.draw} 次立绘、做 ${CI.left.make} 次 3D${CI.by ? "（" + CI.by.make + "）" : "（捞捞的服务器还没更新：做 3D 用不了 Tripo）"}` + (CI.can && CI.can.draw === false ? "（画立绘的额度用完了：一键做会直接用照片做 3D，不是 Q版）" : "") + (CI.can && CI.can.make === false ? "（做 3D 现在没有额度：管理员在阿里百炼开通 Tripo，或者给腾讯混元生3D 买资源包）" : "") : CI.why || "云端做现在用不了";
     $("#avCalBox").hidden = !(CI && CI.needLogin); $("#avCalGo").disabled = busy;
     const who = CI && CI.who;
     $("#avCalWho").hidden = !who;
