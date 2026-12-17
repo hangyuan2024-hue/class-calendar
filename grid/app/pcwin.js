@@ -1815,7 +1815,7 @@ function bestApp(list, want) {
   return best;
 }
 // 说的是系统自带的：直接用 Windows 的叫法打开
-const BUILTIN = { 记事本: "notepad.exe", 计算器: "calc.exe", 画图: "mspaint.exe", 命令提示符: "cmd.exe", 终端: "wt.exe", 任务管理器: "taskmgr.exe", 资源管理器: "explorer.exe", 文件资源管理器: "explorer.exe", 控制面板: "control.exe", 设置: "ms-settings:", 截图工具: "ms-screenclip:", 声音设置: "ms-settings:sound", 蓝牙: "ms-settings:bluetooth", wifi: "ms-settings:network-wifi", 显示设置: "ms-settings:display" };
+const BUILTIN = { 记事本: "notepad.exe", 计算器: "calc.exe", 画图: "mspaint.exe", 命令提示符: "cmd.exe", 终端: "wt.exe", 任务管理器: "taskmgr.exe", 资源管理器: "explorer.exe", 文件资源管理器: "explorer.exe", 文件管理器: "explorer.exe", 我的电脑: "explorer.exe", 此电脑: "explorer.exe", 文件夹: "explorer.exe", 控制面板: "control.exe", 设置: "ms-settings:", 截图工具: "ms-screenclip:", 声音设置: "ms-settings:sound", 蓝牙: "ms-settings:bluetooth", wifi: "ms-settings:network-wifi", 显示设置: "ms-settings:display" };
 
 // 编译缓存：C# 源码写成 .cs（带 BOM：中文系统上编译器才按 UTF-8 读），按源码指纹起名；DLL 编好以后下次直接加载
 function cachePaths(dir) {
@@ -2410,7 +2410,10 @@ function create(o = {}) {
       if (/^[a-z]:[\\/]|^\\\\|^~[\\/]/i.test(t)) { const e = await openPath(t.replace(/^~/, require("os").homedir())); if (e) throw new Error(e); return { ok: true, kind: "file", opened: t }; }
       const b = BUILTIN[t.replace(/\s/g, "").toLowerCase()] || BUILTIN[t];
       if (b) { if (/:$|:\w/.test(b) && !/\.exe$/.test(b)) await openExternal(b); else spawn(b, [], { detached: true, stdio: "ignore", windowsHide: false }).unref(); return { ok: true, kind: "app", opened: t }; }
-      const a = bestApp(await apps(""), t);
+      // 常见的叫法 → 开始菜单里的名字
+      const ALIAS = { 谷歌浏览器: "Google Chrome", 谷歌: "Google Chrome", chrome: "Google Chrome", 浏览器: "Microsoft Edge", edge: "Microsoft Edge", 微软浏览器: "Microsoft Edge", 酷狗: "酷狗音乐", 网易云: "网易云音乐", qq音乐: "QQ音乐", word: "Word", excel: "Excel", ppt: "PowerPoint", powerpoint: "PowerPoint" };
+      const t2 = ALIAS[t.replace(/\s/g, "").toLowerCase()] || ALIAS[t] || t;
+      const a = bestApp(await apps(""), t2) || (t2 !== t ? bestApp(await apps(""), t) : null);
       if (!a) throw new Error(`开始菜单里没找到「${t}」：可能没装。用 pc_apps 看看装了哪些，或者装一个`);
       if (/\.lnk$/i.test(a.id)) { const e = await openPath(a.id); if (e) throw new Error(e); }
       else spawn("explorer.exe", ["shell:AppsFolder\\" + a.id], { detached: true, stdio: "ignore" }).unref();

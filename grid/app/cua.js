@@ -348,9 +348,13 @@ function create(o = {}) {
     alive();
     if (p.do === "open_url" || p.do === "open_app") {
       const t = p.do === "open_url" ? p.url : p.app;
-      if (o.open) { const r = await o.open(t); if (r && (r.ok === false || r.found === false)) throw new Error(clip(r.note || r.error || "没打开", 40)); }
-      else if (p.do === "open_app") { await keys("win"); await wait(500); await send([{ t: "text", s: t }]); await wait(700); await keys("enter"); }
-      else throw new Error("打不开网址");
+      // 先直接开（最多等 6 秒，不卡在这）；开不了的程序就按 Windows 键搜名字回车（和人一样）
+      let opened = false;
+      if (o.open) {
+        let tm; try { const r = await Promise.race([Promise.resolve().then(() => o.open(t)), new Promise((res) => { tm = setTimeout(() => res({ ok: false, slow: true }), o.openMs || 6000); })]); opened = !!(r && r.ok !== false && r.found !== false); if (!opened) log("直接开没成：" + t + (r && r.slow ? "（太慢）" : "")); }
+        catch (e) { log("直接开没成：" + t + "：" + (e.message || e)); } finally { clearTimeout(tm); }
+      }
+      if (!opened) { if (p.do !== "open_app") throw new Error("打不开网址"); await keys("win"); await wait(600); await send([{ t: "text", s: t }]); await wait(900); await keys("enter"); }
       await settle(p.do === "open_url" ? 1500 : 1200); return p.do === "open_url" ? p.say || "打开了网页" : `打开了「${p.app}」`;
     }
     if (p.do === "type") { await send([{ t: "text", s: p.text }]); await settle(300); return `打了「${clip(p.text, 20)}」`; }

@@ -339,5 +339,17 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(Date.now() - t0 < 1500, "不干等");
     ok("读控件慢的软件：不等，连着读不出就先不读");
   }
+  // 20. 打开程序：直接开太慢 / 开不了，不卡在「正在打开」，改成按 Windows 键搜名字回车
+  {
+    const sent = []; let n = 0;
+    const C = CUA.create({ raster: R, grab: async () => R.make(800, 600, [200 - n, 200, 200]), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }], openMs: 50,
+      open: () => new Promise(() => {}), input: async (e) => { sent.push(e); return { sent: 1 }; }, keyEvents: (c) => [{ t: "key", c }], plan: async () => JSON.stringify({ steps: [{ do: "open_app", app: "文件管理器" }] }),
+      ask: async () => { n++; return 'Action: 好\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>'; } });
+    const t0 = Date.now(); const r = await C.run("打开文件管理器");
+    assert.ok(r.ok && Date.now() - t0 < 1500, "不卡：" + JSON.stringify(r));
+    const flat = sent.flat();
+    assert.ok(flat.some((e) => e.c === "win") && flat.some((e) => e.t === "text" && e.s === "文件管理器") && flat.some((e) => e.c === "enter"), "按 win 搜名字回车：" + JSON.stringify(flat));
+    ok("打开程序：直接开太慢 / 开不了，改成按 Windows 键搜名字回车，不卡在「正在打开」");
+  }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });
