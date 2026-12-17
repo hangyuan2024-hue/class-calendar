@@ -361,6 +361,33 @@ const ok = (m) => console.log("✓ " + m);
     assert.equal(await svc.H.rtCmds("上课 = 打开第三课并放映\n乱写的一行\n安静：计时一分钟\n上课 = 重复的"), "上课 = 打开第三课并放映\n安静 = 计时一分钟", "设置里的口令：一行一条，乱写的、重复的不要");
     ok("接到捞小智里：界面开关、第一次要同意（记住）、麦克风的声音送进来、连按两下 Esc 也关");
   }
+  // 3.1 真的接线：service 里的看图请求是流式的，第一个动作没等全写完就点了；老师喊停，请求断开；老的调度中心不会流式也照样能用
+  {
+    const { createService } = require("../app/service"), RS = require("../app/ppt/raster.js"), nap = (ms) => new Promise((q) => setTimeout(q, ms));
+    let opt = null, mode = "live", aborted = 0; const ins = [], bodies = [], t0 = Date.now();
+    const call = (a, say) => `Action: ${say}\n<tool_call>{"name":"computer_use","arguments":${JSON.stringify(a)}}</tool_call>`;
+    const A = call({ action: "left_click", coordinate: [500, 500] }, "点一下"), DONE = call({ action: "terminate", status: "success" }, "好了");
+    const fake = async (u, x) => {
+      if (/\/gui$/.test(u)) return new Response(JSON.stringify({ models: [{ model: "qwen3.7-plus", protocol: "qwen" }] }), { status: 200, headers: { "content-type": "application/json" } });
+      if (!/chat\/completions/.test(u)) return new Response("{}", { status: 404 });
+      const b = JSON.parse(x.body); bodies.push(b); const first = bodies.length === 1;
+      if (mode === "old") return new Response(JSON.stringify({ choices: [{ message: { content: first ? A : DONE } }] }), { status: 200, headers: { "content-type": "application/json" } });
+      const enc = new TextEncoder(), d = (c) => enc.encode("data: " + JSON.stringify({ choices: [{ delta: { content: c } }] }) + "\n\n");
+      return new Response(new ReadableStream({ async start(c) { x.signal.addEventListener("abort", () => { aborted++; try { c.error(new Error("断开")); } catch (e) {} });
+        if (mode === "hang") return; if (!first) { c.enqueue(d(DONE)); c.close(); return; }
+        c.enqueue(d(A.slice(0, 40))); await nap(20); c.enqueue(d(A.slice(40))); await nap(500); try { c.enqueue(enc.encode("data: [DONE]\n\n")); c.close(); } catch (e) {} } }), { status: 200, headers: { "content-type": "text/event-stream" } });
+    };
+    const make = (cal) => { const user = fs.mkdtempSync(path.join(os.tmpdir(), "lg-rtl-")); if (cal) fs.writeFileSync(path.join(user, "grid.json"), JSON.stringify({ cal: { token: "t-test", server: "https://example.test" } })); opt = null;
+    createService({ user, version: "t", python: "python3", send: () => {}, fetch: fake, rtAsr: {}, rtBar: null, teach: null, realtimeFactory: (x) => { opt = x; return { state: () => ({}), stop: () => {} }; },
+      pcDriver: { available: () => true, grab: async (q) => RS.make(q.maxW || 480, 270, [9, 9, 9]), encode: () => "data:image/jpeg;base64,AA==", windows: async () => [], open: async () => ({ ok: true }), input: async (e) => { ins.push([Date.now(), e]); return { sent: 1 }; } } }).H.rtState(); return opt.cua; };
+    const login = await make(false).run("点一下", { once: true }).catch((e) => e); assert.ok(/登录/.test(login.message), "没登录说清楚：" + (login.message || JSON.stringify(login)));
+    let C = make(true), t1 = Date.now(), r = await C.point("那个按钮");
+    assert.ok(r.ok && bodies[0].stream === true && bodies[0].enable_thinking === false, JSON.stringify([r, bodies.length]));
+    assert.ok(ins[0][0] - t1 < 450, "没等它写完就点了：" + (ins[0][0] - t1));
+    mode = "hang"; bodies.push({}); aborted = 0; const p = C.point("那个按钮"); await nap(250); const t2 = Date.now(); C.stop(); r = await p; assert.ok(r.stopped && Date.now() - t2 < 100 && aborted === 1, "喊停：请求断开 " + aborted);
+    mode = "old"; bodies.length = 0; ins.length = 0; r = await make(true).point("那个按钮"); assert.ok(r.ok && ins.length === 1, "老的调度中心：" + JSON.stringify(r));
+    ok("接线：看图请求是流式的，第一个动作写完就点；喊停请求马上断开；老的调度中心一次给全也能用；没登录说清楚");
+  }
   // 2.15 「正在想」卡住：大脑一直不回，45 秒没进展自己收回来（灵动条不一直挂着「正在想」）
   {
     let cb = null, t = 0, aborted = 0; const bars = [];
@@ -429,6 +456,32 @@ const ok = (m) => console.log("✓ " + m);
     assert.deepEqual(answers, ["数学组的那个", null], "第一句是回答；说算了 = 不做了：" + JSON.stringify(answers));
     RT.stop();
     ok("直驱不懂就问：念出问题，老师下一句话就是回答，带着回答接着做；说「算了」不做了");
+  }
+  // 2.19 抢跑、插话先按住：话音一停就先想；只是讲课的话想了一半也作废；一开口「不对」先按住手；软件名一出来先打开
+  {
+    let cb, t = 1000, wake = "smart", release; let drops = 0; const primes = [], asks = [], holds = [], steers = [], runs = [], opens = [];
+    let gate = null;
+    const cua = { stop: () => {}, canResume: () => false, hasSkill: () => false, prime: (x) => { primes.push(x); return true; }, unprime: () => { drops++; }, hold: (ms) => holds.push(ms), steer: (x) => { steers.push(x); return true; }, run: async (g, x) => { runs.push([g, x.already]); if (gate) await gate; return { ok: true, say: "好了" }; } };
+    const RT = require("../app/realtime").create({ asr: { start: async (f) => { cb = f; }, feed: () => {}, stop: () => {} }, cua, wake: () => wake, addressed: async (m) => { asks.push(m[1].content); return /这一句：去B站/.test(m[1].content) ? "是" : "否"; },
+      driver: { input: async () => ({ sent: 1 }), windows: async () => [], open: async (a) => { opens.push(a); return { ok: true }; } }, bar: () => {}, now: () => t, stable: 0 });
+    await RT.start({ consent: true });
+    const nap = (ms) => new Promise((q) => setTimeout(q, ms));
+    await cb({ text: "去B站搜光合作用的视频", final: false }); t += 100; await nap(90); assert.equal(asks.length, 0, "还在说：不急着想");
+    t += 200; await nap(90); assert.equal(asks.length, 1, "话音停了：先判断是不是对它说的"); assert.equal(primes[0], "去B站搜光合作用的视频", "一边先想着"); assert.equal(drops, 0);
+    await cb({ text: "去B站搜光合作用的视频", final: true }); assert.equal(asks.length, 1, "断句后不再问第二遍"); assert.equal(runs.length, 1);
+    t += 60000; await cb({ text: "大家把书打开看一下课本", final: false }); t += 300; await nap(90); assert.equal(drops, 1, "讲课的话：想了一半也作废"); await cb({ text: "大家把书打开看一下课本", final: true }); assert.equal(runs.length, 1);
+    // 话没说完先打开软件
+    t += 60000; await cb({ text: "小智打开微信", final: false }); assert.equal(opens.length, 0, "只说到软件名：可能还没说完（打开微信小程序），不急");
+    await cb({ text: "小智打开微信给张老师", final: false }); await nap(5); assert.deepEqual(opens, ["微信"], "后面接着别的事：先打开");
+    gate = new Promise((q) => (release = q));
+    const p = cb({ text: "小智打开微信给张老师发个通知", final: true }); await nap(20);
+    assert.deepEqual(runs[1][1], ["微信"], "告诉直驱微信已经打开了：" + JSON.stringify(runs[1])); assert.equal(opens.length, 1);
+    // 插话
+    await cb({ text: "不对", final: false }); assert.deepEqual(holds, [4000], "刚说「不对」：先按住手");
+    await cb({ text: "不对是李老师", final: true }); assert.deepEqual(steers, ["不对是李老师"]); assert.equal(holds[holds.length - 1], 0, "说完放开");
+    await cb({ text: "同学们把课本翻到第三十二页我们来看第二段的内容", final: true }); assert.equal(steers.length, 1, "做事时讲课的话不并进去");
+    release(); await p; RT.stop();
+    ok("抢跑：话音一停就先判断、先想，断句后不重复问；讲课的话想了一半也作废；「打开微信给……」先打开微信；一开口「不对」先按住手；做事时讲课的话不并进去");
   }
   console.log("实时模式：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });

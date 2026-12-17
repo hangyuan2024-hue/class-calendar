@@ -151,6 +151,13 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-llm-"));
     assert.equal(r3.status, 200);
     const hit = got.slice(n0);
     assert.ok(hit.length === 1 && /^\/ali\//.test(hit[0].path) && hit[0].auth === "Bearer sk-ali-secret-9999" && hit[0].j.model === "gui-plus", JSON.stringify(hit.map((h) => h.path)));
+    // 看图要了流式：一段段转过去（第一段不等第二段）、记用量
+    {
+      const rs = await fetch(`http://127.0.0.1:${port3}/api/llm/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + me3.token }, body: JSON.stringify({ model: "qwen3.7-plus", stream: true, messages: [{ role: "user", content: "看屏幕" }] }) });
+      assert.ok(rs.status === 200 && /event-stream/.test(rs.headers.get("content-type"))); let k = 0, all = ""; const d = new TextDecoder(); for await (const c of rs.body) { k++; all += d.decode(c); }
+      assert.ok(k >= 2 && /你/.test(all) && /好/.test(all), "一段段来：" + k); assert.ok(got[got.length - 1].j.stream === true);
+      ok("直驱的看图模型：边想边发给捞小智（不攒齐了才给）");
+    }
     const r4 = await fetch(`http://127.0.0.1:${port3}/api/llm/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + me3.token }, body: JSON.stringify({ model: "doubao-1-5-ui-tars-250428", messages: [{ role: "user", content: "看屏幕" }] }) });
     assert.ok(r4.status >= 400, "没配火山的 Key：豆包用不了");
     // 视频直连：发临时钥匙（长期 Key 不出服务器）

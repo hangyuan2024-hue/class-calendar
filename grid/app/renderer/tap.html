@@ -5,7 +5,7 @@
 </head>
 <body>
 <script>
-  // 主屏幕的录制流：最多每秒 4 帧；要画面时把最新一帧画到小画布上交回去（原样的 BGRA，或者 JPEG）
+  // 主屏幕的录制流：干活时每秒 15 帧、闲着每秒 4 帧（画面没动就不出帧）；要画面时把最新一帧画到小画布上交回去（原样的 BGRA，或者 JPEG）
   // 直接从录制轨道里读帧（MediaStreamTrackProcessor）：这个窗口看不见，<video> 在看不见的窗口里会停在第一帧不动
   //   （以前模型一直看到旧画面：设置早打开了，它还以为没打开，一直「正在打开设置」）；没有这个接口的老内核才退回 <video>
   let video = null, stream = null, latest = null, reader = null, frames = 0, gotAt = 0;
@@ -19,8 +19,10 @@
     } catch (e) {}
   }
   window.tapStart = async (id, w, h) => {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: id, maxWidth: w, maxHeight: h, maxFrameRate: 4 } } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: id, maxWidth: w, maxHeight: h, maxFrameRate: 15 } } });
     const track = stream.getVideoTracks()[0];
+    // 干活时快、闲着慢（降不了就算了：画面没变本来就不出新帧）
+    window.tapRate = (n) => track.applyConstraints({ frameRate: { max: n } }).then(() => true, () => false);
     if (typeof MediaStreamTrackProcessor === "function") {
       reader = new MediaStreamTrackProcessor({ track }).readable.getReader(); pump();
       for (let i = 0; i < 60 && !latest; i++) await new Promise((r) => setTimeout(r, 50));

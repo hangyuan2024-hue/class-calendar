@@ -1,12 +1,12 @@
 // 屏幕录制流（Windows 录屏那一路，和会议软件共享屏幕同一套：显卡出力，CPU 几乎不费）
-//   · 一个看不见的小窗口开一路主屏幕的录制（最多每秒 4 帧），要看屏幕时从流里拿最新一帧，缩到要的大小
+//   · 一个看不见的小窗口开一路主屏幕的录制（直驱干活时每秒 15 帧，别的时候 4 帧），要看屏幕时从流里拿最新一帧，缩到要的大小
 //   · 不再每次「重新截一张整屏」（那个又慢又吃 CPU，电脑会卡）
 //   · 90 秒没人要画面就关掉录制；捞小智自己的窗口（灵动条、讲解板）设了「截屏看不见」，录制里本来就没有
 //   frame({ maxW }) → { w, h, data }（BGRA，和以前截屏给的一样）；jpeg({ maxW, q }) → base64
 "use strict";
 const path = require("path");
 
-let win = null, starting = null, idleT = null, seq = 0, size = null;
+let win = null, starting = null, idleT = null, seq = 0, size = null, quick = false;
 const waits = new Map();
 function E() { try { return require("electron"); } catch (e) { return null; } }
 
@@ -30,11 +30,14 @@ async function start() {
     await win.loadFile(path.join(__dirname, "renderer", "tap.html"));
     size = await win.webContents.executeJavaScript(`window.tapStart(${JSON.stringify(src.id)}, ${W}, ${H})`);
     if (!size || !size.w) { stop(); throw new Error("录屏没开起来"); }
-    return size;
+    rate(); return size;
   })();
   try { return await starting; } catch (x) { stop(); throw x; } finally { starting = null; }
 }
 function stop() { try { win && !win.isDestroyed() && win.webContents.executeJavaScript("window.tapStop()").catch(() => {}); } catch (e) {} clearTimeout(idleT); idleT = null; size = null; if (win && !win.isDestroyed()) win.destroy(); win = null; for (const [, w] of waits) { clearTimeout(w.t); w.res(null); } waits.clear(); }
+// 直驱在干活：帧率提上去（屏幕一变就看得到）；做完降回来，不费电脑
+function rate() { try { if (win && !win.isDestroyed() && size) win.webContents.executeJavaScript(`window.tapRate && window.tapRate(${quick ? 15 : 4})`).catch(() => {}); } catch (e) {} }
+function fast(on) { on = !!on; if (quick === on) return; quick = on; rate(); }
 function touch() { clearTimeout(idleT); idleT = setTimeout(stop, 90000); if (idleT.unref) idleT.unref(); }
 async function ask(maxW, q) {
   await start(); touch();
@@ -43,7 +46,7 @@ async function ask(maxW, q) {
   if (!r) throw new Error("录屏没给画面");
   return r;
 }
-async function frame(o = {}) { const r = await ask(o.maxW, 0); return { w: r.w, h: r.h, tap: true, data: Buffer.from(r.data.buffer || r.data, r.data.byteOffset || 0, r.data.byteLength || r.data.length) }; }
+async function frame(o = {}) { const r = await ask(o.maxW, 0); return { w: r.w, h: r.h, tap: true, frames: r.frames, age: r.age, data: Buffer.from(r.data.buffer || r.data, r.data.byteOffset || 0, r.data.byteLength || r.data.length) }; }
 async function jpeg(o = {}) { const r = await ask(o.maxW || 1280, o.q || 0.7); return Buffer.from(r.jpeg.buffer || r.jpeg, r.jpeg.byteOffset || 0, r.jpeg.byteLength || r.jpeg.length).toString("base64"); }
 
-module.exports = { frame, jpeg, start, stop, get on() { return !!(win && size); } };
+module.exports = { frame, jpeg, start, stop, fast, get on() { return !!(win && size); } };

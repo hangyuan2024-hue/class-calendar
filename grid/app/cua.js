@@ -43,7 +43,7 @@ You may call one or more functions to assist with the user query.
 
 You are provided with function signatures within <tools></tools> XML tags:
 <tools>
-{"type": "function", "function": {"name": "computer_use", "description": "Use a mouse and keyboard to interact with a computer, and take screenshots.\\n* This is an interface to a desktop GUI (Windows). You do not have access to a terminal.\\n* Some applications may take time to start or process actions, so you may need to wait and take successive screenshots to see the results of your actions.\\n* The screen's resolution is 1000x1000.\\n* Whenever you intend to move the cursor to click on an element, you should consult a screenshot to determine the coordinates of the element before moving the cursor.\\n* Make sure to click any buttons, links, icons, etc with the cursor tip in the center of the element.", "parameters": {"properties": {"action": {"description": "The action to perform. key: press keys in order then release in reverse. type: type a string of text on the keyboard. mouse_move: move the cursor. left_click / right_click / double_click / triple_click: click at coordinate. left_click_drag: drag to coordinate. scroll: scroll the mouse wheel (pixels: positive up, negative down). wait: wait some seconds. terminate: end the task and report status. answer: answer a question about the screen. interact: ask the user in short Chinese (BEFORE anything irreversible such as sending a message, deleting, paying or submitting; OR when you are not sure what the user means / which one to pick / need a name, number or account; OR when the user must do something themselves such as scanning a QR code or typing a password). The user answers by voice and you continue.", "enum": ["key", "type", "mouse_move", "left_click", "left_click_drag", "right_click", "middle_click", "double_click", "triple_click", "scroll", "wait", "terminate", "answer", "interact"], "type": "string"}, "keys": {"description": "Required only by action=key.", "type": "array"}, "text": {"description": "Required only by action=type, answer and interact.", "type": "string"}, "coordinate": {"description": "(x, y) on the 1000x1000 screen.", "type": "array"}, "pixels": {"description": "Scroll amount. Positive scrolls up, negative scrolls down. Required only by action=scroll.", "type": "number"}, "time": {"description": "Seconds to wait. Required only by action=wait.", "type": "number"}, "status": {"description": "The status of the task. Required only by action=terminate.", "type": "string", "enum": ["success", "failure"]}}, "required": ["action"], "type": "object"}}}
+{"type": "function", "function": {"name": "computer_use", "description": "Use a mouse and keyboard to interact with a computer, and take screenshots.\\n* This is an interface to a desktop GUI (Windows). You do not have access to a terminal.\\n* Some applications may take time to start or process actions, so you may need to wait and take successive screenshots to see the results of your actions.\\n* The screen's resolution is 1000x1000.\\n* Whenever you intend to move the cursor to click on an element, you should consult a screenshot to determine the coordinates of the element before moving the cursor.\\n* Make sure to click any buttons, links, icons, etc with the cursor tip in the center of the element.", "parameters": {"properties": {"action": {"description": "The action to perform. open_app: open (or bring to front) an application by name, put the name in text. key: press keys in order then release in reverse. type: type a string of text on the keyboard. mouse_move: move the cursor. left_click / right_click / double_click / triple_click: click at coordinate. left_click_drag: drag to coordinate. scroll: scroll the mouse wheel (pixels: positive up, negative down). wait: wait some seconds. terminate: end the task and report status. answer: answer a question about the screen. interact: ask the user in short Chinese (BEFORE anything irreversible such as sending a message, deleting, paying or submitting; OR when you are not sure what the user means / which one to pick / need a name, number or account; OR when the user must do something themselves such as scanning a QR code or typing a password). The user answers by voice and you continue.", "enum": ["open_app", "key", "type", "mouse_move", "left_click", "left_click_drag", "right_click", "middle_click", "double_click", "triple_click", "scroll", "wait", "terminate", "answer", "interact"], "type": "string"}, "keys": {"description": "Required only by action=key.", "type": "array"}, "text": {"description": "Required only by action=open_app, type, answer and interact.", "type": "string"}, "coordinate": {"description": "(x, y) on the 1000x1000 screen.", "type": "array"}, "pixels": {"description": "Scroll amount. Positive scrolls up, negative scrolls down. Required only by action=scroll.", "type": "number"}, "time": {"description": "Seconds to wait. Required only by action=wait.", "type": "number"}, "status": {"description": "The status of the task. Required only by action=terminate.", "type": "string", "enum": ["success", "failure"]}}, "required": ["action"], "type": "object"}}}
 </tools>
 
 For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
@@ -68,8 +68,8 @@ Rules:
 - If the task is unclear or there are several possible choices (which song version, which contact, which file, which account), do not guess: use interact to ask the user a short question in Chinese, then continue with the answer. If login, a QR code or a password is needed, use interact to ask the user to do it and say 好了; do not give up.
 - If a popup, ad, login box or dark/grey overlay appears, deal with it first (click ×, 关闭, 跳过, 我知道了, or press Esc). Never click the dimmed area behind a dialog or greyed-out (disabled) items.
 - Songs or videos shown in grey, or marked 无版权 / 仅限VIP / 暂无音源, usually cannot play: pick one that can play. After it starts, check that what is playing is really what the user asked for.
-- You may output up to 3 <tool_call> blocks in one response when the later actions do not need a new screenshot (for example: left_click the search box, type the text, key enter). Never chain anything after an action that opens a new page, window or menu.
-- To open an application, press the Windows key (key ["win"]), type its name, then press Enter. This is more reliable than clicking small taskbar icons.
+- Be fast: output up to 5 <tool_call> blocks in one response whenever the later actions do not need a new screenshot (for example: left_click the search box, type the text, key enter; or filling several fields that are all visible now). They are executed in order, the first one as soon as you have written it. Never chain anything after an action that opens a new page, window or menu.
+- To open an application, use action open_app with its name in text. Only if that fails, press the Windows key (key ["win"]), type its name, then press Enter.
 - If the app is already open (its icon on the taskbar at the bottom has a small line under it), switch to it by clicking that taskbar icon instead of opening it again; if it has several windows, a list pops up above the icon: click the right one. alt+tab also switches windows.
 - Window buttons are at the top-right corner of each window: "—" minimizes, "□" maximizes / restores, "×" closes. key ["win","up"] maximizes and key ["win","down"] restores / minimizes the current window; key ["win","d"] shows the desktop.
 - To search inside an app or web page: click the long text input box itself (or press ctrl+f / ctrl+l / ctrl+k to put the cursor in it), then type the words and press Enter. Do NOT click the magnifier / 搜索 button first: clicking it usually does nothing and typing then goes nowhere.
@@ -127,15 +127,17 @@ function parseJson(text) {
   return null;
 }
 const parseAct = parseJson;
+// 千问 3.5 以后（含 Qwen3-VL）给的坐标是 0～999 的相对坐标（阿里文档写明的），和图多大没关系：给它看清楚的大图，不用缩成 1000 见方
+const isRel = (m) => /^qwen-?(?:3\.[5-9]|3-vl|[4-9])/i.test(String(m || ""));
 const p1000 = (c) => (Array.isArray(c) && c.length >= 2 ? { x: Math.max(0, Math.min(1, +c[0] / 1000)), y: Math.max(0, Math.min(1, +c[1] / 1000)) } : null);
-// 一次回答里可以有好几个 <tool_call>（点输入框 → 打字 → 回车，中间不用重新看屏幕）：第一个是这一步，后面的放进 next（最多再 2 个）
+// 一次回答里可以有好几个 <tool_call>（点输入框 → 打字 → 回车，中间不用重新看屏幕）：第一个是这一步，后面的放进 next（最多再 4 个）
 function parseQwen(text) {
   const t = String(text || "");
   const think = clip((t.match(/Action:\s*(.+)/) || [])[1] || "", 80).trim();
   const blocks = [...t.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)].map((m) => m[1]);
   if (!blocks.length) { const m = t.match(/(\{[\s\S]*"arguments"[\s\S]*\})/); if (m) blocks.push(m[1]); }
   const acts = [];
-  for (const b of blocks.slice(0, 3)) { let j; try { j = JSON.parse(b); } catch (e) { break; } const a = qwenOne(j, think); if (!a) break; acts.push(a); if (a.act === "done" || a.act === "fail" || a.act === "confirm" || a.act === "ask") break; }
+  for (const b of blocks.slice(0, 5)) { let j; try { j = JSON.parse(b); } catch (e) { break; } const a = qwenOne(j, think); if (!a) break; acts.push(a); if (a.act === "done" || a.act === "fail" || a.act === "confirm" || a.act === "ask") break; }
   if (!acts.length) return null;
   const first = acts[0], END = (a) => a.act === "done" || a.act === "fail" || a.act === "confirm" || a.act === "ask";
   if (acts.length > 1 && !END(first)) first.next = acts.slice(1).filter((a) => !END(a));
@@ -154,14 +156,21 @@ function qwenOne(j, think) {
     case "left_click_drag": return { act: "drag", pt, think };
     case "type": return { act: "type", text: String(g.text || "").replace(/\n$/, ""), enter: /\n$/.test(String(g.text || "")), think };
     case "key": return { act: "key", keys: (Array.isArray(g.keys) ? g.keys : [g.keys]).filter(Boolean).map((k) => String(k).toLowerCase()).join("+"), think };
-    case "scroll": case "hscroll": return { act: "scroll", dir: +g.pixels > 0 ? "up" : "down", pt, think };
+    case "scroll": case "hscroll": return { act: "scroll", dir: +g.pixels > 0 ? "up" : "down", ...(Math.abs(+g.pixels) >= 100 ? { px: Math.min(2400, Math.abs(+g.pixels)) } : {}), pt, think };
     case "wait": return { act: "wait", s: +g.time || 1, think };
+    case "open_app": case "open": return String(g.text || g.app || "").trim() ? { act: "open", app: clip(String(g.text || g.app).trim(), 30), think } : null;
     case "terminate": return g.status === "failure" ? { act: "fail", say: think || "做不了", think } : { act: "done", say: think || "好了", think };
     case "answer": return { act: "done", say: clip(g.text, 120) || think, think };
     case "interact": { const q = String(g.text || think || ""); return RISKY_RE.test(q) && !/哪|什么|谁|几个|多少|怎么/.test(q) ? { act: "confirm", say: clip(q, 40), think } : { act: "ask", say: clip(q, 80), think }; }
     default: return null;
   }
   }
+}
+// 边写边认：模型还在往外写，第一个 <tool_call> 已经写完整了就先拿去做（不等它全写完）；没写完返回 null
+//   Action 那行也要写完了才算（要看它说的打算像不像在发 / 删 / 付）
+function firstOf(text) {
+  const t = String(text || ""), j = t.indexOf("</tool_call>");
+  return j < 0 ? null : parseQwen(t.slice(0, j + 12));
 }
 function parseTars(text) {
   const t = String(text || "").replace(/<\|box_start\|>|<\|box_end\|>/g, "");
@@ -309,11 +318,11 @@ function create(o = {}) {
   let cur = null;   // 正在做的那件：{ stop }
   // 缩图：有电脑版的高质量缩放就用它（字缩小了还看得清），没有用自己的
   const sc = (im, w, h) => { if (o.scale) { try { const r = o.scale(im, w, h); if (r && r.w === w && r.h === h && r.data && r.data.length >= w * h * 4) return r; } catch (e) {} } return R.scale(im, w, h); };
-  const STOP = Symbol("stop");
+  const STOP = Symbol("stop"), STEER = Symbol("steer");
   // 截屏省着用：给模型看的一张 1366 宽；比「变没变」只要 480 宽的小图（以前每一步截十几张整屏，电脑会卡）
   // fresh：连着两下「画面没变」时，这一次别用录屏流、老老实实截一张（有的电脑录屏流会卡在旧画面上，模型就一直以为没打开）
   let wantFresh = false;
-  const grabBig = () => { const f = wantFresh; wantFresh = false; return o.grab({ maxW: 1366, ...(f ? { fresh: true } : {}) }); }, grabSmall = (f) => o.grab({ maxW: 480, ...(f ? { fresh: true } : {}) });
+  const grabBig = (w) => { const f = wantFresh; wantFresh = false; return o.grab({ maxW: w || 1366, ...(f ? { fresh: true } : {}) }); }, grabSmall = (f) => o.grab({ maxW: 480, ...(f ? { fresh: true } : {}) });
   // 捞小智自己的窗口（灵动条、讲解板）：截图上抹掉，免得模型把它当成界面上的东西；点到那里也不点
   const masks = () => { try { return (o.masks && o.masks()) || []; } catch (e) { return []; } };
   function unmask(im, rs) {
@@ -350,6 +359,7 @@ function create(o = {}) {
   // 先想好的一步（打开网址 / 程序、快捷键、打字、等）
   async function planStep(p) {
     alive();
+    if (!seen && p.do !== "wait") { try { seen = thumbOf(R, await grabSmall()); } catch (e) {} }   // 动手之前的样子：好知道它打开了没有
     if (p.do === "open_url" || p.do === "open_app") {
       const t = p.do === "open_url" ? p.url : p.app;
       // 先直接开（最多等 6 秒，不卡在这）；开不了的程序就按 Windows 键搜名字回车（和人一样）
@@ -417,21 +427,30 @@ function create(o = {}) {
     return { ok: true };
   }
   const alive = () => { if (!cur || cur.stop) throw STOP; };
-  async function shoot(proto) {
-    const uP = uiNow();   // 和截图一起读，不多等
-    const im0 = await grabBig();
+  // 看一眼屏幕。三样一起读（大图、小图、系统控件），不排队
+  //   系统控件读得慢的软件：最多多等 uiGrace 毫秒就先问模型；晚到的控件补进 s.marks，点之前照样用来对准
+  async function shoot(proto, model, plain) {
+    const rel = proto === "qwen" && isRel(model);
+    const uP = plain ? Promise.resolve(null) : uiNow(), bigP = grabBig(rel ? 1920 : 0), smallP = bigP.then(() => grabSmall()).catch(() => null);
+    bigP.catch(() => {});
+    const im0 = await bigP;
     const im = im0 && im0.data ? unmask(im0, masks()) : im0;
     if (!im || !im.w) throw new Error("截不到屏幕");
-    let v = null; try { v = o.view ? o.view() : null; } catch (e) {}
-    const u = await uP;
+    let v = null; try { v = o.view && !plain ? o.view() : null; } catch (e) {}
+    let u = null, late = false;
+    if (proto === "json") u = await uP;
+    else { let tm; u = await Promise.race([uP, new Promise((res) => { tm = setTimeout(() => { late = true; res(null); }, o.uiGrace == null ? 300 : o.uiGrace); })]); clearTimeout(tm); }
     const marks = allMarks(v, u, im);
-    let pic, frame;
+    let pic, frame, url = null;
     if (proto === "json") {
       // 通用模型：缩到 1366 宽、画上编号框；它给的 box 按整张图 0～1000 算
       const k = Math.min(1, 1366 / im.w), w = Math.round(im.w * k), h = Math.round(im.h * k);
       pic = k < 1 ? sc(im, w, h) : R.copy ? R.copy(im) : im;
       if (marks.length) R.marks(pic, marks.map((m) => ({ n: m.n, x: Math.round(m.x * k), y: Math.round(m.y * k), w: Math.max(4, Math.round(m.w * k)), h: Math.max(4, Math.round(m.h * k)) })), 2);
       frame = { cw: 1000, ch: 1000 };
+    } else if (rel) {
+      // 相对坐标的强模型：原样的屏幕（最宽 1920），小字、小图标都看得清；横竖都按 0～1000 算
+      pic = im; frame = { cw: 1000, ch: 1000 };
     } else {
       // 专门模型：屏幕等比缩进一张正好 1000×1000 的图（左上对齐、空的地方涂黑），不画框。
       //   这样不管模型给的是「0～1000 的相对坐标」还是「这张图上的像素坐标」，数都是同一个，不会点偏（以前 1280 宽的图、按 0～1000 换算，两种说法差出一大截）
@@ -441,23 +460,34 @@ function create(o = {}) {
       for (let y = 0; y < ch; y++) small.data.copy(pic.data, y * 1000 * 4, y * cw * 4, (y + 1) * cw * 4);
       frame = { cw, ch };
     }
-    const url = (o.encode && o.encode(pic)) || R.toDataUrl(pic);
+    const enc = (p) => (o.encode && o.encode(p)) || R.toDataUrl(p);
+    url = enc(pic);
     // 「变没变」的基准用和后面一样大的小图算（大小不同的图缩出来会有细小差别）
-    let th = null; try { th = thumbOf(R, await grabSmall()); } catch (e) {}
-    return { im, marks, url, thumb: th || thumbOf(R, im), frame, win: (u && u.window) || "" };
+    const sm = await smallP, th = sm ? thumbOf(R, sm) : thumbOf(R, im);
+    const s = { im, marks, url, thumb: th, frame, rel, win: (u && u.window) || "" };
+    // 下一步拿来对比的「上一步之前」：小一点的图就够看出变化，少传一半
+    if (rel) { const k = Math.min(1, 960 / im.w); s.prev = () => (k < 1 ? enc(sc(im, Math.round(im.w * k), Math.round(im.h * k))) : url); }
+    if (late) uP.then((x) => { if (x && x.items) { s.marks = allMarks(v, x, im); s.win = x.window || ""; } }).catch(() => {});
+    seen = th; return s;
   }
-  // 等屏幕稳下来：先等一小会儿，然后连着两眼一样就走（以前固定多等，现在稳了就看下一眼）
+  // 等屏幕稳下来：盯着看，先等它动、动完不再动就马上走；一直没动，等够 minMs 就走（以前不管动没动都固定等）
   let lastThumb = null;   // 稳下来时的样子（下一步比「屏幕变没变」直接用它，不用再截）
-  async function settle(minMs = 450) {
-    await wait(Math.round(minMs * 0.6));
-    let last = null;
-    for (let i = 0; i < 5; i++) {
-      if (cur && cur.stop) return;
+  let seen = null;        // 动手之前屏幕的样子
+  //   soon()：后面紧跟着打字 / 按键（点输入框 → 打字）时给 true，光标进去就行，不用等整个界面稳
+  async function settle(minMs = 450, soon) {
+    const base = seen, calm = minMs >= 600 ? 4 : 2, cap = minMs + 1500, t0 = now();
+    let last = null, moved = false, same = 0, spent = 0;
+    while (spent < cap) {
+      await wait(80); spent = Math.max(spent + 80, now() - t0);
+      if (cur && (cur.stop || (cur.steer && cur.steer.length))) return;
       let im = null; try { im = await grabSmall(); } catch (e) { return; }
       const t = thumbOf(R, im); lastThumb = t;
-      if (last && diff(last, t) < 0.004) return;
-      last = t; await wait(250);
+      if (!moved && base && diff(base, t) >= 0.004) moved = true;
+      same = last && diff(last, t) < 0.004 ? same + 1 : 0; last = t;
+      if (soon && spent >= 160 && soon()) { seen = last; return true; }
+      if ((moved && same >= calm) || (!moved && spent >= minMs)) break;
     }
+    seen = last || seen; return false;
   }
   const center = (s, b) => ({ x: Math.max(0, Math.min(1, (b.x + b.w / 2) / s.w)), y: Math.max(0, Math.min(1, (b.y + b.h / 2) / s.h)) });
   // 专门模型给的点：落在本机认出来的一个小按钮 / 图标 / 字里，就对准它的正中（还能知道点的是什么，写进记录、判断是不是在「发送」）
@@ -472,8 +502,15 @@ function create(o = {}) {
   // 每次动手之前都看一眼：老师已经喊停 / 接手了，就一个都不再发
   // 记下自己把鼠标放到了哪、什么时候（看鼠标被老师挪走没有）
   let putPt = null, putAt = 0;
-  const send = async (ev) => { alive(); const mv = ev.filter((e) => e.x != null && e.y != null).pop(); if (mv) putPt = { x: mv.x, y: mv.y }; putAt = now(); try { return await o.input(ev); } finally { putAt = now(); } };
+  //   老师正在说「不对……」「等等……」：先按住不动，等他说完（说完是改主意就按新的来，这一下作废）
+  const held = async () => {
+    const me = cur;
+    while (me && me.holdTill && now() < me.holdTill && !me.stop && !(me.steer && me.steer.length)) await new Promise((r) => setTimeout(r, 30));
+    alive(); if (me.steer && me.steer.length) throw STEER;
+  };
+  const send = async (ev) => { alive(); await held(); const mv = ev.filter((e) => e.x != null && e.y != null).pop(); if (mv) putPt = { x: mv.x, y: mv.y }; putAt = now(); try { return await o.input(ev); } finally { putAt = now(); } };
   async function click(p, a = {}) {
+    if (o.point) { try { o.point({ x: p.x, y: p.y, text: a.mark || "", right: !!a.right }); } catch (e) {} }   // 先亮一下要点哪（看得见它在干什么）
     const b = a.right ? 2 : 0, ev = [{ t: "move", x: p.x, y: p.y }, { t: "sleep", ms: 60 }, { t: "down", b, x: p.x, y: p.y }, { t: "sleep", ms: 30 }, { t: "up", b, x: p.x, y: p.y }];
     for (let i = 0; i < (a.triple ? 2 : a.double ? 1 : 0); i++) ev.push({ t: "sleep", ms: 60 }, { t: "down", b, x: p.x, y: p.y }, { t: "up", b, x: p.x, y: p.y });
     const r = await send(ev); if (r && r.failed && !r.sent) throw new Error("点不了：前面的软件是管理员身份打开的？");
@@ -502,7 +539,7 @@ function create(o = {}) {
   async function act(a, s, tg) {
     const need = () => { if (!tg) throw new Error("没说点哪"); return tg; };
     switch (a.act) {
-      case "click": { const w = need(); await fresh(s, w.p); await click(w.p, a); await settle(); return `${a.double ? "双击" : a.right ? "右键点" : "点"}了${w.what}`; }
+      case "click": { const w = need(); await fresh(s, w.p); await click(w.p, { ...a, mark: w.label }); a.quick = await settle(450, a.soon); return `${a.double ? "双击" : a.right ? "右键点" : "点"}了${w.what}`; }
       case "move": { const w = need(); await send([{ t: "move", x: w.p.x, y: w.p.y }]); await settle(300); return `鼠标移到${w.what}`; }
       case "drag": {
         const w = need(), f = a.from ? snap(s, a.from).p : null;
@@ -515,25 +552,23 @@ function create(o = {}) {
         if (tg) { await click(tg.p); await wait(150); }
         if (t) { const r = await send([{ t: "text", s: t }]); if (r && r.failed && !r.sent) throw new Error("打不了字"); }
         if (a.enter) { await wait(80); await keys("enter"); }
-        await settle(a.enter ? 600 : 250); return `打了「${clip(t, 20)}」${a.enter ? "并回车" : ""}`;
+        a.quick = await settle(a.enter ? 600 : 250, a.enter ? null : a.soon); return `打了「${clip(t, 20)}」${a.enter ? "并回车" : ""}`;
       }
       case "key": { const c = clip(a.keys || a.key, 40); if (!c) throw new Error("没说按什么"); await keys(c); await settle(c === "win" ? 700 : 400); return `按了 ${c}`; }
       case "scroll": {
         if (tg) await send([{ t: "move", x: tg.p.x, y: tg.p.y }]);
-        await send([{ t: "wheel", d: a.dir === "up" ? 600 : -600 }]); await settle(350); return `往${a.dir === "up" ? "上" : "下"}滚了`;
+        const px = a.px || 600; await send([{ t: "wheel", d: a.dir === "up" ? px : -px }]); await settle(350); return `往${a.dir === "up" ? "上" : "下"}滚了`;
       }
       case "open": {
         const app = clip(a.app, 30); if (!app) throw new Error("没说打开什么");
-        if (o.open) { const r = await o.open(app); if (r && (r.ok === false || r.found === false)) throw new Error(clip(r.note || r.error || "没打开", 40)); }
-        else { await keys("win"); await wait(500); await send([{ t: "text", s: app }]); await wait(700); await keys("enter"); }
-        await settle(1200); return `打开了「${app}」`;
+        return planStep({ do: "open_app", app });
       }
       case "wait": { await wait(Math.max(0.5, Math.min(5, +a.s || 1)) * 1000); return "等了一会儿"; }
       default: throw new Error("不认识的动作 " + clip(a.act, 12));
     }
   }
 
-  let plan = "", prevUrl = null;   // 第一步定的计划、上一步之前那张图（每件事开始时清空）
+  let plan = "", prevUrl = null, prevOf = null;   // 第一步定的计划、上一步之前那张图（每件事开始时清空）
   // 系统读出来的控件，写成「类型「名字」(x,y)」给专门模型参考（坐标按那张 1000 格的图）：输入框在哪、按钮叫什么一目了然，不用全靠看
   function uiTxt(s) {
     const u = (s.marks || []).filter((m) => m.src === "ui");
@@ -548,7 +583,7 @@ function create(o = {}) {
     if (proto === "qwen") {
       const pl = plan ? `你定的计划：\n${plan}\n` : "";
       // 上一步之前的画面 + 现在的画面：看得出上一下有没有用（第一步只有现在这张）
-      const imgs = prevUrl && prevUrl !== s.url ? [{ type: "text", text: "图 1：上一步之前的屏幕" }, { type: "image_url", image_url: { url: prevUrl } }, { type: "text", text: "图 2：现在的屏幕" }, { type: "image_url", image_url: { url: s.url } }] : [{ type: "image_url", image_url: { url: s.url } }];
+      const imgs = prevUrl && prevOf !== s.url ? [{ type: "text", text: "图 1：上一步之前的屏幕" }, { type: "image_url", image_url: { url: prevUrl } }, { type: "text", text: "图 2：现在的屏幕" }, { type: "image_url", image_url: { url: s.url } }] : [{ type: "image_url", image_url: { url: s.url } }];
       return [{ role: "system", content: SYS_QWEN }, { role: "user", content: [{ type: "text", text: `任务：${clip(goal, 300)}\n${ok}${pl}之前的步骤：\n${histTxt}${uiTxt(s)}` }, ...imgs] }];
     }
     if (proto === "tars") return [{ role: "system", content: SYS_TARS(clip(goal, 300)) }, { role: "user", content: [{ type: "text", text: `${ok}Action history:\n${histTxt}` }, { type: "image_url", image_url: { url: s.url } }] }];
@@ -561,6 +596,23 @@ function create(o = {}) {
   // 前面做过的几件（10 分钟内）：老师接着说「点第二个」「把它关掉」时知道指的是什么
   let memo = [], last = null;
   const memoTxt = () => { const t = now(); memo = memo.filter((m) => t - m.at < 600000).slice(-3); return memo.map((m) => `「${clip(m.goal, 40)}」→ ${m.ok ? "做好了" : "没做完"}：${clip(m.say, 40)}`).join("；"); };
+  // ---------- 抢跑：老师话音刚落（听写还没断句）就先想着，断了句、确认是对它说的，直接拿结果 ----------
+  //   只想、不动手；话变了就作废
+  let pre = null;
+  const FOLLOW = (goal, before) => !!before && !/打开|去|上网|搜|启动|新建/.test(goal);
+  async function askPlan(goal, before, signal) {
+    let wins = ""; try { const w = o.windows ? await o.windows() : []; wins = (w || []).slice(0, 12).map((q) => `${q.active ? "（最前面）" : ""}${q.app || ""} · ${clip(q.title, 40)}`).join("\n"); } catch (e) {}
+    return parsePlan(await withTimeout(o.plan([{ role: "system", content: PLAN_SYS }, { role: "user", content: `老师说：「${clip(goal, 200)}」${before ? `\n前面刚做过：${before}（老师说「它」「刚才那个」「下一个」多半指这些；接着上一件做的，一般在当前窗口里接着点，写进 then）` : ""}\n电脑上开着的窗口：\n${wins || "（不知道）"}` }], { signal }), 15000));
+  }
+  function dropPre() { if (pre) { try { pre.ac.abort(); } catch (e) {} pre = null; } }
+  function prime(goal) {
+    const key = normGoal(goal); if (!key || cur) return false;
+    if (pre && pre.key === key) return true;
+    dropPre();
+    if (!o.plan || quickPlan(goal) || (o.learned !== false && skLoad()[key]) || FOLLOW(goal, memoTxt())) return false;
+    const ac = new AbortController(), me = { key, at: now(), ac, plan: askPlan(goal, memoTxt(), ac.signal) };
+    me.plan.catch(() => {}); pre = me; return true;
+  }
   async function run(goal, x = {}) {
     const before = memoTxt(), me0 = {};
     const r = await runCore(goal, { ...x, before }, me0);
@@ -575,9 +627,20 @@ function create(o = {}) {
     const l = last;
     return run(l.goal, { ...x, resume: true, hist: [...l.hist, "（老师接手了一会儿，现在交回给你：先看屏幕现在是什么样，再接着做）"] });
   }
+  // 叫醒：正在等模型回答的马上不等了（连接也断开，不白花钱）
+  const poke = (me) => { try { me.ac && me.ac.abort(); } catch (e) {} if (me.wake) { const w = me.wake; me.wake = null; w("poked"); } };
+  const halt = (me) => { me.stop = true; poke(me); };
+  // 小图标点了没反应：把那一块放大再认一次，点得更准（平时不用，多花一次问）
+  async function refine(s, pt, what, B, me) {
+    const w = Math.round(s.im.w * 0.25), h = Math.round(s.im.h * 0.25), x0 = Math.round(Math.max(0, Math.min(s.im.w - w, pt.x * s.im.w - w / 2))), y0 = Math.round(Math.max(0, Math.min(s.im.h - h, pt.y * s.im.h - h / 2)));
+    const c = sc(R.crop(s.im, x0, y0, w, h), w * 2, h * 2), url = (o.encode && o.encode(c)) || R.toDataUrl(c);
+    const t = await withTimeout(o.ask([{ role: "system", content: SYS_QWEN }, { role: "user", content: [{ type: "text", text: `任务：这是屏幕上一小块放大的图。只点一下「${clip(what, 60)}」的正中间；图里没有就 terminate failure。` }, { type: "image_url", image_url: { url } }] }], B.model, { signal: me.ac && me.ac.signal }), 8000);
+    const a = parseQwen(t); if (!a || a.act !== "click" || !a.pt) return null;
+    return { x: (x0 + a.pt.x * w) / s.im.w, y: (y0 + a.pt.y * h) / s.im.h };
+  }
   async function runCore(goal, x = {}, me0 = {}) {
-    if (cur) cur.stop = true;
-    const me = { stop: false }; cur = me;
+    if (cur) halt(cur);
+    const me = { stop: false, steer: [], wake: null, ac: null }; cur = me; if (o.busy) { try { o.busy(true); } catch (e) {} } if (o.point) { try { o.point(false); } catch (e) {} }
     const max = x.max || o.maxSteps || 20, hist = Array.isArray(x.hist) ? x.hist.slice() : [], t0 = now(), maxMs = x.maxMs || o.maxMs || 180000;
     const why = () => (me.user ? "你动了鼠标键盘，我先停下，交给你" : me.late ? "做了太久还没做完，我先停下了" : "停下了");
     const stopped = () => ({ ok: false, stopped: !me.late, say: why() });
@@ -592,18 +655,18 @@ function create(o = {}) {
         let c = null; try { c = o.cursor(); } catch (e) { return; } if (!c) return;
         if (now() - putAt < 350) return;   // 自己刚动过鼠标：等它到位
         const ref = putPt || base; if (!ref) { base = c; return; }
-        if (Math.abs(c.x - ref.x) > 0.03 || Math.abs(c.y - ref.y) > 0.04) { me.user = true; me.stop = true; }
+        if (Math.abs(c.x - ref.x) > 0.03 || Math.abs(c.y - ref.y) > 0.04) { me.user = true; halt(me); }
       }, 200);
       if (iv.unref) iv.unref();
       off = () => clearInterval(iv);
     } else if (o.watchUser) { try { off = o.watchUser((e) => {
       if (!e || me.stop) return;
-      if (e.k === "d" || e.k === "w" || e.k === "kd" || e.k === "brake") { me.user = true; me.stop = true; }
-      else if (e.k === "m") { const t = now(); moves = moves.filter((q) => t - q < 1000); moves.push(t); if (moves.length >= 6) { me.user = true; me.stop = true; } }
+      if (e.k === "d" || e.k === "w" || e.k === "kd" || e.k === "brake") { me.user = true; halt(me); }
+      else if (e.k === "m") { const t = now(); moves = moves.filter((q) => t - q < 1000); moves.push(t); if (moves.length >= 6) { me.user = true; halt(me); } }
     }); } catch (e) {} }
     // 总时长上限：3 分钟
     let lateT = null, lateLeft = maxMs, lateFrom = now();
-    const lateArm = () => { lateFrom = now(); lateT = setTimeout(() => { me.late = true; me.stop = true; }, Math.max(10, lateLeft)); if (lateT.unref) lateT.unref(); };
+    const lateArm = () => { lateFrom = now(); lateT = setTimeout(() => { me.late = true; halt(me); }, Math.max(10, lateLeft)); if (lateT.unref) lateT.unref(); };
     const latePause = () => { clearTimeout(lateT); lateLeft -= now() - lateFrom; };   // 等老师回答的时间不算
     lateArm();
     let lastPt = null, spot = 0;
@@ -612,39 +675,55 @@ function create(o = {}) {
     let backs = [{ model: null, protocol: "json" }];
     try { const b = o.backends ? await o.backends() : null; if (Array.isArray(b) && b.length) backs = b; } catch (e) {}
     let bi = 0, lastSig = "", same = 0, okConfirm = null, bad = 0, used = "";
-    me0.hist = hist; me.steer = []; freshMiss = 0; let checked = 0; plan = ""; prevUrl = null;
-    const key = normGoal(goal), rec = []; let goalNow = x.before && !x.resume ? `${goal}（前面刚做过：${x.before}）` : goal, recBad = !!x.resume, stuck = 0;
+    me0.hist = hist; freshMiss = 0; seen = null; let checked = 0, fails = 0, okLeft = 0; plan = ""; prevUrl = null;
+    // 老师要的是「发出去」：在聊天里按回车 = 发出去，打字带回车也算，先问
+    const sends = /发(?:给|到|送|出|个|一|条|消息|句)|回复|回(?:他|她|个|一)|群里说/.test(goal);
+    const isSend = (b, think) => (/发送|发给|发到|发出|send/i.test(think || "") || (sends && !/搜|查找|找到|找一|联系人|筛选/.test(think || ""))) && ((b.act === "type" && b.enter) || (b.act === "key" && /enter/.test(b.keys || "")));
+    const key = normGoal(goal), rec = []; const already = Array.isArray(x.already) ? x.already : [];   // 老师话没说完时先做了的（「打开微信……」）
+    for (const d of already) { hist.push(`打开了「${d}」`); rec.push({ do: "open_app", app: d }); }
+    let goalNow = x.before && !x.resume ? `${goal}（前面刚做过：${x.before}）` : goal, recBad = !!x.resume, stuck = 0;
     const learn = (say) => { if (recBad || !rec.length || rec.length > 20 || !key) return; const sk = skLoad(); sk[key] = { steps: rec, say: clip(say, 80), n: ((sk[key] && sk[key].n) || 0) + 1, at: now() }; skSave(); };
     try {
+      let planned = false;
       // 1. 学会了的：照上次的做法做（快）；对不上就忘掉这个做法，接着看屏幕做
       const sk = o.learned === false || x.resume ? null : skLoad()[key];
       if (sk && Array.isArray(sk.steps) && sk.steps.length) {
         step("照上次的做法做");
-        const done = [], r = await replay(sk.steps, x, done, backs);
+        const done = []; let r;
+        try { r = await replay(sk.steps, x, done, backs); } catch (e) { if (e !== STEER) throw e; r = { ok: false, why: "老师中途改主意了", steered: true }; }
+        if (r.ok && me.steer.length) r = { ok: false, why: "老师又补充了", steered: true };
         if (r.ok) { sk.n = (sk.n || 0) + 1; sk.at = now(); skSave(); return { ok: true, say: sk.say || "好了", steps: sk.steps.length, ms: now() - t0, learned: true }; }
         if (r.declined) return { ok: false, say: `没有${r.declined}（老师没说确定）` };
         if (sk.taught) goalNow = `${goal}（这是老师教过的一件事，做法：${clip(sk.desc || "", 200)}）`;
-        if (!sk.taught) { delete skills[key]; skSave(); }   // 老师亲手教的不删，下次再试
+        if (!sk.taught && !r.steered) { delete skills[key]; skSave(); }   // 老师亲手教的不删，下次再试
         for (const d of done) hist.push(d);
         if (done.length) hist.push(`（照上次的做法做到一半对不上：${r.why || "屏幕不一样了"}，接着看屏幕做）`);
         recBad = true;   // 这次是半路接上的，不记
       } else if ((o.plan || quickPlan(goal)) && !x.resume && !x.once) {
         // 2. 先想后做：能直接做的直接做（常见的站内搜索直接拼网址，不问大脑；接着上一件说的、没说打开 / 去哪的，不用先想，直接看屏幕）
         let plan = quickPlan(goal);
-        const follow = x.before && !/打开|去|上网|搜|启动|新建/.test(goal);
+        const follow = FOLLOW(goal, x.before);
         if (!plan && !follow) {
-        step("想一下怎么做最快");
-        try {
-          let wins = ""; try { const w = o.windows ? await o.windows() : []; wins = (w || []).slice(0, 12).map((q) => `${q.active ? "（最前面）" : ""}${q.app || ""} · ${clip(q.title, 40)}`).join("\n"); } catch (e) {}
-          plan = parsePlan(await withTimeout(o.plan([{ role: "system", content: PLAN_SYS }, { role: "user", content: `老师说：「${clip(goal, 200)}」${x.before ? `\n前面刚做过：${x.before}（老师说「它」「刚才那个」「下一个」多半指这些；接着上一件做的，一般在当前窗口里接着点，写进 then）` : ""}\n电脑上开着的窗口：\n${wins || "（不知道）"}` }]), 15000));
-        } catch (e) { log("直驱：先想没成（" + clip(e.message, 40) + "），直接看屏幕做"); }
+          step("想一下怎么做最快");
+          const ready = pre && pre.key === key && now() - pre.at < 12000 ? pre : null; pre = ready ? null : pre;
+          const ac = ready ? ready.ac : new AbortController(); me.ac = ac;
+          try {
+            const woke = new Promise((res) => { me.wake = res; });
+            const got = await Promise.race([ready ? ready.plan : askPlan(goal, x.before, ac.signal), woke]);
+            if (got !== "poked") plan = got;
+          } catch (e) { log("直驱：先想没成（" + clip(e.message, 40) + "），直接看屏幕做"); }
+          finally { me.wake = null; me.ac = null; }
         }
+        dropPre();
+        if (plan && already.length) plan.steps = plan.steps.filter((p) => !(p.do === "open_app" && already.some((q) => p.app.includes(q) || q.includes(p.app))));
+        planned = !!plan;
         if (me.stop) return stopped();
         if (plan && plan.steps.length) {
           const done = [];
           try { for (const p of plan.steps) { step(p.do === "open_url" ? p.say || "打开网页" : p.do === "open_app" ? `打开「${p.app}」` : p.do === "type" ? "打字" : p.do === "keys" ? `按 ${p.keys}` : "等一下"); done.push(await planStep(p)); rec.push(p); } }
-          catch (e) { if (e === STOP) return stopped(); hist.push(...done); hist.push(`（想直接做但没成：${clip(e.message, 40)}）`); recBad = true; plan = { ...plan, then: plan.then || goal }; }
+          catch (e) { if (e === STOP) return stopped(); hist.push(...done); if (e !== STEER) hist.push(`（想直接做但没成：${clip(e.message, 40)}）`); recBad = true; plan = { ...plan, then: plan.then || goal }; }
           hist.push(...done.filter((d) => !hist.includes(d)));
+          if (me.steer.length && !plan.then) plan = { ...plan, then: goal };   // 做的时候老师又说了：还没完，接着看屏幕做
           if (!plan.then) { const say = plan.say || "好了"; learn(say); return { ok: true, say, steps: plan.steps.length, ms: now() - t0, planned: true }; }
           goalNow = `${goal}（已经做了：${done.join("；") || "无"}。现在接着做：${plan.then}）`;
         } else if (plan && plan.then) goalNow = `${goal}（${plan.then}）`;
@@ -655,44 +734,62 @@ function create(o = {}) {
         if (me.steer.length) { const t = me.steer.splice(0).join("；"); goalNow = `${goalNow}（老师刚补充：${t}）`; hist.push(`（老师中途说：${t}，照这个改）`); stuck = 0; spot = 0; same = 0; }
         const B = backs[bi], proto = B.protocol || "json";
         step(i === 1 ? "看一下屏幕" : "看结果");
-        const s = await shoot(proto);
+        const s = await shoot(proto, B.model);
         if (me.stop) return stopped();
-        let text = "";
+        if (me.steer.length) { i--; continue; }
+        let text = "", early = null, whole = null;
         // 卡住了（连着两步屏幕没变 / 没做成）：这一步让它先深想再动手（慢一些，平时不开）
         // 卡住了（连着两步屏幕没变 / 没做成）：这一步让它先深想再动手；强模型（Qwen3.7 这类）第一步也深想一下，定好计划
-        const deep = proto === "qwen" && /^qwen3\.\d/i.test(String(B.model || ""));
-        const think = stuck >= 2 || (deep && !plan && !x.once && hist.length === 0);
+        const deep = proto === "qwen" && isRel(B.model);
+        const hard = !planned || goal.length > 24 || /然后|接着|再把|最后|每个|所有|分别|整理|依次/.test(goal);   // 大脑已经安排过、事情又简单：不用再深想（深想一次要十几秒）
+        const think = stuck >= 2 || (deep && hard && !plan && !x.once && hist.length === 0);
         if (think) step(stuck >= 2 ? "卡住了，想深一点" : "想一下怎么做");
-        const ask1 = async () => { const m = msgsFor(proto, s, goalNow, hist, okConfirm); if (!think) return o.ask(m, B.model, {}); try { return await o.ask(m, B.model, { think: true }); } catch (e) { log("直驱：深想用不了（" + clip(e.message, 30) + "），照常问"); return o.ask(m, B.model, {}); } };
-        const askAt = now();
-        try { text = await ask1(); used = B.model || used; }
+        const askAt = now(), ac = new AbortController(); me.ac = ac;
+        // 边写边认：第一个动作一写完整就先做，后面的动作等它写完再接着做
+        let gotEarly = null, sofar = ""; const earlyP = new Promise((res) => { gotEarly = res; });
+        const onText = proto === "qwen" ? (full) => { sofar = full; if (early || !plan && /^\s*Plan:/i.test(full) && !/Action:/i.test(full)) return; const f = firstOf(full); if (f) { early = f; text = full; gotEarly("early"); } } : undefined;
+        const ask1 = async () => { const m = msgsFor(proto, s, goalNow, hist, okConfirm), base = { signal: ac.signal, onText }; if (!think) return o.ask(m, B.model, base); try { return await o.ask(m, B.model, { ...base, think: true }); } catch (e) { if (ac.signal.aborted) throw e; log("直驱：深想用不了（" + clip(e.message, 30) + "），照常问"); return o.ask(m, B.model, base); } };
+        const woke = new Promise((res) => { me.wake = res; });
+        try {
+          whole = ask1(); whole.catch(() => {});
+          const r = await Promise.race([whole, earlyP, woke]);
+          if (r === "poked") { if (me.stop) return stopped(); i--; continue; }   // 老师改主意了：不等这个回答了，带上新的话马上重问
+          if (r !== "early") { text = r; early = null; whole = null; }
+          used = B.model || used;
+        }
         catch (e) {
+          if (me.stop) return stopped();
+          if (me.steer.length) { i--; continue; }
           if (bi < backs.length - 1) { log(`直驱：${B.model} 用不了（${clip(e.message, 40)}），换 ${backs[bi + 1].model}`); bi++; i--; continue; }
           if (i === 1 || !used) throw Object.assign(new Error("看图模型用不了：" + (e.message || e)), { noModel: true });
           hist.push("（这一步模型没回答：" + clip(e.message, 30) + "）"); continue;
         }
+        finally { me.wake = null; }
         if (me.stop) return stopped();
-        if (me.steerAt && me.steerAt >= askAt) { i--; continue; }   // 问的时候老师改主意了：这个回答作废，带上新的话重问
-        const a = parseBy(proto, text);
+        if (me.steer.length || (me.steerAt && me.steerAt >= askAt)) { ac.abort(); i--; continue; }
+        const a = early || parseBy(proto, text);
         if (!plan) { const pm = String(text || "").match(/Plan:\s*([\s\S]*?)\n\s*Action:/i); if (pm) plan = clip(pm[1].trim(), 400); }
-        prevUrl = s.url;
+        prevUrl = s.prev ? s.prev() : s.url; prevOf = s.url;
         if (!a) { if (++bad >= 3) return { ok: false, say: "看图模型的回答看不懂" }; hist.push("（上一步没按格式回答）"); continue; }
         log(`直驱 ${i}（${B.model || proto}）：${clip(a.think, 60)} → ${a.act}`);
         if (a.act === "done") {
           const say = clip(a.say || "好了", 120);
           // 验收：再看一眼屏幕，真的做成了吗（放的是不是要的那首、有没有「无版权」、有没有被弹窗挡住）；没成就接着做（最多验两次）
-          if (o.check && checked < 2) {
+          //   （看得见结果的简单事——打开了、点开了、切过去了——模型刚看过现在的屏幕，不再多花几秒验一遍）
+          const worth = fails > 0 || hist.length > 6 || /放|听|播|歌|视频|发|存|下载|删|提交|填|改|关/.test(goal);
+          if (o.check && worth && checked < 2) {
             checked++; step("看看是不是真做好了");
-            let v = null; try { v = await withTimeout(o.check(goal, await shoot("json")), 30000); } catch (e) { v = null; }
+            let v = null; try { v = await withTimeout(o.check(goal, await shoot("json", null, true)), 15000); } catch (e) { v = null; }
             if (me.stop) return stopped();
-            if (v && v.ok === false) { hist.push(`（你说做好了，但再看一眼没做成：${clip(v.why, 60)}。接着做）`); stuck = 0; continue; }
+            if (me.steer.length) { i--; continue; }
+            if (v && v.ok === false) { fails++; hist.push(`（你说做好了，但再看一眼没做成：${clip(v.why, 60)}。接着做）`); stuck = 0; continue; }
           }
           learn(say); return { ok: true, say, steps: i, ms: now() - t0, model: used };
         }
         if (a.act === "fail") return { ok: false, say: clip(a.say || "做不了", 120), steps: i, model: used };
         let tg = null; try { tg = target(a, s); } catch (e) { stuck++; hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
         // 收不回来的事先问老师：模型自己要问的；或者这一步像是在发 / 删 / 付（点的按钮上的字、模型说的打算、带回车的打字）
-        const looksRisky = !okConfirm && a.act !== "confirm" && ((a.act === "click" && RISKY_RE.test(((tg && tg.label) || "") + " " + (a.think || ""))) || (a.act === "type" && a.enter && /发送|发给|发到|send/i.test(a.think || "")) || (a.act === "key" && /enter/.test(a.keys || "") && /发送|发给|发到|send/i.test(a.think || "")));
+        const looksRisky = !okConfirm && a.act !== "confirm" && ((a.act === "click" && RISKY_RE.test(((tg && tg.label) || "") + " " + (a.think || ""))) || isSend(a, a.think));
         // 不懂就问：念出问题、等老师一句话，带着回答接着做（没地方问 = 对话里：把问题交回去）
         if (a.act === "ask") {
           const q = clip(a.say || a.think || "要你帮一下", 80);
@@ -709,18 +806,34 @@ function create(o = {}) {
           const yes = x.confirm ? await x.confirm(what) : false;
           if (me.stop) return stopped();
           if (!yes) return { ok: false, say: `没有${what}（老师没说确定）`, steps: i, model: used };
-          okConfirm = what; rec.push({ act: "confirm", say: what });
+          okConfirm = what; okLeft = 5; rec.push({ act: "confirm", say: what });
+          if (me.steer.length) { okConfirm = null; i--; continue; }
           if (a.act === "confirm") { hist.push(`问了老师「${what}」，老师同意了`); continue; }
+        }
+        // 点过没反应、又认不出点的是什么：放大那一块再认一次
+        if (a.act === "click" && tg && !tg.label && stuck >= 1 && s.rel) {
+          step("放大看清楚再点");
+          try { const z = await refine(s, tg.p, a.think || "要点的东西", B, me); if (z) { const q = snap(s, z); tg = { ...tg, p: q.p, label: q.label }; } } catch (e) {}
+          if (me.stop) return stopped();
+          if (me.steer.length) { i--; continue; }
+          if (tg.label && RISKY_RE.test(tg.label) && !okConfirm) {
+            step("等老师说「确定」"); const yes = x.confirm ? await x.confirm(tg.label) : false;
+            if (me.stop) return stopped(); if (me.steer.length) { i--; continue; }
+            if (!yes) return { ok: false, say: `没有${tg.label}（老师没说确定）`, steps: i, model: used };
+            rec.push({ act: "confirm", say: tg.label }); okConfirm = tg.label; okLeft = 1;
+          }
         }
         const sig = JSON.stringify([a.act, a.n, a.pt && [Math.round(a.pt.x * 100), Math.round(a.pt.y * 100)], a.text, a.keys, a.dir]);
         step(clip(a.think, 24) || a.act);
         let said; lastThumb = null;
+        const typing = (b) => !!b && ((b.act === "type" && !!b.text) || b.act === "key");
+        a.soon = () => typing(early ? ((parseQwen(sofar) || {}).next || [])[0] : (a.next || [])[0]);
         // 一直点同一个地方（不管屏幕有没有一点变化）：第 3 次提醒它换办法，第 5 次停
         if (a.act === "click" && tg) { spot = lastPt && Math.abs(lastPt.x - tg.p.x) < 0.012 && Math.abs(lastPt.y - tg.p.y) < 0.012 ? spot + 1 : 0; lastPt = tg.p; if (spot >= 4) return { ok: false, say: "同一个地方点了好几次都不对，我先停下了", steps: i, model: used }; }
         else if (a.act !== "wait") { spot = 0; lastPt = null; }
-        try { said = await act(a, s, tg); } catch (e) { if (e === STOP) return stopped(); if (!e.fresh) stuck++; hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
+        try { said = await act(a, s, tg); } catch (e) { if (e === STOP) return stopped(); if (e === STEER) { ac.abort(); i--; continue; } if (!e.fresh) { stuck++; fails++; } hist.push(`想${a.act}但没成：${clip(e.message, 40)}`); continue; }
         if (me.stop) return stopped();
-        if (x.once) return { ok: true, say: said, steps: i, ms: now() - t0, model: used };   // 只点一下（「点右上角的关闭」）
+        if (x.once) { ac.abort(); return { ok: true, say: said, steps: i, ms: now() - t0, model: used }; }   // 只点一下（「点右上角的关闭」）
         // 记下这一步（下次照着做）：点的要知道按钮上的字，不知道的这次就不记
         if (a.act === "click") { if (tg && (tg.label || s.im)) rec.push({ act: "click", ...(tg.label ? { label: tg.label } : {}), pos: tg.p, tpl: TEACH.tplAt(s.im, tg.p.x, tg.p.y), ...(a.double ? { double: true } : {}), ...(a.right ? { right: true } : {}) }); else recBad = true; }
         else if (a.act === "type") { if (tg) recBad = true; else rec.push({ act: "type", text: clip(a.text, 500), enter: !!a.enter }); }
@@ -730,19 +843,28 @@ function create(o = {}) {
         else if (a.act === "open") rec.push({ do: "open_app", app: a.app });
         else recBad = true;
         let after = lastThumb || thumbOf(R, (await grabSmall().catch(() => null)) || s.im), changed = diff(s.thumb, after) >= 0.004;
-        if (!changed && stuck >= 1) { const im = await grabSmall(true).catch(() => null); if (im) { after = thumbOf(R, im); changed = diff(s.thumb, after) >= 0.004; } wantFresh = true; }
-        same = sig === lastSig && !changed ? same + 1 : 0; lastSig = sig; stuck = changed ? 0 : stuck + 1;
-        hist.push(`${a.think ? "（想：" + clip(a.think, 30) + "）" : ""}${said}${changed ? "，屏幕变了" : "，屏幕没变化"}${same >= 2 || spot >= 2 ? "（同一个地方点了好几次都没用，换个办法：比如按 win 键搜、用快捷键、换一个按钮）" : ""}`);
+        if (!changed && stuck >= 1 && !a.quick) { const im = await grabSmall(true).catch(() => null); if (im) { after = thumbOf(R, im); changed = diff(s.thumb, after) >= 0.004; } wantFresh = true; }
+        same = sig === lastSig && !changed ? same + 1 : 0; lastSig = sig; stuck = changed || a.quick ? 0 : stuck + 1;
+        hist.push(`${a.think ? "（想：" + clip(a.think, 30) + "）" : ""}${said}${changed ? "，屏幕变了" : a.quick ? "" : "，屏幕没变化"}${same >= 2 || spot >= 2 ? "（同一个地方点了好几次都没用，换个办法：比如按 win 键搜、用快捷键、换一个按钮）" : ""}`);
         if (same >= 4) return { ok: false, say: "试了好几次都没反应，我先停下了", steps: i, model: used };
         // 连着的几个动作（点输入框 → 打字 → 回车）：不用重新看屏幕，接着做；屏幕已经变了就不再点（位置可能不对了），像是在发 / 删 / 付就留给下一步先问
         let moved = changed;
-        for (const b of (a.next || []).slice(0, 2)) {
+        //   边写边做的：第一个做完了，后面的这时候多半也写完了
+        if (early && whole) {
+          const woke2 = new Promise((res) => { me.wake = res; });
+          try { const r = await Promise.race([whole, woke2]); if (r !== "poked") { const f = parseQwen(r); a.next = (f && f.next) || []; } } catch (e) {} finally { me.wake = null; }
           if (me.stop) return stopped();
+        }
+        const nexts = (a.next || []).slice(0, 4);
+        for (const [bi2, b] of nexts.entries()) {
+          b.soon = () => typing(nexts[bi2 + 1]);
+          if (me.stop) return stopped();
+          if (me.steer.length) break;
           if (b.act === "click" && moved) break;
-          if (b.act === "key" && /enter/.test(b.keys || "") && /发送|发给|发到|send/i.test(a.think || "")) break;
+          if (isSend(b, a.think) && !okConfirm) break;
           let tg2 = null; try { tg2 = target(b, s); } catch (e) { break; }
-          if (b.act === "click" && RISKY_RE.test(((tg2 && tg2.label) || "") + " " + (b.think || ""))) break;
-          let said2; lastThumb = null; try { said2 = await act(b, s, tg2); } catch (e) { if (e === STOP) return stopped(); hist.push(`想${b.act}但没成：${clip(e.message, 40)}`); break; }
+          if (b.act === "click" && !okConfirm && RISKY_RE.test(((tg2 && tg2.label) || "") + " " + (b.think || ""))) break;
+          let said2; lastThumb = null; try { said2 = await act(b, s, tg2); } catch (e) { if (e === STOP) return stopped(); if (e === STEER) break; hist.push(`想${b.act}但没成：${clip(e.message, 40)}`); break; }
           if (b.act === "click") { if (tg2 && tg2.label) rec.push({ act: "click", label: tg2.label, pos: tg2.p }); else recBad = true; }
           else if (b.act === "type") { if (tg2) recBad = true; else rec.push({ act: "type", text: clip(b.text, 500), enter: !!b.enter }); }
           else if (b.act === "key") rec.push({ act: "key", keys: b.keys });
@@ -750,16 +872,38 @@ function create(o = {}) {
           else if (b.act === "wait") rec.push({ act: "wait", s: b.s || 1 });
           else recBad = true;
           const af2 = lastThumb || thumbOf(R, (await grabSmall().catch(() => null)) || s.im); moved = moved || diff(s.thumb, af2) >= 0.004;
-          hist.push(`（连着）${said2}`); stuck = 0;
+          hist.push(`（连着）${said2}`); stuck = 0; if (okConfirm && (isSend(b, a.think) || (b.act === "click" && RISKY_RE.test((tg2 && tg2.label) || "")))) { okConfirm = null; break; }   // 同意一次只管一次
         }
-        if (okConfirm && a.act !== "wait") okConfirm = null;
+        // 老师同意了一次：真的发出去 / 删掉那一下做完就作废；中间点输入框、打字不用再问一遍（最多留 5 步）
+        if (okConfirm && a.act !== "wait" && (--okLeft <= 0 || isSend(a, a.think) || (a.act === "click" && RISKY_RE.test(((tg && tg.label) || "") + " " + (a.think || ""))))) okConfirm = null;
       }
       return { ok: false, say: `做了 ${max} 步还没做完，我先停下了`, steps: max, model: used };
-    } catch (e) { if (e === STOP) return stopped(); throw e; }
-    finally { clearTimeout(lateT); if (off) { try { off(); } catch (e) {} } if (cur === me) cur = null; }
+    } catch (e) { if (e === STOP) return stopped(); if (e === STEER) return { ok: false, say: "你又改主意了，再说一遍要做什么" }; throw e; }
+    finally { clearTimeout(lateT); if (off) { try { off(); } catch (e) {} } poke(me); if (cur === me) { cur = null; if (o.busy) { try { o.busy(false); } catch (e) {} } if (o.point) { try { o.point(null); } catch (e) {} } } }
   }
   // 老师中途补充 / 改主意：并进正在做的事
-  const steer = (t) => { if (!cur || cur.stop) return false; cur.steer = cur.steer || []; cur.steer.push(clip(t, 100)); cur.steerAt = now(); return true; };
+  const steer = (t) => { if (!cur || cur.stop) return false; cur.steer = cur.steer || []; cur.steer.push(clip(t, 100)); cur.steerAt = now(); cur.holdTill = 0; poke(cur); return true; };
+  // 老师正在开口（「不对……」「等等……」）：先按住手，最多按 ms 毫秒；0 = 放开
+  const hold = (ms) => { if (!cur || cur.stop) return false; cur.holdTill = ms > 0 ? now() + ms : 0; return true; };
+  // 只指给人看、不点：「发送按钮在哪」「教我怎么插入图片」
+  async function show(desc, x = {}) {
+    if (cur) return { ok: false, say: "先等我把手上的做完" };
+    let backs = null; try { backs = o.backends ? await o.backends() : null; } catch (e) {}
+    const B = (Array.isArray(backs) && backs[0]) || { model: null, protocol: "json" }, proto = B.protocol || "json";
+    const me = { stop: false, steer: [], wake: null, ac: new AbortController() }; cur = me;
+    try {
+      try { x.onStep && x.onStep("找一下在哪"); } catch (e) {}
+      const s = await shoot(proto, B.model), woke = new Promise((res) => { me.wake = res; });
+      const t = await Promise.race([o.ask(msgsFor(proto, s, `老师问：「${clip(desc, 80)}」。不用真的做，只要找到现在屏幕上该点的那一处，点它一下（只会标出来给老师看）。Action 里用一句话告诉老师点哪里；屏幕上没有就 terminate failure 并说在哪能找到`, [], null), B.model, { signal: me.ac.signal }), woke]);
+      if (me.stop || t === "poked") return { ok: false, stopped: true, say: "停下了" };
+      const a = parseBy(proto, t);
+      if (!a || a.act !== "click") return { ok: false, say: clip((a && (a.say || a.think)) || "这一屏上没找到", 80) };
+      const tg = target(a, s), say = clip(a.think || (tg.label ? `点「${tg.label}」` : "点这里"), 60);
+      if (o.point) o.point({ x: tg.p.x, y: tg.p.y, text: tg.label || say.slice(0, 16), stay: 9000 });
+      return { ok: true, say, at: tg.p, label: tg.label };
+    } catch (e) { if (e === STOP) return { ok: false, stopped: true, say: "停下了" }; return { ok: false, say: clip(e.message, 60) }; }
+    finally { if (cur === me) cur = null; }
+  }
   // 说哪里点哪里：「点右上角的关闭」「点那个红色按钮」——看一眼、点一下就完
   const point = (desc, x = {}) => run(`只点一下屏幕上的「${clip(desc, 60)}」（老师说的位置或东西）。点完就算完成；找不到就说找不到`, { ...x, once: true, max: 2 });
   // 老师亲手教的：直接记成「学会的事」
@@ -769,7 +913,7 @@ function create(o = {}) {
     const sk = skLoad(); sk[k] = { steps, say: clip(say || "照你教的做好了", 80), n: 0, at: now(), taught: true, desc: clip(desc, 300) }; skSave(); return desc;
   };
   const hasSkill = (name) => !!skLoad()[normGoal(name)];
-  return { run, resume, steer, point, teach, hasSkill, canResume: () => !!(last && now() - last.at < 600000), stop: () => { if (cur) cur.stop = true; }, busy: () => !!cur,
+  return { run, resume, steer, hold, prime, unprime: dropPre, show, point, teach, hasSkill, canResume: () => !!(last && now() - last.at < 600000), stop: () => { dropPre(); if (cur) halt(cur); }, busy: () => !!cur,
     // 学会的事：看 / 忘掉（老师说「忘掉刚才学的」，或者设置里清空）
     learned: () => Object.entries(skLoad()).map(([k, v]) => ({ say: k, steps: v.steps.length, n: v.n || 0, at: v.at || 0, taught: !!v.taught })),
     forget: (k) => { skLoad(); if (k == null) skills = {}; else delete skills[normGoal(k)]; skSave(); return true; } };
@@ -781,6 +925,8 @@ const THINK_RE = /^(?:什么|为什么|怎么|如何|是不是|有没有|谁|哪
 // 老师问的是屏幕上的东西（「这道题怎么做」「这页讲的什么」）：看一眼屏幕回答，不动手
 const LOOK_RE = /屏幕上|画面上|这一?页|这道题|这个题|这几道题|这张图|这幅图|这段话?|这句话|这个词|这个字|图上|上面写|上面的?字|这是什么|看一?下(?:这|屏幕)|帮我看看|读一下|念一下|翻译一下这|解释一下这|讲一?下这/;
 function wantsLook(t) { const s = String(t || "").trim(); return LOOK_RE.test(s) && !/打开|点(?!评)|关掉|关闭|发给|发到|发送|下载|保存|删|搜|做成|改成|改一下|生成|做一/.test(s); }
+// 「在哪」「教我怎么点」：指给他看，不替他点
+function wantsShow(t) { const s = String(t || "").replace(/[\s。，,.!！?？]/g, ""); return /(?:按钮|图标|菜单|选项|设置|开关|入口|功能)(?:在哪|在哪里|在哪儿|在什么地方)|^(?:指给我看|指一下|标出来|圈出来)|(?:指给我看|圈出来|标出来)$|^教我(?:怎么|在哪|点)|(?:该|要|应该)点哪/.test(s) && s.length <= 30; }
 function wantsHands(t) { const s = String(t || "").trim(); return DO_RE.test(s) && !THINK_RE.test(s); }
 
-module.exports = { uiMarks, create, wantsHands, wantsLook, parseAct, parseJson, parseQwen, parseTars, parsePlan, normGoal, marksOf, RISKY_RE, SYS_JSON, SYS_QWEN, SITES };
+module.exports = { uiMarks, create, firstOf, isRel, wantsShow, wantsHands, wantsLook, parseAct, parseJson, parseQwen, parseTars, parsePlan, normGoal, marksOf, RISKY_RE, SYS_JSON, SYS_QWEN, SITES };

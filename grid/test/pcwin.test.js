@@ -494,6 +494,13 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(f.w === 480 && f.h === 270 && asks[0] === 480, "从录屏流里拿 480 宽的一帧");
     console.log("✓ 看屏幕走录屏流：要多大的画面就从流里取多大，不再截整屏");
   }
+  // 画面正好在动（放视频）：和真截图差得多，但录屏流的帧数在走 → 不是卡住，接着用
+  {
+    let n = 0; const im = (v, frames) => ({ w: 64, h: 36, frames, data: Buffer.alloc(64 * 36 * 4, v) });
+    const P = require("../app/pcwin").create({ tap: { frame: async () => im(20 + n * 30, ++n), stop: () => { throw new Error("不该关"); } }, shotReal: async () => im(200), log: () => {} });
+    await P.grab({ maxW: 480 }); await P.grab({ maxW: 480, fresh: true }); const k = n; await P.grab({ maxW: 480 });
+    assert.equal(n, k + 1, "还在用录屏流"); console.log("✓ 在放视频时不误判录屏流卡住");
+  }
   // 录屏流卡在旧画面上：直驱要一张「老老实实截的」，和流里的差很多 → 这次开着的捞小智不再用录屏流
   {
     let taps = 0, stopped = 0;

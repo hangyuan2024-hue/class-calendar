@@ -794,13 +794,30 @@ function createService(o) {
     if (cfg.guiModel) list = [{ model: cfg.guiModel, protocol: /^(gui-plus|qwen)/i.test(cfg.guiModel) ? "qwen" : /ui-tars/i.test(cfg.guiModel) ? "tars" : "json" }, ...list.filter((x) => x.model !== cfg.guiModel)];
     guiBacks = { at: Date.now(), list }; return list;
   }
+  // opt：think 深想；signal 老师喊停 / 改主意时马上断开；onText(到现在的全文) 边写边给（老的调度中心不会边写边给，一次给全，照样能用）
   async function guiAsk(messages, model, opt = {}) {
-    const w = guiWho(), m = model || "glm-4.6v", qwen = /^(gui-plus|qwen)/i.test(m), think = !!opt.think;
-    const r = await (o.fetch || fetch)(w.base + "/api/llm/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer " + w.tk, "content-type": "application/json" }, signal: AbortSignal.timeout(think ? 120000 : 60000),
+    const w = guiWho(), m = model || "glm-4.6v", qwen = /^(gui-plus|qwen)/i.test(m), think = !!opt.think, live = typeof opt.onText === "function";
+    const limit = AbortSignal.timeout(think ? 120000 : 60000), signal = opt.signal ? AbortSignal.any([opt.signal, limit]) : limit;
+    const r = await (o.fetch || fetch)(w.base + "/api/llm/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer " + w.tk, "content-type": "application/json" }, signal,
       // 卡住时深想：阿里是 enable_thinking，智谱 / 火山是 thinking.type
-      body: JSON.stringify({ model: m, temperature: qwen ? 0.01 : 0.1, max_tokens: think ? 4000 : 600, ...(qwen ? (/^qwen3\.\d/i.test(m) ? { enable_thinking: think } : think ? { enable_thinking: true } : {}) : { thinking: { type: think ? "enabled" : "disabled" } }), messages }) });
+      body: JSON.stringify({ model: m, temperature: qwen ? 0.01 : 0.1, max_tokens: think ? 4000 : 800, ...(live ? { stream: true } : {}), ...(qwen ? (/^qwen-?[3-9]/i.test(m) ? { enable_thinking: think } : think ? { enable_thinking: true } : {}) : { thinking: { type: think ? "enabled" : "disabled" } }), messages }) });
+    const oops = (j) => new Error((j && j.error && (j.error.message || (typeof j.error === "string" ? j.error : ""))) || "看图模型出错 " + r.status);
+    if (live && r.ok && r.body && /event-stream/.test((r.headers && r.headers.get && r.headers.get("content-type")) || "")) {
+      const dec = new TextDecoder(); let buf = "", full = "";
+      const line = (l) => {
+        if (!l.startsWith("data:")) return; const d = l.slice(5).trim(); if (!d || d === "[DONE]") return;
+        let j; try { j = JSON.parse(d); } catch (e) { return; }
+        if (j.error) throw oops(j);
+        const c = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+        if (c) { full += c; try { opt.onText(full); } catch (e) {} }
+      };
+      for await (const chunk of r.body) { buf += dec.decode(chunk, { stream: true }); let i; while ((i = buf.indexOf("\n")) >= 0) { line(buf.slice(0, i).trim()); buf = buf.slice(i + 1); } }
+      if (buf.trim()) line(buf.trim());
+      if (!full) throw new Error("看图模型没回答");
+      return full;
+    }
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error((j.error && (j.error.message || j.error)) || "看图模型出错 " + r.status);
+    if (!r.ok) throw oops(j);
     return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
   }
   // 看屏幕回答：截一张屏（高质量缩到 1600 宽），连同问题交给看图模型（智谱 GLM-4.6V，经捞捞调度中心），只回答不动手
@@ -869,6 +886,20 @@ function createService(o) {
     const D = o.pcDriver; if (!D || !D.grab || !D.onUser) return null;
     try { return require("./teach").create({ watchUser, grab: () => D.grab({ maxW: 1366 }), labelOf: (im, p) => labelOf(im, p) }); } catch (e) { return null; }
   })();
+  // 屏幕上的「指一下」：p = { x, y, text, stay }；null = 做完了收起来（「指给我看」的那个留到时间到）；false = 马上收（要动手了）
+  function pointer(D) {
+    let okay = null, safe = false, t = null, keepTill = 0;
+    Promise.resolve().then(() => D.handCaps()).then((c) => { okay = !!(c && c.overlay); safe = !!(c && c.captureSafe); }).catch(() => { okay = false; });
+    const clear = () => { clearTimeout(t); t = null; keepTill = 0; try { D.intent({ op: "clear" }); } catch (e) {} };
+    return (p) => {
+      if (!okay) return false;
+      if (!p) { if (t && (p === false || Date.now() >= keepTill)) clear(); return true; }
+      if (!p.stay && !safe) return false;
+      clearTimeout(t); keepTill = p.stay ? Date.now() + p.stay : 0;
+      try { D.intent({ op: "show", kind: "click", x: p.x, y: p.y, text: String(p.text || (p.stay ? "点这里" : "点")).slice(0, 18), ...(p.right ? { button: "right" } : {}) }); } catch (e) {}
+      t = setTimeout(clear, p.stay || 900); if (t.unref) t.unref(); return true;
+    };
+  }
   const cuaInst = (() => {
     if (o.cua !== undefined) return o.cua;
     const D = o.pcDriver; if (!D || !D.grab || !D.input) return null;
@@ -883,10 +914,14 @@ function createService(o) {
         cursor: () => { const { screen } = require("electron"); const p = screen.getCursorScreenPoint(), d = screen.getPrimaryDisplay().bounds; return { x: (p.x - d.x) / d.width, y: (p.y - d.y) / d.height }; },
         // 捞小智自己的窗口（灵动条、讲解板）：截图上抹掉
         masks: () => { try { return require("./rtorb").rects(); } catch (e) { return []; } },
-        check: (g, s) => guiCheck(g, s), plan: (m) => show.quick(m), skillsFile: require("path").join(o.user || base(), "cua-skills.json"),
+        check: (g, s) => guiCheck(g, s), plan: (m, x) => show.quick(m, x), skillsFile: require("path").join(o.user || base(), "cua-skills.json"),
         windows: async () => { try { return (await D.windows()) || []; } catch (e) { return []; } },
         // 系统读出来的控件（UI Automation，最前面窗口）：给看图模型当参考、点的时候对准；不吃本机算力
         ui: D && D.ui ? () => D.ui({ max: 150, ms: 800 }) : null,
+        // 屏幕上画圈指给老师看（「发送按钮在哪」）。平时每一步点击不画：这层默认截得到，模型会把圈当成界面
+        point: D && D.intent && D.handCaps ? pointer(D) : null,
+        // 干活时录屏流提到每秒 15 帧，做完降回来
+        busy: (on) => { try { require("./tap").fast(on); } catch (e) {} },
         ask: guiAsk, backends: guiBackends, open: (app) => D.open(app), log: (m) => L(m, "info", "直驱") });   // open 直接开（轻）：不走老的 pc_open（那个要等慧眼、等画面稳，会卡很久）
     } catch (e) { L("直驱没建起来：" + e.message, "warn", "实时"); return null; }
   })();

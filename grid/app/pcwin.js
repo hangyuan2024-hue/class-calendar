@@ -2288,7 +2288,10 @@ function create(o = {}) {
       // 先走录屏流（显卡出力、不卡）；录屏开不起来才用老办法截一张
       if (o.tap && !tapBad && !opt.fresh) { try { const f = await o.tap.frame(opt); if (f && f.w) { lastSize = { width: f.w, height: f.h }; lastTap = f; return f; } } catch (e) { log("录屏没拿到画面，改用截屏：" + e.message); } }
       const real = await shotReal(opt);
-      if (opt.fresh && lastTap && !tapBad && tapDiff(lastTap, real) > 12) { tapBad = true; log("录屏流卡在旧画面上了，这次改成每次截屏"); try { o.tap.stop && o.tap.stop(); } catch (e) {} }
+      // 和上一帧差得多，也可能是画面刚好在动（在放视频）：再取一帧，帧数在往前走、或者和真截图对得上，就不是卡住
+      let frozen = !!(opt.fresh && lastTap && !tapBad && tapDiff(lastTap, real) > 12);
+      if (frozen && lastTap.frames != null) { try { const again = await o.tap.frame(opt); if (again && (again.frames !== lastTap.frames || tapDiff(again, real) <= 12)) { frozen = false; lastTap = again; } } catch (e) {} }
+      if (frozen) { tapBad = true; log("录屏流卡在旧画面上了，这次改成每次截屏"); try { o.tap.stop && o.tap.stop(); } catch (e) {} }
       return real;
     },
     aspect: () => (lastSize ? lastSize.width / lastSize.height : 16 / 9),

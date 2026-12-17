@@ -119,7 +119,8 @@ function create(o = {}) {
     const done = () => { const n = (running.get(dev.id) || 1) - 1; if (n > 0) running.set(dev.id, n); else running.delete(dev.id); };
 
     // 看图：免费的挤不进去（限流）就自动降到付费的。回答很短，整段收完再判断，收完才回给老师
-    if (wantVision) { handleVision().catch(() => { done(); if (!res.headersSent) err(res, 502, "看图没成功，稍后再试"); }); return; }
+    //   直驱的专门模型要了流式：一个字一个字转过去（捞小智看到第一个动作写完就先做，不等全写完）；老师喊停，这边也断开
+    if (wantVision && !(wantGui && j.stream)) { handleVision().catch(() => { done(); if (!res.headersSent) err(res, 502, "看图没成功，稍后再试"); }); return; }
     async function handleVision() {
       const wantStream = !!j.stream;
       // 直驱的专门模型不换别的（每个模型的说法不一样，捞小智自己按顺序换）
@@ -172,8 +173,9 @@ function create(o = {}) {
       r.on("end", () => {
         res.end(); fin();
         const m = tail.match(/"usage"\s*:\s*\{[^{}]*"total_tokens"\s*:\s*(\d+)/);
-        if (m) { s.tok += +m[1]; save(); }
-        if (r.statusCode >= 400) log(`捞捞内置 DeepSeek：${who} 的请求 DeepSeek 回了 ${r.statusCode}`);
+        const m2 = m || (wantGui ? [...tail.matchAll(/"total_tokens"\s*:\s*(\d+)/g)].pop() : null);
+        if (m2) { s.tok += +m2[1]; save(); }
+        if (r.statusCode >= 400) log(`${wantGui ? "看图 " + j.model : "捞捞内置 DeepSeek"}：${who} 的请求回了 ${r.statusCode}`);
       });
       r.on("error", () => { fin(); try { res.destroy(); } catch (e) {} });
     });
