@@ -466,12 +466,12 @@ function create(o) {
   // 交给云端以后先记下来（任务号、接下来要做什么）：捞小智中途关了，下次打开按这个接着取
   function notePend(id, v) { const c = load(); c.cloudPend = { ...(c.cloudPend || {}) }; if (v) c.cloudPend[id] = v; else delete c.cloudPend[id]; save(); }
   // 定制：风格、衣服、发型、表情、补充说明、画几张、先挑再做、PBR 材质（存在这台电脑上，下次接着用）
-  const STYLE0 = { style: "q", face: "smile", clothes: "", hair: "", extra: "", n: 2, pick: true, pbr: true };
+  const STYLE0 = { style: "q", face: "smile", glasses: "auto", clothes: "", hair: "", extra: "", n: 2, pick: true, pbr: true };
   function style(v) {
     const c = load();
     if (v && typeof v === "object") {
       const t = (x, n) => String(x == null ? "" : x).replace(/[\r\n]/g, " ").slice(0, n);
-      c.style = { style: ["q", "cartoon", "clay", "real"].includes(v.style) ? v.style : "q", face: ["smile", "natural", "laugh"].includes(v.face) ? v.face : "smile",
+      c.style = { style: ["q", "cartoon", "clay", "real"].includes(v.style) ? v.style : "q", face: ["smile", "natural", "laugh"].includes(v.face) ? v.face : "smile", glasses: ["auto", "no", "yes"].includes(v.glasses) ? v.glasses : "auto",
         clothes: t(v.clothes, 40), hair: t(v.hair, 30), extra: t(v.extra, 60), n: Math.max(1, Math.min(3, +v.n || 2)), pick: v.pick !== false, pbr: v.pbr !== false };
       save();
     }
@@ -479,7 +479,7 @@ function create(o) {
   }
   async function cloudRun(kind, file, keepPng, say, label, then) {
     const img = shrink(file, keepPng), st = style();
-    const { id } = await capi("/api/avatar/cloud/start", { kind, consent: true, ...(((load().consent || {}).ali) ? { ali: true } : {}), image: img.toString("base64"), ...(kind === "draw" ? { style: { style: st.style, face: st.face, clothes: st.clothes, hair: st.hair, extra: st.extra } } : { pbr: st.pbr }) });
+    const { id } = await capi("/api/avatar/cloud/start", { kind, consent: true, ...(((load().consent || {}).ali) ? { ali: true } : {}), image: img.toString("base64"), ...(kind === "draw" ? { style: { style: st.style, face: st.face, glasses: st.glasses, clothes: st.clothes, hair: st.hair, extra: st.extra } } : { pbr: st.pbr }) });
     notePend(id, { kind, at: Date.now(), ...(then || {}) });
     return waitJob(id, kind, say, label);
   }

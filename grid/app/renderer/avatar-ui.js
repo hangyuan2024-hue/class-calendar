@@ -323,7 +323,7 @@
   }
   // 定制形象：改了就存（存在这台电脑上，下次接着用）
   if ($("#avStyleBox")) {
-    const F = { style: "#avStStyle", face: "#avStFace", clothes: "#avStClothes", hair: "#avStHair", extra: "#avStExtra", n: "#avStN" };
+    const F = { style: "#avStStyle", face: "#avStFace", glasses: "#avStGlasses", clothes: "#avStClothes", hair: "#avStHair", extra: "#avStExtra", n: "#avStN" };
     const fill = (st) => { if (!st) return; for (const k in F) $(F[k]).value = st[k] == null ? "" : String(st[k]); $("#avStPick").checked = st.pick !== false; $("#avStPbr").checked = st.pbr !== false; };
     const read = () => { const o = {}; for (const k in F) o[k] = $(F[k]).value; o.n = +o.n; o.pick = $("#avStPick").checked; o.pbr = $("#avStPbr").checked; return o; };
     let tSave = 0;
