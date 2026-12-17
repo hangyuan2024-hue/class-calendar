@@ -462,6 +462,7 @@ const ok = (m) => console.log("✓ " + m);
     [r, u] = await go((n) => (n === 1 ? TC({ action: "terminate", status: "failure" }, "找不到") : END)); assert.ok(r.ok && u === "快强", "快的说做不了：强的再看 " + u);
     let C, used; [r, u, C, used] = await go((n, m) => { if (m === "qwen3.8-flash") throw new Error("没开通"); return END; }); assert.ok(r.ok && u === "快强", u);
     used.length = 0; await C.run("点那边"); assert.equal(used.join(""), "强", "用不了：10 分钟内不再试");
+    [r, u] = await go((n, m) => { if (m !== "qwen3.8-flash") throw new Error("free tier exhausted"); return END; }); assert.ok(r.ok && u.endsWith("快"), "强的用不了：快的顶上 " + u);
     ok("快模型做普通的步骤；屏幕没变、说做不了、用不了：换强模型，不会因为快就做错");
   }
   console.log("直驱：全部通过");

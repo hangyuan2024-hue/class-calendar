@@ -368,9 +368,10 @@ const ok = (m) => console.log("✓ " + m);
     const call = (a, say) => `Action: ${say}\n<tool_call>{"name":"computer_use","arguments":${JSON.stringify(a)}}</tool_call>`;
     const A = call({ action: "left_click", coordinate: [500, 500] }, "点一下"), DONE = call({ action: "terminate", status: "success" }, "好了");
     const fake = async (u, x) => {
-      if (/\/gui$/.test(u)) return new Response(JSON.stringify({ models: [{ model: "qwen3.7-plus", protocol: "qwen" }] }), { status: 200, headers: { "content-type": "application/json" } });
+      if (/\/gui$/.test(u)) return new Response(JSON.stringify({ models: [{ model: "qwen3.7-plus", protocol: "qwen" }], ...(mode === "quota" ? { fast: { model: "qwen3.8-flash", protocol: "qwen" } } : {}) }), { status: 200, headers: { "content-type": "application/json" } });
       if (!/chat\/completions/.test(u)) return new Response("{}", { status: 404 });
       const b = JSON.parse(x.body); bodies.push(b); const first = bodies.length === 1;
+      if (mode === "quota") return b.model === "qwen3.7-plus" ? new Response(JSON.stringify({ error: { code: "AllocationQuota.FreeTierOnly", message: "The free tier of the model has been exhausted." } }), { status: 403, headers: { "content-type": "application/json" } }) : new Response(JSON.stringify({ choices: [{ message: { content: A } }] }), { status: 200, headers: { "content-type": "application/json" } });
       if (mode === "old") return new Response(JSON.stringify({ choices: [{ message: { content: first ? A : DONE } }] }), { status: 200, headers: { "content-type": "application/json" } });
       const enc = new TextEncoder(), d = (c) => enc.encode("data: " + JSON.stringify({ choices: [{ delta: { content: c } }] }) + "\n\n");
       return new Response(new ReadableStream({ async start(c) { x.signal.addEventListener("abort", () => { aborted++; try { c.error(new Error("断开")); } catch (e) {} });
@@ -386,6 +387,10 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(ins[0][0] - t1 < 450, "没等它写完就点了：" + (ins[0][0] - t1));
     mode = "hang"; bodies.push({}); aborted = 0; const p = C.point("那个按钮"); await nap(250); const t2 = Date.now(); C.stop(); r = await p; assert.ok(r.stopped && Date.now() - t2 < 100 && aborted === 1, "喊停：请求断开 " + aborted);
     mode = "old"; bodies.length = 0; ins.length = 0; r = await make(true).point("那个按钮"); assert.ok(r.ok && ins.length === 1, "老的调度中心：" + JSON.stringify(r));
+    // 阿里免费额度用完（403 FreeTierOnly）：这件事换快模型做完；下一件不再去撞它
+    mode = "quota"; bodies.length = 0; C = make(true); r = await C.point("那个按钮"); assert.ok(r.ok, JSON.stringify(r)); const k1 = bodies.length;
+    r = await C.point("那个按钮"); assert.ok(r.ok); assert.deepEqual(bodies.slice(k1).map((b) => b.model), ["qwen3.8-flash"], "下一件直接用能用的：" + bodies.map((b) => b.model));
+    ok("强模型免费额度用完：换快模型接着做，半小时内不再去撞它");
     ok("接线：看图请求是流式的，第一个动作写完就点；喊停请求马上断开；老的调度中心一次给全也能用；没登录说清楚");
   }
   // 2.15 「正在想」卡住：大脑一直不回，45 秒没进展自己收回来（灵动条不一直挂着「正在想」）

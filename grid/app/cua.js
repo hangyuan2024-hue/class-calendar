@@ -675,7 +675,7 @@ function create(o = {}) {
     let backs = [{ model: null, protocol: "json" }];
     try { const b = o.backends ? await o.backends() : null; if (Array.isArray(b) && b.length) backs = b; } catch (e) {}
     // 快模型：普通的步骤用它；屏幕没变、没做成、看不懂、它说做不了，就换回强模型做几步
-    const fastB = backs.fast && backs.fast.model && !x.once ? backs.fast : null; let slowTill = 0;
+    const spare = backs.fast && backs.fast.model ? backs.fast : null, fastB = x.once ? null : spare; let slowTill = 0;
     let bi = 0, lastSig = "", same = 0, okConfirm = null, bad = 0, used = "";
     me0.hist = hist; freshMiss = 0; seen = null; let checked = 0, fails = 0, okLeft = 0; plan = ""; prevUrl = null;
     // 老师要的是「发出去」：在聊天里按回车 = 发出去，打字带回车也算，先问
@@ -762,6 +762,8 @@ function create(o = {}) {
           if (me.stop) return stopped();
           if (me.steer.length) { i--; continue; }
           if (quick) { log(`直驱：快模型 ${B.model} 用不了（${clip(e.message, 40)}），10 分钟内都用 ${top.model}`); fastOff = now() + 600000; i--; continue; }
+          // 强模型用不了（额度完了、没开通）：快的还能用就让快的顶上，比后面几个强
+          if (bi === 0 && spare && now() > fastOff && B.model !== spare.model) { log(`直驱：${B.model} 用不了（${clip(e.message, 40)}），这件事都用 ${spare.model}`); backs = [spare, ...backs.slice(1)]; i--; continue; }
           if (bi < backs.length - 1) { log(`直驱：${B.model} 用不了（${clip(e.message, 40)}），换 ${backs[bi + 1].model}`); bi++; i--; continue; }
           if (i === 1 || !used) throw Object.assign(new Error("看图模型用不了：" + (e.message || e)), { noModel: true });
           hist.push("（这一步模型没回答：" + clip(e.message, 30) + "）"); continue;
