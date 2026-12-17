@@ -193,7 +193,7 @@ function create(o) {
     need(fs.statSync(f).size <= 20e6, "照片太大了（超过 20MB）");
     for (const e of IMG) fs.rmSync(F("photo." + e), { force: true });
     fs.copyFileSync(f, F("photo." + path.extname(f).slice(1).toLowerCase().replace("jpeg", "jpg")));
-    load().consent = { at: Date.now(), by: String(consent.by || "").slice(0, 40), ...(consent.cloud ? { cloud: Date.now() } : {}), ...(consent.ali ? { ali: Date.now() } : {}) }; save();
+    load().consent = { at: Date.now(), by: String(consent.by || "").slice(0, 40), ...(consent.cloud ? { cloud: Date.now() } : {}), ...(consent.ali ? { ali: Date.now() } : {}), ...(consent.tripo ? { tripo: Date.now() } : {}) }; save();
     return state();
   }
   // AI 画 3 张 Q版立绘（要 NVIDIA 显卡，几分钟）
@@ -456,7 +456,7 @@ function create(o) {
   async function cloudInfo() {
     if (!cloudReady()) return { on: false, needLogin: true, why: "云端做形象只给老师用：用捞捞课程表的老师账号登录就能用" };
     try {
-      const r = await capi("/api/avatar/cloud/info", { ali: true });
+      const r = await capi("/api/avatar/cloud/info", { ali: true, tripo: true });
       if (r.needLogin) return r;
       return r.on ? { ...r, who: r.who || (o.cloudWho ? o.cloudWho() : null) } : { ...r, why: r.why || "服务器还没开通云端做形象（管理员要先配腾讯云密钥）" };
     } catch (e) { return { on: false, why: "连不上调度中心：" + e.message, needLogin: /登录/.test(e.message) }; }
@@ -479,7 +479,7 @@ function create(o) {
   }
   async function cloudRun(kind, file, keepPng, say, label, then) {
     const img = shrink(file, keepPng), st = style();
-    const { id } = await capi("/api/avatar/cloud/start", { kind, consent: true, ...(((load().consent || {}).ali) ? { ali: true } : {}), image: img.toString("base64"), ...(kind === "draw" ? { style: { style: st.style, face: st.face, glasses: st.glasses, clothes: st.clothes, hair: st.hair, extra: st.extra } } : { pbr: st.pbr }) });
+    const { id } = await capi("/api/avatar/cloud/start", { kind, consent: true, ...(((load().consent || {}).ali) ? { ali: true } : {}), ...(((load().consent || {}).tripo) ? { tripo: true } : {}), image: img.toString("base64"), ...(kind === "draw" ? { style: { style: st.style, face: st.face, glasses: st.glasses, clothes: st.clothes, hair: st.hair, extra: st.extra } } : { pbr: st.pbr }) });
     notePend(id, { kind, at: Date.now(), ...(then || {}) });
     return waitJob(id, kind, say, label);
   }
@@ -498,7 +498,7 @@ function create(o) {
         await sleep(Math.max(POLL, 3000)); continue;
       }
       if (j.status === "done") return j;
-      if (j.status === "fail") { notePend(id, null); throw new Error(label + "没成：" + (j.error || "腾讯云没做出来")); }
+      if (j.status === "fail") { notePend(id, null); throw new Error(label + "没成：" + (j.error || "云端没做出来")); }
       say(`${label}：${j.step || "处理中"}（${Math.round((Date.now() - t0) / 1000)} 秒）`, { p: kind === "draw" ? 0.2 : 0.6 });
       // 排队、重交、绑骨骼都由服务器管（太久没做完它会说）；这里只防万一：画 40 分钟、做 3D 90 分钟还没好就先不等了，下次打开捞小智接着取
       if (Date.now() - t0 > (kind === "draw" ? 40 : 90) * 60e3) throw new Error(label + "等了太久，先不等了：服务器还在做，下次打开捞小智会自动取回来");
@@ -510,10 +510,10 @@ function create(o) {
   let cancelled = false;
   // 云端画立绘：一张（不满意再画）
   // 授权：界面上勾的「云端」那一条（opt.consent.cloud）记下来；以前勾过的也算
-  function cloudConsent(opt) { const c = load(); if (opt && opt.consent && opt.consent.cloud) { c.consent = { ...(c.consent || { at: Date.now() }), cloud: Date.now(), ...(opt.consent.ali ? { ali: Date.now() } : {}) }; save(); } return !!(c.consent && c.consent.cloud); }
+  function cloudConsent(opt) { const c = load(); if (opt && opt.consent && opt.consent.cloud) { c.consent = { ...(c.consent || { at: Date.now() }), cloud: Date.now(), ...(opt.consent.ali ? { ali: Date.now() } : {}), ...(opt.consent.tripo ? { tripo: Date.now() } : {}) }; save(); } return !!(c.consent && c.consent.cloud); }
   async function cloudDraw(say = () => {}, opt = {}) {
     need(photo(), "先选一张老师的照片");
-    const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和云端（阿里云、腾讯云）处理");
+    const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和云端（阿里云、Tripo、腾讯云）处理");
     cancelled = false;
     // 画几张（定制里选，1～3 张，每张算一次）；第一张设成要做 3D 的那张，老师可以换
     const n = Math.max(1, Math.min(3, +(opt.n || (opt.then && opt.then.auto ? 1 : style().n)) || 1)), first = cands().length;
@@ -537,7 +537,7 @@ function create(o) {
   async function cloudBuild(opt = {}, say = () => {}) {
     const src = opt.src || figure();
     need(src, "先有一张 Q版立绘");
-    const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和云端（阿里云、腾讯云）处理");
+    const c0 = load(); cloudConsent(opt); need(c0.consent && c0.consent.cloud, "要先勾选：照片会上传到捞捞的服务器和云端（阿里云、Tripo、腾讯云）处理");
     cancelled = false;
     const j = await cloudRun("make", src, true, say, "做 3D", opt.voice ? { voice: opt.voice } : null);
     return takeMake(j, opt, say);
@@ -585,7 +585,7 @@ function create(o) {
     if (opt.cloud) {
       // 云端：选照片 → 云端画立绘 → 云端做 3D、调度中心绑骨骼 → 换上
       const ci = await cloudInfo(); need(ci.on, ci.why || "云端做形象现在用不了");
-      need(opt.consent && opt.consent.ok && opt.consent.cloud, "要先勾选授权：照片会上传到捞捞的服务器和云端（阿里云、腾讯云）处理");
+      need(opt.consent && opt.consent.ok && opt.consent.cloud, "要先勾选授权：照片会上传到捞捞的服务器和云端（阿里云、Tripo、腾讯云）处理");
       if (!photo() || opt.newPhoto) { const s = await setPhoto(opt.consent); if (!s) return null; }
       // 混元生图没额度（它没有免费额度）：跳过画立绘——之前画好的立绘还在就用它，没有就直接拿照片做 3D（写实一些，不是 Q版）
       const noQuota = (e) => (e && e.code === "NOQUOTA") || /没有额度|资源不足|资源包/.test(String((e && e.message) || e));

@@ -40,6 +40,18 @@ def turn_around(mesh):
         mesh.nor = mesh.nor * np.array([-1, 1, -1])
 
 
+def square_up(mesh):
+    """有的模型（Tripo）正面朝 ±x：两只胳膊张开的方向该是 x。前后比左右还宽，就转 90°（+x → +z），正反再由 facing 认"""
+    ext = np.ptp(mesh.pos, axis=0)
+    if ext[2] <= ext[0] * 1.15:
+        return False
+    for k in ("pos", "nor"):
+        v = getattr(mesh, k)
+        if v is not None:
+            setattr(mesh, k, np.stack([-v[:, 2], v[:, 1], v[:, 0]], axis=1))
+    return True
+
+
 def skin_score(rgb, mask):
     """一块图里「像皮肤」的比例：暖色、不太暗、不太灰（头发是深色的，后脑勺几乎没有皮肤色）"""
     if mask.sum() < 20:

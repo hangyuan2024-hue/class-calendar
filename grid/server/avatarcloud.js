@@ -4,6 +4,8 @@
 //     make：立绘 → 混元生3D 专业版（带贴图）→ 调度中心下载结果 → lao3d build 找关节、蒙皮、做脸 → avatar.glb
 //   画立绘有两家：阿里云千问（qwen-image，和快模型同一个百炼密钥 LAOLAO_DASHSCOPE_KEY，按张算钱、新开通送几张）优先；没配、没额度、出错就换腾讯混元生图
 //     只有在捞小智里勾过「照片会交给阿里云」那条新授权的（b.ali），才会走阿里
+//   做 3D 也有两家：阿里百炼上的 Tripo（同一个百炼密钥，管理员在百炼控制台开通 Tripo 才能用）优先；没开通、没额度、做不出来就换腾讯混元生3D
+//     同样要新授权（b.tripo：授权里写明了图片会交给 Tripo）
 //   费用和防刷：每台电脑每天最多画 6 次、做 3D 3 次（GRID_AV_DRAW / GRID_AV_MAKE 可改）；每个任务记下扣了多少积分，管理员能看
 //   隐私：照片 / 立绘只在任务进行时放在调度中心（data/avcloud/<任务>），任务结束（做好或失败）就删掉输入图；结果下载后 6 小时清理
 //   腾讯的接口按文档写的（ai3d 2025-05-13：SubmitHunyuanTo3DProJob / QueryHunyuanTo3DProJob；aiart 2022-12-29：SubmitTextToImageJob / QueryTextToImageJob），
@@ -120,13 +122,14 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
   // 腾讯云说「已达到任务上限」：排队，有空位再交
   const busyErr = (e) => /任务上限|JobNumExceed|LimitExceeded|并发/i.test(String((e && e.code) || "") + " " + String((e && e.message) || e));
   const quotaOk = (svc) => !(noQuota[svc] > now());
-  const aliOk = () => !!(ali && ali.key && quotaOk("ali")), tcDraw = () => tc.ok() && quotaOk("aiart");
+  const aliOk = () => !!(ali && ali.key && ali.draw !== false && quotaOk("ali")), tcDraw = () => tc.ok() && quotaOk("aiart");
+  const tpOk = () => !!(ali && ali.key && ali.tripo !== "off" && quotaOk("tripo")), tcMake = () => tc.ok() && quotaOk("ai3d");
   function info(dev, b = {}) {
     const no = allow(dev);
     if (no) return { on: false, why: no, needLogin: true };
-    return { on: tc.ok() || (!!b.ali && aliOk()), who: dev.cal ? { name: dev.member_name, account: dev.account, role: dev.calRole || dev.role } : null, left: { draw: Math.max(0, LIM.draw - used(dev, "draw")), make: Math.max(0, LIM.make - used(dev, "make")) }, limit: LIM,
+    return { on: tc.ok() || (!!b.ali && aliOk()) || (!!b.tripo && tpOk()), who: dev.cal ? { name: dev.member_name, account: dev.account, role: dev.calRole || dev.role } : null, left: { draw: Math.max(0, LIM.draw - used(dev, "draw")), make: Math.max(0, LIM.make - used(dev, "make")) }, limit: LIM,
       // 哪一步现在腾讯云那边有额度（没额度的捞小智自动跳过：比如生图没开通，就直接拿照片做 3D）
-      can: { draw: tcDraw() || (!!b.ali && aliOk()), make: tc.ok() && quotaOk("ai3d") }, pending: pending(dev).length };
+      can: { draw: tcDraw() || (!!b.ali && aliOk()), make: tcMake() || (!!b.tripo && tpOk()) }, pending: pending(dev).length };
   }
   // ---- 任务：排队 → 交给腾讯云 → 查进度 → 取结果（→ 绑骨骼）----
   //   腾讯云同时只让跑几个（混元生图 1 个、生3D 3 个，所有老师共用）：交不进去就排队，有空位按先来后到交
@@ -143,7 +146,8 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     if (!kind) throw new Error("kind 只能是 draw 或 make");
     const no = allow(dev); if (no) throw new Error(no);
     const useAli = kind === "draw" && b.ali === true && aliOk();
-    if (!tc.ok() && !useAli) throw new Error("服务器上还没开通云端做形象（管理员要先配腾讯云密钥）");
+    const useTp = kind === "make" && b.tripo === true && !!pub && tpOk();   // Tripo 只收图片网址：服务器得有自己的网址
+    if (!tc.ok() && !useAli && !useTp) throw new Error("服务器上还没开通云端做形象（管理员要先配腾讯云密钥）");
     if (b.consent !== true) throw new Error("要先勾选授权：照片会上传到捞捞的服务器和云端（腾讯云 / 阿里云）处理");
     if (kind === "draw" && !pub && !useAli) throw new Error("服务器不知道自己的网址（设 GRID_PUBLIC_URL）");
     if (used(dev, kind) >= LIM[kind]) throw new Error(`今天${kind === "draw" ? "画立绘" : "做 3D"}的次数用完了（每天 ${LIM[kind]} 次），明天再来`);
@@ -155,13 +159,13 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     fs.mkdirSync(jd(id), { recursive: true });
     fs.writeFileSync(path.join(jd(id), png ? "in.png" : "in.jpg"), img);
     const token = crypto.randomBytes(18).toString("hex");
-    const opt = kind === "draw" ? { style: b.style || {}, pub, ...(useAli ? { ali: true } : {}), ...(b.ali === true && ali && ali.key ? { look: true } : {}) } : { pbr: b.pbr !== false };
-    db.prepare("insert into avcloud(id,device_id,kind,status,step,token,at,opt,tries) values(?,?,?,?,?,?,?,?,0)").run(id, dev.id, kind, "queue", useAli ? "交给千问画" : "排队交给腾讯云", token, now(), JSON.stringify(opt));
+    const opt = kind === "draw" ? { style: b.style || {}, pub, ...(useAli ? { ali: true } : {}), ...(b.ali === true && ali && ali.key ? { look: true } : {}) } : { pbr: b.pbr !== false, ...(useTp ? { tripo: true } : {}) , pub };
+    db.prepare("insert into avcloud(id,device_id,kind,status,step,token,at,opt,tries) values(?,?,?,?,?,?,?,?,0)").run(id, dev.id, kind, "queue", useAli ? "交给千问画" : useTp ? "交给 Tripo 做" : "排队交给腾讯云", token, now(), JSON.stringify(opt));
     return advance(row(id)).then((j) => { if (j.status === "fail") throw new Error(j.error); return { id }; });
   }
   // 临时图片（给混元生图当参考图）：一次性地址，任务结束就失效
   function image(token) {
-    const r = db.prepare("select * from avcloud where token=? and status in ('queue','run')").get(String(token || ""));
+    const r = db.prepare("select * from avcloud where token=? and status in ('queue','run')").get(String(token || "").replace(/\.(png|jpg)$/, ""));
     if (!r || now() - r.at > 60 * 60e3) return null;
     for (const [f, t] of [["in.png", "image/png"], ["in.jpg", "image/jpeg"]]) { const p = path.join(jd(r.id), f); if (fs.existsSync(p)) return { file: p, type: t }; }
     return null;
@@ -169,8 +173,56 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
   const inFile = (id) => ["in.png", "in.jpg"].map((f) => path.join(jd(id), f)).find((p) => fs.existsSync(p));
   const fail = (id, error) => { set(id, { status: "fail", error, done_at: now() }); dropInput(id); };
   // 腾讯云那边正在做的（已经交上去、还没出结果的）：绑骨骼那一步不占腾讯云的位置
-  const running = (kind) => db.prepare("select count(*) n from avcloud where kind=? and status='run' and tc_job is not null and tc_job!='ali' and (step is null or step!='绑骨骼')").get(kind).n;
+  const running = (kind) => db.prepare("select count(*) n from avcloud where kind=? and status='run' and tc_job is not null and tc_job!='ali' and tc_job not like 'tp:%' and (step is null or step!='绑骨骼')").get(kind).n;
   const submitting = { draw: false, make: false };
+  // ---- Tripo（阿里百炼）做 3D：交任务 → 隔十几秒查一次 → 下载 glb ----
+  const tpHead = () => ({ "content-type": "application/json", authorization: "Bearer " + ali.key });
+  async function tpCall(url, o) {
+    const q = await fetchFn(ali.base + url, { ...o, signal: AbortSignal.timeout(60000) });
+    let R = {}; try { R = await q.json(); } catch (e) {}
+    if (!q.ok || R.code) throw Object.assign(new Error(String(R.message || "HTTP " + q.status).slice(0, 160)), { code: R.code || "HTTP " + q.status, http: q.status });
+    return R.output || {};
+  }
+  const tpToTc = (r, why) => {
+    const o = optOf(row(r.id)); delete o.tripo;
+    if (!tcMake()) return fail(r.id, why + "；腾讯混元生3D 也没有额度");
+    log(`云端做形象 ${r.id} Tripo 没做成（${why}），换混元生3D`); set(r.id, { status: "queue", tc_job: null, opt: JSON.stringify(o), tries: 0, next_at: 0, step: "换腾讯混元做" });
+  };
+  const tpAgain = (r, why) => {   // 再交一次（失败的不收钱）；连着 3 次不行换腾讯
+    const n = (r.tries || 0) + 1; if (n >= 3) return tpToTc(r, "Tripo 连着 3 次没做出来（" + why.slice(0, 40) + "）");
+    set(r.id, { status: "queue", tc_job: null, tries: n, next_at: now() + retryMs * n, step: "Tripo 那边出了点问题，等一会儿再交" }); log(`云端做形象 ${r.id} Tripo：${why}，再交`);
+  };
+  function tpErr(r, e) {
+    const m = String(e.message || e), code = String(e.code || "");
+    if (/DataInspection|inappropriate/i.test(code + m)) return fail(r.id, "Tripo 没收这张图（内容检查没过）：换一张立绘再试");
+    // 没开通、欠费、到了花费上限：10 分钟内不再去试（管理员开通后很快就能用上）
+    if (e.http === 401 || e.http === 403 || e.http === 404 || /Arrearage|Quota(?!.*Rate)|FreeTier|InvalidApiKey|AccessDenied|NotPurchased|Unpurchased|ModelNotFound|not.*(activated|authorized)/i.test(code)) {
+      if (!/Throttling/i.test(code)) { noQuota.tripo = now() + 10 * 60e3; log(`Tripo 用不了：${code} ${m}`); return tpToTc(r, `阿里百炼的 Tripo 用不了（没开通、欠费或到了花费上限；${code || m.slice(0, 40)}）`); }
+    }
+    if (e.http === 400) return tpToTc(r, "Tripo 不收这张图（" + m.slice(0, 60) + "）");
+    tpAgain(r, m);
+  }
+  async function tpSubmit(r) {
+    const src = inFile(r.id); if (!src) return fail(r.id, "照片不见了（服务器重启过？）：重新做一次");
+    const o = optOf(r);
+    try {
+      const R = await tpCall("/api/v1/services/aigc/video-generation/3d-generation", { method: "POST", headers: { ...tpHead(), "x-dashscope-async": "enable" }, body: JSON.stringify({ model: ali.tripo || "Tripo/Tripo-H3.1", input: { image: `${o.pub}/api/avatar/cloud/img/${r.token}${path.extname(src)}` }, parameters: { texture: true, pbr: o.pbr !== false, texture_quality: ali.tripoTex === "standard" ? "standard" : "detailed", geometry_quality: "standard", face_limit: FACES_3D } }) });
+      if (!R.task_id) throw new Error("没给任务号");
+      set(r.id, { tc_job: "tp:" + R.task_id, status: "run", step: "Tripo 在做 3D", next_at: now() + 10000 });
+    } catch (e) { tpErr(r, e); }
+  }
+  async function tpPoll(r) {
+    if (r.next_at > now()) return; set(r.id, { next_at: now() + 12000 });
+    let R;
+    try { R = await tpCall("/api/v1/tasks/" + encodeURIComponent(r.tc_job.slice(3)), { headers: tpHead() }); }
+    catch (e) { throw Object.assign(e, { net: true }); }   // 查不到进度：任务还在做，下一轮再查，不重交（重交要再花一次钱）
+    if (["PENDING", "RUNNING"].includes(R.task_status)) { if (now() - r.at > 60 * 60e3) fail(r.id, "Tripo 做了一个小时还没好：过一会儿再试"); return; }
+    set(r.id, { raw: JSON.stringify({ by: "tripo", status: R.task_status, code: R.code, message: R.message }).slice(0, 4000) });
+    if (R.task_status !== "SUCCEEDED") { const e = Object.assign(new Error(R.message || R.task_status || "没做出来"), { code: R.code || "" }); return /InvalidParameter/i.test(e.code) ? tpToTc(r, "Tripo 没做出来（" + e.message.slice(0, 60) + "）") : tpErr(r, e); }
+    const x = [].concat(R.results || [])[0] || {}, url = x.pbr_model_url || x.model_url;
+    if (!url) return tpToTc(r, "Tripo 说做好了，但没有 3D 文件");
+    await got3d(r, url, x.rendered_image_url, "Tripo ");
+  }
   // ---- 看图（千问，便宜的快模型）：画之前认长相，画完对一眼眼镜。只有勾过阿里那条授权的才看；看不成不耽误画 ----
   async function see(files, text) {
     const u = (f) => ({ type: "image_url", image_url: { url: `data:${fs.readFileSync(f).readUInt32BE(0) === 0x89504e47 ? "image/png" : "image/jpeg"};base64,${fs.readFileSync(f).toString("base64")}` } });
@@ -228,8 +280,9 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
   async function submitOne(r) {
     const kind = r.kind, svc = kind === "draw" ? "aiart" : "ai3d";
     if (kind === "draw" && optOf(r).ali) { if (!(r.next_at > now())) { if (aliOk()) aliStart(r); else toTc(r, "阿里云千问画图现在用不了，腾讯混元生图也没有额度"); } return; }
+    if (kind === "make" && optOf(r).tripo) { if (!(r.next_at > now())) { if (tpOk()) await tpSubmit(r); else tpToTc(r, "阿里百炼的 Tripo 现在用不了"); } return; }
     if (now() - r.at > QUEUE_MAX) return fail(r.id, `腾讯云${PROD[svc]}一直很忙，排了 ${Math.round(QUEUE_MAX / 60e3)} 分钟没排上：过一会儿再点一次（这次没扣次数）`);
-    const first = db.prepare(`select id from avcloud where kind=? and status='queue' and (opt is null or opt not like '%"ali":true%') order by at limit 1`).get(kind);
+    const first = db.prepare(`select id from avcloud where kind=? and status='queue' and (opt is null or (opt not like '%"ali":true%' and opt not like '%"tripo":true%')) order by at limit 1`).get(kind);
     const ahead = db.prepare("select count(*) n from avcloud where kind=? and status='queue' and at<?").get(kind, r.at).n;
     if (submitting[kind] || (first && first.id !== r.id) || running(kind) >= SLOTS[kind]) {
       set(r.id, { step: `排队：腾讯云同时只能${kind === "draw" ? "画 1 张" : "做 3 个"}${ahead ? `，前面还有 ${ahead} 个` : "，等前面的做完"}` }); return;
@@ -258,7 +311,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
   }
   async function grab(url, to) {
     const r = await fetchFn(url, { signal: AbortSignal.timeout(300000) });
-    if (!r.ok) throw Object.assign(new Error("下载腾讯云的结果没成（" + r.status + "）"), { net: true });
+    if (!r.ok) throw Object.assign(new Error("下载云端的结果没成（" + r.status + "）"), { net: true });
     const b = Buffer.from(await r.arrayBuffer()); fs.writeFileSync(to, b); return b;
   }
   // 绑骨骼：脸的贴图一点不改（和腾讯云做的、和立绘一模一样），只轻轻磨一下表面；眨眼、说话那一下捞小智再画上去
@@ -299,7 +352,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
         else await poll(r);
       } catch (e) {
         // 查进度、下载结果的时候网络抖了：下一轮再来；一直不通才算没成
-        if (e.net || transient(e)) { if (now() - r.at > NET_MAX + 3 * 3600e3) fail(r.id, "一直连不上腾讯云：" + e.message); else log(`云端做形象 ${r.id} 查进度没成，等会儿再查：${e.message}`); }
+        if (e.net || transient(e)) { if (now() - r.at > NET_MAX + 3 * 3600e3) fail(r.id, "一直连不上云端：" + e.message); else log(`云端做形象 ${r.id} 查进度没成，等会儿再查：${e.message}`); }
         else fail(r.id, e.message);
       } finally { busy.delete(r.id); }
     }
@@ -314,6 +367,7 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
   }
   async function poll(r) {
     if (r.kind === "draw" && r.tc_job === "ali") { if (!drawing.has(r.id)) set(r.id, { status: "queue", tc_job: null, step: "服务器重启过，重新画" }); return; }
+    if (String(r.tc_job || "").startsWith("tp:")) return tpPoll(r);
     if (r.kind === "draw") {
       const R = await tc.call("aiart", "QueryTextToImageJob", "2022-12-29", { JobId: r.tc_job });
       set(r.id, { raw: JSON.stringify(R).slice(0, 4000) });
@@ -335,12 +389,16 @@ function create({ db, dir, tc, now = Date.now, fetchFn = fetch, python, lao3d, l
     const fl = [].concat(R.ResultFile3Ds || []);
     const pick = fl.find((x) => /glb/i.test(x.Type || "")) || fl.find((x) => /\.glb(\?|$)/i.test(x.Url || "")) || fl.find((x) => /\.zip(\?|$)/i.test(x.Url || "")) || fl[0];
     if (!pick || !pick.Url) return tcFailed(r, "腾讯云说做好了，但没有 3D 文件（内部错误）");
-    const b0 = await grab(pick.Url, path.join(jd(r.id), "dl.bin"));
+    await got3d(r, pick.Url, pick.PreviewImageUrl, "腾讯云");
+  }
+  // 3D 做出来了：下载（glb，或者包着 glb 的 zip）→ 删照片 → 绑骨骼
+  async function got3d(r, url, preview, who) {
+    const b0 = await grab(url, path.join(jd(r.id), "dl.bin"));
     let glb = b0;
-    if (b0.toString("ascii", 0, 4) !== "glTF") { const z = unzipFind(b0, (n) => /\.glb$/i.test(n)); if (!z) throw new Error("腾讯云给的压缩包里没有 .glb"); glb = z.data; }
+    if (b0.toString("ascii", 0, 4) !== "glTF") { const z = unzipFind(b0, (n) => /\.glb$/i.test(n)); if (!z) throw new Error(who + "给的文件里没有 .glb"); glb = z.data; }
     fs.writeFileSync(path.join(jd(r.id), "raw.glb"), glb); fs.rmSync(path.join(jd(r.id), "dl.bin"), { force: true });
     dropInput(r.id);   // 3D 做出来了：照片删掉
-    if (pick.PreviewImageUrl) { try { await grab(pick.PreviewImageUrl, path.join(jd(r.id), "preview.png")); } catch (e) {} }
+    if (preview) { try { await grab(preview, path.join(jd(r.id), "preview.png")); } catch (e) {} }
     if (!(await rigReady())) { set(r.id, { status: "done", step: "做好了（服务器没法绑骨骼）", done_at: now() }); return; }
     set(r.id, { step: "绑骨骼" }); rigging.add(r.id);
     rig(r.id).then(() => set(r.id, { status: "done", step: "做好了", done_at: now() }), (e) => fail(r.id, e.message)).finally(() => rigging.delete(r.id));

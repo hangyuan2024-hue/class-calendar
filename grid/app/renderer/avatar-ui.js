@@ -139,7 +139,7 @@
     // 已经有照片 / 立绘（比如在这台电脑上画好的）：可以单独云端再画一张、或者直接拿这张立绘去云端做 3D
     $("#avCloudRedraw").hidden = !(on && A.photo); $("#avCloudRedraw").disabled = busy;
     $("#avCloudMake").hidden = !(on && A.figure); $("#avCloudMake").disabled = busy;
-    $("#avCloudWhy").textContent = !CI ? "" : on ? `今天还能画 ${CI.left.draw} 次立绘、做 ${CI.left.make} 次 3D` + (CI.can && CI.can.draw === false ? "（画立绘的额度用完了：一键做会直接用照片做 3D，不是 Q版）" : "") + (CI.can && CI.can.make === false ? "（腾讯云混元生3D 的额度用完了）" : "") : CI.why || "云端做现在用不了";
+    $("#avCloudWhy").textContent = !CI ? "" : on ? `今天还能画 ${CI.left.draw} 次立绘、做 ${CI.left.make} 次 3D` + (CI.can && CI.can.draw === false ? "（画立绘的额度用完了：一键做会直接用照片做 3D，不是 Q版）" : "") + (CI.can && CI.can.make === false ? "（做 3D 现在没有额度：管理员在阿里百炼开通 Tripo，或者给腾讯混元生3D 买资源包）" : "") : CI.why || "云端做现在用不了";
     $("#avCalBox").hidden = !(CI && CI.needLogin); $("#avCalGo").disabled = busy;
     const who = CI && CI.who;
     $("#avCalWho").hidden = !who;
@@ -220,9 +220,9 @@
       if (!$("#avCloudConsent").checked) throw new Error("要先勾选上面的授权（照片会上传到云端处理）");
       await flushStyle();
       const v = cloudVoice();
-      return call("showAvatarAuto", { cloud: true, consent: { ok: true, cloud: true, ali: true }, newPhoto: true, ...(v ? { voice: v } : {}) });
+      return call("showAvatarAuto", { cloud: true, consent: { ok: true, cloud: true, ali: true, tripo: true }, newPhoto: true, ...(v ? { voice: v } : {}) });
     }, done3d);
-    const needConsent = () => { if (!$("#avCloudConsent").checked && !(A.consent && A.consent.cloud && A.consent.ali)) throw new Error("要先勾选上面的授权（图片会上传到云端处理；画立绘现在多了阿里云，要重新勾一次）"); return { consent: { ok: true, cloud: true, ...($("#avCloudConsent").checked ? { ali: true } : {}) } }; };
+    const needConsent = () => { if (!$("#avCloudConsent").checked && !(A.consent && A.consent.cloud && A.consent.ali && A.consent.tripo)) throw new Error("要先勾选上面的授权（图片会上传到云端处理；处理的公司有变化：做 3D 多了 Tripo，要重新勾一次）"); return { consent: { ok: true, cloud: true, ...($("#avCloudConsent").checked ? { ali: true, tripo: true } : {}) } }; };
     $("#avCloudRedraw").onclick = run(async () => { const c = needConsent(); await flushStyle(); return call("showAvatarCloudDraw", c); }, (u) => { if (u && u.length) { showCands(u); toast("又画了一张：点一张选它，再点「用这张立绘做 3D」"); } });
     $("#avCloudMake").onclick = run(async () => { const c = needConsent(); await flushStyle(); const v = cloudVoice(); return call("showAvatarCloudBuild", { ...c, ...(v ? { voice: v } : {}) }); }, done3d);
   }

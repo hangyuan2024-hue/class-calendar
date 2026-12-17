@@ -60,6 +60,32 @@ const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), jpg = Buffer
   assert.equal(C.info(dev, { ali: true }).can.draw, false, "两家都没额度：捞小智知道跳过"); T += 7 * 3600e3; assert.equal(C.info(dev, { ali: true }).can.draw, true, "过 6 小时再试");
   ok("额度用完：换腾讯；两家都没有就说清楚，过几小时自动再试");
 
+  // 做 3D 走 Tripo：要新授权；交图片网址；查进度不重交；没开通换腾讯；都没有说清楚
+  {
+    const glb = Buffer.concat([Buffer.from("glTF"), Buffer.alloc(40)]), log = []; let m3 = "ok", polls = 0, tcMakeNo = false, netBad = 0;
+    const f3 = async (u, o = {}) => {
+      if (u === "https://oss.example/p.glb") return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(glb).buffer };
+      if (u === "https://oss.example/p.png" || u === "https://tc.example/m.glb") return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(u.endsWith("glb") ? glb : png).buffer };
+      log.push({ u, o });
+      if (/3d-generation$/.test(u)) { if (m3 === "off") return J(403, { code: "AccessDenied.Unpurchased", message: "Access to model denied." }); if (m3 === "rate") return J(429, { code: "Throttling.RateQuota", message: "rate" }); return J(200, { output: { task_id: "T-1", task_status: "PENDING" } }); }
+      if (netBad-- > 0) throw new Error("fetch failed");
+      polls++; return J(200, { output: polls < 3 ? { task_id: "T-1", task_status: "RUNNING" } : m3 === "fail" ? { task_status: "FAILED", code: "InternalError", message: "boom" } : { task_status: "SUCCEEDED", results: [{ model_url: "https://oss.example/x.glb", pbr_model_url: "https://oss.example/p.glb", rendered_image_url: "https://oss.example/p.png" }] } });
+    };
+    const t3 = []; const tc3 = { ok: () => true, call: async (svc, act) => { t3.push(act); if (tcMakeNo) throw Object.assign(new Error("腾讯云：资源不足"), { code: "ResourceInsufficient" }); return act.startsWith("Submit") ? { JobId: "m1" } : { Status: "DONE", ResultFile3Ds: [{ Type: "GLB", Url: "https://tc.example/m.glb" }] }; } };
+    const mk3 = () => AC.create({ db, dir, tc: tc3, fetchFn: f3, now: () => T, retryMs: 1000, python: "/bin/false", limits: { make: 99 }, ali: { key: "sk-test", base: "https://dashscope.aliyuncs.com" } });
+    const w3 = async (c, id) => { let j; for (let i = 0; i < 60; i++) { j = await c.job(dev, { id }); if (j.status === "done" || j.status === "fail") break; T += 5000; await new Promise((r) => setTimeout(r, 2)); } return j; };
+    const B = { kind: "make", consent: true, image: png.toString("base64"), ali: true }; let K = mk3(), d3, j3;
+    d3 = await K.start(dev, B, "https://g.example"); j3 = await w3(K, d3.id); assert.equal(j3.status, "done"); assert.equal(log.length, 0, "没有 Tripo 那条授权：不交给它");
+    t3.length = 0; netBad = 2; d3 = await K.start(dev, { ...B, tripo: true }, "https://g.example");
+    const s = log[0], body = JSON.parse(s.o.body); assert.equal(s.u, "https://dashscope.aliyuncs.com/api/v1/services/aigc/video-generation/3d-generation"); assert.equal(s.o.headers["x-dashscope-async"], "enable"); assert.equal(body.model, "Tripo/Tripo-H3.1"); assert.equal(body.parameters.face_limit, 40000);
+    const im = /^https:\/\/g\.example\/api\/avatar\/cloud\/img\/(\w+\.png)$/.exec(body.input.image); assert.ok(im && K.image(im[1]), "图片网址打得开");
+    K = mk3(); j3 = await w3(K, d3.id);   // 服务器重启过
+    assert.deepEqual([j3.status, j3.files], ["done", ["raw.glb", "preview.png"]], j3.error); assert.equal(log.filter((x) => /generation$/.test(x.u)).length, 1, "断网、重启都不重交（不多花钱）"); assert.equal(t3.length, 0); assert.equal(K.image(im[1]), null, "做完网址失效");
+    m3 = "off"; d3 = await K.start(dev, { ...B, tripo: true }, "https://g.example"); j3 = await w3(K, d3.id); assert.equal(j3.status, "done"); assert.ok(t3.length, "没开通：换腾讯");
+    T += 11 * 60e3; tcMakeNo = true; d3 = await K.start(dev, { ...B, tripo: true }, "https://g.example").catch((e) => ({ e })); j3 = d3.e ? { error: d3.e.message } : await w3(K, d3.id); assert.match(j3.error, /额度/); assert.equal(K.info(dev, { tripo: true }).can.make, false);
+    T += 11 * 60e3; assert.equal(K.info(dev, { tripo: true }).can.make, true, "开通 Tripo 后十分钟内自动能用"); m3 = "fail"; polls = 0; K = mk3(); tcMakeNo = false; t3.length = 0; log.length = 0; d3 = await K.start(dev, { ...B, tripo: true }, "https://g.example"); j3 = await w3(K, d3.id); assert.equal(j3.status, "done"); assert.equal(log.filter((x) => /generation$/.test(x.u)).length, 3); assert.ok(t3.length);
+    ok("做 3D 走 Tripo：请求对、不重复花钱、没开通 / 做不出来换腾讯、都没额度说清楚");
+  }
   C = mk({ tc: { ok: () => false } }); assert.ok(!C.info(dev, {}).on && C.info(dev, { ali: true }).on); mode = "ok"; d = await C.start(dev, { ...b, ali: true }, ""); assert.equal((await wait(C, d.id)).status, "done");
   ok("只配了阿里、没配腾讯：也能画立绘"); fs.rmSync(dir, { recursive: true, force: true }); console.log("千问画立绘：全部通过"); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

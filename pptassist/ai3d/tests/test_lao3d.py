@@ -125,6 +125,24 @@ class Lao3D(unittest.TestCase):
         ex2 = read_extras(os.path.join(out, "avatar.glb"))[0]["lao"]
         self.assertIn("用的是老师点的位置", ex2["face"]["notes"])
 
+    def test_sideways(self):
+        """正面朝 +x、-x 的模型（Tripo 出来就是朝 +x）：自己转正"""
+        from lao3d.rig import normalize, square_up, facing, turn_around
+        from lao3d.raster import load_textures
+        m0 = read_glb(self.raw)
+        normalize(m0)
+        t = load_textures(m0)
+        self.assertFalse(square_up(m0.copy()))
+        for s in (1, -1):
+            m = m0.copy()
+            m.pos = np.stack([s * m0.pos[:, 2], m0.pos[:, 1], -s * m0.pos[:, 0]], 1)
+            m.nor = None
+            self.assertTrue(square_up(m))
+            a, b = facing(m, t)
+            if b > a * 1.2 + 0.02:
+                turn_around(m)
+            np.testing.assert_allclose(m.pos, m0.pos, atol=1e-6)
+
     def test_smooth(self):
         from lao3d.glb import Mesh
         from lao3d.smooth import smooth_mesh, weld

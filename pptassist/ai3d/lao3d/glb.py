@@ -135,8 +135,9 @@ def read_glb(src):
         bt = pbr.get("baseColorTexture")
         if bt is not None:
             tex = js["textures"][bt["index"]]
-            if "source" in tex:
-                img, mime = _image_bytes(js, bin_, tex["source"])
+            src_i = tex.get("source", (tex.get("extensions", {}).get("EXT_texture_webp") or {}).get("source"))
+            if src_i is not None:
+                img, mime = _image_bytes(js, bin_, src_i)
         mats.append({"color": list(col), "image": img, "mime": mime})
     P, N, U, I, F = [], [], [], [], []
     base = 0

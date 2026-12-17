@@ -181,7 +181,8 @@ function create(opt = {}) {
   const avcloud = require("./avatarcloud").create({ db: core.db, dir: dataDir,
     ...(env.GRID_AV_TEACHER_ONLY === "0" ? { allow: () => null } : {}), tc: opt.tencent || require("./tencent").create(), fetchFn: opt.avFetch || fetch,
     // 画立绘用的阿里千问：和快模型同一个百炼密钥；LAOLAO_IMAGE_MODEL 换型号，写 off 就不用阿里画
-    ali: String(env.LAOLAO_DASHSCOPE_KEY || "").trim() && env.LAOLAO_IMAGE_MODEL !== "off" ? { key: String(env.LAOLAO_DASHSCOPE_KEY).trim(), model: env.LAOLAO_IMAGE_MODEL || "", base: (() => { try { return new URL(env.LAOLAO_DASHSCOPE_BASE || "").origin; } catch (e) { return "https://dashscope.aliyuncs.com"; } })() } : null,
+    // 做 3D 用阿里百炼的 Tripo：LAOLAO_3D_MODEL 换型号，写 off 就不用；LAOLAO_3D_TEXTURE=standard 贴图用标清（每次便宜 0.7 元）
+    ali: String(env.LAOLAO_DASHSCOPE_KEY || "").trim() ? { key: String(env.LAOLAO_DASHSCOPE_KEY).trim(), model: env.LAOLAO_IMAGE_MODEL === "off" ? "" : env.LAOLAO_IMAGE_MODEL || "", draw: env.LAOLAO_IMAGE_MODEL !== "off", tripo: env.LAOLAO_3D_MODEL || "", tripoTex: env.LAOLAO_3D_TEXTURE || "", base: (() => { try { return new URL(env.LAOLAO_DASHSCOPE_BASE || "").origin; } catch (e) { return "https://dashscope.aliyuncs.com"; } })() } : null,
     python: env.GRID_PYTHON || "python3", ...(+env.GRID_AV_RETRY_MS > 0 ? { retryMs: +env.GRID_AV_RETRY_MS } : {}), lao3d: path.resolve(__dirname, "..", "..", "pptassist", "ai3d"), log: (m) => console.log(m) });
   if (!opt.noTick) { const t = setInterval(() => { try { avcloud.sweep(); } catch (e) {} }, 30 * 60e3); t.unref && t.unref(); }
   // 云端做形象：服务器自己隔一会儿查一次腾讯云、取结果、绑骨骼——老师把捞小智关了也照样做完，下次打开再取
@@ -470,7 +471,7 @@ function create(opt = {}) {
         for await (const ch of r.body) res.write(ch);
         return res.end();
       }
-      // 云端做形象：给腾讯云的一次性参考图（不要登录，地址本身就是钥匙，任务结束就失效）；老师电脑拿结果（要登录）
+      // 云端做形象：给腾讯云 / Tripo 的一次性参考图（不要登录，地址本身就是钥匙，任务结束就失效）；老师电脑拿结果（要登录）
       if (req.method === "GET" && u.pathname.startsWith("/api/avatar/cloud/img/")) {
         const im = avcloud.image(u.pathname.slice("/api/avatar/cloud/img/".length));
         if (!im) return json(res, 404, { error: "没有这张图" });

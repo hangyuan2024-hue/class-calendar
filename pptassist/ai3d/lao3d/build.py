@@ -10,7 +10,7 @@ from . import face as facemod
 from .glb import read_glb, read_extras, write_glb, encode_image
 from .raster import load_textures
 from .smooth import smooth_mesh
-from .rig import normalize, facing, turn_around, rig, H_TARGET
+from .rig import normalize, facing, turn_around, square_up, rig, H_TARGET
 from .util import say
 
 
@@ -35,6 +35,7 @@ def build(src, out_dir, hints=None, smooth=1.0, keep_face=False, tag=None):
         raise ValueError("模型没有贴图坐标（UV），像是只生成了造型、没上色")
     textures = load_textures(mesh)
     norm = normalize(mesh)
+    square_up(mesh)
     f, b = facing(mesh, textures)
     turned = b > f * 1.2 + 0.02
     if turned:
