@@ -885,6 +885,8 @@ function createService(o) {
         masks: () => { try { return require("./rtorb").rects(); } catch (e) { return []; } },
         check: (g, s) => guiCheck(g, s), plan: (m) => show.quick(m), skillsFile: require("path").join(o.user || base(), "cua-skills.json"),
         windows: async () => { try { return (await D.windows()) || []; } catch (e) { return []; } },
+        // 系统读出来的控件（UI Automation，最前面窗口）：给看图模型当参考、点的时候对准；不吃本机算力
+        ui: D && D.ui ? () => D.ui({ max: 150, ms: 800 }) : null,
         ask: guiAsk, backends: guiBackends, open: (app) => show.pcDo("pc_open", { target: app }), log: (m) => L(m, "info", "直驱") });
     } catch (e) { L("直驱没建起来：" + e.message, "warn", "实时"); return null; }
   })();

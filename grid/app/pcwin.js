@@ -241,14 +241,14 @@ public static class LgPc {
     while ((w = FindWindowEx(IntPtr.Zero, w, "WorkerW", null)) != IntPtr.Zero) if (FindWindowEx(w, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return w;
     return p;
   }
-  static int Collect(IntPtr h, string scope, int max, string find, bool desk, StringBuilder sb, int n0) {
+  static int Collect(IntPtr h, string scope, int max, string find, bool desk, StringBuilder sb, int n0, int ms = 5000) {
     int n = n0;
     AutomationElement root; try { root = AutomationElement.FromHandle(h); } catch { return n; }
     var w = TreeWalker.ControlViewWalker; var st = new Stack<KeyValuePair<AutomationElement, int>>();
     st.Push(new KeyValuePair<AutomationElement, int>(root, 0));
     int seen = 0; var sw = Stopwatch.StartNew(); double W = SW, H = SH;
     string f = (find ?? "").ToLowerInvariant();
-    while (st.Count > 0 && n - n0 < max && seen < 4000 && sw.ElapsedMilliseconds < 5000) {
+    while (st.Count > 0 && n - n0 < max && seen < 4000 && sw.ElapsedMilliseconds < ms) {
       var cur = st.Pop(); var el = cur.Key; seen++;
       try {
         var c = el.Current;
@@ -280,10 +280,10 @@ public static class LgPc {
     }
     return n;
   }
-  public static string Ui(long id, int max, string find) {
+  public static string Ui(long id, int max, string find, int ms) {
     IntPtr h = id != 0 ? new IntPtr(id) : GetForegroundWindow();
     if (h == IntPtr.Zero) return "{\\"window\\":\\"\\",\\"items\\":[]}";
-    var sb = new StringBuilder(); Collect(h, "window", max, find, false, sb, 0);
+    var sb = new StringBuilder(); Collect(h, "window", max, find, false, sb, 0, ms > 0 ? ms : 5000);
     return "{\\"window\\":" + J(Title(h)) + ",\\"items\\":[" + sb.ToString() + "]}";
   }
   // 找东西用：最前面的窗口 + 任务栏 + 桌面图标，一起读（带位置、有没有被挡住）
@@ -1730,7 +1730,7 @@ while ($true) {
       'focus'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Focus([long]$q.hwnd))).ToLower() } else { Reply $q.id $true ([string]([LgPc]::Focus([long]$q.hwnd))).ToLower() } }
       'place'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Place([long]$q.hwnd, [int]$q.x, [int]$q.y, [int]$q.w, [int]$q.h))).ToLower() } else { Reply $q.id $true 'false' } }
       'alive'   { if ($script:safeOk) { Reply $q.id $true ([string]([LgSafe]::Alive([long]$q.hwnd, [int]$q.ms))) } else { Reply $q.id $true '1' } }
-      'ui'      { Reply $q.id $true ([LgPc]::Ui([long]$q.hwnd, [int]$q.max, [string]$q.find)) }
+      'ui'      { Reply $q.id $true ([LgPc]::Ui([long]$q.hwnd, [int]$q.max, [string]$q.find, [int]$q.ms)) }
       'uiall'   { Reply $q.id $true ([LgPc]::UiAll([int]$q.max)) }
       'winrect' { Reply $q.id $true ([LgPc]::Rect([long]$q.hwnd)) }
       'caps'    { Reply $q.id $true (Lg-Caps) }
@@ -2246,7 +2246,8 @@ function create(o = {}) {
     focus: async (id) => !!(await req("focus", { hwnd: Number(id) || 0 })),
     // 把窗口放进一块地方（屏幕像素；操控台的舞台）：只挪位置和大小，不抢焦点
     place: async (id, r) => { const c = await capsFn(); if (!c.safe || !r || !(r.w > 0 && r.h > 0)) return false; return !!(await req("place", { hwnd: Number(id) || 0, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })); },
-    ui: async (a = {}) => req("ui", { hwnd: 0, max: Math.min(200, a.max || 120), find: String(a.find || "") }, 30000),
+    // a.ms：最多读多久（直驱每一步顺手读，给 800 毫秒；读不完就交读到的）
+    ui: async (a = {}) => req("ui", { hwnd: 0, max: Math.min(200, a.max || 120), find: String(a.find || ""), ...(a.ms ? { ms: Math.max(100, Math.min(5000, a.ms | 0)) } : {}) }, 30000),
     uiAll: async (a = {}) => req("uiall", { max: Math.min(250, a.max || 200) }, 40000),
     // 原样大小的截图（BGRA，主屏幕的实际像素）：找位置时在上面裁、画格子、标号（core/raster.js）
     // 截主屏幕：maxW 给了就只要这么宽（直驱看屏幕 / 比两眼变没变用小图，省电脑，屏幕不卡）

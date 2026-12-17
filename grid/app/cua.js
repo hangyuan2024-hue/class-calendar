@@ -268,6 +268,24 @@ function patchDiff(a, b, px, py) {
 function diff(a, b) { if (!a || !b || a.length !== b.length) return 1; let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length / 255; }
 
 // 世界之眼认出来的东西 → 截图上的框（只要能点、能读的，不要太大的块；重叠的留小的）
+// 系统读出来的控件（Windows UI Automation：最前面窗口里的输入框、按钮、列表项……带名字和位置，0～1）→ 和「框出来的东西」一样的格式
+//   不吃本机算力（不认图），读不出来的软件（自己画界面的）就是空的，照旧全靠看图
+const UI_KEEP = /^(输入框|按钮|链接|菜单项|标签页|列表项|复选框|单选框|下拉框|树节点|超链接|编辑|Edit|Button|Hyperlink|MenuItem|TabItem|ListItem|CheckBox|RadioButton|ComboBox|TreeItem|DataItem|SplitButton)$/i;
+function uiMarks(u, shot, start = 1) {
+  if (!u || !Array.isArray(u.items) || !shot) return [];
+  const out = [];
+  for (const it of u.items) {
+    if (out.length >= 80) break;
+    if (!it || it.cover || !(it.w > 0.003 && it.h > 0.006) || it.w * it.h > 0.15) continue;
+    const type = String(it.type || ""), edit = /输入|编辑|Edit|ComboBox|下拉/i.test(type);
+    if (!UI_KEEP.test(type) && !edit) continue;
+    const name = clip(String(it.name || "").replace(/\s+/g, " ").trim() || (edit ? String(it.value || "").trim() : ""), 16);
+    if (!name && !edit) continue;
+    out.push({ x: it.x * shot.w, y: it.y * shot.h, w: it.w * shot.w, h: it.h * shot.h, label: name, kind: "control", type, edit, src: "ui" });
+  }
+  out.sort((a, b) => (Math.abs(a.y - b.y) > 10 ? a.y - b.y : a.x - b.x));
+  return out.map((b, i) => ({ ...b, n: start + i }));
+}
 function marksOf(v, shot) {
   if (!v || !Array.isArray(v.entities) || !v.screen) return [];
   const sx = shot.w / v.screen.w, sy = shot.h / v.screen.h, full = shot.w * shot.h;
@@ -312,7 +330,17 @@ function create(o = {}) {
   };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, no) => { const t = setTimeout(() => no(new Error("太久没回")), ms); if (t.unref) t.unref(); })]);
   // 现在屏幕上认出来的东西（世界之眼）：照着上次的做法点的时候，按按钮上的字找
-  async function marksNow() { const im = await grabBig(); let v = null; try { v = o.view ? o.view() : null; } catch (e) {} return { im, marks: marksOf(v, im) }; }
+  // 读最前面窗口的控件：慢的软件最多等 1.2 秒，等不到这一步就不用（不拖慢）；连着两次都读不出东西的窗口，20 秒内不再读
+  let uiSkip = { at: -1e9 };
+  async function uiNow() {
+    if (!o.ui || now() - uiSkip.at < 20000) return null;
+    let tm; const r = await Promise.race([Promise.resolve().then(() => o.ui()).catch(() => null), new Promise((res) => { tm = setTimeout(() => res("slow"), o.uiMs || 1200); })]);
+    clearTimeout(tm);
+    if (r === "slow" || !r || !Array.isArray(r.items) || !r.items.length) { uiSkip.n = (uiSkip.n || 0) + 1; if (uiSkip.n >= 2) { uiSkip = { at: now(), n: 0 }; } return null; }
+    uiSkip.n = 0; return r;
+  }
+  const allMarks = (v, u, im) => { const a = marksOf(v, im); return a.concat(uiMarks(u, im, a.length + 1)); };
+  async function marksNow() { const uP = uiNow(); const im = await grabBig(); let v = null; try { v = o.view ? o.view() : null; } catch (e) {} return { im, marks: allMarks(v, await uP, im) }; }
   // 先想好的一步（打开网址 / 程序、快捷键、打字、等）
   async function planStep(p) {
     alive();
@@ -380,11 +408,13 @@ function create(o = {}) {
   }
   const alive = () => { if (!cur || cur.stop) throw STOP; };
   async function shoot(proto) {
+    const uP = uiNow();   // 和截图一起读，不多等
     const im0 = await grabBig();
     const im = im0 && im0.data ? unmask(im0, masks()) : im0;
     if (!im || !im.w) throw new Error("截不到屏幕");
     let v = null; try { v = o.view ? o.view() : null; } catch (e) {}
-    const marks = marksOf(v, im);
+    const u = await uP;
+    const marks = allMarks(v, u, im);
     let pic, frame;
     if (proto === "json") {
       // 通用模型：缩到 1366 宽、画上编号框；它给的 box 按整张图 0～1000 算
@@ -404,7 +434,7 @@ function create(o = {}) {
     const url = (o.encode && o.encode(pic)) || R.toDataUrl(pic);
     // 「变没变」的基准用和后面一样大的小图算（大小不同的图缩出来会有细小差别）
     let th = null; try { th = thumbOf(R, await grabSmall()); } catch (e) {}
-    return { im, marks, url, thumb: th || thumbOf(R, im), frame };
+    return { im, marks, url, thumb: th || thumbOf(R, im), frame, win: (u && u.window) || "" };
   }
   // 等屏幕稳下来：先等一小会儿，然后连着两眼一样就走（以前固定多等，现在稳了就看下一眼）
   let lastThumb = null;   // 稳下来时的样子（下一步比「屏幕变没变」直接用它，不用再截）
@@ -425,7 +455,9 @@ function create(o = {}) {
     const X = pt.x * s.im.w, Y = pt.y * s.im.h, full = s.im.w * s.im.h;
     const pad = Math.max(4, s.im.w / 200);   // 差一点点没点进按钮里也算它
     const hit = s.marks.filter((m) => X >= m.x - pad && X <= m.x + m.w + pad && Y >= m.y - pad && Y <= m.y + m.h + pad && m.w * m.h < full * 0.03).sort((a, b) => a.w * a.h - b.w * b.h)[0];
-    return hit ? { p: hit.kind === "text" ? pt : center(s.im, hit), label: hit.label, n: hit.n } : { p: pt, label: "" };
+    // 字、宽的一整行（歌单的一行、列表项）：只借它的名字，位置还是模型点的那下（行中间可能是别的小按钮）
+    const keepPt = hit && (hit.kind === "text" || (hit.src === "ui" && ((hit.w > s.im.w * 0.25 && !hit.edit) || /列表项|树节点|ListItem|DataItem|TreeItem/i.test(hit.type || ""))));
+    return hit ? { p: keepPt ? pt : center(s.im, hit), label: hit.label, n: hit.n } : { p: pt, label: "" };
   }
   // 每次动手之前都看一眼：老师已经喊停 / 接手了，就一个都不再发
   // 记下自己把鼠标放到了哪、什么时候（看鼠标被老师挪走没有）
@@ -492,6 +524,14 @@ function create(o = {}) {
   }
 
   let plan = "", prevUrl = null;   // 第一步定的计划、上一步之前那张图（每件事开始时清空）
+  // 系统读出来的控件，写成「类型「名字」(x,y)」给专门模型参考（坐标按那张 1000 格的图）：输入框在哪、按钮叫什么一目了然，不用全靠看
+  function uiTxt(s) {
+    const u = (s.marks || []).filter((m) => m.src === "ui");
+    if (!u.length) return "";
+    const f = s.frame || { cw: 1000, ch: 1000 }, gx = (m) => Math.round(((m.x + m.w / 2) / s.im.w) * f.cw), gy = (m) => Math.round(((m.y + m.h / 2) / s.im.h) * f.ch);
+    const pick = u.filter((m) => m.edit).concat(u.filter((m) => !m.edit)).slice(0, 50);
+    return `\n系统从${s.win ? `「${clip(s.win, 30)}」` : "最前面的窗口"}里读出来的控件（类型「名字」(x,y)，坐标就是截图上的；只作参考，以截图为准，被挡住的不算）：\n` + pick.map((m) => `${m.type}「${m.label || "（空）"}」(${gx(m)},${gy(m)})`).join("  ");
+  }
   function msgsFor(proto, s, goal, hist, okConfirm) {
     const histTxt = hist.length ? hist.slice(-10).map((h, j) => `${hist.length - Math.min(10, hist.length) + j + 1}. ${h}`).join("\n") : "（还没做）";
     const ok = okConfirm ? `老师已经同意：${okConfirm}。现在去做。\n` : "";
@@ -499,7 +539,7 @@ function create(o = {}) {
       const pl = plan ? `你定的计划：\n${plan}\n` : "";
       // 上一步之前的画面 + 现在的画面：看得出上一下有没有用（第一步只有现在这张）
       const imgs = prevUrl && prevUrl !== s.url ? [{ type: "text", text: "图 1：上一步之前的屏幕" }, { type: "image_url", image_url: { url: prevUrl } }, { type: "text", text: "图 2：现在的屏幕" }, { type: "image_url", image_url: { url: s.url } }] : [{ type: "image_url", image_url: { url: s.url } }];
-      return [{ role: "system", content: SYS_QWEN }, { role: "user", content: [{ type: "text", text: `任务：${clip(goal, 300)}\n${ok}${pl}之前的步骤：\n${histTxt}` }, ...imgs] }];
+      return [{ role: "system", content: SYS_QWEN }, { role: "user", content: [{ type: "text", text: `任务：${clip(goal, 300)}\n${ok}${pl}之前的步骤：\n${histTxt}${uiTxt(s)}` }, ...imgs] }];
     }
     if (proto === "tars") return [{ role: "system", content: SYS_TARS(clip(goal, 300)) }, { role: "user", content: [{ type: "text", text: `${ok}Action history:\n${histTxt}` }, { type: "image_url", image_url: { url: s.url } }] }];
     const marksTxt = s.marks.length ? "框出来的东西（编号：字）：" + s.marks.filter((m) => m.label).slice(0, 80).map((m) => `${m.n}:${m.label}`).join(" ") : "这次没框出东西，用 box 坐标点";
@@ -719,4 +759,4 @@ const LOOK_RE = /屏幕上|画面上|这一?页|这道题|这个题|这几道题
 function wantsLook(t) { const s = String(t || "").trim(); return LOOK_RE.test(s) && !/打开|点(?!评)|关掉|关闭|发给|发到|发送|下载|保存|删|搜|做成|改成|改一下|生成|做一/.test(s); }
 function wantsHands(t) { const s = String(t || "").trim(); return DO_RE.test(s) && !THINK_RE.test(s); }
 
-module.exports = { create, wantsHands, wantsLook, parseAct, parseJson, parseQwen, parseTars, parsePlan, normGoal, marksOf, RISKY_RE, SYS_JSON, SYS_QWEN, SITES };
+module.exports = { uiMarks, create, wantsHands, wantsLook, parseAct, parseJson, parseQwen, parseTars, parsePlan, normGoal, marksOf, RISKY_RE, SYS_JSON, SYS_QWEN, SITES };

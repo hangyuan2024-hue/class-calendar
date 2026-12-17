@@ -307,5 +307,37 @@ const ok = (m) => console.log("✓ " + m);
     assert.ok(/Plan:/.test(CUA.SYS_QWEN) && /two screenshots/.test(CUA.SYS_QWEN));
     ok("强模型：第一步深想、定计划；后面每步带着计划、给「上一步之前」和「现在」两张图，看得出上一下有没有用");
   }
+  // 18. 系统读出来的控件（UI Automation，不吃本机算力）：写给模型参考；点在输入框边上也对准输入框正中；宽的一行只借名字、不挪位置；被挡住的不算
+  {
+    const asked = [], ins = []; let n = 0;
+    const items = [{ type: "输入框", name: "搜索音乐、歌手", x: 0.3, y: 0.05, w: 0.3, h: 0.04 }, { type: "按钮", name: "搜索", x: 0.61, y: 0.05, w: 0.03, h: 0.04 },
+      { type: "按钮", name: "广告后面的", x: 0.1, y: 0.5, w: 0.05, h: 0.04, cover: true }, { type: "列表项", name: "晴天 周杰伦", x: 0.2, y: 0.3, w: 0.6, h: 0.04 }, { type: "窗格", name: "大块", x: 0, y: 0, w: 1, h: 1 }];
+    const C = CUA.create({ raster: R, grab: async () => R.make(1920, 1080, [240 - n, 240, 240]), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }],
+      ui: async () => ({ window: "酷狗音乐", items }), input: async (e) => { ins.push(e); return { sent: 1 }; }, keyEvents: () => [], encode: () => "data:image/jpeg;base64,S" + n,
+      ask: async (m) => { n++; asked.push(m); const pts = [[310, 40], [300, 182]]; if (n <= 2) return `Action: 点\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[${pts[n - 1]}]}}</tool_call>`;
+        return 'Action: 好了\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>'; } });
+    const r = await C.run("在酷狗搜晴天");
+    assert.ok(r.ok, JSON.stringify(r));
+    const t1 = asked[0][1].content[0].text;
+    assert.ok(/酷狗音乐/.test(t1) && /输入框「搜索音乐、歌手」\(450,39\)/.test(t1) && /按钮「搜索」/.test(t1), "控件写给模型（坐标按截图那张 1000 格的图）：" + t1);
+    assert.ok(!/广告后面的/.test(t1) && !/大块/.test(t1), "被挡住的、整块的不写");
+    const downs = ins.map((e) => e.find((q) => q.t === "down")).filter(Boolean);
+    assert.ok(Math.abs(downs[0].x - 0.45) < 0.01 && Math.abs(downs[0].y - 0.07) < 0.01, "点在输入框边上：对准输入框正中 " + JSON.stringify(downs[0]));
+    assert.ok(Math.abs(downs[1].x - 0.3) < 0.01, "宽的一行（列表项）：不挪到行中间 " + JSON.stringify(downs[1]));
+    const um = CUA.uiMarks({ items }, { w: 1000, h: 1000 });
+    assert.deepEqual(um.map((m) => m.label), ["搜索音乐、歌手", "搜索", "晴天 周杰伦"], "uiMarks：只留能点的、没被挡住的");
+    ok("系统读出来的控件：写给模型参考、点输入框对准正中、一整行不挪位置、被挡住的不算");
+  }
+  // 19. 读控件很慢的软件：不等（这一步照常看图），连着两次读不出来，过一阵再读
+  {
+    let calls = 0, n = 0;
+    const C = CUA.create({ raster: R, grab: async () => R.make(800, 600, [200 - n, 200, 200]), view: () => null, sleep: async () => {}, backends: async () => [{ model: "gui-plus", protocol: "qwen" }], uiMs: 50,
+      ui: () => { calls++; return new Promise((res) => setTimeout(() => res({ items: [] }), 200)); }, input: async () => ({ sent: 1 }), keyEvents: () => [],
+      ask: async () => { n++; return n < 4 ? `Action: 点\n<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[${100 * n},100]}}</tool_call>` : 'Action: 好\n<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>'; } });
+    const t0 = Date.now(); const r = await C.run("点几下"); 
+    assert.ok(r.ok && calls === 2, "读不出来两次就先不读了：" + calls);
+    assert.ok(Date.now() - t0 < 1500, "不干等");
+    ok("读控件慢的软件：不等，连着读不出就先不读");
+  }
   console.log("直驱：全部通过");
 })().catch((e) => { console.error(e); process.exit(1); });
