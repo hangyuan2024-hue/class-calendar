@@ -87,7 +87,11 @@ function run(args, { input } = {}) {
     let err = "";
     p.stderr.on("data", (d) => { err = (err + d).slice(-4000); });
     p.on("error", (e) => reject(new Error("ffmpeg 启动不了：" + e.message)));
-    p.on("close", (code) => (code === 0 ? resolve() : reject(new Error("ffmpeg 出错：" + (err.trim().split("\n").pop() || "退出码 " + code)))));
+    p.on("close", (code) => {
+      if (code === 0) return resolve();
+      const miss = /Error opening input file ([^\r\n]+?)\.?\r?(?:\n|$)/.exec(err);   // 说清楚是哪个文件打不开（最后一行只有一句 No such file）
+      reject(new Error("ffmpeg 出错：" + (miss ? "打不开 " + path.basename(miss[1]) + "，" : "") + (err.trim().split("\n").pop() || "退出码 " + code)));
+    });
     if (input) { p.stdin.on("error", () => {}); p.stdin.end(input); }
   });
 }
@@ -100,6 +104,13 @@ async function toWav(src, dest, { rate = 32000, maxSec = 0 } = {}) {
 // ---------- AI 生成内容的标识（《人工智能生成合成内容标识办法》、GB 45438-2025）----------
 // 显式标识：画面左上角一直显示「AI生成」（字高约为短边的 6%，标准要求 ≥5%、开头至少 2 秒）。label 是 720 宽视频用的图
 const LABEL = path.join(__dirname, "assets", "ai-label.png");
+// 装好的捞小智里，这张图在 app.asar 压缩包里：我们自己读得到，ffmpeg 是外面的程序、读不到（「No such file or directory」）→ 先拷一份到临时文件夹再给它
+function realFile(f) {
+  if (!f || !/app[^\\/]*\.asar[\\/]/.test(f) || /\.asar\.unpacked[\\/]/.test(f)) return f;
+  const b = fs.readFileSync(f), to = path.join(require("os").tmpdir(), `laolao-${require("crypto").createHash("sha1").update(b).digest("hex").slice(0, 12)}${path.extname(f)}`);
+  try { if (fs.statSync(to).size === b.length) return to; } catch (e) {}
+  fs.writeFileSync(to, b); return to;
+}
 // 隐式标识：文件元数据里一个叫 AIGC 的字段，值是标准附录 E 的 JSON（Label 1 = 是人工智能生成合成的内容）
 function aigc(id, producer = "捞捞PPT助手") {
   return JSON.stringify({ AIGC: { Label: "1", ContentProducer: producer, ProduceID: String(id), ReservedCode1: "", ContentPropagator: producer, PropagateID: String(id), ReservedCode2: "" } });
@@ -111,7 +122,7 @@ const metaArgs = (meta) => (meta ? ["-metadata", "AIGC=" + meta, "-metadata", "c
 function encoder(out, { fps = 25, wav, codec = "png", label = LABEL, meta = null } = {}) {
   const args = ["-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(fps), "-c:v", codec === "mjpeg" ? "mjpeg" : "png", "-i", "pipe:0"];
   if (wav) args.push("-i", wav);
-  if (label) args.push("-i", label, "-filter_complex", `[0:v][${wav ? 2 : 1}:v]overlay=24:24:format=auto[v]`, "-map", "[v]", ...(wav ? ["-map", "1:a"] : []));
+  if (label) args.push("-i", realFile(label), "-filter_complex", `[0:v][${wav ? 2 : 1}:v]overlay=24:24:format=auto[v]`, "-map", "[v]", ...(wav ? ["-map", "1:a"] : []));
   args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", ...metaArgs(meta));
   if (wav) args.push("-c:a", "aac", "-b:a", "128k", "-af", "apad");   // 声音比画面短就补静音，长就跟着画面截断（帧数按声音算好了）
   args.push("-shortest", out);
@@ -158,7 +169,7 @@ function frameEncoder(out, { fps = 25, wav, codec = "png", label = LABEL, meta =
       if (!n) { clean(); throw new Error("一帧画面都没有"); }
       const args = ["-framerate", String(fps), "-i", path.join(dir, `f%06d.${ext}`)];
       if (wav) args.push("-i", wav);
-      if (label) args.push("-i", label);
+      if (label) args.push("-i", realFile(label));
       args.push("-filter_complex", label ? `[0:v]${TO_RGB}[a];[a][${wav ? 2 : 1}:v]overlay=24:24:format=gbrp,${COLOR}[v]` : `[0:v]${TO_RGB},${COLOR}[v]`, "-map", "[v]", ...(wav ? ["-map", "1:a"] : []));
       args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", ...COLOR_TAGS, ...metaArgs(meta));
       if (wav) args.push("-c:a", "aac", "-b:a", "160k", "-af", "apad");
@@ -176,7 +187,7 @@ function frameEncoder(out, { fps = 25, wav, codec = "png", label = LABEL, meta =
 async function finalize(video, wav, out, { label = LABEL, meta = null, size = null } = {}) {
   const sc = size ? `[0:v]scale=${size[0] | 0}:${size[1] | 0}:flags=lanczos,setsar=1[s0];` : "";
   const src = size ? "[s0]" : "[0:v]";
-  const f = label ? ["-i", label, "-filter_complex", `${sc}${src}[2:v]overlay=24:24:format=auto[v]`, "-map", "[v]", "-map", "1:a"]
+  const f = label ? ["-i", realFile(label), "-filter_complex", `${sc}${src}[2:v]overlay=24:24:format=auto[v]`, "-map", "[v]", "-map", "1:a"]
     : size ? ["-filter_complex", `${sc.slice(0, -1).replace("[s0]", "[v]")}`, "-map", "[v]", "-map", "1:a"] : ["-map", "0:v", "-map", "1:a"];
   await run(["-i", video, "-i", wav, ...f, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", ...metaArgs(meta), out]);
 }
@@ -222,4 +233,4 @@ function makeTemplate(src, t0, t1, out, { cx = 0.5, cy = 0.45, w = 0.6 } = {}) {
   return run(["-ss", String(t0), "-to", String(t1), "-i", src, "-an", "-vf", `${crop},scale=720:1280,fps=25`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", out]);
 }
 
-module.exports = { ffmpegPath, readWav, writeWav, lipLevels, lipRounds, toWav, encoder, frameEncoder, run, LABEL, aigc, finalize, poster, toPng, probe, extractVideo, frameAt, cutWav, makeTemplate };
+module.exports = { ffmpegPath, readWav, writeWav, lipLevels, lipRounds, toWav, encoder, frameEncoder, run, LABEL, realFile, aigc, finalize, poster, toPng, probe, extractVideo, frameAt, cutWav, makeTemplate };

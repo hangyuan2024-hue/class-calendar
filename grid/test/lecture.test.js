@@ -83,7 +83,7 @@ function sineWav(sec = 1.4, rate = 16000) {
   const page = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"></head><body class="clean"><main>${sec("p-class")}${sec("p-lecvid")}<div class="pl-grid">${card}</div></main>
 <script src="/lgshim.js"></script><script src="/vendor/three/three.min.js"></script><script src="/vendor/three/GLTFLoader.js"></script><script src="/avatar3d.js"></script><script src="/lecture.js"></script><script src="/classroom.js"></script>
 <script>window.addEventListener("lg-go",(e)=>{document.querySelectorAll(".page").forEach((x)=>x.classList.toggle("on",x.id==="p-"+e.detail));window.dispatchEvent(new CustomEvent("lg-page",{detail:e.detail}));});</script></body></html>`;
-  const calls = [];
+  const calls = []; let who = "a1";
   const srv = http.createServer((q, r) => {
     if (q.method === "POST" && q.url === "/call") {
       let b = ""; q.on("data", (c) => (b += c));
@@ -96,6 +96,8 @@ function sineWav(sec = 1.4, rate = 16000) {
           if (method === "ppt") res = await host.call(a[0], a.slice(1));
           else if (method === "showLastPpt") res = { file: SAMPLE, title: "sample", pages: 3 };
           else if (method === "showSpeakFor") res = { wav: sineWav(0.6).toString("base64"), ms: 600, levels: [] };
+          else if (method === "showAvatar") res = { use: "3d", current: who, lib: [{ id: "a1", name: "旧的" }, { id: "a2", name: "新的" }], voices: [] };
+          else if (method === "showAvatarLook") res = { kind: "doll", spec: { faceStyle: "doll", name: who, top: who === "a1" ? "#ff0000" : "#00aa00" } };
           else if (method === "showAvatarModel") res = null;
           r.end(JSON.stringify({ ok: true, r: res }));
         } catch (e) { r.end(JSON.stringify({ ok: false, e: e.message })); }
@@ -136,6 +138,13 @@ function sineWav(sec = 1.4, rate = 16000) {
     const zip = fs.readFileSync(out);
     assert.ok(zip.includes(Buffer.from("ppt/media/")) && /\.mp4/.test(zip.toString("latin1")), "PPT 里有讲课视频");
     assert.ok(calls.includes("showSpeakFor") && calls.includes("ppt.segFromWav") && !calls.includes("ppt.synth"), "用的是捞小智的声音：" + calls.join(","));
+    // 在别的页面换了形象（新做好一个），回来自动换上；没换就不重新装
+    const go = (p) => pg.evaluate((p) => window.dispatchEvent(new CustomEvent("lg-go", { detail: p })), p), looks = () => calls.filter((c) => c === "showAvatarLook").length;
+    await pg.waitForFunction(() => document.querySelector("#lvAvatar").value === "a1"); let n0 = looks();
+    await go("plugins"); await go("lecvid"); await pg.waitForTimeout(600); assert.equal(looks(), n0, "形象没变：不用重新装");
+    await go("plugins"); who = "a2"; await pg.evaluate(() => window.dispatchEvent(new CustomEvent("lg-avatar"))); await go("lecvid");
+    await pg.waitForFunction(() => document.querySelector("#lvAvatar").value === "a2" && document.querySelector("#lvStage canvas"), null, { timeout: 15000 }); await pg.waitForTimeout(500); assert.equal(looks(), n0 + 1, "换了形象：一进来就是新的");
+    await go("plugins"); who = "a1"; await go("lecvid"); await pg.waitForTimeout(800); assert.equal(looks(), n0 + 2, "对话里换的（没有通知）：也认得出来");
     assert.deepEqual(errs, []);
     await pg.screenshot({ path: path.join(tmp, "lecture.png") });
     ok("浏览器里：插件卡片进来 → 用捞小智刚做的 PPT → 勾一页、打草稿 → 捞小智的声音配音、默认公仔画视频 → 做出带讲课视频的 PPT（" + path.basename(out) + "）");

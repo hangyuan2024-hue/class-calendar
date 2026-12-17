@@ -133,21 +133,30 @@
   window.addEventListener("lg-voice", () => { if (page === "lecvid") paintPick(); });
 
   // ---------- 形象：捞小智现在的形象（老师自己的 3D 小人；没有就用公仔）----------
+  //   whoKey：右边现在显示的是哪一个。在别的页面换了形象（重做、改名、对话里换），回到这里要对一下，不一样就重新装
+  let whoKey = "", whoDirty = false, whoSeq = 0;
+  async function checkWho() { let s = null; try { s = await call("showAvatar"); } catch (e) {} if (busy) { whoDirty = true; return; } if (whoDirty || !s || whoKey !== s.use + ":" + s.current) await loadWho(); }
   async function loadWho() {
-    paintPick();
+    if (busy) { whoDirty = true; return; }   // 正在生成：等做完再换，不然前后两段不是同一个人
+    const my = ++whoSeq; whoDirty = false; paintPick();
+    try { const s = await call("showAvatar"); whoKey = s.use + ":" + s.current; } catch (e) { whoKey = ""; }
+    if (my !== whoSeq) return;
     glb = null; doll = null;
     try { const lk = await call("showAvatarLook"); if (lk && lk.kind === "doll") doll = lk.spec; else { const b64 = await call("showAvatarModel"); if (b64) glb = unb64(b64); } } catch (e) {}
+    if (my !== whoSeq) return;
     $("#lvWho").innerHTML = glb || doll ? "" : '<span class="muted">还没有老师的 3D 小人：在插件「捞小智的形象」里一键做，或者导入、下载大家分享的，做好了在上面「形象」里选</span>';
     const host = $("#lvStage");
     if (stage) { try { stage.dispose(); } catch (e) {} stage = null; host.innerHTML = ""; }
     if (!window.LaoAvatar || !window.THREE) return;
     try {
       const ai = glb ? await window.LaoAvatar.loadAi(glb.slice().buffer) : null;
+      if (my !== whoSeq) return;
       stage = window.LaoAvatar.create(host, window.LaoAvatar.sanitize(ai ? { faceStyle: "ai3d" } : doll || {}), { transparent: true, ai });
+      if (stage && page !== "lecvid") stage.setManual(true);
       if (stage) setTimeout(() => { try { stage.mood("wave", 2); } catch (e) {} }, 300);
     } catch (e) { host.innerHTML = '<div class="muted small">这台电脑画不了 3D</div>'; }
   }
-  window.addEventListener("lg-avatar", () => { if (page === "lecvid") { loadWho(); introText(); } });
+  window.addEventListener("lg-avatar", () => { if (page === "lecvid") { loadWho(); introText(); } else whoDirty = true; });
   // ---- 数字人打招呼视频：开学第一课、发班级群。和讲课视频一样画（同一个形象、同一个声音），存到「文档 / 捞小智」，打开所在文件夹
   async function introText(force) {
     const t = $("#lvIntroText"); if (!t || (t.value && !force && t.dataset.auto !== "1")) return;
@@ -383,7 +392,7 @@
       const cov = [...plan.entries()].filter(([, p]) => p.on && p.cover > 0.12).map(([n]) => n);
       if (cov.length) toast(`第 ${cov.join("、")} 页两边都有内容，形象会挡住一点：把「大小」调小一点，或者在 PPT 里挪一下`, true);
       toast(noAuto.length ? `第 ${noAuto.join("、")} 页动画太复杂：讲解视频要点一下才播放` : "做好了：放映时进到那一页，形象就开讲");
-    } finally { busy = false; btn.disabled = false; if (stage && page === "lecvid") stage.setManual(false); }
+    } finally { busy = false; btn.disabled = false; if (stage && page === "lecvid") stage.setManual(false); if (whoDirty && page === "lecvid") loadWho(); }
   });
 
   // ---------- 进来 / 离开 ----------
@@ -400,7 +409,7 @@
       const S = await P("state");
       if (S && S.profile) layout = { side: S.profile.side || "auto", scale: S.profile.scale || 0.6 };
       paintJobs(); loadWho();
-    }
+    } else checkWho();
   }));
   // 别的地方（PPT 卡片「做成讲课视频」、对话里）要用某一份 PPT 做讲课视频
   window.addEventListener("lg-lecture", guard(async (e) => {

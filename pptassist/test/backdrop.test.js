@@ -40,5 +40,8 @@ const ok = (m) => console.log("✓ " + m);
   const mp4 = path.join(user, "v.mp4"), enc = M.frameEncoder(mp4, { fps: 25, wav }), fr = fs.readFileSync(pf); for (let i = 0; i < 25; i++) await enc.write(fr); await enc.end();
   const info = require("child_process").spawnSync(M.ffmpegPath(), ["-hide_banner", "-i", mp4], { encoding: "utf8" }).stderr, t = /Duration: 00:00:([\d.]+)/.exec(info);
   assert.ok(+t[1] < 1.15, "多停了：" + t[1]); assert.match(info, /bt709/); ok("视频：" + t[1] + " 秒，颜色标准 bt709");
+  // 装好的程序里标识图在 app.asar 压缩包里，ffmpeg 读不到：先拷出来（这里用一个名字像 asar 的文件夹代替）
+  const inA = path.join(user, "app.asar", "assets", "x.png"); fs.mkdirSync(path.dirname(inA), { recursive: true }); fs.copyFileSync(pf, inA); const r1 = M.realFile(inA); assert.ok(!/asar/.test(r1) && fs.readFileSync(r1).equals(fs.readFileSync(inA))); assert.equal(M.realFile(pf), pf); assert.equal(M.realFile(r1), r1);
+  await assert.rejects(M.run(["-i", path.join(user, "没有.png"), path.join(user, "z.png")]), /没有\.png/); ok("压缩包里的标识图先拷出来；打不开哪个文件说清楚");
   fs.rmSync(user, { recursive: true, force: true }); console.log("形象放进 PPT：全部通过"); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
