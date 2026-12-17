@@ -94,8 +94,9 @@ function create({ log = () => {}, onState = () => {} } = {}) {
     // 之前换成了别的模型（捞捞的声音、声音底座），这次要整合包自带的：重开一下（api_v2 没有「换回默认」）
     else if ((loaded.gpt || loaded.sovits) && lastStart) { stop(); await start(...lastStart); }
     const r = await post(port, "/tts", {
+      // 一句话整句念（训练时也是整句）：按逗号切成小碎片会吞字、含糊；太长的才切
       text: String(text), text_lang: "zh", ref_audio_path: refWav, prompt_text: String(promptText || ""), prompt_lang: "zh",
-      text_split_method: "cut5", batch_size: 1, media_type: "wav", streaming_mode: false, speed_factor: speed, parallel_infer: true, repetition_penalty: 1.35,
+      text_split_method: String(text).length <= 60 ? "cut0" : "cut5", batch_size: 1, media_type: "wav", streaming_mode: false, speed_factor: speed, parallel_infer: true, repetition_penalty: 1.35,
       ...(extra || {}),   // 训练时定好的采样参数（temperature / top_p / top_k）
     }, 10 * 60 * 1000);
     if (r.status !== 200 || r.body.toString("ascii", 0, 4) !== "RIFF") {

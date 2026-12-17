@@ -10,6 +10,7 @@ const os = require("os");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
 
+const CLEAR = require("./sayclear");   // 英文、符号换成念得出来的字；念完补清晰度、拉平音量
 const NEED = ["model", "vocoder", "tokens", "lexicon"];
 
 function create(o) {
@@ -56,24 +57,27 @@ function create(o) {
   }
   function stop() { if (wk) { try { wk.p.kill(); } catch (e) {} wk = null; } }
   // 先把模型加载好（打开对话时调一下）：第一句不用等加载
-  function warm() { const m = model(); if (!m || (st.mode === "server" && Date.now() - st.lastLocal < recheckMs)) return false; worker(m).init.catch(() => {}); return true; }
+  function warm() { const m = model(); if (!m || (st.mode === "server" && Date.now() - st.lastLocal < recheckMs)) return false; const w = worker(m); if (!w.hot) { w.hot = true; const out = path.join(os.tmpdir(), "laolao-lite-" + crypto.randomBytes(6).toString("hex") + ".wav"); w.init.then(() => w.ask({ text: "你好。", sid: 0, speed: 1, out })).catch(() => {}).finally(() => fs.rm(out, { force: true }, () => {})); } return true; }   // 先悄悄念一句：第一次念比后面慢不少
 
   async function local(m, text) {
     const out = path.join(os.tmpdir(), "laolao-lite-" + crypto.randomBytes(6).toString("hex") + ".wav");
     try {
       const w = worker(m); await w.init;
       const t1 = Date.now();
-      const r = await w.ask({ text: String(text || "").slice(0, 400), sid: 0, speed: o.speed || 1.0, out });
+      const r = await w.ask({ text: String(text || "").slice(0, 400), sid: 0, speed: o.speed || 0.95, out });
       const dt = (Date.now() - t1) / 1000, secs = +r.secs || 0;
       const wav = fs.readFileSync(out);
-      if (secs > 0.3) { st.rtf = [...st.rtf, dt / secs].slice(-3); }
+      if (!w.used) w.used = true;   // 刚加载完的第一句总是慢的：不算进「这台电脑念得慢」
+      else if (secs > 0.3) { st.rtf = [...st.rtf, dt / secs].slice(-3); }
       return wav;
     } finally { fs.rmSync(out, { force: true }); }
   }
   const avg = () => (st.rtf.length ? st.rtf.reduce((a, b) => a + b, 0) / st.rtf.length : null);
 
   // 一句话 → { wav: Buffer, where: "local" | "server", version }
-  function tts(text) {
+  function tts(raw) {
+    const text = CLEAR.readable(raw);
+    if (!text) return Promise.reject(new Error("这一句没有能念的字"));
     const job = chain.then(async () => {
       const m = model();
       const serverFirst = !m || (st.mode === "server" && Date.now() - st.lastLocal < recheckMs);
@@ -81,7 +85,7 @@ function create(o) {
       if (!serverFirst) {
         try {
           st.lastLocal = Date.now();
-          const wav = await local(m, text);
+          let wav; try { wav = await local(m, text); } catch (e) { log("轻量版声音：这一句没念成（" + e.message + "），重开一次再念"); stop(); wav = await local(m, text); }
           const a = avg();
           if (o.remote && a != null && st.rtf.length >= 2 && a > maxRtf) { st.mode = "server"; st.why = `这台电脑念得慢（念 1 秒话要算 ${a.toFixed(2)} 秒）`; log("轻量版声音：" + st.why + "，下一句起请调度中心念"); stop(); }
           else { st.mode = "local"; st.why = ""; }
@@ -100,7 +104,7 @@ function create(o) {
       throw err || new Error("捞捞的轻量版声音还没下好，调度中心也念不了");
     });
     chain = job.catch(() => {});
-    return job;
+    return job.then((r) => ({ ...r, wav: CLEAR.clarify(r.wav) }));
   }
   function state() { const m = model(); const a = avg(); return { local: !!m, version: m ? m.version : null, mode: st.mode, where: st.where, rtf: a == null ? null : Math.round(a * 100) / 100, why: st.why, remote: !!o.remote }; }
   return { tts, warm, stop, state, ready: () => !!model() || !!o.remote };

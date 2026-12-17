@@ -328,7 +328,7 @@
     if (!p.looks) return; const n = window.LaoPersonas.nextLook(p); mountPersona(true); paintPersona(); toast("换成" + n.name + "造型");
   };
   // 形象卡片里换了老师的声音：重新看一下现在用哪种声音；「用老师的声音说一句」：照常念出来（带口型和动作）
-  window.addEventListener("lg-voice", async () => { try { S = await call("showState"); spReset(); paint(); } catch (e) {} });
+  window.addEventListener("lg-voice", async () => { try { spReset(); S = await call("showState"); paint(); } catch (e) {} });
   window.addEventListener("lg-say", (e) => { if (!S) return; if (!S.voice.on) return toast("先勾上「开口说话」", true); spReset(); sayOne(String(e.detail || "")); });
 
   // ---------- 实时合成：回复一边出来，一句一句送去合成声音，按顺序念，公仔跟着张嘴 ----------
@@ -364,10 +364,26 @@
   // 互动动作引擎（interact.js）：看着你、听你打字、想、按每句话的意思和重音做动作、戳它会有反应、没人理它会东张西望
   const IX = window.LaoInteract ? window.LaoInteract.create({ av: () => av, stage: $("#shStage"), input: $("#shText"),
     onPoke: (line) => { if (S && S.voice.on && !sp.q && !busy) { spReset(); sayOne(line); } } }) : null;
+  // 喇叭：没声音的时候电脑会让它「睡着」（蓝牙、显示器、USB 音箱最明显），醒来要零点几秒，第一句就被吞掉。
+  //   一发话就先放一段听不见的声音把它叫醒，说完再过一会儿才放手
+  const spk = { ctx: null, src: null, at: 0, off: 0 };
+  function wakeSpk() {
+    try {
+      clearTimeout(spk.off); spk.off = setTimeout(sleepSpk, 90e3);
+      if (!spk.ctx) {
+        spk.ctx = new (window.AudioContext || window.webkitAudioContext)(); const n = spk.ctx.sampleRate, b = spk.ctx.createBuffer(1, n, n), d = b.getChannelData(0);
+        for (let i = 0; i < n; i++) d[i] = (Math.random() - 0.5) * 0.0004;
+        spk.src = spk.ctx.createBufferSource(); spk.src.buffer = b; spk.src.loop = true; spk.src.connect(spk.ctx.destination); spk.src.start(); spk.at = performance.now();
+      }
+      if (spk.ctx.state !== "running") spk.ctx.resume().catch(() => {});
+    } catch (e) {}
+  }
+  function sleepSpk() { if (spActive()) { spk.off = setTimeout(sleepSpk, 30e3); return; } try { if (spk.ctx) spk.ctx.close(); } catch (e) {} spk.ctx = spk.src = null; }
+  const spkReady = () => { wakeSpk(); const w = 700 - (performance.now() - spk.at); return w > 0 ? new Promise((r) => setTimeout(r, w)) : null; };
   function sayOne(sentence) {
     if (window.LaoMd) sentence = window.LaoMd.speech(sentence).trim();   // 「**」「$x^2$」这些记号不念出来
-    if (!S || (!S.voice.on && !sp.force) || sentence.replace(/[\s，。！？、,.!?：:；;（）()]/g, "").length < 2) return;
-    const gen = sp.gen;
+    if ((S && !S.voice.on && !sp.force) || sentence.replace(/[\s，。！？、,.!?：:；;（）()]/g, "").length < 2) return;
+    const gen = sp.gen; wakeSpk();
     sp.q++;
     // 合成一句接一句排着做（声音引擎一次做一句）；念也按顺序
     const job = (sp.synth = sp.synth.then(() => (gen === sp.gen ? call("showSpeak", sentence).catch((e) => ({ skip: "说不出来：" + msgOf(e) })) : null)));
@@ -378,13 +394,15 @@
       const r = await job;
       if (gen !== sp.gen || !r) return;
       if (r.skip) { if (!sp.told) { sp.told = true; toast(r.skip); } return; }
+      await spkReady(); if (gen !== sp.gen) return;
       await new Promise((done) => {
         const url = b64url(r.wav), a = new Audio(url);
         sp.player = a;
         const end = () => { URL.revokeObjectURL(url); done(); };
         a.onplay = () => { $("#shSub").textContent = r.text; lip(r.levels || [], r.ms || 0, a); if (IX) IX.sentence(r.text || "", r.levels || [], r.ms || 0); else { const [m, secs] = moodOf(r.text || ""); act(m, Math.min(secs, Math.max(1, (r.ms || 2000) / 1000))); } };
         a.onended = () => { if (IX && sp.q <= 1) IX.speechEnd(); end(); }; a.onerror = end; a.onpause = () => { if (a !== sp.player || gen !== sp.gen) end(); };
-        a.play().catch(end);
+        // 放不出来：等一下再试一次，还不行就说出来（以前是悄悄跳过）
+        a.play().catch(() => { if (gen !== sp.gen || sp.paused) return end(); setTimeout(() => { if (gen !== sp.gen) return end(); a.play().catch((e) => { if (gen === sp.gen && !sp.told) { sp.told = true; toast("声音放不出来：" + msgOf(e) + "。看看电脑的喇叭、耳机接好没有"); } end(); }); }, 400); });
       });
     }
   }
@@ -598,7 +616,7 @@
     if (typed) { pend = []; paintAtts(); }
     if (!cl.on) { avMode("think"); if (IX) IX.userSent(text); else act("think", 1.5); }
     const h = document.querySelector(".sh-hello"); if (h) h.remove();
-    spReset(); said = ""; curTurn = "t" + (++turnNo); sp.owner = curTurn;
+    spReset(); said = ""; curTurn = "t" + (++turnNo); sp.owner = curTurn; if (!S || S.voice.on) wakeSpk();
     add("sh-msg me", meHtml(text, ups.map((a) => a.name), ups.filter((a) => a.url).map((a) => ({ url: a.url, name: a.name }))));
     busy = true; $("#shSend").hidden = true; $("#shStop").hidden = false;
     try { S = await call("showSend", text, ups.map((a) => a.id)); paint(); }

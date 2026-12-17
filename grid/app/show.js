@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const PPT = (f) => require(path.join(__dirname, "ppt", f));
+const CLEAR = require("./sayclear");
 
 // ---------- 数字怎么念：交给声音之前先换成汉字（不让语音模型自己猜，有时会念成「1 百二十 3」） ----------
 //   学号、电话、编号这种长数字（5 位以上，或者 0 开头）一位一位念：「二零二五零一…」；年份也一位一位念：「二零二六年」；
@@ -202,6 +203,7 @@ function create(o) {
     return hit ? hit.key : "laolao-voice";
   }
   let sysSt = { ok: false, why: "" };
+  const soon = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);   // 最多等这么久：Windows 朗读的检查有时要几十秒，不能让页面和第一句话等它
   const sysCheck = () => sys.available().then((st) => { sysSt = st; return st; }).catch(() => sysSt);
   // 本机看图引擎（app/eyes.js）：单独一个 llama-server（Qwen3-VL-2B），不和对话大模型抢着重启；「先看后想」
   let mainMm = false;   // 对话大模型这次开着时带没带视觉组件（带了，对话里的图片就直接给它看）
@@ -490,6 +492,18 @@ function create(o) {
     if (!st.ok) return null;
     return pack(await cached(t, "sys", () => sys.tts(t)), t, { version: 0, temp: true, kind: "sys" });
   }
+  const vtts = async (x) => CLEAR.clarify(await voice.tts(x));   // 声音组件念的也补清晰度、拉平音量
+  // 完整版每次念都有点随机，偶尔吞字、含糊：讲课视频不赶时间，念完自己听一遍，和原文差得多就重念，挑最清楚的那次（听写模型下好了才听；听不了就照旧）
+  async function careful(gsv, p, go) {
+    let best = null;
+    for (let i = 0; i < 4; i++) {
+      const wav = await go(); if (CLEAR.han(p).length < 2 || calling || !ear.ready || !ear.ready(gsv)) return best && best.c < 0.5 ? best.wav : wav;
+      let c = 0; try { c = CLEAR.cer(p, speakNums(await ear.hear(gsv, wav))); } catch (x) { log("听一遍没听成：" + x.message); return best ? best.wav : wav; }
+      if (!best || c < best.c) best = { wav, c };
+      if (c <= 0.1) break; log(`讲课视频：「${p.slice(0, 12)}…」念得不清楚（错 ${Math.round(c * 100)}%），重念`);
+    }
+    return best.wav;
+  }
   let voiceErr = "";   // 最近一次声音出错的原因（界面上说清楚，不再只报声音的名字）
   async function speakKokoro(t) {
     if (!kok.ready()) return null;
@@ -497,16 +511,16 @@ function create(o) {
     catch (e) { voiceErr = "Kokoro 声音出错：" + e.message; log(voiceErr); return null; }
   }
   // 老师的声音：有「声音底座」（所有老师的录音接着训的，发布了才有）就用底座的权重，没有就用声音组件自带的
-  async function speakTeacher(t) {
+  async function speakTeacher(t, qc) {
     const r = tv.ref(), b = S().models.use("voice-base"), w = b && b.files && b.files.gpt && b.files.sovits ? { gpt: b.files.gpt, sovits: b.files.sovits } : {};
-    return pack(await cached(t, `teacher|${r.at}|${r.text}|${w.gpt ? b.version : 0}`, () => voice.tts({ text: t, refWav: r.wav, promptText: r.text, ...w })), t, { version: 0, kind: "teacher" });
+    return pack(await cached(t, `${CLEAR.VER}|teacher|${r.at}|${r.text}|${w.gpt ? b.version : 0}${qc ? "|q" : ""}`, () => (qc || ((x, go) => go()))(t, () => vtts({ text: t, refWav: r.wav, promptText: r.text, ...w }))), t, { version: 0, kind: "teacher" });
   }
   // 临时声音：Kokoro，不行再电脑自带
   const speakTemp = async (t) => (await speakKokoro(t)) || (await speakSys(t));
   // 给讲课视频配音：指定用谁的声音念，念不了就说原因，绝不悄悄换成别人的声音
   //   平时聊天用轻量版（CPU 实时念，快，但有点机器味）；做视频不赶时间：装了声音组件就用完整版（更像本人）
   //   长讲稿一句一句念再接起来（一次念太长会被截断，后半段也容易走调）
-  function sentences(t, max = 90) {
+  function sentences(t, max = 50) {
     const out = []; let cur = "";
     for (const s of t.match(/[^。！？!?；;\n]+[。！？!?；;\n]*/g) || [t]) for (let p = s; p; ) { const a = p.length > max ? (() => { const k = Math.max(p.lastIndexOf("，", max), p.lastIndexOf(",", max), p.lastIndexOf("、", max)); return k > 15 ? k + 1 : max; })() : p.length; const x = p.slice(0, a); p = p.slice(a); if (cur && (cur + x).length > max) { out.push(cur); cur = ""; } cur += x; }
     if (cur.trim()) out.push(cur); return out.map((x) => x.trim()).filter(Boolean);
@@ -525,7 +539,7 @@ function create(o) {
     if (v === "teacher") {
       if (!tv.ready()) throw new Error("还没有老师的录音：在「捞小智的形象」里传一段，或者换一个声音");
       if (!gsv) throw new Error("用老师自己的录音要先装声音组件（设置里装），或者换一个声音");
-      await up(); return done(await each(async (p) => Buffer.from((await speakTeacher(p)).wav, "base64")), { who: "老师的声音", kind: "teacher" });
+      await up(); return done(await each(async (p) => Buffer.from((await speakTeacher(p, (x, go) => careful(gsv, x, go))).wav, "base64")), { who: "老师的声音", kind: "teacher" });
     }
     if (!GM.isSpeaker(v)) throw new Error("没有这个声音：在「声音」里重新选一个");
     const name = speakerLabel(v) + "的声音", whole = (m) => !!(m && m.files && m.files.gpt && m.files.sovits && m.files.ref); let why = "", note = "";
@@ -535,12 +549,12 @@ function create(o) {
         try {
           await up(); let prompt = "", vp = {}; try { prompt = fs.readFileSync(m.files.reftext, "utf8").trim(); } catch (x) {} try { if (m.files.params) vp = JSON.parse(fs.readFileSync(m.files.params, "utf8")) || {}; } catch (x) {}
           const extra = {}; for (const k of ["temperature", "top_p", "top_k"]) if (typeof vp[k] === "number") extra[k] = vp[k];
-          return done(await each((p) => cached(p, (v !== "laolao-voice" ? v + "|v" : "v") + m.version, () => voice.tts({ text: p, refWav: m.files.ref, promptText: prompt, gpt: m.files.gpt, sovits: m.files.sovits, speed: typeof vp.speed === "number" ? vp.speed : 1.0, extra }))), { who: name + " · 完整版", kind: "trained", note: "" });
+          return done(await each((p) => cached(p, CLEAR.VER + "q|" + (v !== "laolao-voice" ? v + "|v" : "v") + m.version, () => careful(gsv, p, () => vtts({ text: p, refWav: m.files.ref, promptText: prompt, gpt: m.files.gpt, sovits: m.files.sovits, speed: typeof vp.speed === "number" ? vp.speed : 1.0, extra })))), { who: name + " · 完整版", kind: "trained", note: "" });
         } catch (x) { why = x.message; log(`讲课视频：${name}完整版念不了（${why}），试轻量版`); note = "完整版这次没开起来：" + String(why).slice(0, 60); }
       } else if (!md.has || md.has(v)) { if (md.add) md.add(v); note = "完整版正在后台下载，下好后重新生成会更像本人"; }
     } else note = "轻量版有点机器味；装上声音组件（要显卡）后重新生成，会用更像本人的完整版";
     if (liteOk(v)) {
-      try { const lv = L(v), tag = liteName(v) + (lv.state().version || "srv"); return done(await each((p) => cached(p, tag, async () => (await lv.tts(p)).wav)), { who: name + " · 轻量版", kind: "lite", note }); }
+      try { const lv = L(v), tag = CLEAR.VER + "|" + liteName(v) + (lv.state().version || "srv"); return done(await each((p) => cached(p, tag, async () => (await lv.tts(p)).wav)), { who: name + " · 轻量版", kind: "lite", note }); }
       catch (x) { why = x.message; }
     }
     throw new Error(`${name}现在念不了${why ? "（" + String(why).slice(0, 80) + "）" : "：还在下载，等几分钟再点一次"}。没有替你换成别的声音；着急的话在「声音」里选另一个`);
@@ -548,11 +562,10 @@ function create(o) {
   async function speak(text, opt) {
     if (!speakOn && !(opt && opt.force)) return null;   // force：讲课视频配音，不管「念出来」开没开
     const t = sayable(text, opt && opt.force ? 1500 : 200); if (!t) return null;
-    await sysCheck();
     const e = engineNow();
     if (e.eng === "lite") {
       try {
-        const lv = L(e.key), st = lv.state(), tag = liteName(e.key) + (st.version || "srv");
+        const lv = L(e.key), st = lv.state(), tag = CLEAR.VER + "|" + liteName(e.key) + (st.version || "srv");
         let where = null;
         const buf = await cached(t, tag, async () => { const r = await lv.tts(t); where = r.where; return r.wav; });
         return pack(buf, t, { version: st.version || 0, kind: "lite", where: where || "cache" });
@@ -571,10 +584,10 @@ function create(o) {
           // 训练时定好的念法（语速、采样）：跟着模型一起发布的 voice-params.json，老版本没有就用默认
           let vp = {}; try { if (m.files.params) vp = JSON.parse(fs.readFileSync(m.files.params, "utf8")) || {}; } catch (x) {}
           const extra = {}; for (const k of ["temperature", "top_p", "top_k"]) if (typeof vp[k] === "number") extra[k] = vp[k];
-          return pack(await cached(t, (e.key && e.key !== "laolao-voice" ? e.key + "|v" : "v") + m.version, () => voice.tts({ text: t, refWav: m.files.ref, promptText: prompt, gpt: m.files.gpt, sovits: m.files.sovits, speed: typeof vp.speed === "number" ? vp.speed : 1.0, extra })), t, { version: m.version, kind: "trained" });
+          return pack(await cached(t, CLEAR.VER + "|" + (e.key && e.key !== "laolao-voice" ? e.key + "|v" : "v") + m.version, () => vtts({ text: t, refWav: m.files.ref, promptText: prompt, gpt: m.files.gpt, sovits: m.files.sovits, speed: typeof vp.speed === "number" ? vp.speed : 1.0, extra })), t, { version: m.version, kind: "trained" });
         }
         const r = real.ref();
-        return pack(await cached(t, "real|" + r.wav, () => voice.tts({ text: t, refWav: r.wav, promptText: r.text })), t, { version: 0, temp: true, kind: "real" });
+        return pack(await cached(t, CLEAR.VER + "|real|" + r.wav, () => vtts({ text: t, refWav: r.wav, promptText: r.text })), t, { version: 0, temp: true, kind: "real" });
       } catch (x) {
         log("声音组件说不了（" + x.message + "）：这一句先用临时声音");
         const r = await speakTemp(t); if (r) return r;
@@ -721,7 +734,7 @@ function create(o) {
   }
 
   async function state() {
-    const { xz } = S(); await xz.ready(); await sysCheck();
+    const { xz } = S(); await xz.ready(); await soon(sysCheck(), o.sysWaitMs || 400);
     const me = xz.who(), actor = xz.campus.identities()[me.role], lp = xz.lastPpt();
     return { who: me, product: xz.product(), busy: xz.busy(), voice: voiceInfo(), prep: await prepStatus(), call: callInfo(), llm: { ok: !!(o.llm && o.llm.ok()), running: !!(o.llm && o.llm.running && o.llm.running()) },
       cloud: cloud.info(), team: xz.teamMode(), folder: S().folder.info(), task: o.busy ? o.busy() : null, ppt: lp ? { name: path.basename(lp.file), title: lp.title, pages: lp.pages, rev: lp.rev } : null, exam: xz.lastExam(),

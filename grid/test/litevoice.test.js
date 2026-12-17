@@ -16,7 +16,7 @@ const fs = require("fs");
 class GenerationConfig { constructor(o) { Object.assign(this, o); } }
 class OfflineTts { constructor(c) { if (!c.model.matcha) throw new Error("不是 matcha"); for (const k of ["acousticModel","vocoder","lexicon","tokens"]) if (!fs.existsSync(c.model.matcha[k])) throw new Error("没有 " + k);
     fs.appendFileSync(${JSON.stringify(logf)}, "load " + c.model.numThreads + " " + (c.ruleFsts || "").split(",").length + "\\n"); this.sampleRate = 22050; }
-  generate({ text, generationConfig, enableExternalBuffer }) { const until = Date.now() + (+process.env.LITE_SLOW || 0); while (Date.now() < until) {} if (text === "崩") process.exit(3);
+  generate({ text, generationConfig, enableExternalBuffer }) { const until = Date.now() + (+process.env.LITE_SLOW || 0); while (Date.now() < until) {} if (text.startsWith("崩")) process.exit(3);
     fs.appendFileSync(${JSON.stringify(logf)}, "say " + text + "\\n"); return { samples: new Float32Array([...text].length * 2205), sampleRate: 22050 }; } }
 function writeWave(f, { samples, sampleRate }) { const n = samples.length, b = Buffer.alloc(44 + n * 2); b.write("RIFF", 0); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(sampleRate, 24); b.writeUInt32LE(sampleRate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40); fs.writeFileSync(f, b); }
 module.exports = { OfflineTts, GenerationConfig, writeWave };`);
@@ -50,7 +50,7 @@ module.exports = { OfflineTts, GenerationConfig, writeWave };`);
 
   // 2. 本机太慢（念 1 秒话算 1 秒以上）→ 下一句起请调度中心念
   const slow = LITE.create({ model: () => M, sherpa: fake, node: process.execPath, remote, env: { LITE_SLOW: "900" } });
-  await slow.tts("一二三四五"); await slow.tts("六七八九十");
+  await slow.tts("刚加载完的第一句"); await slow.tts("一二三四五"); assert.equal(slow.state().mode, "local", "刚加载完的第一句慢不算数"); await slow.tts("六七八九十");
   assert.equal(slow.state().mode, "server"); assert.match(slow.state().why, /念得慢/);
   const before = remoteCalls;
   r = await slow.tts("第三句");
@@ -68,6 +68,15 @@ module.exports = { OfflineTts, GenerationConfig, writeWave };`);
   assert.equal(r.where, "server"); assert.match(lite.state().why, /本机念不了/);
   lite.stop();
   ok("本机念不了：这一句请调度中心念，不报错");
+
+  // 把话说清楚：英文、符号换成念得出来的字（小模型只学过汉字，英文会念成怪音）；发闷的声音补清楚、音量拉平；已经清楚的不再动
+  { const C = require("../app/sayclear"), say = (x) => C.readable(require("../app/show").speakNums(x));
+    assert.equal(say("打开 PPT 第3页，用 AI 做一张图。"), "打开批批踢第三页，用诶艾做一张图。"); assert.equal(say("复杂度是 O(n)，用 C++ 写"), "复杂度是欧恩，用西加加写。"); assert.equal(say("占比 35.6%；3-5 天"), "占比百分之三十五点六，三到五天。");
+    for (const x of ["Photosynthesis", "myPPT", "x>=3", "😀好的", "第 2 版（AI）"]) assert.match(say(x), /^[\u4e00-\u9fff，。？！]+$/, x); assert.equal(say("😀"), "");
+    const n = 22050 * 2, dull = new Float32Array(n); let a = 0, a2 = 0, s = 1; for (let i = 0; i < n; i++) { s = (s * 16807) % 2147483647; a += 0.12 * ((s / 2147483647 - 0.5) - a); a2 += 0.2 * (a - a2); dull[i] = a2 * (Math.sin(i / 2500) > -0.3 ? 1 : 0.02); }
+    const raw = W.writeWav(dull, 22050), one = C.clarify(raw), two = C.clarify(one), m0 = C.measure(raw), m1 = C.measure(one), m2 = C.measure(two);
+    assert.ok(m1[1] > m0[1] + 1.5 && m1[2] > m0[2] + 3, "发闷的补上来：" + m0 + " → " + m1); assert.ok(Math.abs(m2[1] - m1[1]) < 2.5, "处理两遍不会越来越尖"); assert.equal(one.length, raw.length); assert.equal(C.cer("同学们好", "同学好"), 0.25);
+    const quiet = W.writeWav(new Float32Array(22050), 22050); assert.equal(C.clarify(quiet), quiet, "没声音的不放大噪声"); ok("把话说清楚：英文和符号念得出来；发闷的声音补清楚"); }
 
   // 4. 只在本机念（调度中心自己用）：本机念不了就报错
   const only = LITE.create({ model: () => M, sherpa: fake, node: process.execPath });
@@ -103,10 +112,10 @@ module.exports = { OfflineTts, GenerationConfig, writeWave };`);
   app.core.db.prepare("insert into models(name,version,files,metrics,state,run_id,created,note) values(?,?,?,?,?,?,?,?)").run("speaker-zhao-lite", 1, JSON.stringify(keys), "{}", "released", 0, Date.now(), "测试");
   res = await say("同学们好");
   assert.equal(res.status, 200, await res.clone().text()); assert.equal(res.headers.get("content-type"), "audio/wav"); assert.equal(res.headers.get("x-lite-version"), "1");
-  const b1 = Buffer.from(await res.arrayBuffer()); assert.ok(Math.abs(secsOf(b1) - 0.4) < 0.01);
-  const n1 = fs.readFileSync(logf, "utf8").match(/^say 同学们好$/gm).length;
+  const b1 = Buffer.from(await res.arrayBuffer()); assert.ok(Math.abs(secsOf(b1) - 0.5) < 0.01);
+  const n1 = fs.readFileSync(logf, "utf8").match(/^say 同学们好。$/gm).length;
   res = await say("同学们好"); assert.equal(res.status, 200);
-  assert.equal(fs.readFileSync(logf, "utf8").match(/^say 同学们好$/gm).length, n1, "念过的句子不重念");
+  assert.equal(fs.readFileSync(logf, "utf8").match(/^say 同学们好。$/gm).length, n1, "念过的句子不重念");
   assert.equal((await say("字".repeat(301))).status, 400);
   assert.match((await (await say("你好", "laolao-voice")).json()).error, /还没发布/, "捞捞没有轻量版");
   assert.equal((await say("你好", "../x")).status, 400);

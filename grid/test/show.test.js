@@ -128,7 +128,14 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
   const sp = await show.speak("**先设**未知数 $x$。");
   assert.ok(sp.wav.length > 1000 && Buffer.from(sp.wav, "base64").slice(0, 4).toString() === "RIFF" && sp.ms > 0 && sp.levels.length > 5 && sp.version === 1);
   assert.equal(sp.text, "先设未知数 （公式）。");
-  { const full = await show.speakFor("先设未知数。再列方程。", "laolao-voice"); assert.equal(full.who, "捞捞的声音 · 完整版"); assert.equal(full.kind, "trained"); assert.equal(full.note, ""); }   // 装了声音组件：讲课视频用完整版
+  { const full = await show.speakFor("先设未知数。再列方程。", "laolao-voice"); assert.equal(full.who, "捞捞的声音 · 完整版"); assert.equal(full.kind, "trained"); assert.equal(full.note, ""); assert.ok(require("../../pptassist/core/media").readWav(Buffer.from(full.wav, "base64")).samples.length > 1000); }   // 装了声音组件：讲课视频用完整版
+  // 讲课视频：念完自己听一遍，念得含糊（和原文差得多）就重念，听清楚了才用
+  { const heard = ["先射喂", "先设未知数再列方程"]; let n = 0;
+    const s2 = Show.create({ dir: () => path.join(tmp, "work", "show-qc"), server: () => base, llm, send() {}, busy: () => null, used: () => false, sysTtsFactory, gsvDir: () => gsv,
+      voiceOpt: { cmd: process.execPath, args: (p) => [path.join(__dirname, "..", "..", "pptassist", "test", "fake-gsv.js"), String(p)], waitMs: 15000 },
+      hearFactory: () => ({ ready: () => true, hear: async () => heard[Math.min(n++, 1)], stop() {}, warm: async () => true, progress: () => null }) });
+    await s2.fuse("自检"); for (let i = 0; i < 80 && !s2.voiceInfo().model; i++) await sleep(100);
+    const r = await s2.speakFor("先设未知数，再列方程。", "laolao-voice"); assert.equal(r.kind, "trained"); assert.equal(n, 2, "第一遍没听清，重念了一遍"); s2.shutdown(); }
   assert.equal((await show.state()).voice.gsv, true); assert.match((await show.state()).voice.label, /捞捞的声音（第 1 版）/);
   assert.equal(show.setSpeak(false).on, false); assert.equal(await show.speak("你好"), null); show.setSpeak(true);
   ok("开口说话：用最新发布的捞捞声音，一句一段，带口型响度；去掉公式和 markdown；能关");

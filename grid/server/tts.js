@@ -83,7 +83,7 @@ function create(o) {
     if (!sherpa) throw err(503, "调度中心还没装念句子的组件（sherpa-onnx-node）");
     const m = await model(name);
     if (!m) throw err(503, "这位演说人的轻量版还没发布");
-    const cf = path.join(dir, "cache", crypto.createHash("sha1").update(name + "|" + m.version + "|" + t).digest("hex").slice(0, 24) + ".wav");
+    const cf = path.join(dir, "cache", crypto.createHash("sha1").update(name + "|" + m.version + "|" + require("../app/sayclear").VER + "|" + t).digest("hex").slice(0, 24) + ".wav");
     if (fs.existsSync(cf)) { const now = new Date(); try { fs.utimesSync(cf, now, now); } catch (e) {} return { wav: fs.readFileSync(cf), version: m.version, cached: true }; }
     if (queued >= maxQueue) throw err(503, "调度中心正忙，等一会儿");
     queued++;
