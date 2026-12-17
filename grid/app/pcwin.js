@@ -2235,6 +2235,28 @@ function create(o = {}) {
   const openExternal = o.openExternal || ((u) => require("electron").shell.openExternal(u));
   const openPath = o.openPath || ((f) => require("electron").shell.openPath(f));
 
+  // 截一张真的（老办法，慢一点，但一定是现在的画面）
+  let lastTap = null, tapBad = false;
+  const shotReal = o.shotReal || ((opt = {}) => aside(async () => {
+    const { desktopCapturer, screen } = require("electron");
+    const d = screen.getPrimaryDisplay(), FW = Math.round(d.size.width * d.scaleFactor), W = opt.maxW ? Math.min(FW, Math.round(opt.maxW)) : FW, H = Math.round((W * d.size.height) / d.size.width);
+    const srcs = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: W, height: H } });
+    const src = srcs.find((x) => x.display_id === String(d.id)) || srcs[0];
+    if (!src || src.thumbnail.isEmpty()) throw new Error("截不到屏幕");
+    const sz = src.thumbnail.getSize(); lastSize = sz;
+    return { w: sz.width, h: sz.height, data: src.thumbnail.toBitmap() };
+  }));
+  // 两张图（BGRA，大小可以不一样）差多少：按比例取 32×18 个点的亮度，平均差（0～255）
+  function tapDiff(a, b) {
+    if (!a || !b || !a.w || !b.w) return 0;
+    let sum = 0, n = 0;
+    for (let gy = 0; gy < 18; gy++) for (let gx = 0; gx < 32; gx++) {
+      const px = (im) => { const x = Math.min(im.w - 1, Math.floor(((gx + 0.5) / 32) * im.w)), y = Math.min(im.h - 1, Math.floor(((gy + 0.5) / 18) * im.h)), i = (y * im.w + x) * 4; return (im.data[i] + im.data[i + 1] + im.data[i + 2]) / 3; };
+      sum += Math.abs(px(a) - px(b)); n++;
+    }
+    return sum / n;
+  }
+
   return {
     available: () => isWin,
     windows: async (o) => { const r = await req("windows", o && o.all ? { all: 1 } : undefined); return (Array.isArray(r) ? r : r ? [r] : []); },
@@ -2253,16 +2275,11 @@ function create(o = {}) {
     // 截主屏幕：maxW 给了就只要这么宽（直驱看屏幕 / 比两眼变没变用小图，省电脑，屏幕不卡）
     grab: async (opt = {}) => {
       // 先走录屏流（显卡出力、不卡）；录屏开不起来才用老办法截一张
-      if (o.tap) { try { const f = await o.tap.frame(opt); if (f && f.w) { lastSize = { width: f.w, height: f.h }; return f; } } catch (e) { log("录屏没拿到画面，改用截屏：" + e.message); } }
-      return aside(async () => {
-      const { desktopCapturer, screen } = require("electron");
-      const d = screen.getPrimaryDisplay(), FW = Math.round(d.size.width * d.scaleFactor), W = opt.maxW ? Math.min(FW, Math.round(opt.maxW)) : FW, H = Math.round((W * d.size.height) / d.size.width);
-      const srcs = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: W, height: H } });
-      const src = srcs.find((x) => x.display_id === String(d.id)) || srcs[0];
-      if (!src || src.thumbnail.isEmpty()) throw new Error("截不到屏幕");
-      const sz = src.thumbnail.getSize(); lastSize = sz;
-      return { w: sz.width, h: sz.height, data: src.thumbnail.toBitmap() };
-    }); },
+      if (o.tap && !tapBad && !opt.fresh) { try { const f = await o.tap.frame(opt); if (f && f.w) { lastSize = { width: f.w, height: f.h }; lastTap = f; return f; } } catch (e) { log("录屏没拿到画面，改用截屏：" + e.message); } }
+      const real = await shotReal(opt);
+      if (opt.fresh && lastTap && !tapBad && tapDiff(lastTap, real) > 12) { tapBad = true; log("录屏流卡在旧画面上了，这次改成每次截屏"); try { o.tap.stop && o.tap.stop(); } catch (e) {} }
+      return real;
+    },
     aspect: () => (lastSize ? lastSize.width / lastSize.height : 16 / 9),
     winRect: async (id = 0) => req("winrect", { hwnd: Number(id) || 0 }),
     // ---------- 慧眼 ----------

@@ -307,7 +307,9 @@ function create(o = {}) {
   const sc = (im, w, h) => { if (o.scale) { try { const r = o.scale(im, w, h); if (r && r.w === w && r.h === h && r.data && r.data.length >= w * h * 4) return r; } catch (e) {} } return R.scale(im, w, h); };
   const STOP = Symbol("stop");
   // 截屏省着用：给模型看的一张 1366 宽；比「变没变」只要 480 宽的小图（以前每一步截十几张整屏，电脑会卡）
-  const grabBig = () => o.grab({ maxW: 1366 }), grabSmall = () => o.grab({ maxW: 480 });
+  // fresh：连着两下「画面没变」时，这一次别用录屏流、老老实实截一张（有的电脑录屏流会卡在旧画面上，模型就一直以为没打开）
+  let wantFresh = false;
+  const grabBig = () => { const f = wantFresh; wantFresh = false; return o.grab({ maxW: 1366, ...(f ? { fresh: true } : {}) }); }, grabSmall = (f) => o.grab({ maxW: 480, ...(f ? { fresh: true } : {}) });
   // 捞小智自己的窗口（灵动条、讲解板）：截图上抹掉，免得模型把它当成界面上的东西；点到那里也不点
   const masks = () => { try { return (o.masks && o.masks()) || []; } catch (e) { return []; } };
   function unmask(im, rs) {
@@ -706,7 +708,8 @@ function create(o = {}) {
         else if (a.act === "wait") rec.push({ act: "wait", s: a.s || 1 });
         else if (a.act === "open") rec.push({ do: "open_app", app: a.app });
         else recBad = true;
-        const after = lastThumb || thumbOf(R, (await grabSmall().catch(() => null)) || s.im), changed = diff(s.thumb, after) >= 0.004;
+        let after = lastThumb || thumbOf(R, (await grabSmall().catch(() => null)) || s.im), changed = diff(s.thumb, after) >= 0.004;
+        if (!changed && stuck >= 1) { const im = await grabSmall(true).catch(() => null); if (im) { after = thumbOf(R, im); changed = diff(s.thumb, after) >= 0.004; } wantFresh = true; }
         same = sig === lastSig && !changed ? same + 1 : 0; lastSig = sig; stuck = changed ? 0 : stuck + 1;
         hist.push(`${a.think ? "（想：" + clip(a.think, 30) + "）" : ""}${said}${changed ? "，屏幕变了" : "，屏幕没变化"}${same >= 2 || spot >= 2 ? "（同一个地方点了好几次都没用，换个办法：比如按 win 键搜、用快捷键、换一个按钮）" : ""}`);
         if (same >= 4) return { ok: false, say: "试了好几次都没反应，我先停下了", steps: i, model: used };

@@ -34,7 +34,7 @@ async function start() {
   })();
   try { return await starting; } catch (x) { stop(); throw x; } finally { starting = null; }
 }
-function stop() { clearTimeout(idleT); idleT = null; size = null; if (win && !win.isDestroyed()) win.destroy(); win = null; for (const [, w] of waits) { clearTimeout(w.t); w.res(null); } waits.clear(); }
+function stop() { try { win && !win.isDestroyed() && win.webContents.executeJavaScript("window.tapStop()").catch(() => {}); } catch (e) {} clearTimeout(idleT); idleT = null; size = null; if (win && !win.isDestroyed()) win.destroy(); win = null; for (const [, w] of waits) { clearTimeout(w.t); w.res(null); } waits.clear(); }
 function touch() { clearTimeout(idleT); idleT = setTimeout(stop, 90000); if (idleT.unref) idleT.unref(); }
 async function ask(maxW, q) {
   await start(); touch();
@@ -43,7 +43,7 @@ async function ask(maxW, q) {
   if (!r) throw new Error("录屏没给画面");
   return r;
 }
-async function frame(o = {}) { const r = await ask(o.maxW, 0); return { w: r.w, h: r.h, data: Buffer.from(r.data.buffer || r.data, r.data.byteOffset || 0, r.data.byteLength || r.data.length) }; }
+async function frame(o = {}) { const r = await ask(o.maxW, 0); return { w: r.w, h: r.h, tap: true, data: Buffer.from(r.data.buffer || r.data, r.data.byteOffset || 0, r.data.byteLength || r.data.length) }; }
 async function jpeg(o = {}) { const r = await ask(o.maxW || 1280, o.q || 0.7); return Buffer.from(r.jpeg.buffer || r.jpeg, r.jpeg.byteOffset || 0, r.jpeg.byteLength || r.jpeg.length).toString("base64"); }
 
 module.exports = { frame, jpeg, start, stop, get on() { return !!(win && size); } };
