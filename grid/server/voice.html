@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><title>朗读 · 捞小智</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f4;--card:#fff;--ink:#1d2a26;--mut:#5f6f69;--line:#d9dfda;--pri:#0f6b57;--on:#fff;--hi:#d9efe6;--bad:#a5362a}
+@media(prefers-color-scheme:dark){:root{--bg:#121816;--card:#1b2320;--ink:#e8eeeb;--mut:#9fb0a9;--line:#2f3b36;--pri:#4fc3a1;--on:#08241c;--hi:#20463a;--bad:#ff9d8f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.7 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:680px;margin:0 auto;padding:20px 16px calc(120px + env(safe-area-inset-bottom))}h1{font-size:22px;margin:0 0 14px}
+label{display:block;font-size:15px;color:var(--mut);margin:14px 0 6px}textarea,select,input{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 12px}textarea{min-height:210px;resize:vertical}
+:focus-visible{outline:3px solid var(--pri);outline-offset:2px}#say{margin-top:18px;white-space:pre-wrap}#say span{border-radius:5px;padding:2px 1px;cursor:pointer}#say span.on{background:var(--hi)}
+#msg{min-height:1.7em;margin:12px 0 0;color:var(--mut);font-size:15px}#msg.bad{color:var(--bad)}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}.bar div{max-width:680px;margin:0 auto;display:flex;gap:10px}
+button{font:inherit;font-weight:600;min-height:48px;border-radius:10px;border:1px solid var(--line);background:transparent;color:inherit;padding:0 18px}#go{flex:1;background:var(--pri);border-color:var(--pri);color:var(--on)}button:disabled{opacity:.5}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>朗读</h1>
+<div id="lock" hidden><label for="code">朗读口令</label><input id="code" type="password" autocomplete="off"></div>
+<label for="who">声音</label><select id="who"></select>
+<label for="text" id="tl">要念的内容</label><textarea id="text" maxlength="6000" placeholder="把课文、讲稿粘贴到这里"></textarea>
+<div id="say" hidden></div><p id="msg" role="status"></p><p style="color:var(--mut);font-size:14px;margin:6px 0 0">声音由 AI 合成，不是本人现场录音。</p>
+</main><div class="bar"><div><button id="go">开始朗读</button><button id="stop" hidden>停止</button></div></div>
+<script>
+"use strict";
+const $=(x)=>document.getElementById(x),A=new Audio();let parts=[],i=0,run=0,state="idle",urls={};
+const store={get(){try{return localStorage.getItem("lao-voice-code")||""}catch(e){return ""}},set(v){try{v?localStorage.setItem("lao-voice-code",v):localStorage.removeItem("lao-voice-code")}catch(e){}}};
+let code=store.get();const k=/[#&]k=([^&]+)/.exec(location.hash);if(k){try{code=decodeURIComponent(k[1])}catch(e){}store.set(code);history.replaceState(null,"",location.pathname)}   // 口令不留在地址栏
+const msg=(t,bad)=>{$("msg").textContent=t||"";$("msg").className=bad?"bad":""};
+const lock=()=>{$("lock").hidden=!!code;if(!code)$("code").focus()};
+async function voices(){try{const r=await(await fetch("voices")).json();$("who").innerHTML="";for(const v of r.voices){const o=document.createElement("option");o.value=v.key;o.textContent=v.label;$("who").append(o)}
+ if(!r.voices.length){msg("服务器上还没有能念的声音，等声音发布后再来。",1);$("go").disabled=true}else if(!r.on){msg("服务器上的朗读还没开通。",1);$("go").disabled=true}}catch(e){msg("连不上服务器，检查网络后刷新。",1)}}
+function paint(){$("go").textContent=state==="play"?"暂停":state==="pause"?"继续":state==="load"?"正在准备…":"开始朗读";$("go").disabled=state==="load";$("stop").hidden=state==="idle";$("say").hidden=state==="idle";$("text").hidden=$("tl").hidden=state!=="idle";
+ [...$("say").children].forEach((s,n)=>{s.className=n===i&&state!=="idle"?"on":""})}
+function stop(m,bad){run++;A.pause();for(const n in urls)urls[n].then((u)=>URL.revokeObjectURL(u),()=>{});urls={};parts=[];state="idle";paint();msg(m,bad)}
+function get(n){if(!parts[n])return null;return urls[n]=urls[n]||fetch(parts[n].url).then(async(r)=>{if(!r.ok){let e={};try{e=await r.json()}catch(x){}throw new Error(e.error||"声音没拿到")}return URL.createObjectURL(await r.blob())})}
+async function play(n){const me=++run;i=n;if(state!=="play")state="load";paint();const s=$("say").children[n];if(s)s.scrollIntoView({block:"center",behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"});
+ try{const u=await get(n);if(me!==run)return;A.src=u;await A.play();if(me!==run)return;state="play";msg(`第 ${n+1} 段，共 ${parts.length} 段`);paint();const nx=get(n+1);if(nx)nx.catch(()=>{delete urls[n+1]})}
+ catch(e){if(me!==run)return;delete urls[n];if(e.name==="NotAllowedError"){state="pause";msg("点「继续」开始播放");paint()}else{state="pause";paint();msg((e.message||"没放出来")+"。点「继续」再试一次。",1)}}}
+A.onended=()=>{if(state!=="play")return;if(i+1<parts.length)play(i+1);else stop("念完了")};
+const SIL="data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==";
+$("go").onclick=async()=>{if(state==="play"){run++;A.pause();state="pause";return paint()}
+ if(state==="pause"){if(A.src&&urls[i]&&A.currentTime>0&&!A.ended){try{await A.play();state="play";msg(`第 ${i+1} 段，共 ${parts.length} 段`);return paint()}catch(e){}}return play(i)}
+ const text=$("text").value.trim();if(!text)return msg("先粘贴要念的内容",1);if(!code)code=$("code").value.trim();if(!code){lock();return msg("先填朗读口令",1)}
+ try{A.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(SIL.split(",")[1]),(c)=>c.charCodeAt(0))],{type:"audio/wav"}));A.play().catch(()=>{})}catch(e){}   // 手机要在点的那一下先放一次，后面才能自动接着放
+ const me=++run;state="load";paint();msg("正在准备声音…");
+ try{const r=await fetch("read",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+encodeURIComponent(code)},body:JSON.stringify({text,voice:$("who").value})}),j=await r.json();if(me!==run)return;
+  if(!r.ok){if(r.status===401){code="";store.set("");$("code").value="";lock()}throw new Error(j.error||"没念成")}
+  store.set(code);$("lock").hidden=true;parts=j.parts;$("say").innerHTML="";parts.forEach((p,n)=>{const s=document.createElement("span");s.textContent=p.text;s.onclick=()=>play(n);$("say").append(s," ")});play(0)}
+ catch(e){if(me===run)stop(e.message||"连不上服务器",1)}};
+$("stop").onclick=()=>stop("");lock();voices();paint();
+</script></body></html>

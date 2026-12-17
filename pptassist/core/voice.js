@@ -46,7 +46,13 @@ function create({ log = () => {}, onState = () => {} } = {}) {
   let proc = null, port = 0, state = "off", lastErr = "", tail = [], cfg = null;
   const set = (s, e) => { state = s; if (e !== undefined) lastErr = e; onState({ state, error: lastErr, port }); };
   let lastStart = null;
-  async function start(dir, opt = {}) {
+  // 正在开着的时候又叫一次：等同一次，不能关掉重来（不然越急越开不起来）
+  let starting = null, startDir = null;
+  function start(dir, opt = {}) {
+    if (starting && startDir === dir) return starting;
+    startDir = dir; const p = start1(dir, opt); starting = p; const done = () => { if (starting === p) starting = null; }; p.then(done, done); return p;
+  }
+  async function start1(dir, opt = {}) {
     lastStart = [dir, opt];
     if (proc && cfg && cfg.dir === dir && state === "ready") return { state, port };
     stop();

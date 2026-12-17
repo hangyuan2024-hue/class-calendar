@@ -1,0 +1,34 @@
+// 服务器朗读：口令、分段、逐段取声音、Range、对口型数据、过期、没发布 / 没开通时说清楚原因
+"use strict";
+const assert = require("assert"), RA = require("../server/readaloud"), http = require("http"), W = require("../../pptassist/core/media");
+const ok = (m) => console.log("✓ " + m);
+(async () => {
+  const p = RA.split("同学们好。今天我们学习第三章，先看第一个问题。这个问题可以从三个方面来理解！你想先听哪一个？\n\n第二段。" + "很长的一句，".repeat(40));
+  assert.ok(p[0].length <= 30 && p.every((x) => x.length <= 80), JSON.stringify(p.map((x) => x.length)));
+  assert.equal(p.join("").replace(/\s/g, ""), ("同学们好。今天我们学习第三章，先看第一个问题。这个问题可以从三个方面来理解！你想先听哪一个？第二段。" + "很长的一句，".repeat(40)), "一个字都不能少");
+  assert.deepEqual(RA.split("……\n！！"), []); ok("分段：第一段短、每段不太长、不丢字");
+  let vs = [{ key: "speaker-zhao", label: "赵老师", version: 1 }], made = [], t = 1e12; const env = { GRID_VOICE_CODE: "abc234" };
+  const sm = new Float32Array(22050).map((_, i) => Math.sin(i / 10) * 0.3), wav = W.writeWav(sm, 22050);
+  const ra = RA.create({ env, clock: () => t, ffmpeg: null, perHour: 5, tts: { voices: () => vs, make: async (x, v) => { made.push([x, v]); if (/坏/.test(x)) throw new Error("引擎坏了"); return { wav }; } } });
+  const json = (res, c, o) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
+  const body = (req) => new Promise((r) => { let s = ""; req.on("data", (d) => (s += d)).on("end", () => r(JSON.parse(s))); });
+  const srv = http.createServer(async (q, r) => { if (!(await ra.handle(q, r, new URL(q.url, "http://x"), { ip: q.headers["x-ip"] || "1", json, body }))) { r.statusCode = 418; r.end(); } });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r)); const B = "http://127.0.0.1:" + srv.address().port;
+  const read = (b, code = "abc234", ip = "1") => fetch(B + "/dl/voice/read", { method: "POST", headers: { authorization: "Bearer " + code, "x-ip": ip }, body: JSON.stringify(b) });
+  assert.equal((await fetch(B + "/dl/ai/x")).status, 418, "别的下载地址不拦");
+  const pg = await fetch(B + "/dl/voice/"); assert.equal(pg.status, 200); assert.match(pg.headers.get("content-security-policy"), /default-src 'none'/); assert.match(await pg.text(), /AI 合成/);
+  assert.deepEqual(await (await fetch(B + "/dl/voice/voices")).json(), { on: true, voices: vs }); ok("网页、声音列表");
+  let r = await read({ text: "一共有 35 个人。" + "第二段的内容比较长一些，用来看看是不是提前念好。".repeat(2), voice: "speaker-zhao" }); assert.equal(r.status, 200); const j = await r.json(); assert.equal(j.label, "赵老师"); assert.equal(j.ai, true);
+  r = await fetch(B + j.parts[0].url); assert.equal(r.status, 200); assert.equal(r.headers.get("content-type"), "audio/wav"); assert.equal((await r.arrayBuffer()).byteLength, wav.length);
+  assert.match(made[0][0], /三十五/, "数字先换成汉字"); await new Promise((x) => setTimeout(x, 30)); assert.equal(made.length, 2, "第二段提前念好，同一段不重念");
+  r = await fetch(B + j.parts[0].url, { headers: { range: "bytes=0-1" } }); assert.equal(r.status, 206); assert.equal(r.headers.get("content-range"), `bytes 0-1/${wav.length}`);
+  r = await (await fetch(B + j.parts[0].info)).json(); assert.equal(r.ms, 1000); assert.equal(r.levels.length, 25); ok("逐段取：能分段要（iPhone）、提前念下一段、带口型");
+  assert.equal((await fetch(B + j.parts[0].url.replace(/a\/.{22}/, "a/" + "x".repeat(22)))).status, 404);
+  t += 3 * 3600e3; assert.equal((await fetch(B + j.parts[0].url)).status, 404, "过期了"); ok("地址猜不到、会过期");
+  assert.equal((await read({ text: "坏", voice: "speaker-no" })).status, 404); assert.equal((await read({ text: "字".repeat(6001) })).status, 413); assert.equal((await read({ text: "" })).status, 400);
+  for (let i = 0; i < 5; i++) await read({ text: "你好" }, "abc234", "7"); assert.equal((await read({ text: "你好" }, "abc234", "7")).status, 429);
+  for (let i = 0; i < 10; i++) assert.equal((await read({ text: "你好" }, "wrong", "9")).status, 401); assert.equal((await read({ text: "你好" }, "abc234", "9")).status, 429, "猜口令的挡住"); assert.equal((await read({ text: "你好" }, "abc234", "8")).status, 200); ok("口令、次数限制");
+  vs = []; r = await read({ text: "你好" }); assert.equal(r.status, 503); assert.match((await r.json()).error, /还没训练好、发布/);
+  delete env.GRID_VOICE_CODE; r = await read({ text: "你好" }, ""); assert.equal(r.status, 503); assert.match((await r.json()).error, /还没开通/); ok("没发布、没开通：说清楚原因，不开放");
+  srv.close(); console.log("服务器朗读：全部通过"); setTimeout(() => process.exit(0), 10);
+})().catch((e) => { console.error(e); process.exit(1); });

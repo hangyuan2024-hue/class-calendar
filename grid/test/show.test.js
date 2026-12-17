@@ -135,6 +135,8 @@ const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
       voiceOpt: { cmd: process.execPath, args: (p) => [path.join(__dirname, "..", "..", "pptassist", "test", "fake-gsv.js"), String(p)], waitMs: 15000 },
       hearFactory: () => ({ ready: () => true, hear: async () => heard[Math.min(n++, 1)], stop() {}, warm: async () => true, progress: () => null }) });
     await s2.fuse("自检"); for (let i = 0; i < 80 && !s2.voiceInfo().model; i++) await sleep(100);
+    // 一打开对话页就把完整版开好（不等第一句话）：第一句马上能念
+    assert.notEqual(s2.voiceInfo().engine, "ready"); s2.setActive(true); for (let i = 0; i < 100 && s2.voiceInfo().engine !== "ready"; i++) await sleep(100); assert.equal(s2.voiceInfo().engine, "ready", "完整版提前开好");
     const r = await s2.speakFor("先设未知数，再列方程。", "laolao-voice"); assert.equal(r.kind, "trained"); assert.equal(n, 2, "第一遍没听清，重念了一遍"); s2.shutdown(); }
   assert.equal((await show.state()).voice.gsv, true); assert.match((await show.state()).voice.label, /捞捞的声音（第 1 版）/);
   assert.equal(show.setSpeak(false).on, false); assert.equal(await show.speak("你好"), null); show.setSpeak(true);

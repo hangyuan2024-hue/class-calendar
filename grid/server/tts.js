@@ -71,12 +71,18 @@ function create(o) {
     } catch (e) {}
   }
   // → { wav: Buffer, version } ；出错抛 { status, message }
+  // 现在能念哪些人（发布了轻量版、服务器装了念句子的组件）
+  function voices() { return sherpa && o.list ? o.list() : []; }
+  // 朗读用（口令、次数在 readaloud.js 里管）：不按句数限制，排队走同一条
+  const make = (text, voice) => say(text, null, voice);
+  // 开机先把模型拿下来、加载好：第一个人不用等
+  async function warm() { for (const v of voices()) { try { const n = v.key + "-lite", m = await model(n); if (m) engine(n, m).warm(); } catch (e) { log("念句子：提前加载没成：" + e.message); } } }
   async function say(text, ip, voice) {
     const t = String(text || "").replace(/\s+/g, " ").trim();
     const err = (status, message) => Object.assign(new Error(message), { status });
     if (!t) throw err(400, "没有要念的字");
     if (t.length > 300) throw err(400, "一次最多念 300 个字");
-    if (limited(ip || "?")) throw err(429, "念得太频繁了，等一会儿");
+    if (ip !== null && limited(ip || "?")) throw err(429, "念得太频繁了，等一会儿");
     const v = String(voice || "laolao-voice");
     if (!/^(laolao-voice|speaker-[\w\-]+)$/.test(v) || /-lite$/.test(v)) throw err(400, "没有这个演说人");
     const name = v + "-lite";
@@ -96,7 +102,7 @@ function create(o) {
   }
   function state() { return { sherpa: !!sherpa, queued, models: Object.fromEntries(Object.entries(lites).map(([k, x]) => [k, { version: x.version, ...x.lite.state() }])) }; }
   function stop() { for (const x of Object.values(lites)) x.lite.stop(); }
-  return { say, state, stop, model };
+  return { say, make, voices, warm, state, stop, model };
 }
 
 module.exports = { create };

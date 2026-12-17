@@ -391,7 +391,8 @@
       try { await play1(); } finally { if (gen === sp.gen) sp.q = Math.max(0, sp.q - 1); }
     });
     async function play1() {
-      const r = await job;
+      const wt = setTimeout(() => { if (gen === sp.gen && !sp.player) $("#shSub").textContent = "声音正在准备，马上开口…"; }, 1500);
+      const r = await job; clearTimeout(wt); if (gen === sp.gen && /^声音正在准备/.test($("#shSub").textContent)) $("#shSub").textContent = "";
       if (gen !== sp.gen || !r) return;
       if (r.skip) { if (!sp.told) { sp.told = true; toast(r.skip); } return; }
       await spkReady(); if (gen !== sp.gen) return;

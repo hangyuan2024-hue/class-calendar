@@ -72,12 +72,16 @@ function create(opt = {}) {
   // 帮低配电脑念句子（捞捞声音轻量版，CPU）：见 tts.js
   const tts = TtsSrv.create({ dataDir, log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); }, ...(opt.tts || {}),
     release: (name) => { const m = /-lite$/.test(name) ? cycle.manifest().models[name] : null; return m ? { version: m.version, files: m.files } : null; },
+    list: () => { const ms = cycle.manifest().models; return Object.keys(ms).filter((n) => /^(laolao-voice|speaker-[\w-]+)-lite$/.test(n)).map((n) => { const key = n.slice(0, -5), lb = [ms[key], ms[n]].map((x) => x && x.metrics && x.metrics.label).find(Boolean); return { key, label: lb || (key === "laolao-voice" ? "捞捞" : key.replace(/^speaker-/, "")), version: ms[n].version }; }).sort((a, b) => (a.key === "laolao-voice") - (b.key === "laolao-voice")); },
     fetchKey: async (key, dest) => {
       if (store.kind !== "cos" && local.exists(key)) return fs.copyFileSync(local.file(key), dest);
       const r = await fetch(store.url("GET", key, 600), { signal: AbortSignal.timeout(600e3) });
       if (!r.ok) throw new Error("从存储拿模型文件失败 " + r.status);
       fs.writeFileSync(dest + ".part", Buffer.from(await r.arrayBuffer())); fs.renameSync(dest + ".part", dest);
     } });
+  // 在服务器上朗读（手机、任何设备都能用）：见 readaloud.js
+  const readAloud = require("./readaloud").create({ env, tts, log: (m) => console.log(m), ...(opt.readAloud || {}) });
+  if (!opt.noTick && env.GRID_VOICE_CODE) setTimeout(() => tts.warm().catch(() => {}), 5000).unref();
   // 捞捞内置 DeepSeek：密钥在服务器的环境变量里，加入了的电脑经这里转发（见 llmproxy.js）
   const llm = LlmProxy.create({ env, dataDir, ...(opt.llm || {}), log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); } });
   const pubManifest = () => { const m = cycle.manifest(); for (const v of Object.values(m.models)) v.files = v.files.map((f) => ({ ...f, url: `${publicBase}/pub/${f.key}` })); return m; };
@@ -434,6 +438,7 @@ function create(opt = {}) {
           return res.end(r.wav);
         } catch (e) { return json(res, e.status || 500, { error: e.message || String(e) }); }
       }
+      if (await readAloud.handle(req, res, u, { ip: Gate.clientIp(req), json, body })) return;
       if (u.pathname.startsWith("/dl/")) { let key; try { key = decodeURIComponent(u.pathname.slice(4)); } catch (e) { key = ""; } return await gate.handle(req, res, key, Gate.clientIp(req)); }
       if (req.method === "PUT" && u.pathname === "/api/admin/upload") return upload(req, res, u);
       if (u.pathname === "/pub/models/manifest.json") return json(res, 200, pubManifest());
