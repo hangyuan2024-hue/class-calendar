@@ -46,4 +46,7 @@ fs.cpSync(path.join(R, "..", "learn", "mindmap", "vendor", "katex"), path.join(R
   fs.copyFileSync(path.join(src, "js", "pdf-polyfill.js"), path.join(out, "pdf-polyfill.js"));
   fs.writeFileSync(path.join(out, "build", "pdf.worker.lg.mjs"), 'import "../pdf-polyfill.js";\nimport "./pdf.worker.mjs";\n');
 }
+// 体育教练：和网页版（仓库 sport/）同一份，连识别模型一起拷进来，不用联网
+fs.rmSync(path.join(R, "app", "renderer", "sport"), { recursive: true, force: true });
+fs.cpSync(path.join(R, "..", "sport"), path.join(R, "app", "renderer", "sport"), { recursive: true, filter: (f) => !/miniprogram|\.md$/.test(f) });
 console.log("成品展示的代码、three.js → app/ppt、app/renderer");

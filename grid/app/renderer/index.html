@@ -38,6 +38,7 @@
       <button class="new-chat" id="sideNew"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新对话</button>
       <a data-p="plugins"><i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><path d="M16.5 13.5v6M13.5 16.5h6"/></svg></i><span>插件</span></a>
       <a data-p="class"><i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="11" rx="1.5"/><path d="M7 19.5l2.5-4M17 19.5l-2.5-4M7.5 9.5l3 2.5 5.5-4.5"/></svg></i><span>上课</span></a>
+      <a data-p="sport"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="14.5" cy="5" r="2"/><path d="M4.5 10.5l4-2.5 4 1.5-2.5 5 3.5 2.5v4M12.5 9.5l2.5 3h3.5M9.5 14.5L7 18H3.5"/></svg></i><span>体育教练</span></a>
       <a data-p="tasks"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4.2l2.8 1.8M9 3.5h6"/></svg></i><span>定时任务</span><em id="navTaskDot" hidden></em></a>
       <div class="nav-sec">最近的对话</div>
       <div class="chat-list" id="chatList"></div>
@@ -338,6 +339,7 @@
       <div class="cl-grid" id="clGrid">
         <button class="glass cl-tile" data-go="lecvid"><b>讲课视频</b><span class="muted small">给 PPT 每页配上老师形象开讲，放映时自动讲、点问题按钮回答</span></button>
         <button class="glass cl-tile" data-go="mindmap"><b>思维导图</b><span class="muted small">老师讲着，捞小智跟着把逻辑结构画成思维导图；学生手机上、投影上都能看</span></button>
+        <button class="glass cl-tile" data-go="sport"><b>体育教练</b><span class="muted small">对着摄像头做动作，实时数个数、当场纠正；体育课、课间操、居家锻炼都能用</span></button>
       </div>
     </section>
     <!-- 捞捞思维导图（捞小智自己写的，不嵌网页）：左边导图库，右边编辑器（renderer/mm-core.js、mm-page.js）；导图存在这台电脑上（app/mmstore.js），和网站、课程表电脑版互通 -->
@@ -657,8 +659,11 @@
     </section>
 
     <!-- 录表情（放在一个单独的小页面里：认脸要用 wasm） -->
+    <!-- 体育教练：和网页版同一份（仓库 sport/，prepare.js 拷过来），放在 iframe 里；离开这一页就关掉摄像头（renderer/sport-page.js） -->
+    <section class="page" id="p-sport"><iframe id="sportFrame" title="体育教练" src="about:blank" allow="camera *; autoplay *; screen-wake-lock *"></iframe></section>
+
     <section class="page" id="p-record">
-      <iframe id="recFrame" src="about:blank" allow="camera; microphone"></iframe>
+      <iframe id="recFrame" src="about:blank" allow="camera *; microphone *"></iframe>
     </section>
 
     <!-- 贡献榜 -->
@@ -816,6 +821,7 @@
 <script src="lecture.js"></script>
 <script src="qr.js"></script>
 <script src="classroom.js"></script>
+<script src="sport-page.js"></script>
 <script src="mmview.js"></script>
 <script src="mm-core.js"></script>
 <script src="mm-page.js"></script>

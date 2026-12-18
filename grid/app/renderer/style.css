@@ -1538,3 +1538,8 @@ body.page-mindmap #p-mindmap.on { height: 100%; animation: none; }
 .rt-opt:has(select) { align-items: center; } .rt-opt:has(select) .rt-opt-t { flex: none; }
 .rt-sec { display: flex; align-items: baseline; gap: 10px; margin: 14px 0 6px; }
 .rt-ta { width: 100%; box-sizing: border-box; }
+
+/* 体育教练：整块给内嵌页 */
+body.page-sport main { padding: 0 !important; overflow: hidden !important; }
+body.page-sport #p-sport.on { height: 100%; animation: none; }
+#sportFrame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }

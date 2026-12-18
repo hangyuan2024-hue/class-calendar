@@ -91,7 +91,7 @@ self.addEventListener("fetch", (e) => {
   if (/\/(rest|auth|storage|functions)\/v1\//.test(url.pathname) || url.pathname.endsWith("/sw.js") || url.pathname.includes("/download/")) return;
   // 7.6.3 捞捞学习（learn/）、捞捞编程（code/）是单独的网页应用，有自己的 Service Worker 和更新方式，这里一概不管。
   // 以前这里把它们的 js / css 也按「先用缓存」存了：网站更新后，新页面配上旧脚本，思维导图、课内学习打开一片空白
-  if (/^(learn|code)\//.test(url.pathname.slice(new URL("./", self.registration.scope).pathname.length))) return;
+  if (/^(learn|code|sport)\//.test(url.pathname.slice(new URL("./", self.registration.scope).pathname.length))) return;
   // 6.10 打开网页：先从网上拿最新版（4 秒内拿到就用新的，网站更新后第一次打开就是新版）；
   //      断网、网太慢才用这台设备上存着的那份。以前是先给旧的、后台再更新，每次更新都要刷新两遍
   if (req.mode === "navigate") {

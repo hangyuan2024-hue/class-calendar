@@ -1,0 +1,5 @@
+.page{position:fixed;left:0;top:0;right:0;bottom:0;background:#0d0f11;color:#fff}.full{position:absolute;left:0;top:0;width:100%;height:100%}
+.top{position:absolute;left:24rpx;right:24rpx;top:20rpx;display:flex;align-items:center;gap:16rpx;font-size:34rpx}.top text{flex:1}.top button{margin:0}
+.cue{position:absolute;left:40rpx;right:40rpx;top:130rpx;padding:18rpx 24rpx;border-radius:24rpx;background:rgba(13,15,17,.8);font-size:52rpx;font-weight:600;text-align:center}.cue.bad{background:#e03131}
+.num{position:absolute;left:32rpx;bottom:60rpx;padding:0 32rpx;border-radius:28rpx;background:rgba(13,15,17,.72);font-size:32rpx}.big{font-size:180rpx;font-weight:700;margin-right:20rpx}
+.res{position:absolute;left:0;right:0;bottom:0;max-height:70%;overflow:auto;padding:40rpx 40rpx 80rpx;background:#fff;color:#16181b;border-radius:32rpx 32rpx 0 0;font-size:30rpx;line-height:1.6}.h{font-size:40rpx;font-weight:600}.f{margin-top:24rpx}.b{font-weight:600}

@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- 捞捞体育教练：摄像头 → 本机认出身体关键点（MediaPipe Pose，wasm）→ core.js 判断动作 → 说出来、标红。
+     画面只在内存里，不录、不存、不上传。MediaPipe 的胶水代码要 eval，只在这个页面里放开（只加载自己的脚本）。
+     捞小智里是一个 iframe；手机 App 用 WebView 打开；参数见 README.md -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>体育教练 · 捞捞</title>
+<meta name="description" content="对着摄像头做动作，实时数个数、指出不规范的地方。识别在你自己的设备上完成，画面不上传。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="pick">
+  <header><h1>体育教练</h1><p>对着摄像头练，做得不对马上告诉你。识别在这台设备上完成，画面不录、不存、不上传。</p></header>
+  <div class="cols">
+    <div id="list" role="radiogroup" aria-label="选动作"></div>
+    <section id="detail" aria-live="polite">
+      <canvas id="demo" aria-hidden="true"></canvas>
+      <h2 id="dName"></h2><p id="dWhat" class="mut"></p>
+      <ol id="dPts"></ol>
+      <p id="dHow" class="how"></p>
+      <div class="set"><span id="tLabel">目标</span><div class="step"><button id="tDown" aria-label="减少">−</button><output id="tVal"></output><button id="tUp" aria-label="增加">+</button></div></div>
+      <p id="dLast" class="mut"></p>
+      <p id="pickErr" class="err" role="alert"></p>
+      <div class="go"><button id="start" class="pri">打开摄像头，开始练</button><button id="fromFile">用视频检查动作</button><input id="file" type="file" accept="video/*" hidden></div>
+      <p class="mut tiny">疼或者头晕就马上停。有伤病、怀孕或刚做过手术，先问医生。动作建议不能代替现场老师的保护。</p>
+    </section>
+  </div>
+</main>
+
+<main id="stage" hidden>
+  <video id="vid" muted playsinline></video><canvas id="cv"></canvas>
+  <div id="load"><b id="loadT">正在准备…</b><div class="bar"><i id="loadB"></i></div></div>
+  <div class="top"><span id="sName"></span><div class="btns"><button id="voice" aria-pressed="true">声音开</button><button id="flip" hidden>换摄像头</button><button id="end">结束</button></div></div>
+  <div id="cue" role="status" aria-live="assertive"></div>
+  <canvas id="ghost" aria-hidden="true"></canvas>
+  <div id="num" hidden><b id="nBig">0</b><span id="nSub"></span></div>
+  <div id="depth" hidden aria-hidden="true"><i></i></div>
+</main>
+
+<main id="done" hidden>
+  <h1 id="rTitle"></h1><p id="rLine" class="mut"></p>
+  <div id="rDots" aria-hidden="true"></div>
+  <div id="rFix"></div>
+  <div class="go"><button id="again" class="pri">再来一组</button><button id="other">换个动作</button></div>
+</main>
+<script src="core.js"></script>
+<script src="figure.js"></script>
+<script src="vendor/pose/pose.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

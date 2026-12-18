@@ -1,0 +1,8 @@
+<view class="page">
+  <canvas type="webgl" id="cam" class="full"></canvas>
+  <canvas type="2d" id="draw" class="full"></canvas>
+  <view class="top"><text>{{name}}</text><button size="mini" bindtap="flip">换摄像头</button><button size="mini" bindtap="stop">{{result ? '再来一组' : '结束'}}</button></view>
+  <view class="cue {{bad ? 'bad' : ''}}" wx:if="{{cue}}">{{cue}}</view>
+  <view class="num" wx:if="{{!result}}"><text class="big">{{num}}</text><text>{{sub}}</text></view>
+  <view class="res" wx:if="{{result}}"><view class="h">{{result.title}}</view><view wx:for="{{result.faults}}" wx:key="id" class="f"><view class="b">{{item.name}}</view><view>{{item.tip}}</view></view><view wx:if="{{!result.faults.length}}">这一组没发现不规范的地方。</view></view>
+</view>

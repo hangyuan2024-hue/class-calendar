@@ -19,7 +19,7 @@
   // ---------- 页面切换 ----------
   // 左上角「对话 / 捞捞算力」切换：对话那边左栏是历史对话，算力那边是星图、我的电脑这些（要用密钥登录过才有）
   let lastGrid = "home";
-  const CHAT_PAGES = ["show", "plugins", "class", "lecvid", "mindmap", "tasks", "xset"];   // 捞小智这边：对话、插件、上课（捞捞PPT助手）、讲课视频（插件里进）、定时任务、左下角设置
+  const CHAT_PAGES = ["show", "plugins", "class", "lecvid", "mindmap", "sport", "tasks", "xset"];   // 捞小智这边：对话、插件、上课（捞捞PPT助手）、讲课视频（插件里进）、定时任务、左下角设置
   function paintMode(p) {
     const joined = !!(S && S.joined), grid = !CHAT_PAGES.includes(p);
     if (!CHAT_PAGES.includes(p)) lastGrid = p;

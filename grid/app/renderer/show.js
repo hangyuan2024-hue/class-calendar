@@ -613,6 +613,7 @@
     if (typed && pend.some((a) => !a.id && !a.err)) { toast("文件还在读，等一下再发", true); return; }
     if ((!text && !ups.length) || busy) return;
     if (S && S.prep && !S.prep.open) { toast("组件还在准备：上面的「必需」两样下好了就能用", true); return; }
+    if (typed && !ups.length && window.LaoSportAsk && window.LaoSportAsk(text)) { $("#shText").value = ""; return; }   // 「陪我做深蹲」：直接到体育教练
     $("#shText").value = "";
     if (typed) { pend = []; paintAtts(); }
     if (!cl.on) { avMode("think"); if (IX) IX.userSent(text); else act("think", 1.5); }

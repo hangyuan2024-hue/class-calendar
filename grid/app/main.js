@@ -232,7 +232,7 @@ function createWindow() {
 app.on("second-instance", show);
 app.whenReady().then(() => {
   // 录表情要摄像头和麦克风：只给本软件自己的页面
-  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(["media"].includes(perm) && wc.getURL().startsWith("file://")));
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(["media", "screen-wake-lock"].includes(perm) && wc.getURL().startsWith("file://")));
   createWindow();
   // 实时模式开关：Ctrl+Alt+空格（在别的软件里也能按；麦克风在主窗口的页面里开）
   try { require("electron").globalShortcut.register("CommandOrControl+Alt+Space", () => { if (win && !win.isDestroyed()) win.webContents.send("show", { type: "rt-toggle" }); }); } catch (e) {}
