@@ -146,6 +146,21 @@
       x.send(f);
     });
   }
+  $("#lvGo").onclick = () => $("#lvFile").click();
+  $("#lvFile").onchange = guard(async () => {
+    const f = $("#lvFile").files[0]; $("#lvFile").value = ""; if (!f) return;
+    if (!/\.lvoice$/i.test(f.name)) throw new Error("要选 .lvoice 结尾的文件");
+    const P = $("#lvProg"); $("#lvGo").disabled = true;
+    try {
+      const r = await new Promise((ok, bad) => {
+        const x = new XMLHttpRequest(); x.open("PUT", "/api/admin/model/import"); x.setRequestHeader("authorization", "Bearer " + token);
+        x.upload.onprogress = (e) => { if (e.lengthComputable) P.textContent = e.loaded < e.total ? `正在上传 ${mb(e.loaded)} / ${mb(e.total)}` : "传完了，正在检查"; };
+        x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} x.status === 200 ? ok(j) : bad(new Error(j.error || (x.status === 404 ? "服务器还是旧版本，先跑 update.sh" : "没导入成 " + x.status))); };
+        x.onerror = () => bad(new Error("网络断了，重新传一次")); x.send(f);
+      });
+      P.textContent = `发布好了：${r.label || r.name} 第 ${r.version} 版`; toast("声音发布好了"); loadCycle();
+    } catch (e) { P.textContent = "没导入成：" + e.message; throw e; } finally { $("#lvGo").disabled = false; }
+  });
   $("#vGo").onclick = guard(async () => {
     const who = $("#vWho").value, files = [...$("#vFiles").files];
     if (!who) throw new Error("先选老师（没有就「登记新老师」）");

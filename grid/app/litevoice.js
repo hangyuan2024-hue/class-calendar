@@ -34,7 +34,7 @@ function create(o) {
     const un = (f) => f.replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
     const script = o.workerScript || un(path.join(__dirname, "tts-worker.js"));
     const lib = o.sherpa || un(path.join(__dirname, "..", "node_modules", "sherpa-onnx-node"));
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...(o.sherpa || fs.existsSync(lib) ? { LG_SHERPA: lib } : {}), ...(o.env || {}) };
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...(o.sherpa || fs.existsSync(lib) ? { LG_SHERPA: lib } : {}), ...(o.ort ? { LG_ORT: o.ort } : {}), ...(o.env || {}) };
     const p = (o.spawn || spawn)(o.node || process.execPath, [script], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env });
     const pend = new Map();   // 每个小进程自己的：旧进程退出时只让它自己手上的句子报错
     let buf = "", err = "";

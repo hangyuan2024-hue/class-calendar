@@ -441,6 +441,7 @@ function create(opt = {}) {
       if (await readAloud.handle(req, res, u, { ip: Gate.clientIp(req), json, body })) return;
       if (u.pathname.startsWith("/dl/")) { let key; try { key = decodeURIComponent(u.pathname.slice(4)); } catch (e) { key = ""; } return await gate.handle(req, res, key, Gate.clientIp(req)); }
       if (req.method === "PUT" && u.pathname === "/api/admin/upload") return upload(req, res, u);
+      if (req.method === "PUT" && u.pathname === "/api/admin/model/import") return importLite(req, res);
       if (u.pathname === "/pub/models/manifest.json") return json(res, 200, pubManifest());
       // 不公开的模型（老师的声音）：凭声音码拿清单和文件
       const pm = /^\/pub\/private\/([\w-]{6,40})\/manifest\.json$/.exec(u.pathname);
@@ -553,6 +554,24 @@ function create(opt = {}) {
       core.importVoice({ member, key, name: orig || name, size: len });
       json(res, 200, { ok: true, key, size: len });
     } catch (e) { json(res, 400, { error: e.message || String(e) }); }
+  }
+
+  // 控制中心「导入声音包」：PUT /api/admin/model/import（body 就是 .lvoice 文件）→ 检查、发布，朗读马上能用
+  async function importLite(req, res) {
+    const tmp = path.join(dataDir, "import-" + crypto.randomBytes(6).toString("hex") + ".part");
+    try {
+      if (!core.isAdmin(tokenOf(req))) { const d = core.auth(tokenOf(req)); if (!d || d.role !== "admin") { req.resume(); return json(res, 401, { error: "要管理员口令" }); } }
+      const len = +req.headers["content-length"] || 0; if (!len || len > 600e6) { req.resume(); return json(res, 400, { error: len ? "文件太大了，不像声音包" : "文件是空的" }); }
+      await new Promise((ok, bad) => { const w = fs.createWriteStream(tmp); req.pipe(w); w.on("finish", ok); w.on("error", bad); req.on("error", bad); req.on("aborted", () => { w.destroy(); bad(new Error("传到一半断了，再传一次")); }); });
+      const put = async (key, file, at, size) => {
+        const src = fs.createReadStream(file, { start: at, end: at + size - 1 });
+        if (store.kind !== "cos") { const f = local.file(key); fs.mkdirSync(path.dirname(f), { recursive: true }); await require("stream/promises").pipeline(src, fs.createWriteStream(f)); return; }
+        const r = await fetch(store.url("PUT", key, 3600), { method: "PUT", body: src, duplex: "half", headers: { "content-length": String(size) } }); if (!r.ok) throw new Error("存到 COS 失败：" + r.status);
+      };
+      const r = await require("./litepack").importPack({ file: tmp, cycle, put });
+      tts.warm().catch(() => {});
+      json(res, 200, { ok: true, ...r });
+    } catch (e) { json(res, 400, { error: e.message || String(e) }); } finally { fs.rm(tmp, { force: true }, () => {}); }
   }
 
   // 本机存储的上传 / 下载（带签名的临时链接）

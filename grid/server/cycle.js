@@ -288,6 +288,14 @@ function attach(core, opt = {}) {
     return s;
   }
   // 试用的新插件转正：把 from（比如 qversion-lora-test）最新发布的那一版，作为 to（qversion-lora，老师端用的）的新一版发布
+  // 管理员导入的现成模型（见 litepack.js）：直接发布
+  function importModel(name, files, metrics, note) {
+    const v = ((one("select max(version) as v from models where name=?", name) || {}).v || 0) + 1;
+    run("insert into models(name,version,files,metrics,state,run_id,created,note) values(?,?,?,?,?,?,?,?)", name, v, S(files), S(metrics || {}), "released", null, clock(), note || "管理员导入");
+    core.event("release", `「${name}」第 ${v} 版发布了（${note || "管理员导入"}），会自动换上`);
+    opt.onPublish && opt.onPublish();
+    return v;
+  }
   function promote(from, to, note) {
     const m = one("select * from models where name=? and state='released' order by version desc limit 1", from);
     if (!m) throw new Error(`「${from}」还没有发布的版本`);
@@ -322,7 +330,7 @@ function attach(core, opt = {}) {
     const names = name ? [name] : all("select distinct name from models order by name").map((r) => r.name);
     return names.map((n) => ({ name: n, versions: all("select version, metrics, state, created, note from models where name=? order by version", n).map((m) => ({ version: m.version, metrics: J(m.metrics, {}), state: m.state, created: m.created, note: m.note })) }));
   }
-  return { history, nextAt, setPipeline, startRun, tick, onJobDone, manifest, publicKeys, privateManifest, privateKeys, codeOf, setModel, view, better, released, abStats, promote, setEnabled: (id, v) => run("update pipelines set enabled=? where id=?", v ? 1 : 0, id) };
+  return { history, nextAt, setPipeline, startRun, tick, onJobDone, manifest, publicKeys, privateManifest, privateKeys, codeOf, setModel, view, better, released, abStats, promote, importModel, setEnabled: (id, v) => run("update pipelines set enabled=? where id=?", v ? 1 : 0, id) };
 }
 
 module.exports = { attach };

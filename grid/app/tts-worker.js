@@ -4,19 +4,41 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
-let S = null, tts = null;
+const os = require("os");
+let S = null, tts = null, lite = null, chain = Promise.resolve();
 const reply = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 let buf = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (d) => {
   buf += d; let i;
-  while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (line.trim()) handle(line); }
+  while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (line.trim()) chain = chain.then(() => handle(line)); }
 });
-process.stdin.on("end", () => process.exit(0));
-function handle(line) {
+process.stdin.on("end", () => chain.then(() => process.exit(0)));
+// 轻量版优先用自己的引擎（整句念，清楚得多）；加载不了再退回 sherpa-onnx
+async function loadLite(x, threads) {
+  let ort = null;
+  // 装了原生版就用原生版（服务器上 voice-setup.sh 装的，快 4 倍）；没有就用自带的 WebAssembly 版
+  if (process.env.LG_ORT && fs.existsSync(process.env.LG_ORT)) { try { ort = require(process.env.LG_ORT); } catch (e) { ort = null; process.stderr.write("原生推理组件用不了，改用自带的：" + (e && e.message) + "\n"); } }
+  if (!ort) {
+    if (os.totalmem() < 3.5e9) throw new Error("内存不到 4G，自带版要占六七百 MB");
+    const { pathToFileURL } = require("url"), dir = path.join(__dirname, "ort");
+    // 多线程时它会把本地的 .mjs 先取下来、包成 blob 再加载，Node 不认 blob 模块：这两步直接指回本地文件
+    const mjs = pathToFileURL(path.join(dir, "ort-wasm-simd-threaded.mjs")).href, net = globalThis.fetch;
+    globalThis.fetch = async (u, q) => (String((u && u.href) || (u && u.url) || u).startsWith("file:") ? new Response("") : net(u, q)); URL.createObjectURL = () => mjs; URL.revokeObjectURL = () => {};
+    ort = require(path.join(dir, "ort.wasm.min.js"));
+    ort.env.wasm.wasmPaths = pathToFileURL(dir).href + "/"; ort.env.wasm.wasmBinary = fs.readFileSync(path.join(dir, "ort-wasm-simd-threaded.wasm")); ort.env.wasm.numThreads = Math.max(1, Math.min(4, threads || 2));
+  } else ort.lgNative = true;
+  return require("./lite-engine").create({ ort, model: fs.readFileSync(x.model), vocoder: fs.readFileSync(x.vocoder), tokens: fs.readFileSync(x.tokens, "utf8"), lexicon: fs.readFileSync(x.lexicon, "utf8"), noise: x.noiseScale, length: x.lengthScale, threads });
+}
+function saveWav(f, x, rate) {
+  const b = Buffer.alloc(44 + x.length * 2); b.write("RIFF", 0); b.writeUInt32LE(36 + x.length * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(x.length * 2, 40);
+  for (let i = 0; i < x.length; i++) b.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(x[i] * 32767))), 44 + i * 2); fs.writeFileSync(f, b);
+}
+async function handle(line) {
   let m; try { m = JSON.parse(line); } catch (e) { return; }
   try {
     if (m.init) {
+      if (m.init.matcha && process.env.LG_LITE_ENGINE !== "sherpa") { try { lite = await loadLite(m.init.matcha, m.init.threads); return reply({ id: m.id, ok: true, rate: lite.rate, engine: "ort" }); } catch (e) { lite = null; process.stderr.write("自己的朗读引擎没起来，改用 sherpa-onnx：" + (e && e.message) + "\n"); } }
       S = S || require(process.env.LG_SHERPA || "sherpa-onnx-node");
       // 捞捞声音轻量版（Matcha-TTS + vocos 声码器）：init.matcha 给的是各个文件的路径（模型仓库里下好的那一版）
       if (m.init.matcha) {
@@ -37,6 +59,7 @@ function handle(line) {
       });
       return reply({ id: m.id, ok: true, rate: tts.sampleRate });
     }
+    if (lite) { const a = await lite.say(String(m.text || ""), +m.speed || 1.0); saveWav(m.out, a.samples, a.sampleRate); return reply({ id: m.id, ok: true, secs: a.samples.length / a.sampleRate }); }
     if (!tts) throw new Error("还没加载模型");
     // 2.x：tts.generate({ text, generationConfig: new GenerationConfig({ sid, speed }) })；老版本：generate({ text, sid, speed })
     const text = String(m.text || ""), sid = m.sid | 0, speed = +m.speed || 1.0;

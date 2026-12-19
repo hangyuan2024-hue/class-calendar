@@ -49,12 +49,14 @@ function create(o) {
     })().finally(() => { delete fetching[name]; });
     return fetching[name];
   }
+  // 原生推理组件（voice-setup.sh 装的）：比自带的快 3 倍、省一半内存；没装就用自带的
+  const ortDir = () => [process.env.GRID_ORT, path.join(o.dataDir, "ort", "node_modules", "onnxruntime-node")].filter(Boolean).find((d) => fs.existsSync(path.join(d, "package.json"))) || null;
   const lites = {};   // 模型名 → { lite, version }
   function engine(name, m) {
     const x = lites[name];
     if (!x || x.version !== m.version) {
       if (x) x.lite.stop();
-      lites[name] = { lite: (o.liteFactory || lite().create)({ model: () => m, sherpa, node: process.execPath, threads: o.threads || 2, log, ...(o.liteOpt || {}) }), version: m.version };
+      lites[name] = { lite: (o.liteFactory || lite().create)({ model: () => m, sherpa, ort: ortDir(), node: process.execPath, threads: o.threads || 2, log, ...(o.liteOpt || {}) }), version: m.version };
     }
     return lites[name].lite;
   }

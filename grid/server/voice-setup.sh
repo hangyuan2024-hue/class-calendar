@@ -20,6 +20,17 @@ if [ -f "$DATA/sherpa/node_modules/sherpa-onnx-node/package.json" ]; then echo "
     || PATH="$(dirname "$(readlink -f "$NODE")"):$PATH" "$NPM" install --prefix "$DATA/sherpa" --no-audit --no-fund --registry https://registry.npmmirror.com sherpa-onnx-node@2.0.2
   chown -R lgrid:lgrid "$DATA/sherpa"
 fi
+if [ -f "$DATA/ort/.ok" ]; then echo "    整句念的组件也装好了"; else
+  echo "    装整句念的组件（约 115 M，要等一会儿）"
+  ONP="$(dirname "$(readlink -f "$NODE")"):$PATH"; rm -rf "$DATA/ort"; mkdir -p "$DATA/ort"
+  for REG in https://registry.npmmirror.com https://registry.npmjs.org; do
+    PATH="$ONP" "$NPM" install --prefix "$DATA/ort" --no-audit --no-fund --ignore-scripts --registry "$REG" onnxruntime-node@1.31.1 >/dev/null 2>&1 || continue
+    B="$DATA/ort/node_modules/onnxruntime-node/bin"; find "$B" -mindepth 2 -maxdepth 2 -type d ! -name linux -exec rm -rf {} +   # 只留 Linux 的
+    if "$NODE" -e "require('$DATA/ort/node_modules/onnxruntime-node')" 2>/dev/null; then touch "$DATA/ort/.ok"; break; fi
+  done
+  if [ -f "$DATA/ort/.ok" ]; then echo "    装好了"; else rm -rf "$DATA/ort"; echo "    没装上：先用自带的，能用，只是慢一点"; fi
+  [ -d "$DATA/ort" ] && chown -R lgrid:lgrid "$DATA/ort" || true
+fi
 echo "2/3 转 mp3 的程序（省手机流量）"
 if ! command -v ffmpeg >/dev/null; then
   if command -v apt-get >/dev/null; then (apt-get update -y -q && apt-get install -y -q --no-install-recommends ffmpeg) >/dev/null 2>&1 || true
