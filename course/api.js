@@ -1,0 +1,51 @@
+/* 我的课 · 和服务器说话。没登录时用示例课程（demo/demo.json），做题、懂没懂只记在本机 */
+(function () {
+  "use strict";
+  const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname), HOST = (local && new URLSearchParams(location.search).get("api")) || "https://dl.laolaokechengbiao.cn", BASE = HOST + "/dl/course/api", LS = "cc_course_v1";
+  const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } }, save = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  let mode = "", tok = null, logging = null;
+  const fail = (m, status) => Object.assign(new Error(m), { status });
+  async function login(force) {
+    const s = await CCAuth.session(); if (!s) { tok = null; save(LS, null); throw fail("先登录捞捞账号", 401); }
+    const c = load(LS, null); if (!force && c && c.uid === s.user_id && c.token) return (tok = c.token);
+    return (logging = logging || (async () => { const r = await raw("POST", "/login", { access_token: s.access_token }, {}); tok = r.token; save(LS, { uid: s.user_id, token: tok }); return tok; })().finally(() => (logging = null)));
+  }
+  async function raw(m, p, b, h, opt = {}) {
+    let r; const bin = b instanceof Blob; try { r = await fetch(BASE + p, { method: m, headers: { ...(b && !bin ? { "content-type": "application/json" } : {}), ...h }, body: b ? (bin ? b : JSON.stringify(b)) : undefined, signal: opt.signal || (opt.long ? undefined : AbortSignal.timeout(opt.ms || 30000)) }); }
+    catch (e) { if (opt.signal && opt.signal.aborted) throw e; throw fail(navigator.onLine === false ? "现在没有网络" : "连不上服务器，等一会儿再试", 0); }
+    if (opt.stream && r.ok) return r; let j = {}; try { j = await r.json(); } catch (e) {} if (!r.ok) throw fail(j.error || "服务器出了点问题（" + r.status + "）", r.status); return j;
+  }
+  async function call(m, p, b, opt) { if (mode === "demo") return demo(m, p, b); if (!tok) await login(); try { return await raw(m, p, b, { authorization: "Bearer " + tok }, opt); } catch (e) { if (e.status !== 401) throw e; await login(true); return raw(m, p, b, { authorization: "Bearer " + tok }, opt); } }
+  async function ask(course, x, onText, signal) {
+    if (mode === "demo") return demo("POST", "/c/" + course + "/ask", x);
+    const r = await call("POST", `/c/${course}/ask`, x, { stream: true, long: true, signal }), rd = r.body.getReader(), dec = new TextDecoder(); let s = "", out = null;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; s += dec.decode(value, { stream: true }); let i; while ((i = s.indexOf("\n\n")) >= 0) { const l = s.slice(0, i); s = s.slice(i + 2); if (!l.startsWith("data:")) continue; const j = JSON.parse(l.slice(5)); if (j.t) onText(j.t); else if (j.error) throw fail(j.error, 500); else if (j.done) out = j.done; } }
+    if (!out) throw fail("回答断了，再问一次", 0); return out;
+  }
+  // 录音：4M 一块，断了从断的地方接着传
+  async function upload(course, file, meta, onP) {
+    const { id, part } = await call("POST", `/c/${course}/files`, { kind: "audio", name: file.name, size: file.size, ...meta }); let at = 0, bad = 0;
+    while (at < file.size) { try { const r = await call("PUT", `/f/${id}/part?at=${at}`, file.slice(at, at + part), { ms: 180000 }); at = r.got; bad = 0; onP(at / file.size); } catch (e) { if (e.status && e.status !== 502 && e.status !== 504) throw e; if (++bad > 8) throw fail("网络断断续续，没传完。换个网络再传一次", 0); onP(at / file.size, true); await new Promise((r) => setTimeout(r, Math.min(20000, 1500 * bad))); } }
+    await call("POST", `/f/${id}/done`); return id;
+  }
+
+  // ---------- 示例课程 ----------
+  let D = null; const DK = "cc_course_demo_v1";
+  async function demo(m, p, b) {
+    if (!D) D = await (await fetch("demo/demo.json?v=1")).json(); const st = load(DK, { state: {}, cards: {}, at: {} }), day = CoursePlan.key(new Date()), exam = CoursePlan.add(day, 6), P = p.split("?")[0].split("/").filter(Boolean), keep = () => save(DK, st);
+    const did = Object.entries(st.state).filter(([k, v]) => v === "ok" && st.at[k] === day).length, cards = Object.entries(st.cards).map(([q, c]) => ({ question: +q, ...c }));
+    const plan = () => CoursePlan.build({ today: day, exam, points: D.view.points, state: st.state, cards, doneToday: did });
+    const view = () => ({ ...D.view, course: { ...D.view.course, exam_at: exam }, state: st.state, plan: plan(), wrong: cards.filter((c) => c.last_ok === 0).length, didQ: cards.length, demo: true });
+    const Q = (id) => { const q = D.questions[id]; return { ...q.q, last: st.cards[id] ? st.cards[id].last_ok : null }; };
+    if (P[0] === "me") { const v = view(); return { name: "", courses: [{ ...v.course, plan: v.plan, points: v.points.length, names: Object.fromEntries(v.points.map((x) => [x.id, { t: x.title, why: CoursePlan.why(x) }])), wrong: v.wrong, working: 0, push: null }] }; }
+    if (P[0] === "c" && P[2] === "practice") { const k = new URLSearchParams(p.split("?")[1]).get("m"), v = view(), all = Object.keys(D.questions).map(Number); return { questions: (k === "wrong" ? all.filter((i) => st.cards[i] && st.cards[i].last_ok === 0) : k === "mock" ? all : k === "loose" ? [] : [...v.plan.review, ...all.filter((i) => !st.cards[i] && [...v.plan.learn, ...v.plan.hard].includes(D.questions[i].q.point))]).map(Q) }; }
+    if (P[0] === "c" && P[2] === "class") return D.klass; if (P[0] === "c" && P[2] === "asks") return { asks: [] };
+    if (P[0] === "c" && P[2] === "ask") { const a = D.asks.find((x) => x.k.some((w) => b.q.includes(w))); return a ? a.done : { text: "示例课程只准备了几个问题的回答，试试问「swap 为什么要传地址」。登录后建自己的课，就能按你的资料回答。", cites: [], grounded: 0 }; }
+    if (P[0] === "c" && m === "GET") return view();
+    if (P[0] === "p" && m === "GET") { const x = D.points[P[1]]; return { ...x, state: st.state[P[1]] || "", questions: x.questions.map((q) => Q(q.id)) }; }
+    if (P[0] === "p" && P[2] === "state") { if (b.state) { st.state[P[1]] = b.state; st.at[P[1]] = day; } else delete st.state[P[1]]; keep(); return { plan: plan() }; }
+    if (P[0] === "q") { const q = D.questions[P[1]]; if (P[2] === "hint") return { hint: q.hint, src: q.src }; if (P[2] === "steps") return { ...q.a, src: q.src }; if (P[2] === "answer") { let ok = !!b.ok, graded = false; if (b.choice != null && q.q.graded) { ok = b.choice === q.a.answer; graded = true; } else if (b.choice != null && b.ok == null) return { graded: false, ...q.a, steps: [], src: q.src }; const c = st.cards[P[1]] || {}, n = CoursePlan.next(c, ok, day, exam); st.cards[P[1]] = { ...n, last_ok: ok ? 1 : 0, wrong_n: (c.wrong_n || 0) + (ok ? 0 : 1) }; keep(); return { ok, graded, due: n.due, ...q.a, steps: [], src: q.src }; } return Q(P[1]); }
+    throw fail("这是示例课程，不能改。登录后建自己的课就可以", 400);
+  }
+  window.API = { call, ask, upload, login, host: HOST, media: (s) => (s && s[0] === "/" ? HOST + s : s), load, save, get mode() { return mode; }, set mode(v) { mode = v; tok = null; }, resetDemo: () => save(DK, null) };
+})();

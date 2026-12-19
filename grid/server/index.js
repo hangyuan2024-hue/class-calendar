@@ -81,6 +81,8 @@ function create(opt = {}) {
     } });
   // 在服务器上朗读（手机、任何设备都能用）：见 readaloud.js
   const readAloud = require("./readaloud").create({ env, tts, dir: path.join(dataDir, "tts-lite", "said"), log: (m) => console.log(m), ...(opt.readAloud || {}) });
+  // 我的课：资料丢进来，AI 安排怎么学（见 course/index.js）
+  const course = require("./course").create({ env, dataDir, log: (m) => console.log(m), ...(opt.course || {}) });
   if (!opt.noTick && env.GRID_VOICE_CODE) setTimeout(() => tts.warm().catch(() => {}), 5000).unref();
   // 捞捞内置 DeepSeek：密钥在服务器的环境变量里，加入了的电脑经这里转发（见 llmproxy.js）
   const llm = LlmProxy.create({ env, dataDir, ...(opt.llm || {}), log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); } });
@@ -417,7 +419,7 @@ function create(opt = {}) {
     const u = new URL(req.url, "http://x");
     if (!publicBase) publicBase = `http://${req.headers.host}`;
     try {
-      if (req.method === "OPTIONS") { res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, PUT" }); return res.end(); }
+      if (req.method === "OPTIONS" && !u.pathname.startsWith("/dl/course/")) { res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, PUT" }); return res.end(); }
       if (u.pathname.startsWith("/blob/")) return blob(req, res, u);
       if (u.pathname.startsWith("/dl/class/") && await classRooms.handle(req, res, u, Gate.clientIp(req))) return;
       // 公开发布清单走 dl 域名的 HTTPS（只给公开发布的模型，不带存储路径和备注）
@@ -438,6 +440,7 @@ function create(opt = {}) {
           return res.end(r.wav);
         } catch (e) { return json(res, e.status || 500, { error: e.message || String(e) }); }
       }
+      if (await course.handle(req, res, u, { ip: Gate.clientIp(req), body })) return;
       if (await readAloud.handle(req, res, u, { ip: Gate.clientIp(req), json, body })) return;
       if (u.pathname.startsWith("/dl/")) { let key; try { key = decodeURIComponent(u.pathname.slice(4)); } catch (e) { key = ""; } return await gate.handle(req, res, key, Gate.clientIp(req)); }
       if (req.method === "PUT" && u.pathname === "/api/admin/upload") return upload(req, res, u);
@@ -636,7 +639,7 @@ function create(opt = {}) {
     setPublic(u) { publicBase = u; },
     canary,
     assist,
-    close() { tts.stop(); assist.close(); clearInterval(tickTimer); clearInterval(avTick); clearInterval(canaryTimer); gate.close(); relay.close(); if (store.close) store.close(); server.close(); core.close(); },
+    close() { course.stop(); tts.stop(); assist.close(); clearInterval(tickTimer); clearInterval(avTick); clearInterval(canaryTimer); gate.close(); relay.close(); if (store.close) store.close(); server.close(); core.close(); },
     gate, relay, tts,
     cycle,
   };

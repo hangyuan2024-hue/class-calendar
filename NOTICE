@@ -33,3 +33,5 @@ Copyright (C) 2024-2026 捞捞课程表开发团队（信息捞捞队）及各�
 四、联系
   举报、建议、开源合作、安全漏洞：登录网站后打开「我的 → 信箱 → 写信给捞捞团队」，
   或直接打开 https://www.laolaokechengbiao.cn/index.html#mail-compose=team&kind=opensource
+
+course/ 用到：JSZip（MIT）、PDF.js（Apache-2.0）、KaTeX（MIT）；录音转文字用 sherpa-onnx（Apache-2.0）和 paraformer-zh-small 模型（FunASR 模型协议，由服务器上的 course-setup.sh 另外下载，不在本仓库里）。
