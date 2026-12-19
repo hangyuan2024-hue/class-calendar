@@ -213,13 +213,22 @@ function listProbs(id) {
   const tabs = el("div", "tabs"); tabs.setAttribute("role", "tablist"); for (const x of P.banks) { const t = el("button", "", x.name); t.setAttribute("role", "tab"); t.setAttribute("aria-selected", x === b); t.onclick = () => listProbs(x.id); tabs.append(t); } box.append(tabs, el("p", "note", b.note));
   for (const [lv, name] of Object.entries(b.levels)) { const list = P.list.filter((x) => x.bank === b.id && String(x.level) === lv); if (!list.length) continue; box.append(el("h3", "", name)); const g = el("div", "pl"); for (const x of list) { const k = el("button", done.has(x.id) ? "done" : ""); k.append(el("b", "", x.title), el("span", "", x.topic)); k.onclick = () => { $("#dProb").close(); openProb(x, b); }; g.append(k); } box.append(g); }
 }
-function openProb(p, b, keep) { store.set(key(), ed.get()); prob = p; bank = b; store.set("prob", p.id); const l = b.lang || lang; lang = l; store.set("lang", l); ed.set(store.get(key(), starter()), l); ed.wrap(opts.wrap); ed.marks([]); $("#task").hidden = false; $("#taskT").textContent = p.title; $("#taskK").textContent = doneSet().has(p.id) ? "做过了" : p.topic; $("#taskD").textContent = p.desc; setTask(true); ui(); if (!keep) { clearTerm(); say("写完按「检查对不对」"); } }
+function openProb(p, b, keep) { store.set(key(), ed.get()); prob = p; bank = b; store.set("prob", p.id); const l = b.lang || lang; lang = l; store.set("lang", l); ed.set(store.get(key(), starter()), l); ed.wrap(opts.wrap); ed.marks([]); $("#task").hidden = false; $("#taskT").textContent = p.title; $("#taskK").textContent = doneSet().has(p.id) ? "做过了" : p.topic; $("#taskD").textContent = p.desc; setTask(true); ui(); $("#bCheck").textContent = p.crs ? (p.hw ? "写好了，回到作业" : "交回练习") : "检查对不对"; $("#bNext").hidden = !!p.crs; if (!keep) { clearTerm(); say(p.crs ? "写完运行一下，再点「" + $("#bCheck").textContent + "」" : "写完按「检查对不对」"); } }
 function setTask(on) { $("#taskB").hidden = !on; $("#taskH").setAttribute("aria-expanded", on); } $("#taskH").onclick = () => setTask($("#taskB").hidden);
 function quit(load = true) { if (!prob) return; store.set(key(), ed.get()); prob = bank = null; store.set("prob", null); $("#task").hidden = true; if (load) { ed.set(store.get(key(), first(lang)), lang); ed.wrap(opts.wrap); ed.marks([]); clearTerm(); say("按红色浮标运行"); } }
 $("#bQuit").onclick = () => quit(); $("#bNext").onclick = () => { const l = P.list.filter((x) => x.bank === prob.bank), n = l[l.indexOf(prob) + 1]; if (n) openProb(n, bank); else toast("这一组做完了"); };
 const norm = (s) => String(s || "").replace(/\r/g, "").split("\n").map((l) => l.replace(/\s+$/, "")).join("\n").replace(/^\n+|\n+$/g, "");
 export function same(actual, expected) { const a = norm(actual), e = norm(expected); if (a === e) return true; if (!e) return false; if (a.endsWith("\n" + e)) return true; const tok = (s) => s.split(/[\s:：,，]+/).filter(Boolean), at = tok(a), et = tok(e); return at.length >= et.length && et.every((t, i) => at[at.length - et.length + i] === t); }
+// 从「我的课」的程序题、首页的作业过来：题目和已经写的代码带过来，写完连运行结果一起送回去（course-hub.js 的 code_task_v1 / code_done_v1）
+const jget = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+function fromCourse(t) { const p = { id: "crs:" + t.q, crs: t.q, hw: !/^\d+$/.test(String(t.q)), title: t.title, topic: "来自我的课", desc: t.desc, back: t.back }; if (t.code && !t.used) store.set(`p.${p.id}.${t.lang}`, t.code); t.used = 1; try { localStorage.setItem("code_task_v1", JSON.stringify(t)); } catch (e) { /* 存不下也能做 */ } openProb(p, { lang: t.lang }); }
+function handIn(p) {
+  store.set(key(), ed.get()); if (p.hw) { location.href = "../../" + (p.back || "index.html") + "#homework"; return; }
+  try { localStorage.setItem("code_done_v1", JSON.stringify({ t: Date.now(), q: p.crs, lang, code: ed.get(), out: term.innerText.slice(-3000), status: /^(运行完了|结束了|没编译过|程序出错)/.test(st.textContent) ? st.textContent : "" })); } catch (e) { toast("没送回去：浏览器存不下了"); return; }
+  window.close(); setTimeout(() => toast("代码送回练习那一页了，切回去就能看到"), 300);
+}
 $("#bCheck").onclick = async () => {
+  if (prob && prob.crs) return handIn(prob);
   if (busy) return; const p = prob, code = ed.get(), l = lang; store.set(key(), code); clearTerm(); ed.blur(); setBusy(true); typed = [];
   try {
     await swReady; let b = null; if (l !== "python") { b = await build(code); if (!b) return; } else if (!engine.ready.py) say("正在准备 Python", "lamp");
@@ -262,5 +271,5 @@ line.addEventListener("pointerdown", (e) => { if (e.target.closest(".buoy")) ret
 line.addEventListener("keydown", (e) => { const d = { ArrowUp: 4, ArrowLeft: 4, ArrowDown: -4, ArrowRight: -4 }[e.key]; if (!d || e.target !== line) return; e.preventDefault(); if (wide.matches) sea.w = Math.min(70, Math.max(24, (sea.w || 42) + d)); else sea.h = Math.min(72, Math.max(10, (sea.h || 38) + d)); level(); store.set("sea", sea); });
 
 ui(); fromLink();
-(async () => { const id = store.get("prob", null); if (!id) return; try { await problems(); const p = P.list.find((x) => x.id === id); if (p) openProb(p, P.banks.find((b) => b.id === p.bank), true); } catch (e) { /* 题库没下到 */ } })();
+(async () => { const id = store.get("prob", null), ct = jget("code_task_v1"); if (ct && (location.hash === "#course" || id === "crs:" + ct.q)) { fromCourse(ct); return; } if (!id) return; try { await problems(); const p = P.list.find((x) => x.id === id); if (p) openProb(p, P.banks.find((b) => b.id === p.bank), true); } catch (e) { /* 题库没下到 */ } })();
 if (!coarse.matches) setTimeout(warm, 1200);   // 电脑上先悄悄准备好；手机等你点进编辑区（流量上网时等你按运行）

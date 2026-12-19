@@ -2,7 +2,7 @@
  * 数据都问 course-hub.js 要；服务器没开「我的课」时，首页和以前一样 */
 (function () {
   "use strict";
-  const H = window.Hub; if (!H || typeof CourseDay === "undefined") return;
+  const H = window.Hub; if (!H || typeof CourseDay === "undefined" || !CourseDay.todo || !CourseDay.soon) return;   // 文件没传全时，首页照旧
   const $h = (id) => document.getElementById(id), E = H.esc, hm = CourseDay.hm, day = H.day, SK = "day_box_v1";
   let tab = null, tabUid = null, open = false;
   const stu = () => !teacherMode() && !workMode(), on = () => !!currentUser && H.courses().length > 0;

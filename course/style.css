@@ -86,3 +86,11 @@ dialog{border:0;border-radius:16px;padding:0;width:min(560px,calc(100vw - 32px))
 @media print{html,body{background:#fff!important}#side,#player,#toast,#recbar,.noprint,.skip,#lao,.ag{display:none!important}#app{display:block!important}main{padding:0!important;margin:0!important;max-width:none!important}#sh{border:0;padding:0;width:auto;font-size:12px;line-height:1.45;-webkit-print-color-adjust:exact;print-color-adjust:exact}#sh .cols{column-count:2;column-gap:18px}#sh .mono{font-size:11.3px}}
 /* 题里的公式图、插图：原样显示，深色模式也垫白底 */
 img.fx,img.fig{background:#fff;max-width:100%;height:auto;border-radius:3px}img.fx{display:inline-block;vertical-align:middle;margin:0 2px}img.fig{display:block;margin:8px 0}.sh img.fig{max-height:130px;width:auto}.katex{font-size:1.08em}
+
+.say .unsure{font-style:normal;opacity:.55;font-size:.92em}
+
+.tools button.tl{color:var(--pri)!important;display:inline-flex;gap:6px;align-items:center;min-height:40px;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}.acts button .ic{width:17px;height:17px;margin-right:5px;vertical-align:-3px}
+.nl{list-style:none;margin:10px 0 0;padding:0}.nl li{padding:10px 0;border-top:1px solid var(--line)}.nl li:first-child{border-top:0}.nl p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.nl small{display:flex;gap:14px;align-items:center;margin-top:4px;color:var(--mut)}
+#notef{display:flex;gap:10px;align-items:flex-end;margin-top:10px}#notef textarea{flex:1;min-width:0;resize:vertical}.nts{margin-top:14px}.nts summary{cursor:pointer;min-height:40px;display:flex;align-items:center}
+pre.out{margin:8px 0 0;padding:12px;border-radius:10px;background:#10182b;color:#e8eefc;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto}
+@media print{#notes,.nts{display:none}}

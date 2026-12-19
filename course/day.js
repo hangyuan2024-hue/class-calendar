@@ -54,12 +54,27 @@
     const on = cls.find((c) => c.st === "now") || null, next = cls.find((c) => c.st === "next") || null, done = cls.filter((c) => c.st === "past"), af = done[done.length - 1] || null;
     return { lines: [...cls, ...free.filter((g) => g.tasks.length)].sort((x, y) => x.a - y.a), left: Q, on, next, after: af && now - af.b <= 120 ? af : null };
   }
+  // 今天这几门课要学什么：me 是接口 /me 给的，排好先后。我的课「今天」、首页「今天怎么过」、捞小智都用它
+  const dname = (k, t) => { const n = P.diff(k, t); return n === 0 ? "今天" : n === 1 ? "明天" : n === 2 ? "后天" : +k.slice(5, 7) + "月" + +k.slice(8) + "日"; };
+  function todo(cs, today) {
+    const T = []; for (const c of cs) { const p = c.plan, N = (i) => c.names[i] || { t: "", why: "" }, add = (w, kind, x) => T.push({ w, kind, c, min: COST[kind], ...x });
+      for (const t of c.tasks || []) if (P.diff(t.due.slice(0, 10), today) <= 2) add(-1, "task", { min: t.n ? Math.min(45, Math.max(5, t.left * 2)) : 10, h: `#/task/${c.id}/${t.id}`, t: t.title, s: t.over ? "过了截止时间，还能补" : dname(t.due.slice(0, 10), today) + " " + t.due.slice(11) + " 截止", k: "布置", due: t.due, by: !t.over && t.due.slice(0, 10) === today ? min(t.due.slice(11)) : 0 });
+      if (c.push) add(0, "push", { h: `#/p/${c.id}/${c.push.point}`, t: "老师发来：" + (N(c.push.point).t || "补充讲解"), s: c.push.note, k: "老师" });
+      if (c.lost) add(0.5, "lost", { min: Math.min(25, c.lost.n * 4), h: `#/lesson/${c.id}/${c.lost.file}`, t: `课上没听懂的 ${c.lost.n} 处`, s: "回到老师讲那句话的地方", k: "回看" });
+      if (p.review.length) add(1, "review", { min: Math.min(25, Math.max(5, p.review.length * 2)), h: `#/do/${c.id}/today`, t: `复习 ${p.review.length} 道做过的题`, s: "隔几天再做一次，才记得牢", k: "复习" });
+      p.hard.forEach((i) => add(2, "hard", { h: `#/p/${c.id}/${i}`, t: N(i).t, s: "你标过「没懂」", k: "没懂" }));
+      p.learn.forEach((i) => add(3, "learn", { h: `#/p/${c.id}/${i}`, t: N(i).t, s: N(i).why, k: "新学" }));
+    }
+    const near = (c) => (c.plan.left == null ? 99 : c.plan.left); return T.sort((a, b) => (a.w < 0 && b.w < 0 ? (a.due < b.due ? -1 : 1) : a.w < 0 ? -1 : b.w < 0 ? 1 : near(a.c) - near(b.c) || a.w - b.w));
+  }
+  // 作业、考核里今明两天要交的，也占时间
+  function soon(items, today) { return items.filter((r) => !/考试/.test(r.type) && /作业|考核|我的/.test(r.type) && P.diff(r.at.slice(0, 10), today) <= 1).slice(0, 3).map((r) => ({ kind: "todo", min: COST.todo, t: r.name, s: "", k: r.type === "我的" ? "要做" : r.type, key: r.k, day: r.at.slice(0, 10), by: P.diff(r.at.slice(0, 10), today) === 0 && r.at.length > 10 ? min(r.at.slice(11)) : 0 })); }
   // 录音几点开始（毫秒）：end 是文件的修改时间，cls 是那天这门课（没课表传 null）。推出来的和上课时间差太远，就用上课时间
   function began(end, secs, cls) {
     const g = end - secs * 1000; if (!cls) return g; const d = new Date(end), at = (n) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(n / 60), n % 60).getTime(), ok = cls.find((c) => g >= at(c.a) - 20 * 60e3 && g <= at(c.b)); if (ok) return g;
     const past = cls.filter((c) => at(c.a) < end); return past.length ? at(past[past.length - 1].a) : 0;   // 那天没有这门课：多半是转发来的，不猜
   }
-  return { began, classesOn, weeks, times, same, about, line, norm, min, hm, COST };
+  return { began, classesOn, weeks, times, same, about, line, todo, soon, norm, min, hm, COST };
 });
 
 if (typeof window !== "undefined" && typeof document !== "undefined") window.DaySrc = (function () {
@@ -88,7 +103,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") window.Day
   function items(all) {
     const c = ls("class_cache_v1", null), mk = ls("personal_marks_v1", {}) || {}, L = [];
     for (const r of (c && c.records) || []) { const k = "c" + r.id, m = mk[k] || {}; if (m.hidden) continue; L.push({ k, type: r.msg_type || "通知", name: r.subject || "", sum: r.summary || "", at: String(r.event_time || "").slice(0, 16), done: !!m.done }); }
-    for (const r of ls("personal_events_v1", []) || []) if (r && r.id) L.push({ k: String(r.id), mine: 1, rep: r.rep || "", type: r.msg_type || "我的", name: r.subject || "", sum: r.summary || "", at: String(r.event_time || "").slice(0, 16), done: !!r.done });
+    for (const r of ls("personal_events_v1", []) || []) if (r && r.id && !(r.dplan && r.crs /* 期末复习排期按这门课排的，我的课自己会排，不重复列 */)) L.push({ k: String(r.id), mine: 1, rep: r.rep || "", type: r.msg_type || "我的", name: r.subject || "", sum: r.summary || "", at: String(r.event_time || "").slice(0, 16), done: !!r.done });
     return L.filter((r) => r.name && /^\d{4}-\d{2}-\d{2}/.test(r.at) && (all || (!r.done && CoursePlan.diff(r.at.slice(0, 10), day()) >= 0))).sort((a, b) => (a.at.padEnd(16, "~") < b.at.padEnd(16, "~") ? -1 : 1));
   }
   // 勾完成：和首页写在同一个地方，并传到账号里，别的设备也会变
@@ -108,5 +123,5 @@ if (typeof window !== "undefined" && typeof document !== "undefined") window.Day
     if (!it.moved) { const g = ls("done_log_v1", {}) || {}; if (on) g[it.k] = day(); else delete g[it.k]; put("done_log_v1", g); L.push({ ns: "done_log_v1", k: it.k, v: on ? day() : null, t }); }
     await push(L);
   }
-  return { table, fresh, items, done };
+  return { table, fresh, items, done, push };
 })();

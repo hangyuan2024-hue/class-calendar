@@ -1,0 +1,30 @@
+// 我的课 · 录音校对：同音字按课件改、大模型乱编的不收、没听清的不进知识点和考前一页纸、只有录音时怎么办、旧录音自动补第二遍
+"use strict";
+const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path"), ok = (m) => console.log("✓ " + m);
+const H = require("../server/course/hear"), Store = require("../server/course/store"), Brain = require("../server/course/brain");
+const V = H.vocab(["指针的指针", "数组名与首元素", "形参与实参"], ["指针 数组 形参 实参", "形参和实参", "形参 是局部变量"]);
+assert.equal(H.snap("指向纸针的纸针", V), "指向指针的指针"); assert.equal(H.snap("数祖名就是手元素的地址", V), "数组名就是首元素的地址"); assert.equal(H.snap("行参改了食参不变", V), "形参改了实参不变"); assert.equal(H.snap("今天吃什么", V), "今天吃什么");
+const W = H.vocab(["实力分析"], ["实力"]); assert.equal(H.snap("看一个示例", W), "看一个示例", "本来就是词的不动"); ok("同音字按课件里的词改，正经的词不动");
+assert.ok(H.alike("纸针指名的是杠杠二", "指针指明的是刚刚那个") > 0.55); assert.ok(H.alike("今天先讲到这里", "指针是一种保存地址的变量") < 0.3); assert.ok(H.same("这一章讲指针", "这一章讲指针，") === 1); assert.ok(H.same("这一章讲指针", "这一张江止真") < 0.62); ok("改得像不像、两遍对不对得上");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hear-")), wait = (B) => B.idle(), S = Store.open(tmp);
+let on = true, seen = [], reply = () => null; const llm = { on: () => on, ask: async (sys, user) => { seen.push([sys, user]); return reply(sys, user); } };
+const mk = () => Brain.create({ store: S, llm, log: () => {}, env: {}, dataDir: tmp, matchDelay: 0, laterMs: 20, retryMs: 20, freeMB: () => 4000 });
+S.run("insert into users(id,uid,name) values(1,'u','甲')"); S.run("insert into courses(id,name,owner) values('c','C 语言',1)");
+const audio = (id, L) => { S.run("insert into files(id,course,user,kind,name,state,secs,has_media,created) values(?,?,1,'audio',?,'ready',600,1,?)", id, "c", id + ".mp3", Date.now()); L.forEach(([t, alt, conf], i) => S.run("insert into chunks(course,file,ord,t0,t1,text,raw,alt,conf,emph,why) values('c',?,?,?,?,?,?,?,?,3,'老师说重点')", id, i, i * 12, i * 12 + 12, t, t, alt || null, conf == null ? null : conf)); };
+(async () => {
+  // 截图里那种：只有录音，以前拿听写稿当标题
+  on = false; audio("a1", Array.from({ length: 50 }, (_, i) => ["那个指向纸针指名杠杠二" + i])); S.run("insert into points(course,file,ord,chapter,title,summary,by) values('c','a1',1,'a1','第 1 段：纸针、指名','那个指向纸针指名杠杠二','talk')");
+  let B = mk(); await wait(B); let P = S.all("select * from points"); assert.ok(P.length >= 1 && P.every((p) => p.by === "talk" && /^录音 \d+:\d\d–/.test(p.title) && !p.summary), JSON.stringify(P)); assert.equal(S.one("select count(*) n from chunks where clear=1").n, 0); assert.equal(S.one("select max(emph) n from chunks").n, 0); ok("没有大模型、只有录音：乱字不再当标题和重点，旧的自动换掉"); B.stop();
+  // 有大模型：校对 + 按内容分知识点；乱编的不收
+  on = true; reply = (sys, user) => { if (sys.includes("你在校对")) { assert.ok(user.includes("二：")); return { r: [...user.matchAll(/\[(\d+)\] 一：(.*)/g)].map((m) => (+m[1] === 3 ? [3, "递归就是函数自己调用自己，这个一定要背下来", 1] : +m[1] === 4 ? [4, m[2], 0] : [+m[1], "指针里面存的是地址，这个一定要记住。", 1])) }; } if (sys.includes("录音文字稿")) { assert.ok(!user.includes("听不懂的一段")); return { points: [{ title: "指针存地址", summary: "讲了指针里存的是地址。", from: 0, to: 5 }] }; } return null; };
+  audio("a2", Array.from({ length: 12 }, (_, i) => (i === 4 ? ["听不懂的一段哦哦", "别的", 0.1] : ["纸针里面存的是地质这个一定要记住", "指针里面存的地址这个一定要记", 0.8]))); B = mk(); await wait(B);
+  const C = S.all("select * from chunks where file='a2' order by ord"); assert.equal(C[0].text, "指针里面存的是地址，这个一定要记住。"); assert.equal(C[0].raw, "纸针里面存的是地质这个一定要记住"); assert.ok(C[0].emph >= 1.5); assert.ok(!C[3].text.includes("递归"), "读音对不上的不收"); assert.deepEqual([C[4].clear, C[4].emph], [0, 0]); P = S.all("select * from points where file='a2'"); assert.deepEqual(P.map((p) => [p.title, p.by]), [["指针存地址", "talkai"]]); const pid = P[0].id; B.push("c", "match", "c"); await wait(B); assert.equal(S.one("select id from points where file='a2'").id, pid, "内容没变，知识点不重建（学过的记录不丢）"); ok("大模型校对：读音对不上的不收、没听清的不要；只有录音也能分出知识点");
+  assert.ok(B.near("c", "指针存的是什么地址").length); assert.ok(!B.near("c", "听不懂的一段哦哦").some((x) => x.text.includes("听不懂"))); ok("答疑不引用没听清的");
+  // 丢了课件：录音按课件的用词再校对一次，分段的换成课件的知识点
+  seen = []; reply = (sys, user) => (sys.includes("你在校对") ? { r: [] } : null); S.run("insert into files(id,course,user,kind,name,state,created) values('s','c',1,'slides','课件','queued',?)", Date.now()); ["指针的概念\n指针保存变量的地址\n指针也有类型", "数组名\n数组名是首元素的地址"].forEach((t, i) => S.run("insert into chunks(course,file,ord,page,text) values('c','s',?,?,?)", i, i + 1, t)); B.push("c", "text", "s"); await wait(B);
+  assert.ok(seen.some(([a, b]) => a.includes("你在校对") && b.includes("指针")), "带着课件的词重新校对"); assert.equal(S.one("select count(*) n from points where by like 'talk%'").n, 0); assert.ok(S.one("select text from chunks where file='a2' and ord=0").text.startsWith("指针里面")); const n = seen.length; B.push("c", "match", "c"); await wait(B); assert.ok(!seen.slice(n).some(([a]) => a.includes("你在校对")), "没变化不再花钱"); B.stop(); ok("来了课件：录音自动重新校对、对到课件的知识点，没变化不重复花钱");
+  // 真的听两遍（有模型才测）
+  const big = process.env.HEAR_BIG, small = process.env.GRID_ASR_MODEL, wav = process.env.COURSE_WAV, sh = process.env.GRID_SHERPA;
+  if (big && small && wav && sh) { on = false; for (const d of ["asr", "asr-big"]) fs.symlinkSync(d === "asr" ? small : big, path.join(tmp, d)); process.env.GRID_SHERPA = sh; const B2 = Brain.create({ store: S, llm, log: console.log, env: { GRID_SHERPA: sh }, dataDir: tmp, laterMs: 20, freeMB: () => 4000 }); S.run("insert into files(id,course,user,kind,name,state,created) values('real1','c',1,'audio','真.wav','queued',?)", Date.now()); fs.mkdirSync(path.dirname(S.file("real1", "raw")), { recursive: true }); fs.copyFileSync(wav, S.file("real1", "raw")); B2.push("c", "audio", "real1"); await wait(B2); const R = S.all("select * from chunks where file='real1' order by ord"); assert.ok(R.length && R.every((c) => c.conf != null && c.alt)); for (const c of R.slice(0, 12)) console.log("   ", c.t0, c.t1, c.conf, c.clear, c.alt, "→", c.text); assert.equal(S.one("select heard from files where id='real1'").heard, "asr-big"); B2.stop(); ok("真的听两遍：" + R.length + " 段，" + R.filter((c) => c.clear).length + " 段听清"); }
+  S.close(); fs.rmSync(tmp, { recursive: true, force: true }); console.log("录音校对：全部通过"); process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

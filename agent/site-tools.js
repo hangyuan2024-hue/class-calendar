@@ -9,6 +9,16 @@
     async run(a) { if (a.board === A.here()) return "已经在这个板块了"; location.href = new URL(B[a.board][1], ROOT).href; await new Promise((r) => setTimeout(r, 8000)); return "正在打开，等一下再看"; } });
   // 没有云端大脑时也听得懂的几句：换板块，加上各页面自己的（A.rules = [[正则, 能力名, 参数], …]）
   A.rules = [];
+  // ---------- 跨板块：在哪个页面都能问「今天学什么」、开番茄钟、把一门课画成导图（course-hub.js） ----------
+  if (window.Hub) {
+    const H = window.Hub, need = () => (H.courses().length ? true : "还没有课，先去「我的课」建一门"), pick = (n) => { const c = n ? H.same(n) || H.of(n) : H.courses().length === 1 ? H.courses()[0] : null; if (!c) throw new Error(n ? `没有叫「${n}」的课。现有：${H.courses().map((x) => x.name).join("、")}` : `哪门课？现有：${H.courses().map((x) => x.name).join("、")}`); return c; };
+    A.tool({ name: "study_today", title: "看今天学什么", desc: "看每门课今天该学、该复习、该交的，学到哪了、还有几天考试、错题几道、这周专注多久。问「今天学什么」「我学得怎么样」用它", async run() { await H.refresh(); if (!H.courses().length) return "还没有课"; return JSON.stringify({ 今天已经: H.did(), 该做: H.todo().slice(0, 12).map((x) => ({ 做什么: x.t, 课: x.c.name, 为什么: x.s, 分钟: x.min, 地址: "course/" + x.h })), 各门课: H.courses().map((c) => ({ 课: c.name, 知识点: c.points, 懂了: c.plan.done, 错题: c.wrong, 几天后考: c.plan.left, 这周专注分钟: H.minutes(c.id) })) }); } });
+    A.tool({ name: "study_open", title: "打开要学的", desc: "打开 study_today 给的地址，直接开始学或做题", args: { path: "study_today 给的地址，course/ 开头" }, need: ["path"], ok: need, async run(a) { if (!/^course\/#\/[\w\/]*$/.test(a.path)) throw new Error("地址不对，用 study_today 给的"); location.href = new URL(a.path, ROOT).href; await new Promise((r) => setTimeout(r, 4000)); return "打开了"; } });
+    A.tool({ name: "course_focus", title: "专注学一门课", desc: "开番茄钟专注学某门课，时间会记到这门课上", args: { course: "课名", minutes: { type: "integer", description: "几分钟，默认 25" }, what: "学什么，可以不写" }, need: ["course"], risk: "write", ok: need, run(a) { const c = pick(a.course); H.focus.start({ cid: c.id, name: c.name, title: a.what || "", len: Math.max(5, Math.min(90, +a.minutes || 25)) }); if (typeof pomoAdopt === "function") pomoAdopt(); return `开始了，${c.name}`; } });
+    A.tool({ name: "course_mindmap", title: "把一门课画成思维导图", desc: "把这门课的章节、知识点、笔记变成一张新的思维导图并打开", args: { course: "课名" }, need: ["course"], risk: "write", ok: need, async run(a) { return `画好了，${await H.mindmap(pick(a.course).id)} 个知识点`; } });
+    A.tool({ name: "course_note", title: "给一门课记笔记", desc: "记一条笔记，挂在这门课（和知识点）上，备忘录里也能看到", args: { course: "课名", point: "知识点名字，可以不写", text: "笔记内容" }, need: ["course", "text"], risk: "write", ok: need, async run(a) { const c = pick(a.course); let p = null; if (a.point) { const t = await H.tree(c.id); p = t.points.find((x) => x.t === a.point) || H.points(a.point, c.id)[0]; } await H.addNote({ cid: c.id, pid: p ? p.id : 0, title: c.name + (p ? " · " + p.t : ""), text: a.text }); return "记下了" + (p ? `，挂在「${p.t}」` : ""); } });
+    A.rules.push([/^(今天|现在)(该|要)?学(什么|啥)$/, "study_today"]);
+  }
   A.local = async (text) => {
     const q = text.trim().replace(/^(捞小智|小智)[，,\s]*/, "").replace(/^(请|麻烦|帮我)+/, "").replace(/[。！!]+$/, ""); if (/^(撤销|撤回)(一下)?$/.test(q)) return { answer: { text: (await A.undo()).text } };
     for (const [re, name, args] of A.rules) if (re.test(q)) return { calls: [{ name, args: args || {} }] };

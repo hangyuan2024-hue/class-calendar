@@ -28,6 +28,8 @@ function open(dir) {
   for (const q of ["cls text default ''", "cls_name text default ''"]) try { db.exec("alter table courses add column " + q); } catch (e) { if (!/duplicate/i.test(e.message)) throw e; }
   db.exec("create table if not exists classes(user integer, cls text, name text, at integer, primary key(user,cls)); create index if not exists ix_cls on courses(cls)");   // 谁在哪个班（捞捞课程表的班级，账号服务器说了算）
   db.exec("create table if not exists lectures(point integer primary key references points(id) on delete cascade, sig text, parts text, ok integer default 0, edited integer default 0, at integer)");
+  // 录音校对：raw 第二遍听到的，alt 第一遍听到的，conf 两遍对得上多少，clear 听清了没（没听清的不进知识点、不进考前一页纸）
+  for (const q of ["chunks add column raw text", "chunks add column alt text", "chunks add column conf real", "chunks add column clear integer default 1", "files add column heard text", "files add column fixsig text", "files add column fixn integer default 0", "files add column outsig text"]) try { db.exec("alter table " + q); } catch (e) { if (!/duplicate/i.test(e.message)) throw e; }
   const cache = new Map(), st = (q) => cache.get(q) || (cache.set(q, db.prepare(q)), cache.get(q));
   const S = {
     db, dir, all: (q, ...a) => st(q).all(...a), one: (q, ...a) => st(q).get(...a), run: (q, ...a) => st(q).run(...a),
