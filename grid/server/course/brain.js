@@ -4,7 +4,7 @@
 "use strict";
 const fs = require("fs"), os = require("os"), path = require("path"), crypto = require("crypto"), { spawn } = require("child_process");
 const T = require("./text");
-const cut = (s, n) => { s = String(s || ""); return s.length > n ? s.slice(0, n) + "…" : s; };
+const cut = (s, n) => { s = String(s || ""); return s.length > n ? T.clipM(s, n) + "…" : s; };
 const KINDS = ["choice", "multi", "judge", "blank", "code", "solve", "short"];
 
 function create(o) {

@@ -1,7 +1,7 @@
 // 我的课 · 老师布置的练习：选题、截止时间、完成情况
 // 老师看到多少人做完、哪道题错得多；布置时打开了「看谁没做完」才有名单，而且只有交没交，看不到谁错了哪道
 "use strict";
-const FEW = 3, err = (status, message) => Object.assign(new Error(message), { status }), clip = (s, n) => String(s == null ? "" : s).trim().slice(0, n);
+const { clipM } = require("./text"), FEW = 3, err = (status, message) => Object.assign(new Error(message), { status }), clip = (s, n) => String(s == null ? "" : s).trim().slice(0, n);
 function create({ S, now, qview, answerOf, heat }) {
   S.db.exec(`create table if not exists tasks(id integer primary key, course text references courses(id) on delete cascade, user integer, title text, note text, points text default '[]', questions text default '[]', due text, names integer default 0, at integer);
   create index if not exists ix_tasks on tasks(course);
@@ -25,7 +25,7 @@ function create({ S, now, qview, answerOf, heat }) {
   function full(u, k, id) {
     const t = of(k, id), q = live(t), m = mineOf(u, t, q), h = head(u, k, t), Q = q[0] ? q.map((i) => S.one("select * from questions where id=?", i)) : [];
     const out = { ...h, points: ids(t.points).map((i) => S.one("select id, title from points where id=? and course=? and hidden=0", i, k.id)).filter(Boolean), questions: Q.map((x) => ({ ...qview(u, x), did: m.r.has(x.id) ? m.r.get(x.id).ok : null })) };
-    if (k.boss) { const M = new Map(S.all("select d.question as q, count(*) as n, sum(d.ok) as r from taskdone d join members m on m.course=? and m.user=d.user and m.role!='teacher' where d.task=? group by d.question", k.id, t.id).map((x) => [x.q, x])); out.few = FEW; out.rows = Q.map((x) => { const r = M.get(x.id) || { n: 0, r: 0 }, ok = r.n >= FEW; return { id: x.id, point: x.point, stem: clip(x.stem.split("\n")[0], 80), answer: clip(x.answer || x.solved, 60), n: ok ? r.n : 0, wrong: ok ? r.n - r.r : null }; }); }
+    if (k.boss) { const M = new Map(S.all("select d.question as q, count(*) as n, sum(d.ok) as r from taskdone d join members m on m.course=? and m.user=d.user and m.role!='teacher' where d.task=? group by d.question", k.id, t.id).map((x) => [x.q, x])); out.few = FEW; out.rows = Q.map((x) => { const r = M.get(x.id) || { n: 0, r: 0 }, ok = r.n >= FEW; return { id: x.id, point: x.point, stem: clipM(x.stem.split("\n")[0], 110), answer: clipM(x.answer || x.solved, 80), n: ok ? r.n : 0, wrong: ok ? r.n - r.r : null }; }); }
     return out;
   }
   // 挑题：没指定知识点就挑全班卡得多的，再挑老师强调过、题多的；每个知识点轮着来，没有答案的往后放

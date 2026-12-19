@@ -1,9 +1,11 @@
 // 我的课 · 文字处理（不调用大模型）：找相似、拆题、认老师强调的话、读字幕
 "use strict";
+// 截断：公式 $…$ 和图片记号 〔图…〕 要么整个留下，要么整个不要
+function clipM(s, n) { s = String(s == null ? "" : s); if (s.length <= n) return s; s = s.slice(0, n); const a = s.lastIndexOf("〔"); if (a >= 0 && s.indexOf("〕", a) < 0) s = s.slice(0, a); if ((s.match(/\$/g) || []).length % 2) s = s.slice(0, s.lastIndexOf("$")); return s; }
 // ---------- 找相似（BM25，中文按两个字一组，英文数字按词） ----------
 const STOP = new Set("的了是在和有我你他她它们这那个就都也不一上下中为与及或等把被对从到以而其之于呢吗啊吧嗯哦呃".split(""));
 function grams(s) {
-  const out = []; s = String(s || "").toLowerCase().normalize("NFKC");
+  const out = []; s = String(s || "").replace(/〔图[^〕]*〕/g, " ").replace(/\\[a-zA-Z]+/g, " ").toLowerCase().normalize("NFKC");
   for (const m of s.matchAll(/[a-z_][a-z0-9_+#]*|\d+(?:\.\d+)?|[\u4e00-\u9fff]+/g)) {
     const w = m[0];
     if (/^[\u4e00-\u9fff]/.test(w)) { if (w.length === 1) { if (!STOP.has(w)) out.push(w); } else for (let i = 0; i + 1 < w.length; i++) { if (STOP.has(w[i]) && STOP.has(w[i + 1])) continue; out.push(w.slice(i, i + 2)); } }
@@ -86,7 +88,12 @@ function tidy(txt) {
   const end = () => { if (k && a) out.push("答案：" + a); k = 0; a = ""; };
   for (const l of L) { const m = /^\s*[-*+]?\s*\[([ xX√])\]\s*(.+)$/.exec(l); if (m && k < 8) { const c = "ABCDEFGH"[k++]; if (m[1] !== " ") a += c; out.push(c + ". " + m[2]); continue; } if (k && !l.trim()) continue; end(); if (/(\.{6,}|…{3,}|·{6,})\s*\d*\s*$/.test(l)) continue; const h = /^\s*#{1,6}\s+(.*)$/.exec(l); out.push(h ? (/^\d{1,3}\s*[、.．]/.test(h[1]) ? h[1] : "\u0001" + h[1]) : l); } end(); return out;
 }
+// 公式、图片先换成一个记号再拆题，不然 $P(A)+P(B)$ 会被当成选项 A、B
 function questions(txt) {
+  const keep = [], T0 = String(txt || "").replace(/\$[^$\n]+\$|〔[^〕\n]*〕/g, (m) => { const i = keep.push(m) - 1; return "\ue000" + String.fromCharCode(0xe100 + (i % 1000), 0xe600 + Math.floor(i / 1000)); }), back = (s) => String(s).replace(/\ue000([\ue100-\ue4e7])([\ue600-\ue6ff])/g, (m, a, b) => keep[a.charCodeAt(0) - 0xe100 + 1000 * (b.charCodeAt(0) - 0xe600)] || "");
+  return questions0(T0).map((q) => ({ ...q, stem: back(q.stem), answer: back(q.answer), explain: back(q.explain), options: q.options.map((o) => ({ ...o, t: back(o.t) })) }));
+}
+function questions0(txt) {
   const L = tidy(txt);
   let given = false, sect = "", keys = [], inKey = false, last = 0, was = 0, loose = []; const qs = []; let cur = null;
   const secRe = new RegExp(`^\\s*((?:试题|大题|第|part|section)?\\s*[${CN}IVX\\d]{1,4}\\s*[、.．:：章部大题]+|[（(][${CN}]{1,3}[)）])\\s*(.{0,60})$`, "i"), bare = /^\s*(单项?选择?|多项?选择?|不定项?选择?|选择|判断|填空|简答|问答|名词解释|论述|计算|证明|编程|程序|改错|解答|应用)题?\s*([（(:：].{0,60})?$/, qRe = /^\s*(?:第\s*)?(\d{1,3})\s*(?:题)?\s*(?:[、.．:：]|(?<!\()[)）])\s*(.*)$/, q2 = /^\s*[（(]\s*(\d{1,3})\s*[)）]\s*(.*)$/;
@@ -108,7 +115,7 @@ function questions(txt) {
     if (m && (n === last + 1 || (!last && n === was + 1) || (n === 1 && !(last > 1 && isSub(i))) || (n > last && n <= last + 3)) && !/^\d+(\.\d+)?\s*$/.test(l) && !/^\d+\.\d/.test(l)) { if (!cur) loose = []; cur = { no: n, kind: sect, raw: [m[2]], alt: !qRe.exec(l), given }; qs.push(cur); last = n; continue; }
     if (cur) cur.raw.push(raw); else if (sect) loose.push(raw);
   }
-  flush(); const key = answerKey(keys), X = qs.map((q) => ({ q, x: one(q.raw.join("\n"), q.kind) })).filter(({ x }) => x.stem.replace(/\s/g, "").length >= 4), hit = pair(X.map(({ q }) => q), key);
+  flush(); const key = answerKey(keys), X = qs.map((q) => ({ q, x: one(q.raw.join("\n"), q.kind) })).filter(({ x }) => x.stem.includes("\ue000") || x.stem.replace(/\s/g, "").length >= 4), hit = pair(X.map(({ q }) => q), key);
   const out = X.map(({ q, x }, i) => {
     x.no = q.no; x.kind = x.options.length ? (q.kind === "multi" || x.answer.length > 1 ? "multi" : "choice") : (q.kind === "choice" || q.kind === "multi" ? guess(x.stem) : q.kind) || typeOf(x.stem.slice(0, 20)) || guess(x.stem);
     if (!x.options.length && !x.answer && q.given) inline(x, q.kind, true);
@@ -154,7 +161,7 @@ function cut4(t) {
 function one(raw, kind) {
   let t = raw.replace(/\n{2,}/g, "\n").trim(), answer = "", explain = "";
   const ex = /(?:^|\n)\s*[【\[（(]?\s*(解析|详解|分析)\s*[】\])）]?\s*[:：]?\s*([\s\S]+)$/.exec(t); if (ex) { explain = ex[2].trim(); t = t.slice(0, ex.index).trim(); }
-  const an = /(?:^|\n|\s)[【\[（(]?\s*(参考答案|正确答案|标准答案|答案|答|解)\s*[】\])）]?\s*[:：]\s*([\s\S]*)$/.exec(t); if (an) { answer = an[2].trim(); t = t.slice(0, an.index).trim(); } if (/^略[。.]?$/.test(answer)) answer = "";
+  const an = /(?:^|\n|[\s。；;.])[【\[（(]?\s*(参考答案|正确答案|标准答案|答案|答|解)\s*[】\])）]?\s*[:：]\s*([\s\S]*)$/.exec(t); if (an) { answer = an[2].trim(); t = t.slice(0, an.index).trim(); } if (/^略[。.]?$/.test(answer)) answer = "";
   t = t.replace(/[［\[]\s*([A-H]?)\s*[］\]]\s*$/, (m, a) => { if (a && !answer) answer = a; return ""; }).trim();   // 题库常在最后留一个「［　］」填答案
   const options = []; let pos = cut4(t), num = false; if (!pos.length && (kind === "choice" || kind === "multi")) { const p = [...t.matchAll(/(?<=^|\n)\s*[（(]([1-8])[)）]\s*/g)].filter((m, i) => +m[1] === i + 1); if (p.length >= 3 && p.every((m, i) => t.slice(m.index + m[0].length, p[i + 1] ? p[i + 1].index : undefined).trim())) { pos = p.map((m, i) => ({ k: "ABCDEFGH"[i], i: m.index, e: m.index + m[0].length })); num = true; } }
   if (pos.length >= 2) { const code = /[{};]/.test(t); pos.forEach((p, i) => { let o = t.slice(p.e, pos[i + 1] ? pos[i + 1].i : undefined); o = code && /\n/.test(o.trim()) ? o.replace(/\s+$/, "") : o.replace(/\s+/g, " ").trim(); options.push({ k: p.k, t: o.replace(/[\s|]+$/, "").trim() }); }); t = t.slice(0, pos[0].i).trim(); }
@@ -191,16 +198,16 @@ function outline(pages) {   // [{page, text}] → [{chapter, title, pages, summa
     const okT = (l) => l !== ch && /[\u4e00-\u9fff]{2}|[a-z]{3}/i.test(l) && !/[，,；;、]$|^[，。；）)]|^[A-Da-d]\s*[.．、)）]|〔公式〕|[{};]\s*$/.test(l) && (l.length <= 34 || /^.{2,24}[：:]/.test(l)); let t = ls.slice(0, 6).find(okT) || ls.find((l) => l !== ch && l.length <= 34 && /[\u4e00-\u9fffa-z]/i.test(l)) || ls[0].slice(0, 30); if (t.length > 34) t = (/^(.{2,24}?)[：:](?=.{6,})/.exec(t) || [0, t])[1]; t = t.split(" | ")[0];   // 半句话、选项、代码不当标题；「湘军的组建：1853 年……」只取冒号前面 t = t.replace(/[（(]?(续|续上|\d\s*\/\s*\d)[)）]?$/, "").trim();
     const base = t.replace(/^[\d.．、\s]+/, ""), prev = pts[pts.length - 1];
     if (JUNK.test(base)) { if (prev) prev.pages.push(p.page); continue; }
-    if (prev && prev.key === base) prev.pages.push(p.page); else pts.push({ key: base, chapter, title: t.slice(0, 40), pages: [p.page], summary: brief(ls.filter((l) => l !== t && l !== ch)) });
+    if (prev && prev.key === base) prev.pages.push(p.page); else pts.push({ key: base, chapter, title: clipM(t, 40), pages: [p.page], summary: brief(ls.filter((l) => l !== t && l !== ch)) });
   }
   return pts.map(({ key, ...x }) => x);
 }
 // 摘课件里的前几行当说明：整行地取，不从半句断开
-function brief(ls) { let s = ""; for (const l of ls.filter((l) => !/^[\w\s*&=<>(),;{}\[\]+\-"%\\'/.#:!|]+$/.test(l))) { if (s && s.length + l.length > 110) break; s += (s ? "\n" : "") + l.slice(0, 160); } return s; }
+function brief(ls) { let s = ""; for (const l of ls.filter((l) => !/^[\w\s*&=<>(),;{}\[\]+\-"%\\'/.#:!|]+$/.test(l))) { if (s && s.length + l.length > 110) break; s += (s ? "\n" : "") + clipM(l, 160); } return s; }
 // 没有课件、只有录音：先按时间切，每块取最有代表性的词当名字
 function outlineTalk(segs, mins = 8) {
   const blocks = []; for (const s of segs) { const i = Math.floor(s.t0 / (mins * 60)); (blocks[i] = blocks[i] || []).push(s); }
   const B = blocks.filter(Boolean), df = new Map(); const G = B.map((b) => { const m = new Map(); for (const g of grams(b.map((x) => x.text).join(" "))) m.set(g, (m.get(g) || 0) + 1); for (const g of m.keys()) df.set(g, (df.get(g) || 0) + 1); return m; });
   return B.map((b, i) => { const w = [...G[i]].filter(([g]) => g.length > 1).map(([g, n]) => [g, n * Math.log((B.length + 1) / df.get(g))]).sort((a, c) => c[1] - a[1]).slice(0, 3).map((x) => x[0]); return { chapter: "", title: "第 " + (i + 1) + " 段：" + (w.join("、") || "讲课"), pages: [], summary: b.map((x) => x.text).join("").slice(0, 80), segs: b }; });
 }
-module.exports = { grams, index, align, emphasis, transcript, questions, outline, outlineTalk };
+module.exports = { clipM, grams, index, align, emphasis, transcript, questions, outline, outlineTalk };

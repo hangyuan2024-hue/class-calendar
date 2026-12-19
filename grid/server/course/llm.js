@@ -25,7 +25,7 @@ function create({ env = process.env, log = () => {}, store, today }) {
     await slot();
     try {
       for (let k = 0; k < 2; k++) {
-        try { const r = await post({ model: model(), messages: [{ role: "system", content: sys }, { role: "user", content: user }], max_tokens: max, temperature: temp, stream: !!onText, ...(onText ? { stream_options: { include_usage: true } } : {}), ...(json ? { response_format: { type: "json_object" } } : {}) }, onText, signal); store.add(0, "tok", today(), r.tok || Math.ceil((sys.length + user.length + r.text.length) / 1.6)); return r.text; }
+        try { const r = await post({ model: model(), messages: [{ role: "system", content: sys }, { role: "user", content: String(user).replace(/〔图[^〕]*〕/g, "〔图〕") }], max_tokens: max, temperature: temp, stream: !!onText, ...(onText ? { stream_options: { include_usage: true } } : {}), ...(json ? { response_format: { type: "json_object" } } : {}) }, onText, signal); store.add(0, "tok", today(), r.tok || Math.ceil((sys.length + user.length + r.text.length) / 1.6)); return r.text; }
         catch (e) { if (signal && signal.aborted) return null; log("我的课：" + e.message); if (onText || k) return null; await new Promise((r) => setTimeout(r, 1500)); }
       }
       return null;

@@ -10,7 +10,7 @@ const { SB_URL, SB_ANON } = require("../calacct");
 const ORIGINS = /^https:\/\/(www\.)?laolaokechengbiao\.cn$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const KIND = { slides: "课件", audio: "录音", questions: "复习题", notes: "资料" };
 const Tasks = require("./tasks"), Live = require("./live");
-const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex"), clip = (s, n) => String(s == null ? "" : s).trim().slice(0, n);
+const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex"), clip = (s, n) => T.clipM(String(s == null ? "" : s).trim(), n);
 const err = (status, message) => Object.assign(new Error(message), { status });
 
 function create(o) {
@@ -60,8 +60,11 @@ function create(o) {
   // ---------- 声音、课件图片：地址带签名，两小时后失效 ----------
   const sign = (f, e) => crypto.createHmac("sha256", X.secret).update(f + "|" + e).digest("base64url").slice(0, 24);
   const media = (f, what) => { const e = Math.ceil(now() / 36e5) * 3600 + 7200; return `/dl/course/m/${f}/${what}?e=${e}&s=${sign(f, e)}`; };
+  // 文字里的图（公式、插图）存成「〔图:资料/第几张:宽x高〕」，发出去时换成带签名的地址，收回来时再换回去
+  const PIC = /〔图:([a-z0-9]{12})\/(\d{1,4}):(\d+x\d+)〕/g, unpic = (t) => String(t).replace(/〔图:\/dl\/course\/m\/([a-z0-9]{12})\/i(\d{1,4})\.jpg\?[^:〕]*:(\d+x\d+)〕/g, "〔图:$1/$2:$3〕");
+  const pics = (x) => (typeof x === "string" ? (x.includes("〔图:") ? x.replace(PIC, (m, f, k, z) => `〔图:${media(f, "i" + k + ".jpg")}:${z}〕`) : x) : Array.isArray(x) ? x.map(pics) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, pics(v)])) : x);
   function sendMedia(req, res, u) {
-    const m = /^\/dl\/course\/m\/([a-z0-9]{12})\/(a\.mp3|p\d{1,4}\.jpg)$/.exec(u.pathname), e = +u.searchParams.get("e"), s = u.searchParams.get("s") || "", want = m && sign(m[1], e); if (!m || !(e * 1000 > now()) || s.length !== want.length || !crypto.timingSafeEqual(Buffer.from(s), Buffer.from(want))) throw err(403, "这个地址过期了，刷新一下");
+    const m = /^\/dl\/course\/m\/([a-z0-9]{12})\/(a\.mp3|[pi]\d{1,4}\.jpg)$/.exec(u.pathname), e = +u.searchParams.get("e"), s = u.searchParams.get("s") || "", want = m && sign(m[1], e); if (!m || !(e * 1000 > now()) || s.length !== want.length || !crypto.timingSafeEqual(Buffer.from(s), Buffer.from(want))) throw err(403, "这个地址过期了，刷新一下");
     const file = X.S.file(m[1], m[2]); let st; try { st = fs.statSync(file); } catch (x) { throw err(404, "文件不在了"); }
     const h = { "content-type": m[2].endsWith("mp3") ? "audio/mpeg" : "image/jpeg", "accept-ranges": "bytes", "cache-control": "private, max-age=7200", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "cross-origin" }, n = st.size;
     const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || ""); let a = 0, b = n - 1, code = 200;
@@ -101,7 +104,7 @@ function create(o) {
   }
   // 一个知识点：课件页、录音片段、题
   function point(u, p, c) {
-    const { S } = X, pages = S.all("select c.page, c.text, c.file, f.name from chunks c join files f on f.id=c.file where c.point=? and c.page is not null order by f.created, c.page", p.id).map((r) => ({ page: r.page, name: r.name, text: r.text.slice(0, 1500), img: fs.existsSync(S.file(r.file, "p" + r.page + ".jpg")) ? media(r.file, "p" + r.page + ".jpg") : "" }));
+    const { S } = X, pages = S.all("select c.page, c.text, c.file, f.name from chunks c join files f on f.id=c.file where c.point=? and c.page is not null order by f.created, c.page", p.id).map((r) => ({ page: r.page, name: r.name, text: clip(r.text, 1500), img: fs.existsSync(S.file(r.file, "p" + r.page + ".jpg")) ? media(r.file, "p" + r.page + ".jpg") : "" }));
     const clips = []; for (const r of S.all("select c.*, f.name, f.has_media from chunks c join files f on f.id=c.file where c.point=? and c.t0 is not null order by f.created, c.ord", p.id)) { const q = clips[clips.length - 1]; if (q && q.file === r.file && r.t0 - q.t1 < 25) { q.t1 = r.t1; q.text.push({ t: r.t0, s: r.text, e: r.emph >= 1.5 ? r.why : "" }); q.emph += Math.max(0, r.emph); } else clips.push({ file: r.file, name: r.name, t0: r.t0, t1: r.t1, emph: Math.max(0, r.emph), src: r.has_media ? media(r.file, "a.mp3") : "", text: [{ t: r.t0, s: r.text, e: r.emph >= 1.5 ? r.why : "" }] }); }
     const qs = S.all("select * from questions where point=? and (hidden=0 or ?=1) order by id", p.id, c.boss ? 1 : 0).filter((q) => c.boss || !c.need_ok || q.ok), push = S.one("select * from pushes where point=? order by id desc limit 1", p.id); if (push) for (const id of JSON.parse(push.questions)) { const q = S.one("select * from questions where id=?", id); if (q && !qs.some((x) => x.id === id)) qs.push(q); }
     return { id: p.id, course: p.course, chapter: p.chapter, title: p.title, summary: p.summary, by: p.by, ok: p.ok, hidden: p.hidden, pages, clips: clips.sort((a, b) => b.emph - a.emph || b.t1 - b.t0 - (a.t1 - a.t0)).slice(0, 12), questions: qs.map((q) => qview(u, q)), note: push ? push.note : "", listen: listenOf(p, c), state: (S.one("select state from learned where user=? and point=?", u.id, p.id) || {}).state || "" };
@@ -148,7 +151,7 @@ function create(o) {
 
   // ---------- 接口 ----------
   async function api(req, res, u0, { json, body, ip }) {
-    const { S, brain, llm } = X, M = req.method, P = u0.pathname.slice("/dl/course/api".length).split("/").filter(Boolean), J = (x) => json(res, 200, x == null ? { ok: true } : x);
+    const { S, brain, llm } = X, M = req.method, P = u0.pathname.slice("/dl/course/api".length).split("/").filter(Boolean), J = (x) => json(res, 200, x == null ? { ok: true } : pics(x));
     if (M === "GET" && P[0] === "health") return J({ on: true, ai: llm.on(), asr: brain.asrOn(), ocr: X.ocr.on(), voice: voices().length > 0, agent: llm.agentOn() });
     if (M === "POST" && P[0] === "login") { rate("in" + ip, 60, 60e3); return J(await login(await body(req, 8e3))); }
     const u = user(req), [a, b, c, d] = P; rate("u" + u.id, 600, 60e3);
@@ -206,6 +209,7 @@ function create(o) {
       const { f, c: k } = ofFile(u, b), mine = f.user === u.id || k.boss; if (!mine) throw err(403, "不是你传的，不能改");
       if (M === "PUT" && c === "part") return J(await part(req, f, +u0.searchParams.get("at") || 0));
       if (M === "PUT" && c === "page") { const n = +d; if (f.kind !== "slides" || !(n > 0 && n < 2000)) throw err(400, "页码不对"); const buf = await raw(req, 1.5e6); if (!(buf[0] === 0xff && buf[1] === 0xd8)) throw err(400, "页面图片不对"); if (usedBytes(k.id) + buf.length > lim.course) throw err(413, "这门课的空间满了"); const file = S.file(f.id, "p" + n + ".jpg"); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, buf); S.run("update files set size=size+?, has_media=1 where id=?", buf.length, f.id); return J(); }
+      if (M === "PUT" && c === "pic") { const n = +d; if (f.kind === "audio" || !(n > 0 && n <= 600)) throw err(400, "图片编号不对"); const buf = await raw(req, 1.2e6); if (!(buf[0] === 0xff && buf[1] === 0xd8) && !(buf[0] === 0x89 && buf[1] === 0x50)) throw err(400, "只收 JPG、PNG"); if (usedBytes(k.id) + buf.length > lim.course) throw err(413, "这门课的空间满了"); const file = S.file(f.id, "i" + n + ".jpg"); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, buf); S.run("update files set size=size+? where id=?", buf.length, f.id); return J(); }
       if (M === "POST" && c === "done") { if (f.state !== "part") return J(); if (f.got !== f.size) throw err(409, "还没传完"); S.run("update files set state='queued', msg='排队中' where id=?", f.id); S.touch(k.id); brain.push(k.id, "audio", f.id); return J(); }
       if (M === "PATCH" && !c) { if (f.kind !== "audio") throw err(400, "只有录音能改"); X.live.began(f.id, (await body(req, 1e3)).began); S.touch(k.id); return J(); }
       if (M === "POST" && c === "again") { S.run("update files set state='queued', msg='排队中', progress=0 where id=?", f.id); S.touch(k.id); brain.push(k.id, f.kind === "audio" && f.has_media + fs.existsSync(S.file(f.id, "raw")) ? "audio" : "text", f.id); return J(); }
@@ -216,7 +220,7 @@ function create(o) {
       const { p, c: k } = ofPoint(u, b);
       if (M === "GET") return J(point(u, p, k));
       if (M === "POST" && c === "state") { const s = (await body(req, 1e3)).state; if (!["ok", "hard", ""].includes(s)) throw err(400, "不对"); if (s) S.run("insert into learned(user,point,course,state,at) values(?,?,?,?,?) on conflict(user,point) do update set state=excluded.state, at=excluded.at", u.id, p.id, k.id, s, now()); else S.run("delete from learned where user=? and point=?", u.id, p.id); beat(u, k.id, 1); return J({ plan: view(u, k).plan }); }
-      if (M === "PATCH" && !c) { boss(k); const x = await body(req, 8e3), s = {}; if (clip(x.title, 60)) s.title = clip(x.title, 60); if (x.summary != null) s.summary = clip(x.summary, 1500); if (x.chapter != null) s.chapter = clip(x.chapter, 60); for (const f of ["ok", "hidden"]) if (x[f] != null) s[f] = x[f] ? 1 : 0; if (s.title || s.summary != null) s.ok = 1; const ks = Object.keys(s); if (ks.length) S.run(`update points set ${ks.map((f) => f + "=?").join(",")} where id=?`, ...ks.map((f) => s[f]), p.id); if (s.ok) S.run("update questions set ok=1 where point=? and hidden=0", p.id); S.touch(k.id); return J(point(u, S.one("select * from points where id=?", p.id), k)); }
+      if (M === "PATCH" && !c) { boss(k); const x = await body(req, 8e3), s = {}; if (clip(x.title, 60)) s.title = clip(x.title, 60); if (x.summary != null) s.summary = clip(unpic(x.summary), 1500); if (x.chapter != null) s.chapter = clip(x.chapter, 60); for (const f of ["ok", "hidden"]) if (x[f] != null) s[f] = x[f] ? 1 : 0; if (s.title || s.summary != null) s.ok = 1; const ks = Object.keys(s); if (ks.length) S.run(`update points set ${ks.map((f) => f + "=?").join(",")} where id=?`, ...ks.map((f) => s[f]), p.id); if (s.ok) S.run("update questions set ok=1 where point=? and hidden=0", p.id); S.touch(k.id); return J(point(u, S.one("select * from points where id=?", p.id), k)); }
       if (M === "POST" && c === "listen") {
         const x = await body(req, 2e3), v = voiceOf(k); if (!v) throw err(400, "这门课还没选用谁的声音讲"); if (x.fresh) boss(k); const have = S.one("select ok from lectures where point=?", p.id); if (k.need_ok && !k.boss && !(have && have.ok)) throw err(403, "老师还没确认这段讲稿");
         if (!have || x.fresh) { if (S.use(u.id, "lec", today()) >= lim.lec) throw err(429, "今天新讲的够多了，明天再来"); S.add(u.id, "lec", today()); }
@@ -237,7 +241,7 @@ function create(o) {
         S.run("insert into cards(user,question,course,box,due,right_n,wrong_n,last_ok,at) values(?,?,?,?,?,?,?,?,?) on conflict(user,question) do update set box=excluded.box, due=excluded.due, right_n=right_n+excluded.right_n, wrong_n=wrong_n+excluded.wrong_n, last_ok=excluded.last_ok, at=excluded.at", u.id, q.id, k.id, nx.box, nx.due, ok ? 1 : 0, ok ? 0 : 1, ok ? 1 : 0, now()); beat(u, k.id, 1); const task = x.task ? X.tasks.record(u, k, x.task, q.id, ok) : null;
         return J({ ok, graded, due: nx.due, ...(task ? { task } : {}), ...answerOf(q), steps: [], src: hintSrc(q) });
       }
-      if (M === "PATCH") { boss(k); const x = await body(req, 2e4), s = {}; if (x.answer != null) s.answer = clip(x.answer, 4000); if (x.stem != null && clip(x.stem, 6000)) s.stem = clip(x.stem, 6000); if (x.hidden != null) s.hidden = x.hidden ? 1 : 0; if (x.point != null) { const p = +x.point ? S.one("select id from points where id=? and course=?", +x.point, k.id) : { id: null }; if (!p) throw err(400, "没有这个知识点"); s.point = p.id; s.score = 1; } s.ok = 1; const ks = Object.keys(s); S.run(`update questions set ${ks.map((f) => f + "=?").join(",")} where id=?`, ...ks.map((f) => s[f]), q.id); if (s.answer != null || s.stem) S.run("update questions set hint='', steps='', solved='' where id=?", q.id); S.touch(k.id); return J(qview(u, S.one("select * from questions where id=?", q.id))); }
+      if (M === "PATCH") { boss(k); const x = await body(req, 2e4), s = {}; if (x.answer != null) s.answer = clip(unpic(x.answer), 4000); if (x.stem != null && clip(x.stem, 6000)) s.stem = clip(unpic(x.stem), 6000); if (x.hidden != null) s.hidden = x.hidden ? 1 : 0; if (x.point != null) { const p = +x.point ? S.one("select id from points where id=? and course=?", +x.point, k.id) : { id: null }; if (!p) throw err(400, "没有这个知识点"); s.point = p.id; s.score = 1; } s.ok = 1; const ks = Object.keys(s); S.run(`update questions set ${ks.map((f) => f + "=?").join(",")} where id=?`, ...ks.map((f) => s[f]), q.id); if (s.answer != null || s.stem) S.run("update questions set hint='', steps='', solved='' where id=?", q.id); S.touch(k.id); return J(qview(u, S.one("select * from questions where id=?", q.id))); }
     }
     throw err(404, "没有这个接口");
   }
@@ -255,7 +259,7 @@ function create(o) {
       S.tx(() => { add("ready", 0); segs.forEach((s, i) => { const t = clip(s.text, 600), e = T.emphasis(t); S.run("insert into chunks(course,file,ord,t0,t1,text,emph,why) values(?,?,?,?,?,?,?,?)", k.id, id, i, +s.t0, +s.t1 || +s.t0 + 10, t, e.score, e.why); }); S.run("update files set msg='', progress=1, secs=? where id=?", +segs[segs.length - 1].t1 || 0, id); if (began) X.live.began(id, began); }); S.touch(k.id); brain.push(k.id, "match", k.id, 500); return { id };
     }
     if (x.kind === "audio") { const size = +x.size || 0; if (!(size > 1000) || size > lim.audio) throw err(413, "一个录音最大 600 M，太大的先剪成几段"); if (usedBytes(k.id) + size > lim.course + lim.audio) throw err(413, "这门课的空间满了，先删掉不用的录音"); add("part", size); if (began) X.live.began(id, began); const f = S.file(id, "raw"); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ""); for (const z of S.all("select id from files where state='part' and created<?", now() - 2 * 864e5)) { S.run("delete from files where id=?", z.id); S.drop(z.id); } return { id, part: 4e6 }; }
-    const pages = (Array.isArray(x.pages) ? x.pages : []).slice(0, 1500).map((p, i) => ({ page: +p.page || i + 1, text: clip(p.text, 8000) })); if (!pages.some((p) => p.text.length > 1)) throw err(400, "没读到文字：可能是图片或扫描件，换成能复制文字的文件");
+    const pages = (Array.isArray(x.pages) ? x.pages : []).slice(0, 1500).map((p, i) => ({ page: +p.page || i + 1, text: clip(p.text, 8000).replace(/〔图:(\d{1,4}):(\d{1,4}x\d{1,4})〕/g, `〔图:${id}/$1:$2〕`).replace(/〔图:(?![a-z0-9]{12}\/)[^〕]*〕/g, "〔图〕") })); if (!pages.some((p) => p.text.length > 1)) throw err(400, "没读到文字：可能是图片或扫描件，换成能复制文字的文件");
     S.tx(() => { add("queued", 0); pages.forEach((p, i) => S.run("insert into chunks(course,file,ord,page,text) values(?,?,?,?,?)", k.id, id, i, x.kind === "questions" ? null : p.page, p.text)); }); S.touch(k.id); brain.push(k.id, "text", id, x.kind === "slides" && x.images ? 400 : 0); return { id };
   }
   const raw = (req, max) => new Promise((ok, bad) => { let n = 0; const a = []; req.on("data", (d) => { n += d.length; if (n > max) { bad(err(413, "太大了")); req.destroy(); } else a.push(d); }); req.on("end", () => ok(Buffer.concat(a))); req.on("error", bad); });
