@@ -2,6 +2,7 @@
 # 开通「在服务器上朗读」：手机、平板、任何电脑打开网页就能用演说人（赵老师…）的声音念文字，不用装东西
 #   sudo bash /opt/laolao/grid/server/voice-setup.sh              开通 / 检查一遍（可以重复跑）
 #   sudo bash /opt/laolao/grid/server/voice-setup.sh --new-code   换一个新口令（旧的马上失效）
+#   sudo bash /opt/laolao/grid/server/voice-setup.sh --status     看看现在忙不忙（排队、内存、存了多少声音）
 #   sudo bash /opt/laolao/grid/server/voice-setup.sh --off        关掉
 # 口令写进 /etc/laolao-grid.env（只有 root 能看）。只发给要用的人：拿到它的人能用赵老师的声音念任何话。
 set -euo pipefail
@@ -11,7 +12,22 @@ NODE="$(command -v node || echo /usr/local/bin/node)"
 NPM="$(command -v npm || true)"; [ -n "$NPM" ] || NPM="$(dirname "$(readlink -f "$NODE")")/npm"
 touch "$ENVF"; chmod 600 "$ENVF"
 if [ "${1:-}" = "--off" ]; then sed -i '/^GRID_VOICE_CODE=/d' "$ENVF"; systemctl restart laolao-grid; echo "好了：服务器朗读关掉了"; exit 0; fi
+if [ "${1:-}" = "--status" ]; then
+  GRID_T_CODE="$(sed -n 's/^GRID_VOICE_CODE=//p' "$ENVF" | tail -1)" GRID_T_PORT="$PORT" "$NODE" -e '
+    (async()=>{const r=await fetch("http://127.0.0.1:"+process.env.GRID_T_PORT+"/dl/voice/status",{headers:{authorization:"Bearer "+process.env.GRID_T_CODE}}),s=await r.json();if(!r.ok)throw new Error(s.error);
+    const m=Object.values(s.models||{})[0]||{},y=s.ready||{};console.log("正在排队："+s.queued+" 句（等着听的 "+s.waiting+" 句，大约等 "+s.waitSec+" 秒）");
+    console.log("开机到现在：新念了 "+s.made+" 句，直接拿现成的 "+((y.memory||0)+(y.disk||0))+" 次，几个人合着念的 "+s.shared+" 次");
+    console.log("太忙请人稍等："+s.busy+" 次；念 1 秒话要算 "+(s.secs?(s.cpu/s.secs).toFixed(2):"?")+" 秒");
+    console.log("内存：念句子的程序用 "+(m.mb||0)+" M，服务器还剩 "+s.freeMB+" M；存下来的声音 "+s.cacheMB+" M");})().catch(e=>{console.log("!! 看不到："+e.message);process.exit(1)})'
+  free -m | awk '/^Swap/{print "备用内存（swap）：共 "$2" M，用了 "$3" M"}'; df -h "$DATA" | awk 'NR==2{print "硬盘还剩 "$4}'; exit 0
+fi
 
+# 内存小的机器：加一块 2G 的备用内存（用硬盘顶一下），内存一时不够也不会把程序挤掉
+if [ "$(free -m | awk '/^Mem/{print $2}')" -lt 3500 ] && [ "$(free -m | awk '/^Swap/{print $2}')" -lt 500 ] && [ ! -e /swapfile-laolao ] && [ "$(df -m / | awk 'NR==2{print $4}')" -gt 8000 ]; then
+  if (umask 077; dd if=/dev/zero of=/swapfile-laolao bs=1M count=2048 status=none) && mkswap /swapfile-laolao >/dev/null && swapon /swapfile-laolao; then
+    grep -q "^/swapfile-laolao " /etc/fstab || echo "/swapfile-laolao none swap sw 0 0" >> /etc/fstab; echo "加了 2G 备用内存"
+  else rm -f /swapfile-laolao; echo "备用内存没加上（不影响使用）"; fi
+fi
 echo "1/3 念句子的组件"
 if [ -f "$DATA/sherpa/node_modules/sherpa-onnx-node/package.json" ]; then echo "    已经装好了"; else
   [ -e "$NPM" ] || { echo "!! 找不到 npm：先跑一次 deploy.sh"; exit 1; }

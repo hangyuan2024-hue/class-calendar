@@ -107,7 +107,7 @@ function create(o) {
     return job.then((r) => ({ ...r, wav: CLEAR.clarify(r.wav) }));
   }
   function state() { const m = model(); const a = avg(); return { local: !!m, version: m ? m.version : null, mode: st.mode, where: st.where, rtf: a == null ? null : Math.round(a * 100) / 100, why: st.why, remote: !!o.remote }; }
-  return { tts, warm, stop, state, ready: () => !!model() || !!o.remote };
+  return { tts, warm, stop, state, pid: () => (wk && wk.p && wk.p.pid) || 0, ready: () => !!model() || !!o.remote };
 }
 
 // 请调度中心念：发布清单的地址 → 念句子的地址（/pub/models/manifest.json → /pub/tts；/dl/models/manifest.json → /dl/tts）

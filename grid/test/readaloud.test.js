@@ -9,7 +9,7 @@ const ok = (m) => console.log("✓ " + m);
   assert.deepEqual(RA.split("……\n！！"), []); ok("分段：第一段短、每段不太长、不丢字");
   let vs = [{ key: "speaker-zhao", label: "赵老师", version: 1 }], made = [], t = 1e12; const env = { GRID_VOICE_CODE: "abc234" };
   const sm = new Float32Array(22050).map((_, i) => Math.sin(i / 10) * 0.3), wav = W.writeWav(sm, 22050);
-  const ra = RA.create({ env, clock: () => t, ffmpeg: null, perHour: 5, tts: { voices: () => vs, make: async (x, v) => { made.push([x, v]); if (/坏/.test(x)) throw new Error("引擎坏了"); return { wav }; } } });
+  const ra = RA.create({ env, clock: () => t, ffmpeg: null, perHour: 5, badCodes: 10, tts: { voices: () => vs, make: async (x, v) => { made.push([x, v]); if (/坏/.test(x)) throw new Error("引擎坏了"); return { wav }; } } });
   const json = (res, c, o) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   const body = (req) => new Promise((r) => { let s = ""; req.on("data", (d) => (s += d)).on("end", () => r(JSON.parse(s))); });
   const srv = http.createServer(async (q, r) => { if (!(await ra.handle(q, r, new URL(q.url, "http://x"), { ip: q.headers["x-ip"] || "1", json, body }))) { r.statusCode = 418; r.end(); } });

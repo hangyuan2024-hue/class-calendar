@@ -21,6 +21,8 @@ button{font:inherit;font-weight:600;min-height:48px;border-radius:10px;border:1p
 "use strict";
 const $=(x)=>document.getElementById(x),A=new Audio();let parts=[],i=0,run=0,state="idle",urls={};
 const store={get(){try{return localStorage.getItem("lao-voice-code")||""}catch(e){return ""}},set(v){try{v?localStorage.setItem("lao-voice-code",v):localStorage.removeItem("lao-voice-code")}catch(e){}}};
+let dev="";try{dev=localStorage.getItem("lao-device")||"";if(!dev){dev=[...crypto.getRandomValues(new Uint8Array(12))].map((x)=>x.toString(16).padStart(2,"0")).join("");localStorage.setItem("lao-device",dev)}}catch(e){}   // 随机编号，只用来算这台设备今天念了多少
+const nap=(ms)=>new Promise((r)=>setTimeout(r,ms));
 let code=store.get();const k=/[#&]k=([^&]+)/.exec(location.hash);if(k){try{code=decodeURIComponent(k[1])}catch(e){}store.set(code);history.replaceState(null,"",location.pathname)}   // 口令不留在地址栏
 const msg=(t,bad)=>{$("msg").textContent=t||"";$("msg").className=bad?"bad":""};
 const lock=()=>{$("lock").hidden=!!code;if(!code)$("code").focus()};
@@ -29,9 +31,15 @@ async function voices(){try{const r=await(await fetch("voices")).json();$("who")
 function paint(){$("go").textContent=state==="play"?"暂停":state==="pause"?"继续":state==="load"?"正在准备…":"开始朗读";$("go").disabled=state==="load";$("stop").hidden=state==="idle";$("say").hidden=state==="idle";$("text").hidden=$("tl").hidden=state!=="idle";
  [...$("say").children].forEach((s,n)=>{s.className=n===i&&state!=="idle"?"on":""})}
 function stop(m,bad){run++;A.pause();for(const n in urls)urls[n].then((u)=>URL.revokeObjectURL(u),()=>{});urls={};parts=[];state="idle";paint();msg(m,bad)}
-function get(n){if(!parts[n])return null;return urls[n]=urls[n]||fetch(parts[n].url).then(async(r)=>{if(!r.ok){let e={};try{e=await r.json()}catch(x){}throw new Error(e.error||"声音没拿到")}return URL.createObjectURL(await r.blob())})}
+function get(n){if(!parts[n])return null;return urls[n]=urls[n]||load(n)}
+// 人多时服务器会说「过几秒再来」：自己等、自己再要，学生不用反复点
+async function load(n){const ps=parts;for(let k=0;;k++){if(ps!==parts)throw new Error("停了");let r;try{r=await fetch(parts[n].url)}catch(e){if(k<2){await nap(1500*(k+1));continue}throw new Error("网络断了一下")}
+ if(r.ok)return URL.createObjectURL(await r.blob());let e={};try{e=await r.json()}catch(x){}
+ if(r.status===503&&e.retry&&k<20&&ps===parts){if(n===i&&state==="load")msg("现在人比较多，正在排队，轮到了会自动开始…");await nap(e.retry*1000*(0.7+Math.random()*0.6));continue}
+ throw new Error(e.error||"声音没拿到")}}
 async function play(n){const me=++run;i=n;if(state!=="play")state="load";paint();const s=$("say").children[n];if(s)s.scrollIntoView({block:"center",behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"});
- try{const u=await get(n);if(me!==run)return;A.src=u;await A.play();if(me!==run)return;state="play";msg(`第 ${n+1} 段，共 ${parts.length} 段`);paint();const nx=get(n+1);if(nx)nx.catch(()=>{delete urls[n+1]})}
+ const slow=setTimeout(()=>{if(me===run&&state==="load")msg("正在准备声音，人多的时候要排一会儿…")},2500);
+ try{let u;try{u=await get(n)}finally{clearTimeout(slow)}if(me!==run)return;A.src=u;await A.play();if(me!==run)return;state="play";msg(`第 ${n+1} 段，共 ${parts.length} 段`);paint();const nx=get(n+1);if(nx)nx.catch(()=>{delete urls[n+1]})}
  catch(e){if(me!==run)return;delete urls[n];if(e.name==="NotAllowedError"){state="pause";msg("点「继续」开始播放");paint()}else{state="pause";paint();msg((e.message||"没放出来")+"。点「继续」再试一次。",1)}}}
 A.onended=()=>{if(state!=="play")return;if(i+1<parts.length)play(i+1);else stop("念完了")};
 const SIL="data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==";
@@ -40,7 +48,7 @@ $("go").onclick=async()=>{if(state==="play"){run++;A.pause();state="pause";retur
  const text=$("text").value.trim();if(!text)return msg("先粘贴要念的内容",1);if(!code)code=$("code").value.trim();if(!code){lock();return msg("先填朗读口令",1)}
  try{A.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(SIL.split(",")[1]),(c)=>c.charCodeAt(0))],{type:"audio/wav"}));A.play().catch(()=>{})}catch(e){}   // 手机要在点的那一下先放一次，后面才能自动接着放
  const me=++run;state="load";paint();msg("正在准备声音…");
- try{const r=await fetch("read",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+encodeURIComponent(code)},body:JSON.stringify({text,voice:$("who").value})}),j=await r.json();if(me!==run)return;
+ try{const r=await fetch("read",{method:"POST",headers:{"content-type":"application/json",...(dev?{"x-lao-device":dev}:{}),authorization:"Bearer "+encodeURIComponent(code)},body:JSON.stringify({text,voice:$("who").value})}),j=await r.json();if(me!==run)return;
   if(!r.ok){if(r.status===401){code="";store.set("");$("code").value="";lock()}throw new Error(j.error||"没念成")}
   store.set(code);$("lock").hidden=true;parts=j.parts;$("say").innerHTML="";parts.forEach((p,n)=>{const s=document.createElement("span");s.textContent=p.text;s.onclick=()=>play(n);$("say").append(s," ")});play(0)}
  catch(e){if(me===run)stop(e.message||"连不上服务器",1)}};

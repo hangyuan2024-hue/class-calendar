@@ -7,6 +7,8 @@ const path = require("path");
 const os = require("os");
 let S = null, tts = null, lite = null, chain = Promise.resolve();
 const reply = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+// 在服务器上：让着网站和调度中心（CPU 排后面；内存真不够时，系统先关它，不关调度中心）
+if (process.env.LG_POLITE) { try { os.setPriority(0, 10); } catch (e) {} try { fs.writeFileSync("/proc/self/oom_score_adj", "800"); } catch (e) {} }
 let buf = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (d) => {
