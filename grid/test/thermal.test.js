@@ -34,23 +34,24 @@ const until = async (f, ms, what) => { const t0 = Date.now(); while (!(await f()
 
   // ---------- 1. 配方照常用 lg.progress：温度压在上限下，任务一次算完，不停 ----------
   {
-    // 一道题算 0.05 秒；配方完全不知道温度这回事
-    const jobId = await plan("做题", "import lg, time\nt = lg.task()\nt0 = time.time()\nfor i in range(60):\n    time.sleep(0.05)\n    lg.progress((i + 1) / 60.0)\nlg.done(secs=time.time() - t0)\n");
+    // 一道题算 0.05 秒；配方完全不知道温度这回事。量的是 lg.progress 里歇了多久，歇够 0.6 秒就算完
+    //   （以前固定算 3 秒、看总时间：打包机器一慢，密度还没调下来题就做完了，白白报错）
+    const jobId = await plan("做题", "import lg, time\nt = lg.task()\nrest = 0.0\nfor i in range(600):\n    time.sleep(0.05)\n    t1 = time.time()\n    lg.progress((i + 1) / 600.0)\n    rest += max(0.0, time.time() - t1 - 0.03)\n    if rest > 0.6:\n        break\nlg.done(rest=rest)\n");
     const cred = await join("甲");
     // 假显卡：密度越高越热（全速 86℃，比上限高），温度慢慢跟上去
     let temp = 70, duty = 1;
     const a = Agent.create({ ...base, server: cred.server, token: cred.token, pubkey: cred.pubkey, workDir: path.join(tmp, "a"),
-      gpuInfo: async () => { temp += ((68 + 18 * duty) - temp) * 0.5; return { temp: Math.round(temp) }; } });
+      gpuInfo: async () => { if (process.env.LG_SLOW_CI) await sleep(+process.env.LG_SLOW_CI); temp += ((68 + 18 * duty) - temp) * 0.5; return { temp: Math.round(temp) }; } });
     const logs = [], paces = [], dbg = []; let result = null;
     a.on("log", (l) => logs.push(l.msg)); a.on("pace", (p) => { duty = p.duty; paces.push(p.duty); dbg.push([Date.now() % 100000, p.duty, p.temp]); });
     a.on("task", () => dbg.push(["task", Date.now() % 100000])); a.on("done", (d) => { if (d.ok) result = d.result; });
     a.start();
-    await until(() => result, 30000, "算完");
+    await until(() => result, 90000, () => "算完：" + JSON.stringify(dbg));
     await a.stop();
     assert.ok(!logs.some((m) => /^停下/.test(m)), "不该停：" + logs.filter((m) => /停下/.test(m)).join(" / "));
     assert.ok(paces.length && Math.min(...paces) < 1 && Math.min(...paces) >= 0.15, "密度调过：" + paces.join(","));
     assert.ok(logs.some((m) => /训练密度调到 \d+%/.test(m)), "日志里说了调到多少");
-    assert.ok(result.secs > 60 * 0.05 * 1.15, "配方真的歇了：" + result.secs + " " + JSON.stringify(dbg));
+    assert.ok(result.rest > 0.6, "配方真的歇了：" + result.rest + " " + JSON.stringify(dbg));
     assert.ok((await tasksOf(jobId)).every((t) => t.state === "done"));
     const saved = JSON.parse(fs.readFileSync(path.join(tmp, "a", "thermal.json"), "utf8"));
     assert.ok(saved.duty < 1);

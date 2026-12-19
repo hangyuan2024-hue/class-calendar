@@ -68,7 +68,7 @@ function textOf(tokensTxt, lexiconTxt, wordsTxt) {
   for (const l of tokensTxt.split(/\r?\n/)) { const i = Math.max(l.lastIndexOf(" "), l.lastIndexOf("\t")); if (i > 0) id.set(l.slice(0, i), +l.slice(i + 1)); }
   for (const l of lexiconTxt.split(/\r?\n/)) { const a = l.trim().split(/\s+/); if (a.length < 2 || lex.has(a[0])) continue; const v = a.slice(1).map((x) => id.get(x)); if (v.some((x) => x == null)) continue; lex.set(a[0], v); if (a[0].length > maxw) maxw = Math.min(10, a[0].length); }
   // 词表（词 词频[词性] 拼音…）：按词频挑最通顺的切法。以前从左往右挑最长的词，「人都来了」会切成「人都」念 dū
-  const W = new Map(); let total = 0; for (const l of String(wordsTxt || "").split("\n")) { const a = l.split(" "); if (a.length < 2) continue; const f = parseInt(a[1], 10) || 1; W.set(a[0], { f: Math.log(f), g: /[nv]$/.test(a[1]) ? a[1].slice(-1) : "", p: a.length > 2 ? a.slice(2) : null }); total += f; }
+  const W = new Map(); let total = 0; for (const l of String(wordsTxt || "").split(/\r?\n/)) { const a = l.split(" "); if (a.length < 2) continue; const f = parseInt(a[1], 10) || 1; W.set(a[0], { f: Math.log(f), g: /[nv]$/.test(a[1]) ? a[1].slice(-1) : "", p: a.length > 2 ? a.slice(2) : null }); total += f; }
   const LT = Math.log(total || 1), HAN = /[\u4e00-\u9fff]/, flag = (x) => (W.get(x) || {}).g || "";
   function cut(s) {
     const n = s.length, best = new Float64Array(n + 1), jump = new Uint8Array(n), out = [];
