@@ -629,7 +629,7 @@ function create(opt = {}) {
     });
   }
 
-  const server = http.createServer(handle);
+  const server = http.createServer({ requestTimeout: 2 * 3600e3 }, handle);   // Node 默认整个请求 5 分钟没收完就掐断：家里上传慢，传大录音、声音包会断在最后
   return {
     core, store, server, avcloud,
     listen(port, host) { return new Promise((ok) => server.listen(port, host, () => { if (!opt.public) publicBase = `http://${host === "0.0.0.0" || !host ? "127.0.0.1" : host}:${server.address().port}`; ok(server.address().port); })); },
