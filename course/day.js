@@ -44,7 +44,7 @@
 
   // ---------- 排时间 ----------
   const REST = [[720, 800], [1070, 1130]], START = 480, END = 1350;   // 吃饭的时候不排；晚上 22:30 以后不排
-  const COST = { push: 10, review: 0, hard: 10, learn: 12, todo: 30 };
+  const COST = { push: 10, review: 0, hard: 10, learn: 12, todo: 30, lost: 0, task: 0 };
   /* o：{ now（分钟）, classes: classesOn 的结果, tasks: [{ kind, min, … }]（已经按先后排好）, gapMin }
    * 回：{ lines: [{ t:"class", a, b, st:"past|now|next", … } | { t:"free", a, b, tasks:[{…, at}] }], left: 排不下的, on: 正在上的, next: 下一节, after: 刚下的 } */
   function line(o) {
@@ -54,7 +54,12 @@
     const on = cls.find((c) => c.st === "now") || null, next = cls.find((c) => c.st === "next") || null, done = cls.filter((c) => c.st === "past"), af = done[done.length - 1] || null;
     return { lines: [...cls, ...free.filter((g) => g.tasks.length)].sort((x, y) => x.a - y.a), left: Q, on, next, after: af && now - af.b <= 120 ? af : null };
   }
-  return { classesOn, weeks, times, same, about, line, norm, min, hm, COST };
+  // 录音几点开始（毫秒）：end 是文件的修改时间，cls 是那天这门课（没课表传 null）。推出来的和上课时间差太远，就用上课时间
+  function began(end, secs, cls) {
+    const g = end - secs * 1000; if (!cls) return g; const d = new Date(end), at = (n) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(n / 60), n % 60).getTime(), ok = cls.find((c) => g >= at(c.a) - 20 * 60e3 && g <= at(c.b)); if (ok) return g;
+    const past = cls.filter((c) => at(c.a) < end); return past.length ? at(past[past.length - 1].a) : 0;   // 那天没有这门课：多半是转发来的，不猜
+  }
+  return { began, classesOn, weeks, times, same, about, line, norm, min, hm, COST };
 });
 
 if (typeof window !== "undefined" && typeof document !== "undefined") window.DaySrc = (function () {
