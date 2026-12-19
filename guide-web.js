@@ -59,7 +59,7 @@
     if (!id || id === lastView) return; lastView = id;
     if (id === "intro") { setTimeout(cards, 50); return; }
     const g = G.find((x) => x.view === id); if (!g || seen()["v:" + id]) return;
-    if (document.querySelector("dialog[open]")) return;   // 别的弹窗开着就不打扰
+    if (document.querySelector("dialog[open]") || (window.LaoAgent && (LaoAgent.running || document.querySelector("#lao.open")))) return;   // 别的弹窗开着、捞小智正在说话或操作就不打扰
     mark("v:" + id);
     setTimeout(() => show(g, true), 500);
   }

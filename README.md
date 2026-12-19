@@ -19,6 +19,7 @@
 |---|---|---|
 | **捞捞课程表**（核心） | 粘贴群消息 → AI 整理成日程；拍课表截图导入整学期；「捞捞教练」告诉你现在先做哪一件。网页、微信小程序、安卓、Windows 同一个账号 | 根目录（`parse.js`、`coach-core.js`、`courses.js`…）、`laolao-android/`、`desktop/` |
 | **我的课**（课前到考前） | 课件、课堂录音、复习题、群通知丢进来：自动拆成知识点，录音和题目对到对应的那一个，按考试日期排每天学什么；答疑每句标出处；老师只看全班卡在哪，看不到是谁 | 网页 `course/`，服务器 `grid/server/course/`（开通：`grid/server/course-setup.sh`） |
+| `agent/` | 捞小智操作网站：能力表、面板、给外部 AI 的接口 |
 | **捞小智**（AI 助教） | 一个对话里讲题、做 PPT 并接着改、办教务（演示用的教务数据是虚构的）、实时语音通话；先查资料再回答、每句标出处 | `pptassist/core/xiaozhi.js`、`grid/app/show.js`、`xiaozhi/` |
 | **捞捞PPT助手**（老师端） | 老师的 Q版形象和声音走进课件；AI 改 PPT（插公式、换版式、拍照还原成一页）；输出视频带「AI生成」标识 | `pptassist/` |
 | **捞捞编程**（网页、Windows） | 网页版手机也能写 C / C++ / Python 并运行，全在你的设备里跑；Windows 版还能问电脑里的本地模型，不联网 | `code/run/`（网页版）、`coder/`（Windows 版），介绍页 `code/` |

@@ -57,6 +57,13 @@ const srv = http.createServer((q, r) => { const u = new URL(q.url, "http://x"); 
   await new Promise((r) => setTimeout(r, 1500));   // 截图是边做边截的（不等它）
   const good = shots.filter((x) => x.url);
   assert.ok(good.length >= 3 && good[0].url.startsWith("data:image/png") && good.every((x) => x.page.startsWith(base)), JSON.stringify(shots.map((x) => x.step)));
+  // 捞捞网站的能力表：只在那个网站上用；要同意的会把窗口拿出来；网页换了说清楚
+  { const vm = require("vm"), core = require("fs").readFileSync(require("path").join(__dirname, "../../agent/core.js"), "utf8"); let shown = 0, card = null;
+    const mk = (host) => { const w = { location: { hostname: host, protocol: "https:" }, console, setTimeout, document: { title: "首页", querySelector: () => card } }; w.window = w; vm.createContext(w); vm.runInContext(core, w); w.LaoAgent.ui = {}; vm.runInContext('LaoAgent.tool({name:"item_add",desc:"记",args:{t:"字"},need:["t"],risk:"write",run:(a)=>"记了"+a.t});LaoAgent.tool({name:"send_it",desc:"发",risk:"send",run:()=>"发了"})', w); return w; };
+    let w = mk("www.laolaokechengbiao.cn"); w.LaoAgent.confirm = async () => { card = {}; await new Promise((r) => setTimeout(r, 700)); card = null; return true; };
+    const S = Object.fromEntries(B.create({ adapter: { open: async () => {}, exec: async (js) => vm.runInContext(js, w), shot: async () => "", show: async () => { shown++; } } }).tools().map((t) => [t.name, t]));
+    assert((await S.laolao_site.run({})).can.length === 2); assert.equal((await S.laolao_do.run({ name: "item_add", args: { t: "</script>'\"`x" } })).text, "记了</script>'\"`x"); assert.equal((await S.laolao_do.run({ name: "send_it" })).text, "发了"); assert.equal(shown, 1); await assert.rejects(S.laolao_do.run({ name: "item_add", args: {} }), /还缺/);
+    w = mk("laolaokechengbiao.cn.evil.com"); await assert.rejects(S.laolao_do.run({ name: "item_add", args: { t: "x" } }), /不在捞捞网站/); }
   console.log("内置浏览器：全部通过");
   await br.close(); srv.close();
 })().catch((e) => { console.error(e); process.exit(1); });

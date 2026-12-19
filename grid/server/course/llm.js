@@ -7,13 +7,13 @@ function create({ env = process.env, log = () => {}, store, today }) {
   const used = () => store.use(0, "tok", today()), on = () => !!key() && used() < cap();
   let live = 0; const line = [];
   const slot = () => (live < 4 ? (live++, Promise.resolve()) : new Promise((r) => line.push(r))), free = () => { const n = line.shift(); if (n) n(); else live--; };
-  function post(body, onText, signal) {
+  function post(body, onText, signal, to) {
     return new Promise((ok, bad) => {
-      const u = new URL(base() + "/chat/completions"), b = Buffer.from(JSON.stringify(body)), L = u.protocol === "http:" ? http : https;
-      const rq = L.request(u, { method: "POST", timeout: 180e3, headers: { "content-type": "application/json", "content-length": b.length, authorization: "Bearer " + key() } }, (r) => {
+      const u = new URL(((to && to.base) || base()) + "/chat/completions"), b = Buffer.from(JSON.stringify(body)), L = u.protocol === "http:" ? http : https;
+      const rq = L.request(u, { method: "POST", timeout: 180e3, headers: { "content-type": "application/json", "content-length": b.length, authorization: "Bearer " + ((to && to.key) || key()) } }, (r) => {
         let s = "", all = "", tok = 0; r.setEncoding("utf8");
         if (r.statusCode >= 400) { r.on("data", (d) => (s += d)).on("end", () => bad(new Error("大模型回了 " + r.statusCode))); return; }
-        if (!body.stream) { r.on("data", (d) => (s += d)).on("end", () => { try { const j = JSON.parse(s); ok({ text: j.choices[0].message.content || "", tok: (j.usage && j.usage.total_tokens) || 0 }); } catch (e) { bad(new Error("大模型的回答读不出来")); } }); return; }
+        if (!body.stream) { r.on("data", (d) => (s += d)).on("end", () => { try { const j = JSON.parse(s); ok({ text: j.choices[0].message.content || "", message: j.choices[0].message, tok: (j.usage && j.usage.total_tokens) || 0 }); } catch (e) { bad(new Error("大模型的回答读不出来")); } }); return; }
         r.on("data", (d) => { s += d; let i; while ((i = s.indexOf("\n")) >= 0) { const l = s.slice(0, i).trim(); s = s.slice(i + 1); if (!l.startsWith("data:")) continue; const x = l.slice(5).trim(); if (x === "[DONE]") continue; try { const j = JSON.parse(x); if (j.usage) tok = j.usage.total_tokens || tok; const c = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content; if (c) { all += c; onText && onText(c); } } catch (e) {} } });
         r.on("end", () => ok({ text: all, tok })); r.on("error", bad);
       });
@@ -32,6 +32,12 @@ function create({ env = process.env, log = () => {}, store, today }) {
     } finally { free(); }
   }
   async function ask(sys, user, opt = {}) { const t = await chat(sys, user, { ...opt, json: true }); if (!t) return null; const m = /[{[][\s\S]*[}\]]/.exec(t); try { return JSON.parse(m ? m[0] : t); } catch (e) { log("我的课：大模型给的格式不对"); return null; } }
-  return { on, chat, ask, used, cap, model };
+  // 捞小智操作网站用的：带能力表的一轮。可以单独指到更强的模型（LAOLAO_AGENT_*）
+  const ag = () => ({ key: String(env.LAOLAO_AGENT_KEY || "").trim() || key(), base: String(env.LAOLAO_AGENT_BASE || "").trim().replace(/\/+$/, "") || base(), model: String(env.LAOLAO_AGENT_MODEL || "").trim() || model() });
+  async function turn({ messages, tools, signal }) {
+    const to = ag(); if (!to.key) return null; await slot();
+    try { for (let k = 0; k < 2; k++) { try { const r = await post({ model: to.model, messages, ...(tools.length ? { tools, tool_choice: "auto" } : {}), max_tokens: 3000, temperature: 0.1, stream: false }, null, signal, to), m = r.message || {}; return { message: { role: "assistant", content: m.content || "", ...(Array.isArray(m.tool_calls) && m.tool_calls.length ? { tool_calls: m.tool_calls } : {}), ...(m.reasoning_content != null ? { reasoning_content: m.reasoning_content } : {}) }, tok: r.tok || Math.ceil(JSON.stringify(messages).length / 2) }; } catch (e) { if (signal && signal.aborted) return null; log("捞小智：" + e.message); if (k) return null; await new Promise((r) => setTimeout(r, 1200)); } } return null; } finally { free(); }
+  }
+  return { on, chat, ask, used, cap, model, turn, agentOn: () => !!ag().key };
 }
 module.exports = { create };

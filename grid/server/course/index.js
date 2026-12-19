@@ -5,7 +5,7 @@
 //   · 没跑过 course-setup.sh（GRID_COURSE=1）就不开放
 "use strict";
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
-const Store = require("./store"), Llm = require("./llm"), Brain = require("./brain"), Plan = require("./plan"), T = require("./text");
+const Store = require("./store"), Llm = require("./llm"), Brain = require("./brain"), Plan = require("./plan"), T = require("./text"), Agent = require("./agent");
 const { SB_URL, SB_ANON } = require("../calacct");
 const ORIGINS = /^https:\/\/(www\.)?laolaokechengbiao\.cn$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const KIND = { slides: "课件", audio: "录音", questions: "复习题", notes: "资料" };
@@ -20,7 +20,7 @@ function create(o) {
   function boot() {
     if (X) return X; const S = Store.open(dir), llm = Llm.create({ env, log, store: S, today }), brain = Brain.create({ store: S, llm, log, env, dataDir: o.dataDir, ...(o.brain || {}) });
     const sf = path.join(dir, "secret"); let secret; try { secret = fs.readFileSync(sf, "utf8"); } catch (e) { secret = crypto.randomBytes(32).toString("hex"); fs.writeFileSync(sf, secret, { mode: 0o600 }); }
-    return (X = { S, llm, brain, secret });
+    return (X = { S, llm, brain, secret, agent: Agent.create({ S, llm, env, log, today, now }) });
   }
   if (on()) try { boot(); } catch (e) { log("我的课没起来：" + e.message); }
 
@@ -107,10 +107,11 @@ function create(o) {
   // ---------- 接口 ----------
   async function api(req, res, u0, { json, body, ip }) {
     const { S, brain, llm } = X, M = req.method, P = u0.pathname.slice("/dl/course/api".length).split("/").filter(Boolean), J = (x) => json(res, 200, x == null ? { ok: true } : x);
-    if (M === "GET" && P[0] === "health") return J({ on: true, ai: llm.on(), asr: brain.asrOn() });
+    if (M === "GET" && P[0] === "health") return J({ on: true, ai: llm.on(), asr: brain.asrOn(), agent: llm.agentOn() });
     if (M === "POST" && P[0] === "login") { rate("in" + ip, 60, 60e3); return J(await login(await body(req, 8e3))); }
     const u = user(req), [a, b, c, d] = P; rate("u" + u.id, 600, 60e3);
     if (M === "POST" && a === "logout") { S.run("delete from tokens where hash=?", hash(String(req.headers.authorization).replace(/^Bearer\s+/i, "").trim())); return J(); }
+    if (a === "agent") return await X.agent.api(u, M, b, c, { req, res, body, J, rate });
     if (M === "GET" && a === "me") return J({ name: u.name, role: u.role, courses: S.all("select c.*, m.role as mine from courses c join members m on m.course=c.id where m.user=? order by m.joined desc", u.id).map((x) => { x.boss = x.mine !== "student"; const v = view(u, x); return { ...v.course, plan: { ...v.plan, days: undefined }, points: v.points.length, names: Object.fromEntries(v.points.filter((p) => v.plan.learn.includes(p.id) || v.plan.hard.includes(p.id)).map((p) => [p.id, { t: p.title, why: Plan.why(p) }])), wrong: v.wrong, working: v.files.filter((f) => ["queued", "working"].includes(f.state)).length, push: v.pushes[0] && now() - v.pushes[0].at < 7 * 864e5 && v.state[v.pushes[0].point] !== "ok" ? v.pushes[0] : null }; }) });
     if (M === "POST" && a === "courses") {
       const x = await body(req, 8e3), name = clip(x.name, 30); if (!name) throw err(400, "课程叫什么名字？"); if (S.one("select count(*) as n from courses where owner=?", u.id).n >= 20) throw err(429, "最多建 20 门课，先删掉不用的");
@@ -213,10 +214,10 @@ function create(o) {
     try {
       if (req.method === "OPTIONS") { res.writeHead(204, { ...cors(okOg), "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE", "access-control-allow-headers": "authorization,content-type,range", "access-control-max-age": "86400" }); res.end(); return true; }
       if (!on()) throw err(503, "「我的课」还没在服务器上开通（跑一次 course-setup.sh）"); boot();
-      if (/^\/dl\/course\/m\//.test(u.pathname) && (req.method === "GET" || req.method === "HEAD")) sendMedia(req, res, u); else await api(req, res, u, { json, body: ctx.body, ip: ctx.ip });
+      if (/^\/dl\/course\/m\//.test(u.pathname) && (req.method === "GET" || req.method === "HEAD")) sendMedia(req, res, u); else if (u.pathname === "/dl/course/mcp") { if (og && !okOg) throw err(403, "不接受别的网站发来的请求"); await X.agent.mcp(req, res, { json, body: ctx.body, rate }); } else await api(req, res, u, { json, body: ctx.body, ip: ctx.ip });
     } catch (e) { if (!e.status) log("我的课出错：" + (e.stack || e.message).split("\n").slice(0, 3).join(" ")); json(res, e.status || 500, { error: e.status ? e.message : /太大了|格式不对/.test(e.message) ? e.message : "服务器出了点问题，再试一次" }); }
     return true;
   }
-  return { handle, stop() { if (X) { X.brain.stop(); try { X.S.close(); } catch (e) {} } }, get inner() { return X; } };
+  return { handle, stop() { if (X) { X.agent.stop(); X.brain.stop(); try { X.S.close(); } catch (e) {} } }, get inner() { return X; } };
 }
 module.exports = { create };

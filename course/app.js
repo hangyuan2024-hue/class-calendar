@@ -264,6 +264,7 @@
     try { if (!ME && r && r !== "join") ME = await API.call("GET", "/me"); h = r === "" ? await today() : r === "c" ? await home(a) : r === "p" ? await point(a, b) : r === "do" ? await practice(a, b, b === "these" ? THESE || [] : null) : r === "ask" ? await askView(a, b, c) : r === "up" ? await upView(a) : r === "class" ? await classV(a) : r === "set" ? await setV(a) : r === "join" ? await joinV(a) : (go("#/"), null); } catch (e) { h = oops(e); if (!e.status && e.status !== 0) console.error(e); }
     if (n !== seq || h == null) return; main.innerHTML = h; nav(); const t = $("h1", main); document.title = (t ? t.textContent + " · " : "") + "我的课"; if (!quiet) main.focus({ preventScroll: true }); if (r === "ask") { const l = $("#talk"); if (l.lastElementChild) l.lastElementChild.scrollIntoView({ block: "end" }); $("#aq").focus({ preventScroll: true }); }
   }
+  window.CourseUI = { clear() { V.clear(); ME = null; }, refresh() { V.clear(); ME = null; return route(true); } };   // 捞小智改完东西以后刷新用
   addEventListener("hashchange", () => { if (sheet.open) sheet.close(); route(); });
   (async () => { let s = null; try { s = await CCAuth.session(); } catch (e) {} const d = /[?&]demo=1/.test(location.search) || (!s && API.load("cc_course_mode", "") === "demo"); API.mode = d ? "demo" : "real"; if (s && !d) API.save("cc_course_mode", null); if (!s && !d && !location.hash.startsWith("#/join")) { main.innerHTML = first().replace('<button class="pri" data-a="new">建第一门课</button><button data-a="join">我有邀请码</button>', loginBtn()); nav(); return; } route(); })();
 })();

@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-skin="fresh">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-4Ss7P6DROgF1wQ/X/Rt8C1DejNzksSTArGXdKWYrVt0=' 'sha256-LKJ+mo2uVpzerEJ1LtGu0a/v9/GSgtPMEsCqpUoIvAQ=' 'sha256-KsOFcNldfNSqeBoBNlB2wJo9zdEO1MOn6bmIN6p/6RI=' 'sha256-VSJgs2BX8TFGDzSpHfZjJ6nxbk3Wa+LBOu/bdk7KvCc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://br-brave-deer-5873ae6f.supabase2.aidap-global.cn-beijing.volces.com https://*.workers.dev wss://*.workers.dev http://localhost:* http://127.0.0.1:*; frame-src 'self'; media-src 'self' data: blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; manifest-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-4Ss7P6DROgF1wQ/X/Rt8C1DejNzksSTArGXdKWYrVt0=' 'sha256-LKJ+mo2uVpzerEJ1LtGu0a/v9/GSgtPMEsCqpUoIvAQ=' 'sha256-KsOFcNldfNSqeBoBNlB2wJo9zdEO1MOn6bmIN6p/6RI=' 'sha256-VSJgs2BX8TFGDzSpHfZjJ6nxbk3Wa+LBOu/bdk7KvCc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://dl.laolaokechengbiao.cn https://br-brave-deer-5873ae6f.supabase2.aidap-global.cn-beijing.volces.com https://*.workers.dev wss://*.workers.dev http://localhost:* http://127.0.0.1:*; frame-src 'self'; media-src 'self' data: blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; manifest-src 'self'">
 <meta name="referrer" content="no-referrer">
 <script src="i18n.js?v=20261023-v700"></script>
 <script src="guard.js?v=20261024-v9b"></script>
@@ -1947,6 +1947,7 @@
 <link rel="stylesheet" href="float-wm.css?v=20261028-v775">
 <link rel="stylesheet" href="mailbox.css?v=20261028-v776">
 <link rel="stylesheet" href="mp-sync.css?v=20261107-deck2">
+<link rel="stylesheet" href="agent/agent.css?v=20261219a">
 </head>
 <body class="campus-workspace">
 <a class="campus-skip" href="#campus-main">跳到主要内容</a>
@@ -2724,7 +2725,7 @@
   <div id="laoBub" class="lao-bub" role="status" aria-live="polite"></div>
   <div id="isPanel" role="dialog" aria-label="捞捞助手">
     <div class="is-head"><span class="is-face"><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#mascotArt"/></svg></span>
-      <div class="is-who"><b>捞捞</b><small id="isSub"></small></div>
+      <div class="is-who"><b>捞小智</b><small id="isSub"></small></div>
       <button type="button" class="is-hb" id="isGear" title="设置" aria-label="设置">⚙</button>
       <button type="button" class="is-hb" id="isClose" title="收起" aria-label="收起">✕</button></div>
     <div id="isBody">
@@ -2758,7 +2759,7 @@
 <script src="qr-lite.js?v=20261022-v697"></script>
 <script src="checkin-ui.js?v=20261106-v133"></script>
 <script src="org-dept.js?v=20261106-v133"></script>
-<script src="guide-web.js?v=20261107-deck"></script>
+<script src="guide-web.js?v=20261219-agent1"></script>
 <script src="extras.js?v=20261026-v73"></script>
 <script src="note-ui.js?v=20261026-v72c"></script>
 <script src="form-ui.js?v=20261026-v73"></script>
@@ -2766,7 +2767,7 @@
 <script src="campus-tools.js?v=20261026-v72c"></script>
 <script src="workspace-v3.js?v=20261005-native3"></script>
 <script src="island-core.js?v=20261019-v66"></script>
-<script src="island.js?v=20261019-v65"></script>
+<script src="island.js?v=20261219-agent1"></script>
 <script src="coach-core.js?v=20261019-v65"></script>
 <script src="flow-ui.js?v=20261018-v594"></script>
 <script src="coach-ui.js?v=20261023-v715"></script>
@@ -2786,5 +2787,11 @@
 <script src="float-wm.js?v=20261028-v775"></script>
 <script src="mailbox-ui.js?v=20261028-v775"></script>
 <script src="mailbox.js?v=20261028-v775"></script>
+<script src="agent/core.js?v=20261219a"></script>
+<script src="agent/page.js?v=20261219a"></script>
+<script src="agent/site-tools.js?v=20261219a"></script>
+<script src="agent/app-tools.js?v=20261219a"></script>
+<script src="agent/net.js?v=20261219a"></script>
+<script src="agent/ui.js?v=20261219a"></script>
 </body>
 </html>

@@ -113,7 +113,7 @@ function renderIsland(force) {
   $("isTodo").innerHTML = ranked.length ? ranked.slice(0, nTop).map(islandRow).join("") + (ranked.length > nTop ? `<button class="is-more" data-isq="最急的是什么">看全部 ${ranked.length} 件 ›</button>` : "")
     : `<div class="is-empty">没有要赶的事 ☕</div>`;
   $("isTodoN").textContent = ranked.length ? `${ranked.length} 件 · 按轻重缓急排好了` : "";
-  $("isSub").textContent = typeof laiReady === "function" && laiReady() ? "本地 AI 已连上 · 什么都能问" : "你的学习小助手 · 随便问";
+  $("isSub").textContent = typeof laiReady === "function" && laiReady() ? "本地 AI 已连上，什么都能问" : "说一声，我去做";
   const box = $("isBody"), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   $("isChat").innerHTML = islandMsgs.slice(-12).map(islandMsgHtml).join("");
   if (chatting && (atEnd || force !== true)) box.scrollTop = box.scrollHeight;
@@ -211,6 +211,7 @@ function islandOpen(open, quiet) {
 // ---------- 问答 ----------
 async function islandAsk(q) {
   q = String(q || "").trim(); if (!q || islandBusy) return;
+  if (window.LaoAgent && LaoAgent.ui) { LaoAgent.ui.ask(q); return; }   // 捞小智：听懂了直接去做（agent/）
   islandMsgs.push({ me: true, text: q });
   const ctx = islandCtx();
   const a = IslandCore.answer(q, ctx);
@@ -232,7 +233,7 @@ async function islandAsk(q) {
 document.addEventListener("click", (e) => {
   const el = $("lao"); if (!el) return;
   const t = e.target;
-  if (!t.closest("#lao")) { if (islandState === "open" && !t.closest("dialog, .modal2")) islandOpen(false); return; }
+  if (!t.closest("#lao")) { if (e.isTrusted && !t.closest("[data-ag]") && islandState === "open" && !t.closest("dialog, .modal2")) islandOpen(false); return; }
   if (el.dataset.dragged) return;
   if (t.closest("[data-laox]")) { laoHush(); return; }
   if (t.closest("#laoBub")) { const q = $("laoBub").dataset.q; islandOpen(true, true); if (q) islandAsk(q); return; }
@@ -262,7 +263,7 @@ document.addEventListener("change", (e) => {
   if (op) { islandSave({ [op.dataset.isopt]: op.checked }); return; }
   if (e.target.id === "optIsland") { islandState = "bar"; islandSave({ on: e.target.checked }); if (e.target.checked) setTimeout(() => laoSay("我回来啦 👋 点我可以问问题"), 300); }
 });
-$("isForm").onsubmit = (e) => { e.preventDefault(); const v = $("isQ").value; $("isQ").value = ""; islandAsk(v); };
+$("isForm").onsubmit = (e) => { e.preventDefault(); const v = $("isQ").value; $("isQ").value = ""; if (window.LaoAgent && LaoAgent.ui) LaoAgent.ui.size(); islandAsk(v); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && islandState === "open") islandOpen(false); });
 // 每秒：番茄钟倒计时；每 6 秒：屏幕换一个内容；每分钟：看看有没有要提醒的
 setInterval(() => {

@@ -237,6 +237,13 @@ $("#bCheck").onclick = async () => {
   } catch (e) { say("没检查成", "bad"); tip({ severity: "error", title: e.message || String(e) }); } finally { setBusy(false); }
 };
 
+// 给捞小智用的口子（agent/code-tools.js）
+window.LaoCode = {
+  state: () => ({ lang, code: ed.get(), busy, task: prob ? prob.title + "：" + prob.desc : "", status: st.textContent, out: term.innerText.slice(-6000), tips: after.innerText.slice(0, 3000) }),
+  set(text, l) { if (l && l !== lang) setLang(l, text); else ed.set(text, lang); ed.marks([]); store.set(key(), text); },
+  run, stop: () => engine.stop(), check: () => $("#bCheck").onclick(), asking: () => !ask.hidden, answer: (v) => answer(String(v).replace(/\n$/, "") + "\n"),
+};
+
 // ---------- 手机键盘上面的一排符号 ----------
 const KEYS = { c: ["⇥", "(|)", "{|}", "[|]", ";", "\"|\"", "'|'", "<|>", "&", "*", "#", "%d", "\\n", "=", "!", "+", "-", "|", "/", "→"], cpp: ["⇥", "(|)", "{|}", "[|]", ";", "<<", ">>", "\"|\"", "<|>", "::", "&", "*", "#", "=", "!", "+", "-", "'|'", "|", "/"], python: ["⇥", "(|)", ":", "[|]", "{|}", "\"|\"", "'|'", "=", "_", "#", ",", ".", "+", "-", "*", "/", "%", "<", ">", "!", "\\n"] };
 function buildKeys() {

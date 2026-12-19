@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="../../noframe.js?v=20261023-v715"></script>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://wandbox.org; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://wandbox.org https://dl.laolaokechengbiao.cn https://br-brave-deer-5873ae6f.supabase2.aidap-global.cn-beijing.volces.com https://*.workers.dev; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#eef6fa" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b2033" media="(prefers-color-scheme: dark)">
@@ -14,6 +14,7 @@
 <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="../../agent/agent.css?v=20261219a">
 </head>
 <body>
 <header class="top">
@@ -67,11 +68,19 @@
     <label class="row">边写边检查<input type="checkbox" name="live"></label>
     <label class="row">长的行自动折行<input type="checkbox" name="wrap"></label>
     <p class="note">C 和 C++ 按 32 位程序编译：int 和 long 都是 4 字节，指针 4 字节，和计算机二级考试用的 VC++ 2010 一样。64 位 Linux 上 long 和指针是 8 字节，想看那边的结果，用菜单里的「用 Linux 上的 GCC 核对」。</p>
-    <p class="note">C 和 C++ 用 Clang 22，Python 用 CPython 3.14，都在这台设备上运行，代码不会上传。<a href="licenses.html">开源组件和许可</a></p>
+    <p class="note">C 和 C++ 用 Clang 22，Python 用 CPython 3.14，都在这台设备上运行，代码不会上传（你打开捞小智的云端大脑、让它看代码时除外）。<a href="licenses.html">开源组件和许可</a></p>
   </form></dialog>
 <dialog id="dAsk" class="sheet small"><h2 id="askT"></h2><p id="askP"></p><div class="acts"><button class="solid" id="askY"></button><button class="plain" id="askN">取消</button></div></dialog>
 <input type="file" id="file" accept=".c,.h,.cpp,.cc,.cxx,.hpp,.py,.txt,text/*" hidden>
 <div class="toast" id="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>
+<script defer src="../../config.js"></script>
+<script defer src="../../auth.js?v=20261106-v133"></script>
+<script defer src="../../agent/core.js?v=20261219a"></script>
+<script defer src="../../agent/page.js?v=20261219a"></script>
+<script defer src="../../agent/site-tools.js?v=20261219a"></script>
+<script defer src="../../agent/code-tools.js?v=20261219a"></script>
+<script defer src="../../agent/net.js?v=20261219a"></script>
+<script defer src="../../agent/ui.js?v=20261219a"></script>
 </body>
 </html>
