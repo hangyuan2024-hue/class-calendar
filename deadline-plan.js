@@ -68,7 +68,7 @@
       var start = hm(plan.time, at[s.day] || 0); at[s.day] = (at[s.day] || 0) + s.min;
       list.push({ id: "dp_" + plan.id + "_" + Date.now().toString(36) + "_" + i, subject: s.subject + (s.part ? "（" + s.part + "/" + s.parts + "）" : ""),
         event_time: s.day + " " + start, location: "", note: s.note + "\n约 " + mins(s.min) + (plan.kind === "project" ? " · 大作业「" + plan.title + "」截止 " + md(plan.due.slice(0, 10)) : " · 期末复习排期"),
-        dplan: plan.id, ord: s.ord, est: Math.round(s.min), before: s.before, unit: s.unit });
+        dplan: plan.id, ord: s.ord, est: Math.round(s.min), before: s.before, unit: s.unit, crs: s.crs || undefined, crp: s.crp || undefined });
     });
     return list;
   }
@@ -90,7 +90,7 @@
     undone.forEach(function (r) {
       var key = r.unit || r.id;
       if (byUnit[key]) { byUnit[key].min += r.est || 30; return; }
-      byUnit[key] = { unit: key, ord: r.ord || 0, min: r.est || 30, before: r.before || plan.due.slice(0, 10), subject: String(r.subject).replace(/（\d+\/\d+）$/, ""), note: String(r.note || "").split("\n")[0] };
+      byUnit[key] = { unit: key, ord: r.ord || 0, min: r.est || 30, before: r.before || plan.due.slice(0, 10), subject: String(r.subject).replace(/（\d+\/\d+）$/, ""), note: String(r.note || "").split("\n")[0], crs: r.crs, crp: r.crp };
       units.push(byUnit[key]);
     });
     var res = place(units, { start: st, perDay: plan.perDay, skip: plan.skip });
@@ -229,7 +229,7 @@
     var res = place(draftUnits(d), { start: startDay(), perDay: d.perDay, skip: d.skip });
     var items = toItems(plan, res.segs);
     // 截止那一刻也放进去（作业）
-    items.push({ id: "dp_" + id + "_due", subject: d.title + (d.course ? "（" + d.course + "）" : ""), event_time: d.due, location: "", note: (d.req ? d.req.slice(0, 400) + "\n" : "") + "大作业截止 · 已拆成 " + d.steps.length + " 步排进日程", kind: "作业", dplan: id, fixed: true });
+    items.push({ id: "dp_" + id + "_due", subject: d.title + (d.course ? "（" + d.course + "）" : ""), event_time: d.due, location: "", note: (d.req ? d.req.slice(0, 400) + "\n" : "") + "大作业截止 · 已拆成 " + d.steps.length + " 步排进日程", kind: "作业", dplan: id, fixed: true, crs: (outlineOf(e.course) || {}).cid });
     mine = mine.concat(items); save(LS_MINE, mine);
     var ps = plans(); ps[id] = plan; savePlans(ps);
     draft = null; drawDraft();
@@ -269,16 +269,18 @@
       if (!exams.length && typeof studyItems === "function") studyItems().forEach(function (it) {
         if (/考试|期末|期中|测验|exam/i.test(it.subject) && diff(today(), it.event_time) > 0) exams.push({ course: it._studyCourse || it.subject.split(" · ")[0], date: it.event_time, time: "09:00", w: 2 });
       });
+      if (!exams.length && window.Hub) Hub.courses().forEach(function (c) { if (c.exam_at && diff(today(), c.exam_at) > 0) exams.push({ course: c.name, date: c.exam_at, time: "09:00", w: c.plan && c.plan.tight ? 3 : 2 }); });
       if (!exams.length) exams.push({ course: "", date: "", time: "09:00", w: 2 });
     }
     return exams;
   }
   function courseNames() {
-    var s = {}; (typeof studyCourses === "function" ? studyCourses() : []).forEach(function (c) { s[c.name] = 1; });
+    var s = {}; (window.Hub ? Hub.courses() : []).forEach(function (c) { s[c.name] = 1; }); (typeof studyCourses === "function" ? studyCourses() : []).forEach(function (c) { s[c.name] = 1; });
     try { var cd = ck && ck().data; ((cd && cd.courses) || []).forEach(function (c) { if (c.name) s[c.name] = 1; }); } catch (e) {}
     return Object.keys(s);
   }
   function outlineOf(name) {
+    var h = window.Hub && Hub.outline(name); if (h) return h;   // 我的课里有：按真课件的知识点和错题排，懂了的不再排
     var list = typeof studyCourses === "function" ? studyCourses() : [], n = String(name || "").trim();
     return list.filter(function (c) { return c.name === n; })[0] || list.filter(function (c) { return n && (c.name.indexOf(n) >= 0 || n.indexOf(c.name) >= 0); })[0] || null;
   }
@@ -291,7 +293,7 @@
       return '<div class="rv-row" data-i="' + i + '"><input class="rv-c" list="rvCourseList" value="' + esc(e.course) + '" placeholder="科目，比如 高等数学"><input class="rv-d" type="date" value="' + esc(e.date) + '"><input class="rv-t" type="time" value="' + esc(e.time || "09:00") + '">' +
         '<select class="rv-w" title="这门课要花多少力气"><option value="1"' + (e.w == 1 ? " selected" : "") + '>稳了</option><option value="2"' + (e.w == 2 || !e.w ? " selected" : "") + '>一般</option><option value="3"' + (e.w == 3 ? " selected" : "") + '>要拼</option></select>' +
         '<button type="button" class="dp-x" data-rvdel="' + i + '" title="去掉">×</button>' +
-        '<small>' + (o && o.topics.length ? "课内学习里有 " + o.topics.length + " 个知识点" + (o.mistakes ? "、" + o.mistakes + " 道没复习的错题" : "") + "，按它们排" : o ? "课内学习里这门课还没建知识框架，先按通用复习步骤排" : e.course ? "课内学习里还没有这门课，按通用复习步骤排（建了知识框架会更准）" : "") + '</small></div>';
+        '<small>' + (o && o.src === "course" ? "我的课里有 " + o.all + " 个知识点，还有 " + o.topics.length + " 个没学懂" + (o.mistakes ? "、" + o.mistakes + " 道错题" : "") + "，按它们排" : o && o.topics.length ? "课内学习里有 " + o.topics.length + " 个知识点" + (o.mistakes ? "、" + o.mistakes + " 道没复习的错题" : "") + "，按它们排" : o ? "课内学习里这门课还没建知识框架，先按通用复习步骤排" : e.course ? "课内学习里还没有这门课，按通用复习步骤排（建了知识框架会更准）" : "") + '</small></div>';
     }).join("");
   }
   function readExams() {
@@ -310,11 +312,11 @@
     var rounds = Math.max(2, Math.min(topics.length, 3 + w * 3)), per = Math.ceil(topics.length / rounds);
     for (var i = 0; i < topics.length; i += per) {
       var grp = topics.slice(i, i + per).map(function (t) { return t.t; });
-      units.push({ subject: "复习｜" + e.course + "：" + grp.join("、").slice(0, 28) + (grp.join("、").length > 28 ? "…" : ""), note: "过一遍：" + grp.join("、") + "。合上书能讲出来才算过", min: block * (w >= 3 ? 1.5 : 1) });
+      units.push({ crs: o && o.cid, crp: o && o.cid ? (topics[i] || {}).id : 0, subject: "复习｜" + e.course + "：" + grp.join("、").slice(0, 28) + (grp.join("、").length > 28 ? "…" : ""), note: "过一遍：" + grp.join("、") + "。合上书能讲出来才算过", min: block * (w >= 3 ? 1.5 : 1) });
     }
     var mis = o ? o.mistakes : 0;
-    units.push({ subject: "复习｜" + e.course + "：" + (mis ? "错题 " + mis + " 道" : "整理错题和易错点"), note: mis ? "课内学习里还没复习的 " + mis + " 道错题，重做一遍" : "把作业、练习里错过的再做一遍", min: block * (mis > 15 ? 2 : 1) });
-    for (var k = 0; k < Math.max(1, w - 1); k++) units.push({ subject: "复习｜" + e.course + "：做一套往年题 / 模拟题" + (w > 2 ? "（" + (k + 1) + "）" : ""), note: "限时做，做完对答案，错的记下来", min: Math.max(block, 90) });
+    units.push({ crs: o && o.cid, subject: "复习｜" + e.course + "：" + (mis ? "错题 " + mis + " 道" : "整理错题和易错点"), note: mis ? (o.cid ? "我的课里还没做对的 " : "课内学习里还没复习的 ") + mis + " 道错题，重做一遍" : "把作业、练习里错过的再做一遍", min: block * (mis > 15 ? 2 : 1) });
+    for (var k = 0; k < Math.max(1, w - 1); k++) units.push({ crs: o && o.cid, subject: "复习｜" + e.course + "：做一套往年题 / 模拟题" + (w > 2 ? "（" + (k + 1) + "）" : ""), note: "限时做，做完对答案，错的记下来", min: Math.max(block, 90) });
     return units;
   }
   function buildReview(opt) {
@@ -325,10 +327,10 @@
     // 同一天放不下就往后挪，不越过考前一天；考前一天固定是这门课的考前回顾
     var queues = es.map(function (e, i) { return { e: e, i: i, units: courseUnits(e, block).map(function (u, j) { return Object.assign(u, { before: e.date, ord: i * 100 + j, unit: "e" + i + "u" + j }); }) }; });
     var allDays = daysBetween(opt.start, add(es[es.length - 1].date, -1), opt.skip), used = {}, segs = [], tight = false;
-    var put = function (day, min, u) { used[day] = (used[day] || 0) + min; segs.push({ day: day, min: min, subject: u.subject, note: u.note, ord: u.ord, before: u.before, unit: u.unit }); };
+    var put = function (day, min, u) { used[day] = (used[day] || 0) + min; segs.push({ day: day, min: min, subject: u.subject, note: u.note, ord: u.ord, before: u.before, unit: u.unit, crs: u.crs, crp: u.crp }); };
     queues.forEach(function (q) {
       var last = add(q.e.date, -1);
-      if (allDays.indexOf(last) >= 0 || diff(opt.start, last) >= 0) put(last, Math.min(60, block), { subject: "复习｜" + q.e.course + "：考前回顾", note: "只看知识框架、公式和错题，不做新题，早点睡", ord: q.i * 100 + 99, before: q.e.date, unit: "e" + q.i + "last" });
+      if (allDays.indexOf(last) >= 0 || diff(opt.start, last) >= 0) put(last, Math.min(60, block), { crs: (outlineOf(q.e.course) || {}).cid, subject: "复习｜" + q.e.course + "：考前回顾", note: "只看知识框架、公式和错题，不做新题，早点睡", ord: q.i * 100 + 99, before: q.e.date, unit: "e" + q.i + "last" });
     });
     var wish = [];
     queues.forEach(function (q) {
@@ -462,7 +464,7 @@
       rv.dataset.built = "1";
       rv.insertAdjacentHTML("beforeend",
         '<div class="dp-wrap"><div id="rvCur" class="dp-card surface hidden"></div><div class="dp-form surface">' +
-        '<p class="dp-lead">填上每门课的考试日期，捞捞按课内学习里的知识框架和错题，排出每天复习什么；考前一天只回顾。几门课交错着来，越急的排得越多。</p>' +
+        '<p class="dp-lead">填上每门课的考试日期，捞捞按「我的课」和课内学习里的知识点、错题，排出每天复习什么；考前一天只回顾。几门课交错着来，越急的排得越多。</p>' +
         '<datalist id="rvCourseList"></datalist><div id="rvExams"></div><div class="dp-act left"><button type="button" class="small" id="rvAdd">＋ 再加一门</button><button type="button" class="small" id="rvSync" title="重新读一遍课内学习里的知识点和错题">刷新课内学习的知识点</button></div>' +
         '<div class="dp-grid"><label>每天复习<span>' + perHtml("rvPer", 120, [60, 90, 120, 180, 240, 300]) + '</span></label><label>几点开始<input id="rvTime" type="time" value="19:00"></label><label>从哪天开始<input id="rvStart" type="date"></label></div>' +
         skipHtml("rvSkip") +
@@ -475,7 +477,7 @@
     mount();
     var dl = pv("rvCourseList"); if (dl) dl.innerHTML = courseNames().map(function (n) { return '<option value="' + esc(n) + '">'; }).join("");
     if (v === "project") drawList();
-    if (v === "review") { exams = null; drawExams(); drawRvCur(); }
+    if (v === "review") { exams = null; drawExams(); drawRvCur(); if (window.Hub) Hub.refresh().then(Hub.trees).then(function () { if (!pv("rvExams").contains(document.activeElement) && (exams || []).every(function (e) { return !e.course || outlineOf(e.course); })) { if ((exams || []).every(function (e) { return !e.course; })) exams = null; drawExams(); } }).catch(function () {}); }
   }
   ["project", "review"].forEach(function (v) {
     var sec = document.querySelector('.view[data-view="' + v + '"]'); if (!sec) return;

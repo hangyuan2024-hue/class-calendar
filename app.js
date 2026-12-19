@@ -41,7 +41,7 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 // 每条数据单独同步，带修改时间；两边都改了同一条，以后改的为准。可以在「我的 → 数据」里改成「只存在这台设备」。
 // list：数组，按 id 一条条同步；map：对象，按键同步；map2：两层对象（习惯 → 日期）；one：整体同步
 const SYNC_KINDS = { evening_v1: "one", morning_v1: "one", hw_view_v1: "one", ui_style_v1: "one", compose_mode_v1: "one", ui_mode_v1: "one", compose_reduce_motion_v1: "one", course_rev_v1: "one", course_view_v1: "map", kn_rev_v1: "one", mm_rev_v1: "one", personal_events_v1: "list", personal_marks_v1: "map", done_log_v1: "map", habits_v1: "list", habit_log_v1: "map2",
-  quad_v1: "map", quad_todos_v1: "list", pomo_log_v1: "map", fun_opts_v1: "one", home_layout_v1: "one", ui_skin_v1: "one",
+  quad_v1: "map", quad_todos_v1: "list", pomo_log_v1: "map", study_log_v1: "map", fun_opts_v1: "one", home_layout_v1: "one", ui_skin_v1: "one",
   ui_palette_v1: "one", plugins_enabled_v1: "one", home_quick_tools_v1: "one", plan_notes_v1: "map", profile_v1: "one", mood_log_v1: "map", coach_v1: "map", farm_v1: "one", island_v1: "one",
   coach_opts_v1: "map", coach_bag_v1: "map", deadline_plans_v1: "map" };   // 6.15 捞捞教练的开关、收藏也跟着账号（以前各端各存各的：小程序开了网页还显示没开）
 const LS_SYNC = "sync_meta_v1", LS_SYNC_OUT = "sync_outbox_v1", LS_SYNC_MODE = "sync_mode_v1";
@@ -397,7 +397,8 @@ function allItems() {
     ...(r.from && CUT_RE.test(r.note || "") && byKey[r.from] ? { note: fullNote(byKey[r.from]) } : {}) }));
   const ext = pluginItems();
   const study = typeof studyItems === "function" ? studyItems() : [];   // 课内学习里有截止日期的考核（study.js）
-  return cls.concat(study, own, ext).map((r) => {
+  const crs = typeof courseItems === "function" ? courseItems() : [];   // 我的课：考试、老师布置的练习（home-course.js）
+  return cls.concat(study, crs, own, ext).map((r) => {
     if (r._plugin) return { ...r, _p: parseTime(r.event_time) };
     const mk = marks[r._key] || {};
     return { ...r, _done: !!(r._mine ? r.done : mk.done), _hidden: !r._mine && !!mk.hidden,
@@ -515,10 +516,10 @@ function detailHtml(r) {
   if (r.prepare) meta.push("🎒 " + esc(r.prepare));
   const k = esc(r._key);
   const ops = r._study
-    ? `<button class="link" data-act="done" data-k="${k}">${r._done ? "取消完成" : "✓ 完成"}</button>
+    ? `${r._task ? "" : `<button class="link" data-act="done" data-k="${k}">${r._done ? "取消完成" : "✓ 完成"}</button>`}
        <button class="link" data-act="note" data-k="${k}">${r._note ? "改备注" : "加备注"}</button>${r._p ? `
        <button class="link" data-act="ics" data-k="${k}">📅 加到日历</button>` : ""}
-       <button class="link" data-act="study" data-k="${k}">📖 在课内学习里打开</button>`
+       ${r._course ? "" : `<button class="link" data-act="study" data-k="${k}">📖 在课内学习里打开</button>`}`
     : r._mine
     ? `<button class="link" data-act="done" data-k="${k}">${r._done ? "取消完成" : "✓ 完成"}</button>
        <button class="link" data-act="edit" data-k="${k}">编辑</button>${window.NoteUI ? `
@@ -533,7 +534,7 @@ function detailHtml(r) {
        ${canEditIn(r.group_id) ? `<button class="link" data-cact="cedit" data-id="${esc(r.id)}">编辑</button>` : feat("mine") ? `<button class="link" data-act="mycopy" data-k="${k}" title="班级事项只有老师和班委能改；这里改的只对你自己生效">编辑（仅自己）</button>` : ""}
        ${canDelItem(r) ? `<button class="link" data-cact="cdel" data-id="${esc(r.id)}" style="color:var(--red)">删除</button>` : ""}
        ${GROUPS_OK && r.updated_at ? `<button class="link" data-cact="chist" data-id="${esc(r.id)}">修改记录</button>` : ""}`;
-  const xf = typeof exFilesBtn === "function" ? exFilesBtn(r) : "";
+  const xf = typeof exFilesBtn === "function" ? exFilesBtn(r) : "", crs = typeof courseOps === "function" ? courseOps(r) : "";
   return `${meta.length ? `<div class="meta">${meta.join("　")}</div>` : ""}
     ${typeof exBadge === "function" ? exBadge(r) : ""}
     ${r.need_confirm ? `<div class="warn">⚠ 信息不完整，建议去群里核实</div>` : ""}
@@ -542,7 +543,7 @@ function detailHtml(r) {
     ${r._note ? `<div class="note">📝 ${esc(r._note)}</div>` : ""}
     ${origOf(r) && origOf(r) !== r.summary ? `<details><summary>原文</summary><div class="orig">${esc(origOf(r))}</div></details>` : ""}
     ${!r._mine && r.editor && r.updated_at ? `<div class="meta editby">✏️ ${esc(r.editor)} · ${esc(whenStr(r.updated_at))}更新</div>` : ""}
-    <div class="ops">${ops}${xf}</div>`;
+    ${crs ? `<div class="ops crsops">${crs}</div>` : ""}<div class="ops">${ops}${xf}</div>`;
 }
 
 function whenStr(t) {
@@ -758,6 +759,7 @@ function heroDeck(ctx) {
     sub: late.length === 1 ? "" : late.slice(0, 3).map((x) => x.title).join("、") + (late.length > 3 ? " 等" : ""), cd: "",
     open: late.length === 1 ? late[0].key : "", key: late.length === 1 && needDone(late[0].key) ? late[0].key : "", go: late.length === 1 ? "" : "homework" });
   if (ncCard && !live) push(ncCard);
+  if (!night && typeof courseHero === "function") push(courseHero());
   later.slice(0, 6).forEach((x) => push(itemCard(x)));
   if (!deck.length) push(night ? { id: "sleep", label: "早点睡", cls: "sleep", title: "明天没有要赶的事", sub: "睡饱了脑子才转得快", cd: "" }
     : { id: "idle", label: "空闲", cls: "", title: "手头没有要赶的事", sub: "来一个番茄专注一下？", cd: "", go: "pomo" });
@@ -771,7 +773,7 @@ function heroDeckHtml(deck) {
     const cv = x.cv ? ` data-cview="${esc(x.cv.name)}" data-cday="${esc(x.cv.day)}" data-cstart="${esc(x.cv.start)}"` : "";
     const act = x.key ? `<button class="hx-ok" data-act="done" data-k="${esc(x.key)}" title="标记完成" aria-label="标记完成">✓</button>`
       : x.go === "pomo" ? `<button class="hx-go3" data-nx="pomo">开始专注</button>`
-      : x.go === "homework" ? `<button class="hx-go3" data-nxgo="homework">去处理</button>` : "";
+      : x.go === "homework" ? `<button class="hx-go3" data-nxgo="homework">去处理</button>` : x.href ? `<a class="hx-go3" style="text-decoration:none" href="${esc(x.href)}">开始</a>` : "";
     return `<div class="hx hx3${x.cls ? " " + x.cls : ""}" data-hxid="${esc(x.id)}" data-i="${i}"${cv}${x.open ? ` data-hxopen="${esc(x.open)}"` : ""}>
       <div class="hx-t"><div class="hx-k3"><i class="hx-dot"></i><span>${esc(x.label)}</span>${x.cd ? `<span class="hx-cd3"${x.at ? ` data-at="${x.at}" data-end="${x.live ? 1 : 0}"` : ""}>${esc(x.cd)}</span>` : ""}</div>
         <b>${esc(x.title)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</div>${act}</div>`;
@@ -1211,6 +1213,7 @@ function renderAll() {
   [pluginBroadcastClass, indexItems, renderGrid, renderSide, renderAgenda, renderHomework, renderRail, renderGrowth, renderFarm, renderPlan, renderMeta, renderWidgets, syncJump, appSchedule].forEach(run);
   if (typeof exRender === "function") run(exRender);
   if (typeof renderIsland === "function") run(() => renderIsland(true));
+  if (typeof renderCourse === "function") run(renderCourse);
   (window.CC_HOME_HOOKS || []).forEach(run);   // 5.8.0 老师 / 职场首页
 }
 
@@ -2283,7 +2286,8 @@ document.addEventListener("click", (e) => {
   if (act === "study") { const it = allItems().find((x) => x._key === k); if (it && typeof openStudyItem === "function") openStudyItem(it._study); return; }
   if (act === "mycopy") { const it = allItems().find((x) => x._key === k); if (it) openForm(it, { from: k }); return; }
   // 班级事项、课内学习的考核（kn 开头）：完成 / 隐藏 / 备注都记在标记里；只有「我的事项」改自己那一条
-  if (k.startsWith("c") || /^kn\d+$/.test(k)) {
+  if (/^kx_t_/.test(k)) { const it = allItems().find((x) => x._key === k); if (it && act === "done") { openStudyItem(it._study); return; } }   // 老师布置的练习：做完自动打勾，点一下就去做
+  if (k.startsWith("c") || /^k[nx]/.test(k)) {
     const mk = marks[k] || {};
     if (act === "done") setMark(k, { done: !mk.done });
     if (act === "hide") setMark(k, { hidden: !mk.hidden });
@@ -3468,9 +3472,9 @@ function renderTabs() {
     : overviewMode() ? NAV.flatMap((x) => x[0] === "wall" ? [x, ["teach", "班级情况"]] : [x]) : NAV;
   $("tabs").innerHTML = nav.map(([id, t]) => {
     const unavailable = (id === "plan" && !funOpts().plan) || (id === "ask" && (!laiReady() || !feat("ask"))) || !viewOn(id);
-    const button = `<button class="nav${id === cur ? " on" : ""}${["wall", "calendar", "plan", "ask", "study", "settings"].includes(id) || (id === "teach" && !teacherMode()) ? " desk" : ""}${unavailable ? " hidden" : ""}" data-tab="${id}">${icon(id)}<span>${cyName(t)}</span>${id === "homework" && hwBadge ? `<em class="badge">${hwBadge}</em>` : ""}</button>`;
+    const button = `<button class="nav${id === cur ? " on" : ""}${["wall", "calendar", "plan", "ask", "study", "growth", "settings"].includes(id) || (id === "teach" && !teacherMode()) ? " desk" : ""}${unavailable ? " hidden" : ""}" data-tab="${id}">${icon(id)}<span>${cyName(t)}</span>${id === "homework" && hwBadge ? `<em class="badge">${hwBadge}</em>` : ""}</button>`;
     // 工具：不再在旁边放一个箭头按钮。在工具页再点一次「工具」、长按「工具」或按 Ctrl/⌘+K 都能快捷打开任意工具；电脑上鼠标移上去会在这一行里提示快捷键
-    if (id === "study") return button + `<a class="nav desk" href="course/" title="课件、录音、复习题丢进来，排好每天学什么">${icon("checkin")}<span>我的课</span></a>`;
+    if (id === "homework") return button + `<a class="nav" href="course/" title="课件、录音、复习题丢进来，排好每天学什么">${icon("study")}<span>${cyName("我的课")}</span></a>`;
     return id === "tools" ? button.replace('data-tab="tools">', `data-tab="tools" data-tools-nav title="工具（再点一次或长按：快捷打开）">`).replace("</button>", `<kbd class="nav-kbd" aria-hidden="true">${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd></button>`) + `<button type="button" id="navToolPicker" class="nav-tool-picker-x" data-quick-open aria-label="快捷选择工具" tabindex="-1" hidden></button>` : button;
   }).join("")
     + railPins().map((t) => `<button class="nav pin desk${t.view === cur ? " on" : ""}" data-tab="${esc(t.view)}"><span class="emo">${esc(t.icon)}</span><span>${esc(t.name)}</span></button>`).join("")
@@ -4100,6 +4104,7 @@ function renderGrowth() {
   $("habitList").closest(".group").style.display = o.habits ? "" : "none";
   renderHabits();
   if (window.LaoLevel) LaoLevel.paint();
+  if (typeof renderCourse === "function") renderCourse();
 }
 
 // 设置：趣味功能
@@ -4739,6 +4744,7 @@ let pomoTimer = 0;
 const PCIRC = 2 * Math.PI * 44;
 const fmtMs = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
 function savePomo() { save(LS_POMO, pomo); }
+function pomoAdopt() { pomo = load(LS_POMO, pomo); pomoLog = load(LS_POMO_LOG, pomoLog); pomoTick(); renderPomo(); }   // 番茄钟是全站同一个：在「我的课」里开始的，这里接着走
 function renderPomoTasks(items) {
   const sel = $("pTask"), cur = pomo.task;
   const opts = (items || planItems()).filter((r) => !r._done && (r.q === 1 || r.q === 2));
@@ -4757,7 +4763,9 @@ function pomoTick() {
   const now = Date.now();
   if ((pomo.mode === "focus" || pomo.mode === "break") && now >= pomo.end) {
     if (pomo.mode === "focus") {
-      const t = todayKey(); pomoLog[t] = (pomoLog[t] || 0) + 1; save(LS_POMO_LOG, pomoLog);
+      const now0 = load(LS_POMO, null); if (now0 && (now0.mode !== "focus" || now0.end !== pomo.end)) { pomoAdopt(); return; }   // 别的板块已经记过了，或者重新开始了
+      const t = todayKey(); pomoLog = load(LS_POMO_LOG, pomoLog); pomoLog[t] = (pomoLog[t] || 0) + 1; save(LS_POMO_LOG, pomoLog);
+      if (window.Hub) { const m = Hub.spent(pomo); if (m) save(m.ns, load(m.ns, {})); }   // 专注的时间记到这门课上
       growthLog("pomo", t + "|" + pomoLog[t], false);
       if (window.LaoLevel) LaoLevel.log("pomo", t + "|" + pomoLog[t], false);
       pomo = { ...pomo, mode: "break", end: now + 5 * 60000 }; beep(); cheer("pomo");
@@ -4795,7 +4803,7 @@ function renderPomo() {
 $("pStart").onclick = () => {
   if (pomo.mode === "paused") pomo = { ...pomo, mode: "focus", end: Date.now() + pomo.left };
   else if (pomo.mode === "break") pomo = { ...pomo, mode: "idle" };
-  else pomo = { ...pomo, mode: "focus", end: Date.now() + pomo.len * 60000, task: $("pTask").value };
+  else pomo = { ...pomo, mode: "focus", end: Date.now() + pomo.len * 60000, task: $("pTask").value, cid: "", h: "" };
   savePomo(); renderPomo();
 };
 $("pPause").onclick = () => { pomo = { ...pomo, mode: "paused", left: pomo.end - Date.now() }; savePomo(); renderPomo(); };
@@ -5286,6 +5294,8 @@ async function handleHash() {
   else if (location.hash === "#people") { history.replaceState(null, "", location.pathname); showView("people"); }
   else if (location.hash === "#me") { history.replaceState(null, "", location.pathname); showView("me"); }
   else if (location.hash === "#settings") { history.replaceState(null, "", location.pathname); showView("settings"); }   // 6.10 介绍页「账号管理 → 账号与安全」
+  else if (/^#(homework|plan|growth|tools|review|project|calendar|wall|farm|teach|ask)$/.test(location.hash)) { const v = location.hash.slice(1); history.replaceState(null, "", location.pathname); showView(v); if (v === "review" && typeof renderReview === "function") renderReview(); }
+  else if (location.hash === "#notes") { history.replaceState(null, "", location.pathname); if (window.NoteUI && feat("mine")) NoteUI.list(); }
   else if (location.hash === "#mindmap" || location.hash === "#study") { const v = location.hash.slice(1); history.replaceState(null, "", location.pathname); showView(v); }   // 首页「捞捞思维导图」板块直达
 }
 window.addEventListener("hashchange", handleHash);

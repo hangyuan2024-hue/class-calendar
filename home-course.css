@@ -1,0 +1,48 @@
+/* 首页「今天怎么过」、成长页按课看、老师「全班卡在哪」。颜色跟着皮肤走 */
+#dayBox { margin: 14px 16px 0; padding: 16px 18px 14px; border-radius: var(--r-xl); }
+#dayBox[hidden] { display: none; }
+.dy-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.dy-h h3, .g-course h3 { margin: 0; font-size: 18px; font-weight: 800; }
+.dy-h span { color: var(--sub); font-size: 13px; flex: 1; min-width: 0; }
+.dy-h a, .dy-tip a { color: var(--c1); font-weight: 700; font-size: 13.5px; text-decoration: none; white-space: nowrap; }
+#dayBox ol { list-style: none; margin: 10px 0 0; padding: 0; }
+#dayBox li { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+#dayBox li:first-child { border-top: 0; }
+#dayBox time { padding-top: 7px; color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
+#dayBox .cl > div { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 12px; background: color-mix(in srgb, var(--c1) 9%, transparent); }
+#dayBox .cl > div > span { flex: 1; min-width: 0; }
+#dayBox .cl.now > div { background: color-mix(in srgb, var(--c1) 20%, transparent); }
+#dayBox .cl a { color: var(--c1); font-size: 13.5px; font-weight: 700; text-decoration: none; white-space: nowrap; padding: 8px 0; }
+#dayBox b { display: block; font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; }
+#dayBox small, .g-course small { display: block; color: var(--sub); font-size: 12.5px; line-height: 1.5; }
+.dy-t { display: flex; align-items: center; gap: 4px; }
+.dy-t > a { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; color: inherit; text-decoration: none; }
+.dy-t i { flex: none; min-width: 34px; margin-top: 2px; padding: 1px 6px; border-radius: 6px; font-style: normal; font-size: 12px; font-weight: 700; text-align: center; color: var(--c1); background: color-mix(in srgb, var(--c1) 13%, transparent); }
+.dy-t i.task, .dy-t i.todo { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
+.dy-t i.hard { color: #a35b00; background: #ffedcf; }
+.dy-t i.rev { color: #0a7d55; background: #daf5e8; }
+.dy-t button { flex: none; width: 40px; height: 40px; border: 0; border-radius: 12px; background: none; font-size: 16px; cursor: pointer; opacity: .75; }
+.dy-t button:hover, .dy-t button:focus-visible { opacity: 1; background: color-mix(in srgb, var(--text) 7%, transparent); }
+.dy-more { display: block; width: 100%; min-height: 38px; margin-top: 4px; border: 0; background: none; color: var(--sub); font: inherit; font-size: 13.5px; cursor: pointer; }
+.dy-tip { margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--text) 5%, transparent); font-size: 13.5px; line-height: 1.6; }
+.dy-no { margin: 12px 0 4px; color: var(--sub); font-size: 14px; }
+.dy-got { margin: 10px 0 0; color: var(--sub); font-size: 13px; }
+.dy-c { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 18px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.dy-c a, .g-course > a { display: block; padding: 6px 0; color: inherit; text-decoration: none; }
+.g-course .bar, .dy-c .bar { display: block; height: 5px; margin: 5px 0 3px; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--text) 10%, transparent); }
+.g-course .bar i, .dy-c .bar i { display: block; height: 100%; border-radius: inherit; background: var(--c1); }
+.g-course { margin: 14px 16px 0; padding: 16px 18px; border-radius: var(--r-xl); }
+.g-course p { margin: 8px 0 0; color: var(--sub); font-size: 12.5px; line-height: 1.6; }
+.g-course .tc { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.g-course .tc a:first-child { flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+.ops a.link { text-decoration: none; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .dy-t i.hard { color: #ffc46b; background: #46320f; } :root:not([data-theme=light]) .dy-t i.rev { color: #74dcae; background: #123c2c; } }
+[data-theme=dark] .dy-t i.hard { color: #ffc46b; background: #46320f; } [data-theme=dark] .dy-t i.rev { color: #74dcae; background: #123c2c; }
+/* 放在「接下来」大卡片下面：大卡片不再撑满整列 */
+.studio-focus-grid #dayBox { margin: 14px 0 0; }
+[data-skin] .studio-focus-grid .studio-welcome-wrap:has(#dayBox:not([hidden])) #hero, [data-skin] .studio-focus-grid .studio-welcome-wrap:has(#dayBox:not([hidden])) #hero > .hero { height: auto; flex: none; }
+[data-skin] .studio-focus-grid .studio-welcome-wrap:has(#dayBox:not([hidden])) #hero > .hero > .hxd { margin: 18px 0; }
+@media (max-width: 700px) { [data-skin=vivid] #dayBox { margin: 14px 16px 0; } }
+.ops.crsops, .aextra .ops.crsops { flex-wrap: wrap; overflow: visible; }
+.crsops .link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 700px) { [data-view=homework] .arow .crsops { width: calc(100% + 104px); } .crsops .link { min-height: 36px; display: inline-flex; align-items: center; } }
