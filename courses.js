@@ -859,9 +859,9 @@ const CourseKit = (() => {
       <div class="crs-seg"><button class="small ${tab === "table" ? "on" : ""}" data-x="table">在课表里</button><button class="small ${tab === "src" ? "on" : ""}" data-x="src" ${src ? "" : "disabled title=\"用「拍照导入」导入课表后，这里会有教务系统的原图\""}>📷 截图原图</button></div>
       ${body}
       ${src ? "" : `<small class="cv-note">还没有截图原图：在课程表里用「📷 拍照导入」导入一次，以后点课程就能对照原图看。</small>`}
-      <div class="row"><span class="spacer"></span><button class="small" data-x="tab">打开课程表</button><button class="btn ink sm" data-x="close">关闭</button></div>`;
+      <div class="row"><button class="small" data-x="learn">学这门课</button><span class="spacer"></span><button class="small" data-x="tab">打开课程表</button><button class="btn ink sm" data-x="close">关闭</button></div>`;
     d.onclick = (e) => { const b = e.target.closest("[data-x]"); if (e.target === d) d.close(); if (!b || b.disabled) return;
-      if (b.dataset.x === "close") d.close(); else if (b.dataset.x === "tab") { d.close(); openTab(); } else { cvState.tab = b.dataset.x; cvRender(); } };
+      if (b.dataset.x === "close") d.close(); else if (b.dataset.x === "learn") location.href = "course/#/from/" + encodeURIComponent(c.name); else if (b.dataset.x === "tab") { d.close(); openTab(); } else { cvState.tab = b.dataset.x; cvRender(); } };
     if (!d.open) d.showModal();
   }
   function openSrcView() {

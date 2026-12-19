@@ -27,7 +27,7 @@ function create(o) {
   // ---------- 账号 ----------
   const hits = new Map(); function rate(k, n, ms) { const t = Date.now(), a = (hits.get(k) || []).filter((x) => t - x < ms); a.push(t); hits.set(k, a); if (hits.size > 5000) for (const [x, v] of hits) if (t - v[v.length - 1] > 3600e3) hits.delete(x); if (a.length > n) throw err(429, "操作太频繁了，等一会儿再试"); }
   const sb = String(env.CAL_SB_URL || SB_URL).replace(/\/+$/, ""), anon = env.CAL_SB_ANON || SB_ANON;
-  async function who(p, tok) { let r; try { r = await fetchFn(sb + p, { headers: { apikey: anon, authorization: "Bearer " + tok }, signal: AbortSignal.timeout(15000) }); } catch (e) { throw err(502, "连不上捞捞的账号服务器，等一会儿再试"); } if (r.status === 401 || r.status === 403) throw err(401, "登录失效了，重新登录一次"); if (!r.ok) throw err(502, "账号服务器出错了（" + r.status + "）"); return r.json(); }
+  async function who(p, tok, post) { let r; try { r = await fetchFn(sb + p, { ...(post ? { method: "POST", body: JSON.stringify(post) } : {}), headers: { apikey: anon, authorization: "Bearer " + tok, ...(post ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(15000) }); } catch (e) { throw err(502, "连不上捞捞的账号服务器，等一会儿再试"); } if (r.status === 401 || r.status === 403) throw err(401, "登录失效了，重新登录一次"); if (!r.ok) throw err(502, "账号服务器出错了（" + r.status + "）"); return r.json(); }
   async function login(b) {
     const { S } = X, tok = String(b.access_token || ""); if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(tok)) throw err(401, "先登录捞捞账号");
     const u = await who("/auth/v1/user", tok); if (!u || !u.id) throw err(401, "没认出这个账号");
@@ -37,6 +37,16 @@ function create(o) {
     S.run("insert into tokens(hash,user,at) values(?,?,?)", hash(token), id, now()); S.run("delete from tokens where user=? and hash not in (select hash from tokens where user=? order by at desc limit 8)", id, id); S.run("delete from tokens where at<?", now() - 14 * 864e5);
     return { token };
   }
+  // 在哪几个班：拿本人的登录问账号服务器，不信网页自己报的；一周没核对过的不算
+  async function classes(u, b) {
+    const { S } = X, tok = String(b.access_token || ""); if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(tok)) throw err(401, "先登录捞捞账号"); const a = await who("/auth/v1/user", tok); if (!a || a.id !== u.uid) throw err(403, "登录的不是同一个账号");
+    const l = await who("/rest/v1/rpc/my_classes", tok, {}), L = (Array.isArray(l) ? l : []).filter((x) => x && x.id && (!x.status || x.status === "approved")).slice(0, 30);
+    S.tx(() => { S.run("delete from classes where user=?", u.id); for (const x of L) S.run("insert or replace into classes(user,cls,name,at) values(?,?,?,?)", u.id, clip(x.id, 60), clip(x.name, 40), now()); });
+  }
+  const inCls = (u) => X.S.all("select cls as id, name from classes where user=? and at>? order by name", u.id, now() - 7 * 864e5);
+  // 同班同学开放给全班、我还没加入的课
+  const near = (u) => X.S.all("select c.id, c.name, c.teacher, c.cls_name, o.name as by, (select count(*) from members m where m.course=c.id) as members, (select count(*) from files f where f.course=c.id and f.state!='part') as files from courses c join classes k on k.cls=c.cls and k.user=? and k.at>? left join users o on o.id=c.owner where c.cls!='' and not exists(select 1 from members m where m.course=c.id and m.user=?) order by members desc limit 30", u.id, now() - 7 * 864e5, u.id);
+  const setCls = (u, v) => { if (!v) return { cls: "", cls_name: "" }; const k = inCls(u).find((x) => x.id === String(v)); if (!k) throw err(403, "你不在这个班里，刷新一下再试"); return { cls: k.id, cls_name: k.name }; };
   function user(req) { const t = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim(); const r = t.startsWith("crs_") && X.S.one("select u.*, t.at as tat from tokens t join users u on u.id=t.user where t.hash=?", hash(t)); if (!r || now() - r.tat > 14 * 864e5) throw err(401, "先登录捞捞账号"); return r; }
 
   // ---------- 权限 ----------
@@ -78,7 +88,7 @@ function create(o) {
     const state = {}; let did = 0; const t0 = new Date(today() + "T00:00:00+08:00").getTime(); for (const r of S.all("select * from learned where user=? and course=?", u.id, c.id)) { state[r.point] = r.state; if (r.at >= t0 && r.state === "ok") did++; }
     const cards = S.all("select k.* from cards k join questions q on q.id=k.question where k.user=? and k.course=?", u.id, c.id);
     const plan = Plan.build({ today: today(), exam: c.exam_at || "", points, state, cards, doneToday: did });
-    return { course: { id: c.id, name: c.name, teacher: c.teacher, role: c.mine, boss: c.boss, exam_at: c.exam_at, exam_scope: c.exam_scope, exam_src: c.exam_src, open_upload: c.open_upload, need_ok: c.need_ok, voice: (voiceOf(c) || {}).label || "", ...(c.boss ? { voice_set: c.voice || "", voices: voices().map((v) => ({ key: v.key, label: v.label })) } : {}), invite: c.boss || !c.need_ok ? c.invite : "", members: S.one("select count(*) as n from members where course=?", c.id).n, stamp: c.stamp },
+    return { course: { id: c.id, name: c.name, teacher: c.teacher, role: c.mine, boss: c.boss, exam_at: c.exam_at, exam_scope: c.exam_scope, exam_src: c.exam_src, open_upload: c.open_upload, need_ok: c.need_ok, voice: (voiceOf(c) || {}).label || "", ...(c.boss ? { cls: c.cls || "", cls_name: c.cls_name || "", voice_set: c.voice || "", voices: voices().map((v) => ({ key: v.key, label: v.label })) } : {}), invite: c.boss || !c.need_ok ? c.invite : "", members: S.one("select count(*) as n from members where course=?", c.id).n, stamp: c.stamp },
       points, state, plan, pushes, wrong: cards.filter((k) => k.last_ok === 0).length, didQ: cards.length, loose: S.one("select count(*) as n from questions where course=? and point is null and hidden=0", c.id).n, questions: S.one("select count(*) as n from questions where course=? and hidden=0", c.id).n,
       files: S.all("select id,kind,name,size,state,msg,progress,pages,secs,created,user from files where course=? and state!='part' order by created desc", c.id).map((f) => ({ ...f, mine: f.user === u.id, user: undefined, label: KIND[f.kind] })), ai: X.llm.on(), asr: X.brain.asrOn(), ocr: X.ocr.on() };
   }
@@ -128,9 +138,14 @@ function create(o) {
     if (M === "POST" && a === "logout") { S.run("delete from tokens where hash=?", hash(String(req.headers.authorization).replace(/^Bearer\s+/i, "").trim())); return J(); }
     if (a === "agent") return await X.agent.api(u, M, b, c, { req, res, body, J, rate });
     if (M === "GET" && a === "me") return J({ name: u.name, role: u.role, courses: S.all("select c.*, m.role as mine from courses c join members m on m.course=c.id where m.user=? order by m.joined desc", u.id).map((x) => { x.boss = x.mine !== "student"; const v = view(u, x); return { ...v.course, plan: { ...v.plan, days: undefined }, points: v.points.length, names: Object.fromEntries(v.points.filter((p) => v.plan.learn.includes(p.id) || v.plan.hard.includes(p.id)).map((p) => [p.id, { t: p.title, why: Plan.why(p) }])), wrong: v.wrong, working: v.files.filter((f) => ["queued", "working"].includes(f.state)).length, push: v.pushes[0] && now() - v.pushes[0].at < 7 * 864e5 && v.state[v.pushes[0].point] !== "ok" ? v.pushes[0] : null }; }) });
+    if (M === "POST" && a === "classes") { rate("cl" + u.id, 30, 600e3); await classes(u, await body(req, 8e3)); return J({ classes: inCls(u), near: near(u) }); }
+    if (M === "POST" && a === "near" && b) {   // 进同班同学开放的课
+      const x = near(u).find((y) => y.id === b); if (!x) { if (S.one("select 1 as x from members where course=? and user=?", b, u.id)) return J({ id: b }); throw err(404, "这门课没有开放给你的班，找建课的人要邀请链接"); }
+      if (x.members >= 500) throw err(429, "这门课的人满了（500 人）"); S.run("insert or ignore into members(course,user,role,joined) values(?,?,?,?)", b, u.id, "student", now()); return J({ id: b });
+    }
     if (M === "POST" && a === "courses") {
       const x = await body(req, 8e3), name = clip(x.name, 30); if (!name) throw err(400, "课程叫什么名字？"); if (S.one("select count(*) as n from courses where owner=?", u.id).n >= 20) throw err(429, "最多建 20 门课，先删掉不用的");
-      const id = S.id(), t = u.role === "teacher"; S.tx(() => { S.run("insert into courses(id,name,teacher,owner,invite,need_ok,created) values(?,?,?,?,?,?,?)", id, name, clip(x.teacher, 20) || (t ? u.name : ""), u.id, S.id(8), t ? 1 : 0, now()); S.run("insert into members(course,user,role,joined) values(?,?,?,?)", id, u.id, t ? "teacher" : "owner", now()); }); return J({ id });
+      const id = S.id(), t = u.role === "teacher", k = setCls(u, x.cls); S.tx(() => { S.run("insert into courses(id,name,teacher,owner,invite,need_ok,created) values(?,?,?,?,?,?,?)", id, name, clip(x.teacher, 20) || (t ? u.name : ""), u.id, S.id(8), t ? 1 : 0, now()); S.run("insert into members(course,user,role,joined) values(?,?,?,?)", id, u.id, t ? "teacher" : "owner", now()); if (k.cls) S.run("update courses set cls=?, cls_name=? where id=?", k.cls, k.cls_name, id); }); return J({ id });
     }
     if (a === "join" && b && M === "GET") { rate("jn" + ip, 40, 600e3); const x = S.one("select id,name,teacher from courses where invite=?", b); if (!x) throw err(404, "邀请码不对，或者已经换了新的"); return J({ name: x.name, teacher: x.teacher, members: S.one("select count(*) as n from members where course=?", x.id).n }); }
     if (a === "join" && b && M === "POST") { rate("jn" + ip, 400, 600e3); const x = S.one("select id from courses where invite=?", b); if (!x) throw err(404, "邀请码不对，或者已经换了新的"); if (S.one("select count(*) as n from members where course=?", x.id).n >= 500) throw err(429, "这门课的人满了（500 人）"); S.run("insert or ignore into members(course,user,role,joined) values(?,?,?,?)", x.id, u.id, "student", now()); return J({ id: x.id }); }
@@ -140,7 +155,7 @@ function create(o) {
       if (M === "GET" && !c) { beat(u, k.id); return J(view(u, k)); }
       if (M === "GET" && c === "files") return J({ stamp: k.stamp, files: view(u, k).files });
       if (M === "PATCH" && !c) {
-        boss(k); const x = await body(req, 8e3), s = {}; if (x.name != null && clip(x.name, 30)) s.name = clip(x.name, 30); if (x.teacher != null) s.teacher = clip(x.teacher, 20); if (x.exam_at != null) { if (x.exam_at && !isDay(x.exam_at)) throw err(400, "考试日期不对"); s.exam_at = x.exam_at; s.exam_src = clip(x.exam_src, 300); } if (x.exam_scope != null) s.exam_scope = clip(x.exam_scope, 200); for (const f of ["open_upload", "need_ok"]) if (x[f] != null) s[f] = x[f] ? 1 : 0; if (x.voice != null) { if (!["", "off"].includes(x.voice) && !voices().some((v) => v.key === x.voice)) throw err(400, "没有这个声音"); s.voice = x.voice; }
+        boss(k); const x = await body(req, 8e3), s = {}; if (x.name != null && clip(x.name, 30)) s.name = clip(x.name, 30); if (x.teacher != null) s.teacher = clip(x.teacher, 20); if (x.exam_at != null) { if (x.exam_at && !isDay(x.exam_at)) throw err(400, "考试日期不对"); s.exam_at = x.exam_at; s.exam_src = clip(x.exam_src, 300); } if (x.exam_scope != null) s.exam_scope = clip(x.exam_scope, 200); for (const f of ["open_upload", "need_ok"]) if (x[f] != null) s[f] = x[f] ? 1 : 0; if (x.voice != null) { if (!["", "off"].includes(x.voice) && !voices().some((v) => v.key === x.voice)) throw err(400, "没有这个声音"); s.voice = x.voice; } if (x.cls != null && x.cls !== (k.cls || "")) Object.assign(s, setCls(u, x.cls));
         const ks = Object.keys(s); if (ks.length) S.run(`update courses set ${ks.map((f) => f + "=?").join(",")}, stamp=stamp+1 where id=?`, ...ks.map((f) => s[f]), k.id); return J(view(u, member(u, b)));
       }
       if (M === "DELETE" && !c) { if (k.owner !== u.id) throw err(403, "只有建课的人能删"); const fs0 = S.all("select id from files where course=?", k.id); S.tx(() => { S.run("delete from jobs where course=?", k.id); for (const t of ["cards", "learned", "days"]) S.run(`delete from ${t} where course=?`, k.id); S.run("delete from courses where id=?", k.id); }); fs0.forEach((f) => S.drop(f.id)); return J(); }

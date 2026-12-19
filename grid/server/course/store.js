@@ -25,6 +25,8 @@ function open(dir) {
   create table if not exists jobs(id integer primary key, course text, kind text, ref text, state text default 'wait', tries integer default 0, at integer, unique(kind,ref,state));`);
   // 后来加的
   try { db.exec("alter table courses add column voice text default ''"); } catch (e) { if (!/duplicate/i.test(e.message)) throw e; }
+  for (const q of ["cls text default ''", "cls_name text default ''"]) try { db.exec("alter table courses add column " + q); } catch (e) { if (!/duplicate/i.test(e.message)) throw e; }
+  db.exec("create table if not exists classes(user integer, cls text, name text, at integer, primary key(user,cls)); create index if not exists ix_cls on courses(cls)");   // 谁在哪个班（捞捞课程表的班级，账号服务器说了算）
   db.exec("create table if not exists lectures(point integer primary key references points(id) on delete cascade, sig text, parts text, ok integer default 0, edited integer default 0, at integer)");
   const cache = new Map(), st = (q) => cache.get(q) || (cache.set(q, db.prepare(q)), cache.get(q));
   const S = {
