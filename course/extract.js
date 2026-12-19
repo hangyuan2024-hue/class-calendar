@@ -14,7 +14,7 @@
       for (const it of c.items) { if (!it.str) { if (it.hasEOL && lines.length) lines[lines.length - 1].end = true; continue; } const y = it.transform[5], h = Math.abs(it.transform[3]) || 10, l = lines[lines.length - 1]; if (l && !l.end && Math.abs(l.y - y) < h * 0.5) { l.s += (it.transform[4] - l.x > h * 0.35 ? " " : "") + it.str; l.x = it.transform[4] + it.width; l.h = Math.max(l.h, h); } else lines.push({ y, h, s: it.str, x: it.transform[4] + it.width }); if (it.hasEOL) lines[lines.length - 1].end = true; }
       pages.push({ page: i, text: lines.map((l) => l.s.trim()).filter(Boolean).join("\n") }); p.cleanup(); if (i % 4 === 0 || i === n) step(i, n);
     }
-    return { pages, unit: "页", image: async (k) => { const p = await doc.getPage(k), v0 = p.getViewport({ scale: 1 }), v = p.getViewport({ scale: Math.min(2.5, 1100 / Math.max(v0.width, v0.height * 0.75)) }), cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height; await p.render({ canvasContext: cv.getContext("2d", { alpha: false }), viewport: v, background: "#fff" }).promise; p.cleanup(); const b = await new Promise((r) => cv.toBlob(r, "image/jpeg", 0.72)); cv.width = cv.height = 0; return b; }, close: () => task.destroy() };
+    return { pages, unit: "页", image: async (k, big) => { const p = await doc.getPage(k), v0 = p.getViewport({ scale: 1 }), v = p.getViewport({ scale: big ? Math.min(6, big / Math.max(v0.width, v0.height)) : Math.min(2.5, 1100 / Math.max(v0.width, v0.height * 0.75)) }), cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height; await p.render({ canvasContext: cv.getContext("2d", { alpha: false }), viewport: v, background: "#fff" }).promise; p.cleanup(); const b = await new Promise((r) => cv.toBlob(r, "image/jpeg", 0.72)); cv.width = cv.height = 0; return b; }, close: () => task.destroy() };
   }
   let zipLib; const zip = () => zipLib || (zipLib = new Promise((ok, bad) => { const s = document.createElement("script"); s.src = "vendor/jszip.min.js"; s.onload = () => ok(window.JSZip); s.onerror = () => bad(new Error("解压的组件没加载出来，刷新再试")); document.head.append(s); }));
   const xml = (s) => new DOMParser().parseFromString(s, "application/xml"), tags = (n, t) => [...n.getElementsByTagNameNS("*", t)];
@@ -49,9 +49,17 @@
   function text(T) { if (hasTime(T)) { const s = segs(T); if (s.length > 2) return { kind: "audio", segs: s, pages: [] }; } const r = parts(T.split("\n").map((s) => ({ s, h: /^(#{1,4}\s|第\s*[一二三四五六七八九十\d]+\s*[章节讲])/.test(s) }))); r.kind = looksQ(T) ? "questions" : "slides"; return r; }
   async function read(file, step = () => {}) {
     const e = ext(file.name); if (AUDIO.test(e) || /^(audio|video)\//.test(file.type)) return { kind: "audio", raw: true, pages: [] };
-    if (e === "ppt" || e === "doc") throw new Error("老格式（." + e + "）读不了，用 WPS 或 Office 另存为 ." + e + "x，或者导出 PDF 再传"); if (/^image\//.test(file.type)) throw new Error("图片还读不了：先用「捞捞课程表 → 识别截图」转成文字，再粘贴进来");
+    if (e === "ppt" || e === "doc") throw new Error("老格式（." + e + "）读不了，用 WPS 或 Office 另存为 ." + e + "x，或者导出 PDF 再传");
     let r; if (e === "pdf") r = await pdf(file, step); else if (e === "pptx") r = await pptx(file, step); else if (e === "docx") r = await docx(file); else if (/^(txt|md|srt|vtt|csv)$/.test(e) || /^text\//.test(file.type)) { const b = await file.arrayBuffer(); let t = new TextDecoder("utf-8").decode(b); if (t.includes("\ufffd")) try { t = new TextDecoder("gb18030").decode(b); } catch (x) {} return text(t); } else throw new Error("不认识这种文件，能传 PDF、PPT、Word、文字和录音");
-    const all = r.pages.map((p) => p.text).join("\n"); if (all.replace(/\s/g, "").length < Math.max(12, r.pages.length * 4)) throw new Error("没读到文字，这份多半是扫描件或图片。换成能选中文字的文件再传"); r.kind = looksQ(all) || /复习题|习题|试卷|试题|练习/.test(file.name) ? "questions" : "slides"; return r;
+    const all = r.pages.map((p) => p.text).join("\n"); if (all.replace(/\s/g, "").length < Math.max(12, r.pages.length * 4)) { if (r.image) return { ...r, scan: true }; throw new Error("没读到文字，里面可能都是图片。导出成 PDF 再传，或者直接拍照"); } r.kind = looksQ(all) || /复习题|习题|试卷|试题|练习/.test(file.name) ? "questions" : "slides"; return r;
   }
-  window.Extract = { read, text };
+  // 照片：转正、缩到够认字的大小（原图不上传）
+  const isPhoto = (f) => /^image\//.test(f.type) || /^(jpe?g|png|webp|heic|heif|bmp)$/.test(ext(f.name));
+  async function shrink(file, px, q) {
+    let b; try { b = await createImageBitmap(file, { imageOrientation: "from-image" }); } catch (e) { throw new Error(/hei[cf]/i.test(file.name + file.type) ? "这个浏览器打不开 HEIC 照片：在手机上直接传，或者先转成 JPG" : "这张图打不开，换成 JPG 或 PNG"); }
+    const k = Math.min(1, px / Math.max(b.width, b.height)), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(b.width * k)); c.height = Math.max(1, Math.round(b.height * k)); const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = "high"; g.drawImage(b, 0, 0, c.width, c.height); b.close();
+    return new Promise((ok, bad) => c.toBlob((x) => (x ? ok(x) : bad(new Error("这张图打不开"))), "image/jpeg", q));
+  }
+  const photos = (files) => ({ pages: files.map((f, i) => ({ page: i + 1, text: "" })), unit: "张", scan: true, image: (k, big) => shrink(files[k - 1], big || 1100, big ? 0.88 : 0.72) });
+  window.Extract = { read, text, photos, isPhoto, looksQ };
 })();

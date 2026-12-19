@@ -81,17 +81,19 @@ const TYPE = [[/判断|对错|正误/, "judge"], [/(多|不定项)(项)?选/, "m
 const typeOf = (s) => { for (const [re, t] of TYPE) if (re.test(s)) return t; return ""; };
 function questions(txt) {
   const L = String(txt || "").replace(/\r/g, "").replace(/\u3000/g, " ").replace(/\t/g, " ").split("\n").map((l) => l.replace(/\s+$/, ""));
-  let sect = "", body = [], keys = [], inKey = false, last = 0; const qs = []; let cur = null;
+  let sect = "", body = [], keys = [], inKey = false, last = 0, was = 0; const qs = []; let cur = null;
   const secRe = new RegExp(`^\\s*(第?[${CN}]{1,3}\\s*[、.．章部大]|[（(][${CN}]{1,3}[)）])\\s*(.{0,40})$`), qRe = /^\s*(?:第\s*)?(\d{1,3})\s*(?:题)?\s*[、.．:：)）]\s*(.*)$/, q2 = /^\s*[（(]\s*(\d{1,3})\s*[)）]\s*(.*)$/;
   const ansHead = /^\s*(参考)?\s*(答案|解答|参考答案|答案与解析|答案及解析)\s*[:：]?\s*$/;
   for (const raw of L) {
     const l = raw.trim(); if (!l) { if (cur && !inKey) cur.raw.push(""); continue; }
     if (ansHead.test(l) && (qs.length > 1)) { inKey = true; last = 0; sect = ""; continue; }
+    // 「参考答案：1. A  2. B」写在一行里的
+    const ik = !inKey && qs.length > 1 && /^\s*(?:参考)?(?:答案|解答)(?:与解析|及解析)?\s*[:：]\s*(1\s*[、.．:：)）\-—~～].*)$/.exec(l); if (ik && /[^\d]2\s*[、.．:：)）]|1\s*[-—~～]\s*\d/.test(ik[1])) { inKey = true; keys.push(ik[1]); continue; }
     if (inKey) { keys.push(l); continue; }
-    const s = secRe.exec(l); if (s && typeOf(l) && !/[？?]$/.test(l)) { sect = typeOf(l); cur = null; last = 0; continue; }
+    const s = secRe.exec(l); if (s && typeOf(l) && !/[？?]$/.test(l)) { sect = typeOf(l); cur = null; was = last || was; last = 0; continue; }
     const m = qRe.exec(l) || (!cur || cur.alt ? q2.exec(l) : null), n = m ? +m[1] : 0;
     // 新的一题：编号要接得上（免得把题干里的「1.」「2.」当成新题）
-    if (m && (n === last + 1 || (n === 1 && (!cur || !cur.sub)) || (n > last && n <= last + 3)) && !/^\d+(\.\d+)?\s*$/.test(l)) { cur = { no: n, kind: sect, raw: [m[2]], alt: !qRe.exec(l) }; qs.push(cur); last = n; continue; }
+    if (m && (n === last + 1 || (!last && n === was + 1) || (n === 1 && (!cur || !cur.sub)) || (n > last && n <= last + 3)) && !/^\d+(\.\d+)?\s*$/.test(l)) { cur = { no: n, kind: sect, raw: [m[2]], alt: !qRe.exec(l) }; qs.push(cur); last = n; continue; }
     if (cur) cur.raw.push(l);
   }
   const key = answerKey(keys);

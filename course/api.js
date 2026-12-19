@@ -32,17 +32,18 @@
   // ---------- 示例课程 ----------
   let D = null; const DK = "cc_course_demo_v1";
   async function demo(m, p, b) {
-    if (!D) D = await (await fetch("demo/demo.json?v=1")).json(); const st = load(DK, { state: {}, cards: {}, at: {} }), day = CoursePlan.key(new Date()), exam = CoursePlan.add(day, 6), P = p.split("?")[0].split("/").filter(Boolean), keep = () => save(DK, st);
+    if (!D) D = await (await fetch("demo/demo.json?v=2")).json(); const st = load(DK, { state: {}, cards: {}, at: {} }), day = CoursePlan.key(new Date()), exam = CoursePlan.add(day, 6), P = p.split("?")[0].split("/").filter(Boolean), keep = () => save(DK, st);
     const did = Object.entries(st.state).filter(([k, v]) => v === "ok" && st.at[k] === day).length, cards = Object.entries(st.cards).map(([q, c]) => ({ question: +q, ...c }));
     const plan = () => CoursePlan.build({ today: day, exam, points: D.view.points, state: st.state, cards, doneToday: did });
-    const view = () => ({ ...D.view, course: { ...D.view.course, exam_at: exam }, state: st.state, plan: plan(), wrong: cards.filter((c) => c.last_ok === 0).length, didQ: cards.length, demo: true });
+    const view = () => ({ ...D.view, course: { ...D.view.course, exam_at: exam, voice: "设备自带的声音" }, state: st.state, plan: plan(), wrong: cards.filter((c) => c.last_ok === 0).length, didQ: cards.length, demo: true });
     const Q = (id) => { const q = D.questions[id]; return { ...q.q, last: st.cards[id] ? st.cards[id].last_ok : null }; };
     if (P[0] === "me") { const v = view(); return { name: "", courses: [{ ...v.course, plan: v.plan, points: v.points.length, names: Object.fromEntries(v.points.map((x) => [x.id, { t: x.title, why: CoursePlan.why(x) }])), wrong: v.wrong, working: 0, push: null }] }; }
     if (P[0] === "c" && P[2] === "practice") { const k = new URLSearchParams(p.split("?")[1]).get("m"), v = view(), all = Object.keys(D.questions).map(Number); return { questions: (k === "wrong" ? all.filter((i) => st.cards[i] && st.cards[i].last_ok === 0) : k === "mock" ? all : k === "loose" ? [] : [...v.plan.review, ...all.filter((i) => !st.cards[i] && [...v.plan.learn, ...v.plan.hard].includes(D.questions[i].q.point))]).map(Q) }; }
     if (P[0] === "c" && P[2] === "class") return D.klass; if (P[0] === "c" && P[2] === "asks") return { asks: [] };
     if (P[0] === "c" && P[2] === "ask") { const a = D.asks.find((x) => x.k.some((w) => b.q.includes(w))); return a ? a.done : { text: "示例课程只准备了几个问题的回答，试试问「swap 为什么要传地址」。登录后建自己的课，就能按你的资料回答。", cites: [], grounded: 0 }; }
     if (P[0] === "c" && m === "GET") return view();
-    if (P[0] === "p" && m === "GET") { const x = D.points[P[1]]; return { ...x, state: st.state[P[1]] || "", questions: x.questions.map((q) => Q(q.id)) }; }
+    if (P[0] === "p" && m === "GET") { const x = D.points[P[1]]; return { ...x, listen: x.lec ? { label: "设备自带的声音", ready: true, ok: 1 } : null, state: st.state[P[1]] || "", questions: x.questions.map((q) => Q(q.id)) }; }
+    if (P[0] === "p" && P[2] === "listen") { const x = D.points[P[1]]; if (x.lec) return { title: x.title, label: "设备自带的声音", ok: 1, parts: x.lec }; throw fail("示例里只准备了几个知识点的讲解", 400); }
     if (P[0] === "p" && P[2] === "state") { if (b.state) { st.state[P[1]] = b.state; st.at[P[1]] = day; } else delete st.state[P[1]]; keep(); return { plan: plan() }; }
     if (P[0] === "q") { const q = D.questions[P[1]]; if (P[2] === "hint") return { hint: q.hint, src: q.src }; if (P[2] === "steps") return { ...q.a, src: q.src }; if (P[2] === "answer") { let ok = !!b.ok, graded = false; if (b.choice != null && q.q.graded) { ok = b.choice === q.a.answer; graded = true; } else if (b.choice != null && b.ok == null) return { graded: false, ...q.a, steps: [], src: q.src }; const c = st.cards[P[1]] || {}, n = CoursePlan.next(c, ok, day, exam); st.cards[P[1]] = { ...n, last_ok: ok ? 1 : 0, wrong_n: (c.wrong_n || 0) + (ok ? 0 : 1) }; keep(); return { ok, graded, due: n.due, ...q.a, steps: [], src: q.src }; } return Q(P[1]); }
     throw fail("这是示例课程，不能改。登录后建自己的课就可以", 400);

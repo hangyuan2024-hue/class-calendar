@@ -82,7 +82,7 @@ function create(opt = {}) {
   // 在服务器上朗读（手机、任何设备都能用）：见 readaloud.js
   const readAloud = require("./readaloud").create({ env, tts, dir: path.join(dataDir, "tts-lite", "said"), log: (m) => console.log(m), ...(opt.readAloud || {}) });
   // 我的课：资料丢进来，AI 安排怎么学（见 course/index.js）
-  const course = require("./course").create({ env, dataDir, log: (m) => console.log(m), ...(opt.course || {}) });
+  const course = require("./course").create({ env, dataDir, log: (m) => console.log(m), voice: () => readAloud, ...(opt.course || {}) });
   if (!opt.noTick && env.GRID_VOICE_CODE) setTimeout(() => tts.warm().catch(() => {}), 5000).unref();
   // 捞捞内置 DeepSeek：密钥在服务器的环境变量里，加入了的电脑经这里转发（见 llmproxy.js）
   const llm = LlmProxy.create({ env, dataDir, ...(opt.llm || {}), log: (m) => { try { core.event && core.event("info", m); } catch (e) {} console.log(m); } });

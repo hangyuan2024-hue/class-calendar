@@ -1,4 +1,4 @@
-/* 我的课 · 界面。地址：#/ 今天 · #/c/<课> 这门课 · #/p/<课>/<知识点> · #/do/<课>/<today|wrong|mock|loose> 做题 · #/ask/<课> · #/up/<课> 丢资料 · #/class/<课> 全班 · #/set/<课> · #/join/<邀请码> */
+/* 我的课 · 界面。地址：#/ 今天 · #/c/<课> 这门课 · #/p/<课>/<知识点> · #/play/<课>/<知识点> 讲一遍 · #/do/<课>/<today|wrong|mock|loose> 做题 · #/ask/<课> · #/up/<课> 丢资料 · #/class/<课> 全班 · #/set/<课> · #/join/<邀请码> */
 (function () {
   "use strict";
   const $ = (s, r = document) => r.querySelector(s), main = $("#main"), side = $("#side"), sheet = $("#sheet"), esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -23,7 +23,7 @@
     const id = cur.id || (ME && ME.courses[0] && ME.courses[0].id) || "", v = V.get(id), cs = (ME && ME.courses) || [];
     side.innerHTML = `<a class="logo" href="../app.html"><img src="../brand/laolao-mark.svg" alt="" width="26" height="26"><span>捞捞 · 我的课</span></a>
       <div class="tabs"><a href="#/" ${cur.r === "" ? 'aria-current="page"' : ""}>${ic("today")}<span>今天</span></a>
-      ${id ? `<a href="#/c/${id}" ${["c", "p", "do", "up", "class", "set"].includes(cur.r) ? 'aria-current="page"' : ""} class="only-s">${ic("book")}<span>课</span></a>
+      ${id ? `<a href="#/c/${id}" ${["c", "p", "play", "do", "up", "class", "set"].includes(cur.r) ? 'aria-current="page"' : ""} class="only-s">${ic("book")}<span>课</span></a>
       <a href="#/ask/${id}" ${cur.r === "ask" ? 'aria-current="page"' : ""}>${ic("ask")}<span>问捞捞</span></a>` : ""}</div>
       <div class="list"><p>我的课</p>${cs.map((c) => `<a href="#/c/${c.id}" ${c.id === cur.id && cur.r !== "ask" ? 'aria-current="true"' : ""}><b>${esc(c.name)}</b>${c.exam_at && CoursePlan.diff(c.exam_at, day()) >= 0 ? `<small>还有 ${CoursePlan.diff(c.exam_at, day())} 天考试</small>` : ""}</a>`).join("") || "<span>还没有课</span>"}
       ${API.mode !== "demo" && ME ? '<button data-a="new">建一门课</button><button data-a="join">我有邀请码</button>' : ""}</div>
@@ -70,7 +70,7 @@
         <div class="bar" role="img" aria-label="${v.points.length} 个知识点，懂了 ${p.done} 个">${v.points.map((x) => `<i class="${st(x)}"></i>`).join("")}</div>
         <p>${v.points.length} 个知识点，懂了 ${p.done} 个${p.hard.length ? `，${Object.values(v.state).filter((s) => s === "hard").length} 个没懂` : ""}。${p.learn.length ? `今天学 ${p.learn.length} 个` : p.did ? "今天的学完了" : ""}${p.reviewAll ? `，复习 ${p.reviewAll} 道题` : ""}</p>
         ${p.tight && p.cut.length ? `<p class="warn">时间不够全学，先挑了题多、老师强调过的。有 ${p.cut.length} 个排到最后，有空再看。</p>` : ""}
-        <p class="acts"><a class="btn pri" href="#/do/${id}/today">开始今天的练习</a>${v.wrong ? `<a class="btn" href="#/do/${id}/wrong">错题 ${v.wrong}</a>` : ""}${v.questions >= 5 ? `<a class="btn" href="#/do/${id}/mock">模拟 15 题</a>` : ""}<button data-a="days">看每天的安排</button></p></section>
+        <p class="acts"><a class="btn pri" href="#/do/${id}/today">开始今天的练习</a>${v.wrong ? `<a class="btn" href="#/do/${id}/wrong">错题 ${v.wrong}</a>` : ""}${c.voice && (p.learn[0] || v.points[0]) ? `<a class="btn" href="#/play/${id}/${p.learn[0] || v.points[0].id}">听${esc(c.voice === "设备自带的声音" ? "老师" : c.voice)}讲</a>` : ""}${v.questions >= 5 ? `<a class="btn" href="#/do/${id}/mock">模拟 15 题</a>` : ""}<button data-a="days">看每天的安排</button></p></section>
       ${G.map((g) => `<h2>${esc(g.n || (G.length > 1 ? "其他" : "知识点"))}</h2><ul class="pts">${g.l.map((x) => `<li class="${st(x)}${x.hidden ? " hid" : ""}"><a href="#/p/${id}/${x.id}"><b>${esc(x.title)}</b><small>${x.pushed ? '<mark class="hl">老师发来的</mark>' : x.emph >= 2.5 ? '<mark class="hl">老师强调过</mark>' : ""}${[x.pages ? "课件 " + x.pages + " 页" : "", x.clips ? "有录音" : "", x.n ? x.n + " 道题" : ""].filter(Boolean).join("，")}${c.boss && c.need_ok && !x.ok ? "，未发布" : ""}</small></a></li>`).join("")}</ul>`).join("")}
       ${v.loose ? `<p class="note">还有 ${v.loose} 道题没对上知识点。<a href="#/do/${id}/loose">直接做这些题</a></p>` : ""}`}`;
   }
@@ -83,6 +83,7 @@
     return `<header class="top pt"><a class="back" href="#/c/${id}">${ic("back")}${esc(v.course.name)}</a><h1>${esc(p.title)}</h1>${p.chapter ? `<p>${esc(p.chapter)}</p>` : ""}</header>
       ${p.note ? `<div class="tip"><p>老师说：${esc(p.note)}</p></div>` : ""}
       ${p.summary ? `<div class="sum">${body(p.summary)}<small>${p.by === "ai" ? (p.ok ? "AI 整理，老师看过" : "AI 整理的，以课件为准") : "摘自课件"}</small></div>` : ""}
+      ${p.listen ? (p.listen.pick ? `<p class="acts"><button data-a="pickv">${ic("play")}用老师的声音讲一遍</button></p>` : `<a class="listen" href="#/play/${id}/${p.id}">${ic("play")}<span><b>听${esc(p.listen.label)}讲一遍</b><small>${p.listen.label === "设备自带的声音" ? "示例里用你设备的声音" : "AI 合成的声音，照课件和老师的录音讲"}${b && v.course.need_ok && !p.listen.ok ? "；同学还听不到，听完确认一下" : ""}</small></span></a>`) : ""}
       ${p.clips.length ? `<section class="src au"><h2>老师怎么讲的</h2>${p.clips.slice(0, 4).map((c, k) => clip(c, k)).join("")}${p.clips.length > 4 ? `<details><summary>还有 ${p.clips.length - 4} 段</summary>${p.clips.slice(4).map((c, k) => clip(c, k + 4)).join("")}</details>` : ""}</section>` : ""}
       ${p.pages.length ? `<section class="src sl"><h2>课件</h2>${p.pages.map((g) => `<figure>${g.img ? `<button class="pg" data-a="zoom" data-src="${esc(g.img)}"><img loading="lazy" src="${esc(API.media(g.img))}" alt="课件第 ${g.page} 页"></button>` : `<div class="pgt">${body(g.text)}</div>`}<figcaption>${esc(g.name)}，第 ${g.page} ${/\.docx$|\.txt$|\.md$/i.test(g.name) ? "段" : "页"}</figcaption></figure>`).join("")}</section>` : ""}
       ${p.questions.length ? `<section class="src qu"><h2>考过、练过的题</h2><ol class="qs">${p.questions.map((q) => `<li class="${q.last === 1 ? "ok" : q.last === 0 ? "hard" : ""}"><button data-a="q1" data-q="${q.id}"><span>${esc(q.stem.split("\n")[0].slice(0, 60))}</span><small>${esc(q.by === "ai" ? "AI 出的题" : q.from)}${q.hidden ? "，未发布" : ""}</small></button></li>`).join("")}</ol><p class="acts"><button class="pri" data-a="qall">从第一道开始做</button></p></section>` : ""}
@@ -91,6 +92,34 @@
       ${b ? `<section class="boss"><h2>管理这个知识点</h2><p class="acts"><button data-a="edit">改名字和说明</button>${p.ok ? "" : '<button data-a="ok1">确认没问题</button>'}<button data-a="hide">${p.hidden ? "重新显示" : "不让同学看到"}</button><button data-a="more">出几道补充题</button></p><div id="more"></div></section>` : ""}`;
   }
   const clip = (c, k) => `<article class="clip"><p class="ch">${c.src ? `<button class="play" data-a="play" data-src="${esc(c.src)}" data-t0="${c.t0}" data-t1="${c.t1}" data-n="${esc(c.name)}" aria-label="播放 ${mmss(c.t0)} 到 ${mmss(c.t1)}">${ic("play")}</button>` : ""}<span><b>${mmss(c.t0)} – ${mmss(c.t1)}</b><small>${esc(c.name)}</small></span></p><div class="say${c.text.length > 6 && k ? " fold" : ""}">${c.text.map((s) => `<span data-t="${s.t}">${s.e ? `<mark class="hl" title="${esc(s.e)}">${esc(s.s)}</mark>` : esc(s.s)}</span>`).join(" ")}</div>${c.text.length > 6 && k ? '<button class="lnk" data-a="unfold">展开</button>' : ""}</article>`;
+
+  // ---------- 讲一遍：课件翻着，声音讲着，字幕跟着 ----------
+  let LE = null;
+  async function playV(id, pid) {
+    const v = await course(id), i = v.points.findIndex((x) => x.id === +pid), nx = v.points[i + 1], first = !(v.lec || (v.lec = new Set())).has(+pid); if (first) { main.innerHTML = wait("正在备课，第一次要等十来秒…"); }
+    const r = await API.call("POST", `/p/${pid}/listen`, {}, { ms: 180000 }); v.lec.add(+pid); if (cur.r !== "play") return null; stopL(); LE = { id, pid: +pid, r, k: 0, j: 0, nx, on: false, a: new Audio(), v }; LE.a.preload = "auto"; LE.a.onended = () => step(1); LE.a.onplaying = () => { if (LE) { LE.on = true; LE.load = false; LE.bad = 0; paintL(); } }; LE.a.onwaiting = () => { if (LE) { LE.load = true; paintL(); } }; LE.a.onpause = () => { if (LE && !LE.a.ended) { LE.on = false; paintL(); } }; LE.a.onerror = () => lost(); setTimeout(() => say(true), 0);
+    return `<header class="top pt"><a class="back" href="#/p/${id}/${pid}">${ic("back")}回到这个知识点</a><h1>${esc(r.title)}</h1></header><div id="stage"></div>`;
+  }
+  const part = () => LE.r.parts[LE.k], piece = () => (part().audio || [])[LE.j] || { text: part().say };
+  // 没接上：过一会儿再要一次；服务器说忙就多等几秒
+  function lost() { if (!LE || !LE.on0) return; if (++LE.bad > 4) { LE.on = LE.load = false; LE.err = "声音没传过来，点播放再试"; paintL(); return; } LE.load = true; paintL(); const me = LE; clearTimeout(LE.t); LE.t = setTimeout(() => LE === me && say(), 1500 * LE.bad); }
+  function say() {
+    if (!LE) return; LE.on0 = true; LE.err = ""; const p = piece();
+    if (p.url) { LE.a.src = API.media(p.url); LE.a.playbackRate = LE.rate || 1; LE.load = true; LE.a.play().catch((e) => { if (LE && e.name === "NotAllowedError") { LE.on = LE.load = false; paintL(); } }); }
+    else if (window.speechSynthesis) { const me = LE, u = new SpeechSynthesisUtterance(p.text); u.lang = "zh-CN"; u.rate = LE.rate || 1; speechSynthesis.cancel(); u.onend = () => LE === me && LE.on && LE.u === u && step(1); LE.u = u; LE.on = true; speechSynthesis.speak(u); }
+    paintL();
+  }
+  function step(d, whole) { if (!LE) return; if (!whole && d > 0 && LE.j + 1 < (part().audio || []).length) LE.j++; else { const k = LE.k + d; if (k < 0) { LE.j = 0; return say(); } if (k >= LE.r.parts.length) { stopA(); LE.done = true; paintL(); return; } LE.k = k; LE.j = 0; } LE.done = false; say(); }
+  function stopA() { if (!LE) return; LE.on = LE.load = LE.on0 = false; clearTimeout(LE.t); LE.a.pause(); LE.u = null; if (window.speechSynthesis) speechSynthesis.cancel(); }
+  function stopL() { if (!LE) return; stopA(); LE.a.removeAttribute("src"); LE = null; }
+  function paintL() {
+    const s = $("#stage"); if (!s || !LE) return; const p = part(), R = LE.r, key = LE.k + "|" + LE.r.parts.length;
+    if (s.dataset.k !== String(p.p) || !s.firstChild) { s.dataset.k = p.p; s.innerHTML = `<div class="slide">${p.img ? `<img src="${esc(API.media(p.img))}" alt="课件第 ${p.page} 页">` : p.text ? `<div class="pgt">${body(p.text)}</div>` : `<div class="pgt big">${esc(R.title)}</div>`}</div><p class="cap" aria-live="off"></p><div class="lbar"></div><div class="ctl"></div><div class="lend"></div>`; void key; }
+    $(".cap", s).innerHTML = LE.err ? `<span class="bad">${esc(LE.err)}</span>` : (p.audio || [{ text: p.say }]).map((x, j) => `<span class="${j === LE.j ? "on" : ""}">${esc(x.text)}</span>`).join("");
+    $(".lbar", s).innerHTML = R.parts.map((x, k) => `<button data-a="lgo" data-k="${k}" class="${k < LE.k || LE.done ? "ok" : k === LE.k ? "on" : ""}" aria-label="第 ${k + 1} 段"></button>`).join("");
+    $(".ctl", s).innerHTML = `<button class="lnk" data-a="lstep" data-d="-1">上一段</button><button class="play" data-a="lplay" aria-label="${LE.on ? "暂停" : "播放"}">${LE.load ? '<i class="spin"></i>' : ic(LE.on ? "pause" : "play")}</button><button class="lnk" data-a="lstep" data-d="1">下一段</button><button class="lnk" data-a="lrate">${LE.rate || 1} 倍</button>`;
+    const b = LE.v.course.boss && !LE.v.demo, e = $(".lend", s), h = `${LE.done ? `<section class="got"><h2>讲完了，懂了吗？</h2><p class="acts"><button data-a="lst" data-s="ok">懂了</button><button data-a="lst" data-s="hard">没懂</button><a class="btn" href="#/ask/${LE.id}/${LE.pid}">问一问</a></p>${LE.nx ? `<a class="next" href="#/play/${LE.id}/${LE.nx.id}"><small>接着讲下一个</small><b>${esc(LE.nx.title)}</b></a>` : '<p class="note">这是最后一个知识点了。</p>'}</section>` : ""}<p class="note">${LE.v.demo ? "示例里用的是你设备自带的声音。" : `讲稿是 AI 照课件和老师的录音写的，声音是 AI 合成的「${esc(R.label)}」，以课件和老师上课讲的为准。`}</p>${b ? `<p class="acts">${!R.ok && LE.v.course.need_ok ? '<button class="pri" data-a="lok">讲稿没问题，给同学听</button>' : ""}${R.can ? '<button class="lnk" data-a="ledit">改讲稿</button>' : ""}<button class="lnk" data-a="lnew">重新写一遍</button></p>` : ""}`; if (e.dataset.h !== h) { e.dataset.h = h; e.innerHTML = h; }
+  }
 
   // ---------- 做题 ----------
   let DO = null;
@@ -139,10 +168,10 @@
   async function upView(id) {
     const v = await course(id, true); if (v.files.some((f) => ["queued", "working"].includes(f.state))) later(id); const can = !v.demo && (v.course.boss || v.course.open_upload); setTimeout(() => paintFiles(v), 0);
     return `<header class="top"><a class="back" href="#/c/${id}">${ic("back")}${esc(v.course.name)}</a><h1>丢资料进来</h1><p>课件、录音、复习题、群通知都行，是什么由捞捞来认。</p></header>
-      ${can ? `<div class="drop" id="drop"><input type="file" id="file" multiple hidden accept=".pdf,.pptx,.docx,.txt,.md,.srt,.vtt,audio/*,.mp3,.m4a,.wav,.amr,.aac,.mp4"><button class="pri" data-a="choose">选文件</button><p>也可以把文件拖到这里</p></div>
+      ${can ? `<div class="drop" id="drop"><input type="file" id="file" multiple hidden accept=".pdf,.pptx,.docx,.txt,.md,.srt,.vtt,image/*,audio/*,.mp3,.m4a,.wav,.amr,.aac,.mp4"><input type="file" id="cam" hidden accept="image/*" capture="environment"><span class="two"><button class="pri" data-a="choose">选文件或照片</button><button class="mobx" data-a="cam">拍照</button></span><p>老师发的照片题、扫描的 PDF 也行，会把字认出来${v.ocr ? "" : "（服务器还没装识字的组件，暂时不行）"}</p></div>
       <label class="paste">或者粘贴文字：老师发的题、群通知、录音软件导出的文字稿<textarea id="ptext" rows="4"></textarea></label><p class="acts"><button data-a="ptext">认一认</button></p>
       <label class="check"><input type="checkbox" id="agree" ${API.load("cc_course_agree", 0) ? "checked" : ""}><span>这些资料可以给这门课的同学用：老师知道并同意，录音里没有不该公开的内容</span></label>
-      <p class="note">PDF、PPT、Word 在你的设备上读，只传文字和页面小图。录音会传到捞捞的服务器转成文字${v.asr ? "" : "（服务器还没装转文字的组件，现在只能听）"}，压小以后只给这门课的同学听。整理和答疑时，文字会发给 DeepSeek 处理。捞捞存这些资料的服务器在中国香港，<a href="../privacy.html">隐私说明</a>。</p>` : `<p class="tip">${v.demo ? "示例课程不能传资料。登录后建自己的课就可以。" : "这门课只有建课的人和老师能传资料。想传的话请他们在设置里打开。"}</p>`}
+      <p class="note">PDF、PPT、Word 在你的设备上读，只传文字和页面小图。照片和扫描件会传到捞捞的服务器认字，原图认完就删。录音会传到捞捞的服务器转成文字${v.asr ? "" : "（服务器还没装转文字的组件，现在只能听）"}，压小以后只给这门课的同学听。整理和答疑时，文字会发给 DeepSeek 处理。捞捞存这些资料的服务器在中国香港，<a href="../privacy.html">隐私说明</a>。</p>` : `<p class="tip">${v.demo ? "示例课程不能传资料。登录后建自己的课就可以。" : "这门课只有建课的人和老师能传资料。想传的话请他们在设置里打开。"}</p>`}
       <div id="ups"></div><h2>已经有的</h2><ul class="files" id="files"></ul>`;
   }
   function paintFiles(v) {
@@ -154,10 +183,12 @@
   const agreed = () => { const c = $("#agree"); if (c && !c.checked) { toast("先勾上「可以给这门课的同学用」", true); c.focus(); return false; } API.save("cc_course_agree", 1); return true; };
   const repaint = (id) => { const v = V.get(id); if (cur.r === "up" && cur.id === id && v) paintFiles(v); };
   async function take(id, files) {
-    if (!agreed()) return; for (const file of files) {
+    if (!agreed()) return; const ph = files.filter(Extract.isPhoto); files = files.filter((f) => !Extract.isPhoto(f)); if (ph.length) files.unshift(Object.assign(ph, { name: ph.length > 1 ? `照片 ${ph.length} 张` : ph[0].name.replace(/^image\.\w+$/i, "照片.jpg") }));   // 一次选的照片当一份
+    for (const file of files) {
       const x = { course: id, name: file.name, st: "on", msg: "正在读", p: 0 }; UP.push(x); repaint(id);
       try {
-        const r = await Extract.read(file, (a, b) => { x.msg = `正在读第 ${a} / ${b} 页`; x.p = (a / b) * 0.5; repaint(id); });
+        const r = Array.isArray(file) ? Extract.photos(file) : await Extract.read(file, (a, b) => { x.msg = `正在读第 ${a} / ${b} 页`; x.p = (a / b) * 0.5; repaint(id); });
+        if (r.scan) await readScan(id, r, x, file.name);
         if (r.raw) { x.msg = "正在上传"; await API.upload(id, file, { consent: 1 }, (p, again) => { x.p = p; x.msg = again ? "网断了，正在接着传" : `正在上传 ${Math.round(p * 100)}%`; repaint(id); }); }
         else if (r.segs) await API.call("POST", `/c/${id}/files`, { kind: "audio", name: file.name, segs: r.segs, consent: 1 });
         else { if (!(await which(file.name, r))) { x.st = "gone"; repaint(id); continue; } await send(id, file.name, r, x); }
@@ -165,12 +196,18 @@
       } catch (e) { x.st = "bad"; x.msg = e.message || "没传成"; x.p = null; repaint(id); }
     }
   }
+  // 照片、扫描件：一页页传上去认字
+  async function readScan(id, r, x, name) {
+    const v = V.get(id); if (v && !v.ocr) throw new Error("服务器还没装识字的组件，先传能选中文字的文件"); const L = r.pages.slice(0, 120); if (r.pages.length > 120) toast("扫描件只认前 120 页", true); let bad = 0, low = 0;
+    for (let i = 0; i < L.length; i++) { x.msg = `正在认第 ${i + 1} / ${L.length} ${r.unit || "页"}`; x.p = (i / L.length) * 0.5; repaint(id); try { const o = await API.call("POST", `/c/${id}/ocr`, await r.image(L[i].page, 1900), { ms: 150000 }); L[i].text = o.text || ""; if (o.lines && o.sure < 0.82) low++; } catch (e) { if ([403, 429, 503].includes(e.status) || L.length === 1) throw e; bad++; } }
+    const all = L.map((p) => p.text).join("\n"); if (all.replace(/\s/g, "").length < 6) throw new Error("没认出字。拍近一点、光线亮一点、尽量正对着拍，再试一次"); r.pages = L; r.read = true; r.low = low; r.kind = Extract.looksQ(all) || /复习题|习题|试卷|试题|练习/.test(name) ? "questions" : "slides"; if (bad) toast(`${bad} ${r.unit || "页"}没认出来`, true);
+  }
   async function send(id, name, r, x) {
     const { id: f } = await API.call("POST", `/c/${id}/files`, { kind: r.kind, name, pages: r.pages, images: !!r.image, consent: 1 }, { ms: 120000 });
     if (r.image && r.kind === "slides") { const L = r.pages.slice(0, 300).map((p) => p.page); let i = 0, bad = 0; const run = async () => { while (i < L.length) { const n = L[i++]; try { await API.call("PUT", `/f/${f}/page/${n}`, await r.image(n), { ms: 60000 }); } catch (e) { if (e.status === 413) i = L.length; bad++; } x.p = 0.5 + (0.5 * i) / L.length; x.msg = `正在传页面小图 ${i} / ${L.length}`; repaint(id); } }; await Promise.all([run(), run()]); if (bad) toast(`${bad} 页的小图没传上，文字都在，不影响学`); } if (r.close) r.close();
   }
   // 认出来是课件还是题，让人确认一眼（认错了一点就改）
-  function which(name, r) { return new Promise((ok) => { const n = r.pages.length; open(`<h2>${esc(name)}</h2><p>${r.kind === "questions" ? "看起来是一份题。" : `看起来是课件或讲义，读到 ${n} ${r.unit || "页"}。`}</p><blockquote>${esc((r.pages.find((p) => p.text.length > 12) || r.pages[0]).text.slice(0, 160))}</blockquote><p class="acts"><button class="pri" data-w="${r.kind}">${r.kind === "questions" ? "对，是题" : "对，是课件"}</button><button data-w="${r.kind === "questions" ? "slides" : "questions"}">${r.kind === "questions" ? "其实是课件" : "其实是题"}</button><button data-w="">不传了</button></p>`); let done = false; sheet.onclick = (e) => { const b = e.target.closest("[data-w]"); if (!b) return; done = true; if (b.dataset.w) r.kind = b.dataset.w; sheet.close(); ok(!!b.dataset.w); }; sheet.onclose = () => { sheet.onclick = sheet.onclose = null; if (!done) ok(false); }; }); }
+  function which(name, r) { return new Promise((ok) => { const n = r.pages.length; open(`<h2>${esc(name)}</h2><p>${r.kind === "questions" ? "看起来是一份题。" : `看起来是课件或讲义，读到 ${n} ${r.unit || "页"}。`}</p>${r.read ? `<p class="note">下面是认出来的字，有错可以直接改${r.low ? "。有几处拍得不太清楚，多看一眼" : ""}。复杂的数学公式可能认不对。</p><div class="fix">${r.pages.slice(0, 20).map((p, i) => `<textarea data-p="${i}" rows="${Math.min(12, Math.max(4, p.text.split("\n").length + 1))}" aria-label="第 ${i + 1} 页的字">${esc(p.text)}</textarea>`).join("")}${r.pages.length > 20 ? `<p class="note">后面还有 ${r.pages.length - 20} 页，收下以后能在资料里看。</p>` : ""}</div>` : `<blockquote>${esc((r.pages.find((p) => p.text.length > 12) || r.pages[0]).text.slice(0, 160))}</blockquote>`}<p class="acts"><button class="pri" data-w="${r.kind}">${r.kind === "questions" ? "对，是题" : "对，是课件"}</button><button data-w="${r.kind === "questions" ? "slides" : "questions"}">${r.kind === "questions" ? "其实是课件" : "其实是题"}</button><button data-w="">不传了</button></p>`); let done = false; sheet.onclick = (e) => { const b = e.target.closest("[data-w]"); if (!b) return; done = true; sheet.querySelectorAll("textarea[data-p]").forEach((t) => (r.pages[+t.dataset.p].text = t.value)); if (b.dataset.w) r.kind = b.dataset.w; sheet.close(); ok(!!b.dataset.w); }; sheet.onclose = () => { sheet.onclick = sheet.onclose = null; if (!done) ok(false); }; }); }
   async function pasted(id, btn) {
     const t = $("#ptext").value.trim(); if (t.length < 4) return toast("先粘贴内容", true); const v = V.get(id);
     const r = Extract.text(t); if (r.kind === "slides" && t.length < 1500) {   // 短的多半是通知
@@ -197,7 +234,7 @@
     return `<header class="top"><a class="back" href="#/c/${id}">${ic("back")}${esc(c.name)}</a><h1>设置</h1></header>
       ${c.invite ? `<section class="set"><h2>请同学进来</h2><p>把链接发到班群，登录捞捞账号就能加入。</p><p class="acts"><button class="pri" data-a="invite">复制邀请链接</button>${c.boss ? '<button data-a="reinvite">换一个链接（旧的失效）</button>' : ""}</p></section>` : ""}
       ${c.boss ? `<form class="set" id="setf"><h2>这门课</h2><label>课名<input name="name" maxlength="30" value="${esc(c.name)}" required></label><label>老师<input name="teacher" maxlength="20" value="${esc(c.teacher)}"></label><label>考试日期<input name="exam_at" type="date" value="${esc(c.exam_at || "")}"></label><label>考试范围<input name="exam_scope" maxlength="60" value="${esc(c.exam_scope || "")}" placeholder="比如 第 3～8 章"></label>
-        <label class="check"><input type="checkbox" name="open_upload" ${c.open_upload ? "checked" : ""}><span>同学也能传资料</span></label><label class="check"><input type="checkbox" name="need_ok" ${c.need_ok ? "checked" : ""}><span>AI 整理的内容，我确认后同学才看得到</span></label><p class="acts"><button class="pri">保存</button></p></form>
+        <label class="check"><input type="checkbox" name="open_upload" ${c.open_upload ? "checked" : ""}><span>同学也能传资料</span></label><label class="check"><input type="checkbox" name="need_ok" ${c.need_ok ? "checked" : ""}><span>AI 整理的内容，我确认后同学才看得到</span></label>${(c.voices || []).length ? `<label>用谁的声音讲课<select name="voice"><option value="">${c.voices.some((x) => x.label === c.teacher || x.key === "laolao-voice") ? "自动" : "还没选"}</option>${c.voices.map((x) => `<option value="${esc(x.key)}" ${c.voice_set === x.key ? "selected" : ""}>${esc(x.label)}</option>`).join("")}<option value="off" ${c.voice_set === "off" ? "selected" : ""}>不要讲课声音</option></select></label><p class="note">声音是 AI 合成的。用真人老师的声音，要先得到 TA 本人同意。</p>` : ""}<p class="acts"><button class="pri">保存</button></p></form>
       <section class="set"><h2>成员（${ms.length}）</h2><ul class="rows plain">${ms.map((m) => `<li><span><b>${esc(m.name)}</b><small>${m.owner ? "建课的人" : m.role === "teacher" ? "老师" : "同学"}</small></span>${m.owner || m.me ? "" : `<button class="lnk" data-a="mrole" data-u="${m.id}" data-r="${m.role === "teacher" ? "student" : "teacher"}">${m.role === "teacher" ? "改回同学" : "设为老师"}</button><button class="lnk" data-a="mdel" data-u="${m.id}" data-n="${esc(m.name)}">移出</button>`}</li>`).join("")}</ul></section>` : ""}
       <section class="set"><h2>离开</h2><p class="acts">${ms && ms.some((m) => m.owner && m.me) ? '<button class="danger" data-a="cdel">删掉这门课</button>' : '<button class="danger" data-a="leave">退出这门课</button>'}</p></section>`;
   }
@@ -214,6 +251,14 @@
 
   // ---------- 点击 ----------
   const id = () => cur.id, act = {
+    cam: () => $("#cam").click(),
+    lplay: () => { if (LE.done) { LE.done = false; LE.k = LE.j = 0; return say(); } if (LE.on || LE.load) { stopA(); return paintL(); } LE.bad = 0; if (LE.a.src && LE.a.paused && LE.a.currentTime > 0 && !LE.a.ended && !LE.a.error) { LE.on0 = true; return LE.a.play(); } say(); }, lstep: (b) => step(+b.dataset.d, true), lgo: (b) => { LE.k = +b.dataset.k; LE.j = 0; LE.done = false; say(); },
+    lrate: () => { LE.rate = { 1: 1.25, 1.25: 1.5, 1.5: 0.8, 0.8: 1 }[LE.rate || 1]; LE.a.playbackRate = LE.rate; paintL(); },
+    async lst(b) { await API.call("POST", `/p/${LE.pid}/state`, { state: b.dataset.s }); V.delete(LE.id); toast(b.dataset.s === "ok" ? "记下了" : "记下了，明天还会提醒你"); if (b.dataset.s === "ok" && LE.nx) go(`#/play/${LE.id}/${LE.nx.id}`); else go(`#/p/${LE.id}/${LE.pid}`); },
+    async lok(b) { busy(b, true); await API.call("PATCH", `/p/${LE.pid}/lecture`, { ok: 1 }); LE.r.ok = 1; toast("好了，同学现在能听"); paintL(); }, async lnew(b) { if (!(await sure("重新写一遍讲稿？", "现在这份会换掉。", "重新写"))) return; stopA(); busy($('[data-a="lnew"]'), true, "正在写…"); await API.call("POST", `/p/${LE.pid}/listen`, { fresh: 1 }, { ms: 180000 }); route(); },
+    async ledit() { stopA(); paintL(); const r = await API.call("POST", `/p/${LE.pid}/listen`, { script: 1 }, { ms: 180000 }), pid = LE.pid; open(`<form id="lecf" data-p="${pid}"><h2>改讲稿</h2><p class="note">写能直接念出来的话。清空一段就是删掉它。</p>${r.parts.map((x) => `<fieldset><select aria-label="配哪一页课件"><option value="0">不配课件</option>${r.pages.map((g) => `<option value="${g.p}" ${g.p === x.p ? "selected" : ""}>${esc(g.name)} 第 ${g.n} 页</option>`).join("")}</select><textarea rows="3" maxlength="260">${esc(x.say)}</textarea></fieldset>`).join("")}<p class="acts"><button class="pri">保存</button><button type="button" data-a="close">取消</button></p></form>`); },
+    pickv: () => { const c = V.get(id()).course; open(`<h2>用谁的声音讲？</h2><p class="note">声音是 AI 合成的。用真人老师的声音，要先得到 TA 本人同意。之后这门课的同学都能听，设置里随时能关。</p><p class="acts">${c.voices.map((x) => `<button class="pri" data-a="setv" data-v="${esc(x.key)}">${esc(x.label)}</button>`).join("")}<button data-a="close">先不用</button></p>`); },
+    async setv(b) { busy(b, true); await API.call("PATCH", "/c/" + id(), { voice: b.dataset.v }); V.delete(id()); sheet.close(); go(`#/play/${id()}/${PT.id}`); },
     retry: () => route(), demo: () => { API.mode = "demo"; API.save("cc_course_mode", "demo"); V.clear(); ME = null; go("#/"); },
     new: () => { const nm = [...new Set(calendar().map((x) => x.name.split(/[ ·]/)[0]))]; void nm; open('<form id="newf"><h2>建一门课</h2><label>课名<input name="name" maxlength="30" required placeholder="比如 C 语言程序设计"></label><label>老师（可以不填）<input name="teacher" maxlength="20"></label><p class="acts"><button class="pri">建好了</button><button type="button" data-a="close">取消</button></p></form>'); },
     join: () => open('<form id="joinf"><h2>加入一门课</h2><label>邀请码，或者整条邀请链接<input name="code" required></label><p class="acts"><button class="pri">看看是哪门课</button></p></form>'), close: () => sheet.close(),
@@ -249,9 +294,9 @@
   document.addEventListener("submit", async (e) => {
     const f = e.target; e.preventDefault(); const d = Object.fromEntries(new FormData(f)), b = f.querySelector(".pri");
     if (f.id === "askf") { const t = $("#aq"), q = t.value.trim(); if (q.length < 2) return; t.value = ""; t.style.height = ""; return doAsk(q); } busy(b, true);
-    try { if (f.id === "newf") { const r = await API.call("POST", "/courses", d); ME = null; sheet.close(); go("#/up/" + r.id); } else if (f.id === "joinf") { const m = /([a-z0-9]{8})\s*$/.exec(d.code.trim()); if (!m) throw new Error("邀请码不对，是 8 位字母和数字"); sheet.close(); go("#/join/" + m[1]); } else if (f.id === "setf") { await API.call("PATCH", "/c/" + id(), { ...d, open_upload: !!d.open_upload, need_ok: !!d.need_ok }); ME = null; toast("保存了"); go("#/c/" + id()); } else if (f.id === "editf") { await API.call("PATCH", "/p/" + PT.id, d); sheet.close(); V.delete(id()); route(true); } } catch (x) { toast(x.message, true); } finally { busy(b, false); }
+    try { if (f.id === "newf") { const r = await API.call("POST", "/courses", d); ME = null; sheet.close(); go("#/up/" + r.id); } else if (f.id === "joinf") { const m = /([a-z0-9]{8})\s*$/.exec(d.code.trim()); if (!m) throw new Error("邀请码不对，是 8 位字母和数字"); sheet.close(); go("#/join/" + m[1]); } else if (f.id === "setf") { await API.call("PATCH", "/c/" + id(), { ...d, open_upload: !!d.open_upload, need_ok: !!d.need_ok }); ME = null; toast("保存了"); go("#/c/" + id()); } else if (f.id === "lecf") { await API.call("PATCH", `/p/${f.dataset.p}/lecture`, { parts: [...f.querySelectorAll("fieldset")].map((x) => ({ p: +x.querySelector("select").value, say: x.querySelector("textarea").value.trim() })).filter((x) => x.say) }); sheet.close(); toast("保存了"); route(); } else if (f.id === "editf") { await API.call("PATCH", "/p/" + PT.id, d); sheet.close(); V.delete(id()); route(true); } } catch (x) { toast(x.message, true); } finally { busy(b, false); }
   });
-  document.addEventListener("change", async (e) => { const t = e.target; try { if (t.id === "file") { const l = [...t.files]; t.value = ""; take(id(), l); } else if (t.id === "exam" && t.value) { await API.call("PATCH", "/c/" + id(), { exam_at: t.value }); toast("好了，按这天排了每天学什么"); route(true); } else if (t.id === "which") go("#/ask/" + t.value); } catch (x) { toast(x.message, true); } });
+  document.addEventListener("change", async (e) => { const t = e.target; try { if (t.id === "file" || t.id === "cam") { const l = [...t.files]; t.value = ""; take(id(), l); } else if (t.id === "exam" && t.value) { await API.call("PATCH", "/c/" + id(), { exam_at: t.value }); toast("好了，按这天排了每天学什么"); route(true); } else if (t.id === "which") go("#/ask/" + t.value); } catch (x) { toast(x.message, true); } });
   document.addEventListener("input", (e) => { if (e.target.id === "aq") { e.target.style.height = "auto"; e.target.style.height = Math.min(160, e.target.scrollHeight) + "px"; } });
   document.addEventListener("keydown", (e) => { if (e.target.id === "aq" && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#askf").requestSubmit(); } else if (DO && cur.r === "do" && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !e.ctrlKey && !e.metaKey) { const k = e.key.toUpperCase(), b = document.querySelector(`.opts [data-k="${k}"]:not(:disabled)`) || (e.key === "Enter" && e.target.tagName !== "BUTTON" && $('[data-a="nq"]')); if (b) b.click(); } });
   for (const ev of ["dragover", "drop"]) document.addEventListener(ev, (e) => { if (!$("#drop")) return; e.preventDefault(); $("#drop").classList.toggle("over", ev === "dragover"); if (ev === "drop" && e.dataTransfer.files.length) take(id(), [...e.dataTransfer.files]); });
@@ -259,9 +304,9 @@
 
   // ---------- 翻页 ----------
   async function route(quiet) {
-    const n = ++seq, [r = "", a = "", b = "", c = ""] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent); clearTimeout(poll); cur = { r, id: r === "join" ? "" : a }; if (!quiet) { main.innerHTML = wait(); window.scrollTo(0, 0); } if (r !== "do") DO = null;
+    const n = ++seq, [r = "", a = "", b = "", c = ""] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent); clearTimeout(poll); cur = { r, id: r === "join" ? "" : a }; if (!quiet) { main.innerHTML = wait(); window.scrollTo(0, 0); } if (r !== "do") DO = null; stopL(); if (r === "play" && PL) { A.pause(); PL = null; pl.hidden = true; document.body.classList.remove("pl"); }
     document.body.dataset.r = r || "today"; let h;
-    try { if (!ME && r && r !== "join") ME = await API.call("GET", "/me"); h = r === "" ? await today() : r === "c" ? await home(a) : r === "p" ? await point(a, b) : r === "do" ? await practice(a, b, b === "these" ? THESE || [] : null) : r === "ask" ? await askView(a, b, c) : r === "up" ? await upView(a) : r === "class" ? await classV(a) : r === "set" ? await setV(a) : r === "join" ? await joinV(a) : (go("#/"), null); } catch (e) { h = oops(e); if (!e.status && e.status !== 0) console.error(e); }
+    try { if (!ME && r && r !== "join") ME = await API.call("GET", "/me"); h = r === "" ? await today() : r === "c" ? await home(a) : r === "p" ? await point(a, b) : r === "play" ? await playV(a, b) : r === "do" ? await practice(a, b, b === "these" ? THESE || [] : null) : r === "ask" ? await askView(a, b, c) : r === "up" ? await upView(a) : r === "class" ? await classV(a) : r === "set" ? await setV(a) : r === "join" ? await joinV(a) : (go("#/"), null); } catch (e) { h = oops(e); if (!e.status && e.status !== 0) console.error(e); }
     if (n !== seq || h == null) return; main.innerHTML = h; nav(); const t = $("h1", main); document.title = (t ? t.textContent + " · " : "") + "我的课"; if (!quiet) main.focus({ preventScroll: true }); if (r === "ask") { const l = $("#talk"); if (l.lastElementChild) l.lastElementChild.scrollIntoView({ block: "end" }); $("#aq").focus({ preventScroll: true }); }
   }
   window.CourseUI = { clear() { V.clear(); ME = null; }, refresh() { V.clear(); ME = null; return route(true); } };   // 捞小智改完东西以后刷新用

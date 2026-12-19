@@ -67,6 +67,14 @@ function create(o) {
     return { id, voice: v.key, label: v.label, ai: true, parts: parts.map((t, i) => ({ text: t, url: `/dl/voice/a/${id}/${i}.mp3`, info: `/dl/voice/a/${id}/${i}.json` })) };
   }
 
+  // 给「我的课」用的：权限那边已经查过了。几段话进来，每段给一串声音地址；新念的字一样按人算每天的量
+  function open(texts, voice, who) {
+    const v = tts.voices().find((x) => x.key === voice); if (!v) throw err(404, "没有这个演说人（或者 TA 的轻量版还没发布）"); const me = "u/" + who, u = count(hits, me, 3600e3); if (u.length >= perHour * 2) throw err(429, "这一小时听得太多了，等一会儿再来"); u.push(now());
+    const parts = [], of = texts.map((t) => split(String(t)).map((x) => parts.push(x) - 1)), n = parts.reduce((a, x) => a + x.length, 0); if (!parts.length) throw err(400, "没有能念的字");
+    for (const [k, r] of reads) { if (now() - r.at > ttl || held > 6e6) drop(k); else break; } const id = crypto.randomBytes(16).toString("base64url"); reads.set(id, { at: now(), ip: "", me, voice: v.key, version: v.version, parts, n }); held += n; ahead(id, 0);
+    return { id, label: v.label, parts: of.map((l) => l.map((i) => ({ text: parts[i], url: `/dl/voice/a/${id}/${i}.mp3` }))) };
+  }
+
   // ---------- 念好的声音：按「谁的声音、第几版、哪句话」存，大家共用 ----------
   // 内存里留最近用的（最多 memMB），硬盘上留最多 diskMB；硬盘快满了就不存
   const dir = o.dir || null, memMax = (o.memMB || 24) * 1e6, diskMax = (o.diskMB || +env.GRID_VOICE_CACHE_MB || 1500) * 1e6;
@@ -157,6 +165,6 @@ function create(o) {
     } catch (e) { if (res.destroyed) return true; if (e.retry && !res.headersSent) res.setHeader("retry-after", String(e.retry)); if (!res.headersSent) json(res, e.status || 500, { ...(e.retry ? { retry: e.retry } : {}), error: e.status ? e.message : "没念成：" + e.message }); else res.end(); }
     return true;
   }
-  return { handle, read, split };
+  return { handle, read, open, voices: () => (code() ? tts.voices() : []), split };
 }
 module.exports = { create, split };
