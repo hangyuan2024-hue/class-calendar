@@ -48,7 +48,7 @@ function create(o) {
     const f = m.files, inf = info(m);
     const threads = o.threads || Math.max(1, Math.min(4, (os.cpus() || []).length - 1));
     const t0 = Date.now();
-    const init = ask({ init: { threads, matcha: { model: f.model, vocoder: f.vocoder, tokens: f.tokens, lexicon: f.lexicon, fsts: [f.phonefst, f.datefst, f.numberfst].filter(Boolean),
+    const init = ask({ init: { threads, matcha: { model: f.model, vocoder: f.vocoder, tokens: f.tokens, lexicon: f.lexicon, ...(f.vocoderfast && fs.existsSync(f.vocoderfast) ? { vocoderFast: f.vocoderfast } : {}), fsts: [f.phonefst, f.datefst, f.numberfst].filter(Boolean),
       ...(inf.noiseScale ? { noiseScale: inf.noiseScale } : {}), ...(inf.lengthScale ? { lengthScale: inf.lengthScale } : {}) } } }, 60e3)
       .then((x) => { log(`轻量版声音加载好了（${Date.now() - t0} 毫秒，${threads} 个线程）`); return x; });
     wk = { p, ask, init, version: m.version };
@@ -59,23 +59,27 @@ function create(o) {
   // 先把模型加载好（打开对话时调一下）：第一句不用等加载
   function warm() { const m = model(); if (!m || (st.mode === "server" && Date.now() - st.lastLocal < recheckMs)) return false; const w = worker(m); if (!w.hot) { w.hot = true; const out = path.join(os.tmpdir(), "laolao-lite-" + crypto.randomBytes(6).toString("hex") + ".wav"); w.init.then(() => w.ask({ text: "你好。", sid: 0, speed: 1, out })).catch(() => {}).finally(() => fs.rm(out, { force: true }, () => {})); } return true; }   // 先悄悄念一句：第一次念比后面慢不少
 
-  async function local(m, text) {
+  // 声音包里带了快声码器的：调度中心忙、或者这台电脑算得慢（念 1 秒要算半秒以上），就用快的，音质略差一点但不用等
+  let slowPc = null;
+  async function local(m, text, quick) {
+    const two = !!(m.files.vocoderfast && fs.existsSync(m.files.vocoderfast)); if (slowPc !== null && slowPc !== m.version) slowPc = null;
+    const fast = two && (quick || slowPc === m.version);
     const out = path.join(os.tmpdir(), "laolao-lite-" + crypto.randomBytes(6).toString("hex") + ".wav");
     try {
       const w = worker(m); await w.init;
       const t1 = Date.now();
-      const r = await w.ask({ text: String(text || "").slice(0, 400), sid: 0, speed: o.speed || 0.95, out });
+      const r = await w.ask({ text: String(text || "").slice(0, 400), sid: 0, speed: o.speed || 0.95, out, ...(fast ? { fast: true } : {}) });
       const dt = (Date.now() - t1) / 1000, secs = +r.secs || 0;
       const wav = fs.readFileSync(out);
       if (!w.used) w.used = true;   // 刚加载完的第一句总是慢的：不算进「这台电脑念得慢」
-      else if (secs > 0.3) { st.rtf = [...st.rtf, dt / secs].slice(-3); }
-      return wav;
+      else if (secs > 0.3 && !(fast && quick)) { st.rtf = [...st.rtf, dt / secs].slice(-3); if (two && !fast && secs > 1.5 && st.rtf.length >= 2 && avg() > (o.fastRtf || 0.5)) { slowPc = m.version; st.rtf = []; log("轻量版声音：这台电脑算得慢，改用快的声码器"); } }
+      return Object.assign(wav, { fast });
     } finally { fs.rmSync(out, { force: true }); }
   }
   const avg = () => (st.rtf.length ? st.rtf.reduce((a, b) => a + b, 0) / st.rtf.length : null);
 
   // 一句话 → { wav: Buffer, where: "local" | "server", version }
-  function tts(raw) {
+  function tts(raw, { fast = false } = {}) {
     const text = CLEAR.readable(raw);
     if (!text) return Promise.reject(new Error("这一句没有能念的字"));
     const job = chain.then(async () => {
@@ -85,12 +89,12 @@ function create(o) {
       if (!serverFirst) {
         try {
           st.lastLocal = Date.now();
-          let wav; try { wav = await local(m, text); } catch (e) { log("轻量版声音：这一句没念成（" + e.message + "），重开一次再念"); stop(); wav = await local(m, text); }
+          let wav; try { wav = await local(m, text, fast); } catch (e) { log("轻量版声音：这一句没念成（" + e.message + "），重开一次再念"); stop(); wav = await local(m, text, fast); }
           const a = avg();
           if (o.remote && a != null && st.rtf.length >= 2 && a > maxRtf) { st.mode = "server"; st.why = `这台电脑念得慢（念 1 秒话要算 ${a.toFixed(2)} 秒）`; log("轻量版声音：" + st.why + "，下一句起请调度中心念"); stop(); }
           else { st.mode = "local"; st.why = ""; }
           st.where = "local";
-          return { wav, where: "local", version: m.version };
+          return { wav, where: "local", version: m.version, fast: !!wav.fast };
         } catch (e) {
           err = e; st.mode = o.remote ? "server" : "local"; st.why = "本机念不了：" + e.message; st.lastLocal = Date.now(); log("轻量版声音：" + st.why);
         }

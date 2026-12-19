@@ -30,7 +30,8 @@ async function loadLite(x, threads) {
     ort = require(path.join(dir, "ort.wasm.min.js"));
     ort.env.wasm.wasmPaths = pathToFileURL(dir).href + "/"; ort.env.wasm.wasmBinary = fs.readFileSync(path.join(dir, "ort-wasm-simd-threaded.wasm")); ort.env.wasm.numThreads = Math.max(1, Math.min(4, threads || 2));
   } else ort.lgNative = true;
-  return require("./lite-engine").create({ ort, model: fs.readFileSync(x.model), vocoder: fs.readFileSync(x.vocoder), tokens: fs.readFileSync(x.tokens, "utf8"), lexicon: fs.readFileSync(x.lexicon, "utf8"), noise: x.noiseScale, length: x.lengthScale, threads });
+  const big = (f) => (ort.lgNative ? f : fs.readFileSync(f));   // 原生版直接读文件，少占一份内存
+  return require("./lite-engine").create({ ort, model: big(x.model), vocoder: big(x.vocoder), ...(x.vocoderFast ? { vocoderFast: big(x.vocoderFast) } : {}), tokens: fs.readFileSync(x.tokens, "utf8"), lexicon: fs.readFileSync(x.lexicon, "utf8"), noise: x.noiseScale, length: x.lengthScale, threads });
 }
 function saveWav(f, x, rate) {
   const b = Buffer.alloc(44 + x.length * 2); b.write("RIFF", 0); b.writeUInt32LE(36 + x.length * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(x.length * 2, 40);
@@ -61,7 +62,7 @@ async function handle(line) {
       });
       return reply({ id: m.id, ok: true, rate: tts.sampleRate });
     }
-    if (lite) { const a = await lite.say(String(m.text || ""), +m.speed || 1.0); saveWav(m.out, a.samples, a.sampleRate); return reply({ id: m.id, ok: true, secs: a.samples.length / a.sampleRate }); }
+    if (lite) { const a = await lite.say(String(m.text || ""), +m.speed || 1.0, !!m.fast); saveWav(m.out, a.samples, a.sampleRate); return reply({ id: m.id, ok: true, secs: a.samples.length / a.sampleRate }); }
     if (!tts) throw new Error("还没加载模型");
     // 2.x：tts.generate({ text, generationConfig: new GenerationConfig({ sid, speed }) })；老版本：generate({ text, sid, speed })
     const text = String(m.text || ""), sid = m.sid | 0, speed = +m.speed || 1.0;

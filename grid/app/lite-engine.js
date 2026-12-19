@@ -123,20 +123,31 @@ function trim(x, rate) { let a = 0, b = x.length; const w = Math.round(rate * 0.
 
 function wordsFile() { try { return require("fs").readFileSync(require("path").join(__dirname, "zh-words.txt"), "utf8"); } catch (e) { return ""; } }   // 没有词表就退回老办法
 // o: { ort, model, vocoder（路径或 Uint8Array）, tokens, lexicon（文字内容）, noise, length, rate, threads }
+const CH = 96, CT = 16;   // 一段多少帧、两头多带多少帧（1 帧约 12 毫秒）
 async function create(o) {
   const ort = o.ort, opt = { executionProviders: [ort.lgNative ? "cpu" : "wasm"], graphOptimizationLevel: "all", ...(ort.lgNative ? { intraOpNumThreads: o.threads || 2 } : { extra: { session: { disable_prepacking: "1" } } }) };
   const T = textOf(o.tokens, o.lexicon, o.words != null ? o.words : wordsFile()); if (!T.size) throw new Error("词典是空的");
-  const m = await ort.InferenceSession.create(o.model, opt), v = await ort.InferenceSession.create(o.vocoder, opt), rate = o.rate || 22050;
+  const m = await ort.InferenceSession.create(o.model, opt), v0 = await ort.InferenceSession.create(o.vocoder, opt), v1 = o.vocoderFast ? await ort.InferenceSession.create(o.vocoderFast, opt) : null, rate = o.rate || 22050;
   const i64 = (a) => new ort.Tensor("int64", BigInt64Array.from(a, BigInt), a.length === 1 ? [1] : [1, a.length]), f32 = (x) => new ort.Tensor("float32", Float32Array.of(x), [1]);
-  async function one(ids, speed) {
+  async function one(ids, speed, fast) {
+    const v = fast && v1 ? v1 : v0;
     const x = [1]; for (const i of ids) x.push(i, 1);   // 每个拼音前后都垫一个空位，和训练时一样
     const r = await m.run({ x: i64(x), x_length: i64([x.length]), noise_scale: f32(o.noise || 0.667), length_scale: f32((o.length || 1) / (speed || 1)) });
-    const mel = r[m.outputNames[0]], s = await v.run({ [v.inputNames[0]]: mel }), g = (n, k) => s[n] || s[v.outputNames[k]], A = g("mag", 0);
-    return istft(A.data, g("x", 1).data, g("y", 2).data, A.dims[1], A.dims[2]);
+    const mel = r[m.outputNames[0]], T = mel.dims[2], B = mel.dims[1];
+    const run = async (t) => { const s = await v.run({ [v.inputNames[0]]: t }), g = (n, k) => s[n] || s[v.outputNames[k]]; return [g("mag", 0), g("x", 1), g("y", 2)]; };
+    if (!v1 || v === v1 || T <= CH + CT) { const [A, x2, y2] = await run(mel); return istft(A.data, x2.data, y2.data, A.dims[1], A.dims[2]); }
+    // 好声码器很占内存：长句切成一小段一小段算，两头多带一点前后文，接起来和整句算的一样
+    let F = 0, bins = 0, mag, X, Y;
+    for (let a = 0; a < T; a += CH) {
+      const b = Math.min(T, a + CH), s = Math.max(0, a - CT), e = Math.min(T, b + CT), w = e - s, d = new Float32Array(B * w); for (let k = 0; k < B; k++) d.set(mel.data.subarray(k * T + s, k * T + e), k * w);
+      const [A, x2, y2] = await run(new ort.Tensor("float32", d, [1, B, w])), f = A.dims[2], more = f - w; if (!mag) { bins = A.dims[1]; F = T + more; mag = new Float32Array(bins * F); X = new Float32Array(bins * F); Y = new Float32Array(bins * F); }
+      const n = b - a + (b === T ? more : 0); for (let k = 0; k < bins; k++) for (const [to, from] of [[mag, A.data], [X, x2.data], [Y, y2.data]]) to.set(from.subarray(k * f + a - s, k * f + a - s + n), k * F + a);
+    }
+    return istft(mag, X, Y, bins, F);
   }
-  async function say(text, speed) {
+  async function say(text, speed, fast) {
     const S = T.sentences(text); if (!S.length) throw new Error("这一句没有能念的字");
-    const parts = []; for (let i = 0; i < S.length; i++) { parts.push(trim(await one(S[i].ids, speed), rate)); if (S[i].gap && i < S.length - 1) parts.push(new Float32Array(Math.round(S[i].gap * rate))); }
+    const parts = []; for (let i = 0; i < S.length; i++) { parts.push(trim(await one(S[i].ids, speed, fast), rate)); if (S[i].gap && i < S.length - 1) parts.push(new Float32Array(Math.round(S[i].gap * rate))); }
     const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0)); let k = 0; for (const p of parts) { all.set(p, k); k += p.length; }
     let peak = 0; for (const y of all) peak = Math.max(peak, Math.abs(y)); if (peak > 0.98) for (let i = 0; i < all.length; i++) all[i] *= 0.98 / peak;
     return { samples: all, sampleRate: rate };

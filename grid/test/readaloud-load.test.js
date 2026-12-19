@@ -16,6 +16,9 @@ const wav = W.writeWav(new Float32Array(22050).map((_, i) => Math.sin(i / 10) * 
   assert.throws(() => { for (let i = 0; i < 9; i++) tts.make("A多" + i, "speaker-zhao", { who: "A" }); }, (e) => e.status === 503 && e.retry > 0); await Promise.all([...a, b]); await nap(600);
   assert.ok(said.indexOf("B1。") <= 1, said.join("|")); assert.ok(!said.includes("提前。"), "有人排着队就不提前准备"); assert.equal(peak, 1);
   said.length = 0; const k1 = tts.make("正在念。", "speaker-zhao", { who: "A" }).promise; await nap(5); const k2 = tts.make("提前二。", "speaker-zhao", { who: "C", live: false }).promise, k3 = tts.make("等着听。", "speaker-zhao", { who: "B" }).promise; await Promise.all([k1, k2, k3]); assert.deepEqual(said, ["正在念。", "等着听。", "提前二。"]); ok("轮流念，一次只念一句，提前准备的排最后，一台设备占不满队");
+  // 人少用好声码器，别人排着队就换快的；快的不长期存
+  { const how = []; tts = mk({ liteFactory: () => ({ tts: async (t, x) => { how.push([t, !!(x && x.fast)]); await nap(60); return { wav, fast: !!(x && x.fast) }; }, stop() {}, state: () => ({}), warm() {} }) }); await tts.make("一个人。", "speaker-zhao", { who: "A" }).promise;
+    const rs = await Promise.all(["甲", "乙", "丙", "丁", "戊"].map((w) => tts.make(w + "同学。", "speaker-zhao", { who: w }).promise)); assert.deepEqual(how[0], ["一个人。", false]); assert.ok(rs.filter((r) => r.fast).length >= 3 && !how[how.length - 1][1], JSON.stringify(how)); assert.equal(tts.state().fast, rs.filter((r) => r.fast).length); ok("人少用好声码器，排队时自动换快的"); tts = mk(); }
   // 走了就不念
   said.length = 0; const x = tts.make("第一句。", "speaker-zhao", { who: "A" }), y = tts.make("走掉的。", "speaker-zhao", { who: "B" }); y.promise.catch(() => {}); await nap(5); y.leave(); await x.promise; await nap(400); assert.deepEqual(said, ["第一句。"]); ok("等的人走了就不念");
   // 太忙、内存紧

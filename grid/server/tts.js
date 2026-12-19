@@ -32,7 +32,7 @@ function create(o) {
   // 一次只念一句。有人正等着听的先念，「提前准备下一段」的后念；同样急的，谁最久没轮到谁先（一个人贴一大篇，不会挡住全班）
   // 同一句话几个人同时要：只念一次，大家一起拿。等的人都走了，还没开始念的就不念了
   const q = [], jobs = new Map(), turn = new Map();
-  const maxWait = o.maxWaitSec || 45, maxAhead = o.maxAhead || 40, stat = { made: 0, shared: 0, busy: 0, dropped: 0, restarts: 0, secs: 0, cpu: 0 };
+  const maxWait = o.maxWaitSec || 45, maxAhead = o.maxAhead || 40, stat = { made: 0, fast: 0, shared: 0, busy: 0, dropped: 0, restarts: 0, secs: 0, cpu: 0 };
   let running = null, per = o.secPerChar || 0.06, seq = 0;
   const freeMB = o.freeMB || (() => { try { return +/MemAvailable:\s+(\d+)/.exec(fs.readFileSync("/proc/meminfo", "utf8"))[1] / 1024; } catch (e) { return Infinity; } });
   const need = (j) => 0.15 + j.chars * per;
@@ -58,7 +58,7 @@ function create(o) {
     j.t0 = Date.now();
     try {
       if (freeMB() < (o.minFreeMB || 120)) throw err(503, "服务器内存有点紧，等一会儿再来", { retry: 20 });
-      const r = await j.run(), dt = (Date.now() - j.t0) / 1000;
+      const r = await j.run(q.filter((x) => x.live && x.who !== j.who).length >= (o.fastAt || 2) || waitSec() > (o.fastSec || 6)), dt = (Date.now() - j.t0) / 1000;
       stat.made++; stat.cpu += dt; stat.secs += Math.max(0, r.wav.length - 44) / 44100;
       per = per * 0.8 + Math.min(1, Math.max(0, dt - 0.15) / Math.max(4, j.chars)) * 0.2;
       j.ok(r);
@@ -96,7 +96,7 @@ function create(o) {
     const x = lites[name];
     if (!x || x.version !== m.version) {
       if (x) x.lite.stop();
-      lites[name] = { lite: (o.liteFactory || lite().create)({ model: () => m, sherpa, ort: ortDir(), node: process.execPath, threads: o.threads || 2, log, env: { LG_POLITE: "1" }, ...(o.liteOpt || {}) }), version: m.version };
+      lites[name] = { lite: (o.liteFactory || lite().create)({ model: () => m, sherpa, ort: ortDir(), node: process.execPath, threads: o.threads || 2, log, fastRtf: 9, env: { LG_POLITE: "1" }, ...(o.liteOpt || {}) }), version: m.version };
     }
     return lites[name].lite;
   }
@@ -118,7 +118,7 @@ function create(o) {
   // 朗读用（口令、次数、缓存在 readaloud.js 里管）：→ { promise, leave() }；who 是谁要的（轮流用），live 是不是正等着听
   function make(text, voice, { who, live = true } = {}) {
     const t = clean(text), name = check(t, voice);
-    return schedule({ key: "r|" + name + "|" + t, chars: t.length, who, live, run: () => once(name, t) });
+    return schedule({ key: "r|" + name + "|" + t, chars: t.length, who, live, run: (fast) => once(name, t, fast) });
   }
   const clean = (text) => String(text || "").replace(/\s+/g, " ").trim();
   function check(t, voice) {
@@ -129,7 +129,7 @@ function create(o) {
     if (!sherpa) throw err(503, "调度中心还没装念句子的组件（sherpa-onnx-node）");
     return v + "-lite";
   }
-  async function once(name, t) { const m = await model(name); if (!m) throw err(503, "这位演说人的轻量版还没发布"); const r = await engine(name, m).tts(t); return { wav: r.wav, version: m.version }; }
+  async function once(name, t, fast) { const m = await model(name); if (!m) throw err(503, "这位演说人的轻量版还没发布"); const r = await engine(name, m).tts(t, { fast: !!fast }); if (r.fast) stat.fast++; return { wav: r.wav, version: m.version, fast: !!r.fast }; }
   // 声音换了版本、注音或清晰度的办法改了，以前存的就不再用
   const stamp = () => require("../app/sayclear").VER + "|" + require("../app/lite-engine").VER;
   // 开机先把模型拿下来、加载好：第一个人不用等
@@ -141,8 +141,8 @@ function create(o) {
     if (!m) throw err(503, "这位演说人的轻量版还没发布");
     const cf = path.join(dir, "cache", crypto.createHash("sha1").update(name + "|" + m.version + "|" + stamp() + "|" + t).digest("hex").slice(0, 24) + ".wav");
     if (fs.existsSync(cf)) { const now = new Date(); try { fs.utimesSync(cf, now, now); } catch (e) {} return { wav: fs.readFileSync(cf), version: m.version, cached: true }; }
-    const r = await schedule({ key: "r|" + name + "|" + t, chars: t.length, who: "ip:" + ip, live: true, run: () => once(name, t) }).promise;
-    try { fs.writeFileSync(cf, r.wav); } catch (e) {}
+    const r = await schedule({ key: "r|" + name + "|" + t, chars: t.length, who: "ip:" + ip, live: true, run: (fast) => once(name, t, fast) }).promise;
+    if (!r.fast) try { fs.writeFileSync(cf, r.wav); } catch (e) {}
     if (Math.random() < 0.02) tidy();
     return r;
   }

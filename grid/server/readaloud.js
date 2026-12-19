@@ -103,7 +103,7 @@ function create(o) {
       const w = await (job.promise || job);
       if (!finishing.has(k)) {   // 几个人同时等同一段：转 mp3 也只转一次
         const c = (day.get(r.me) || { d: "", n: 0 }), d = new Date(now()).toDateString(); day.set(r.me, { d, n: (c.d === d ? c.n : 0) + t.length }); if (day.size > 20000) day.delete(day.keys().next().value);
-        finishing.set(k, (async () => { const M = require("../../pptassist/core/media"), a = M.readWav(w.wav), z = await mp3(w.wav), y = { buf: z || w.wav, type: z ? "audio/mpeg" : "audio/wav", info: { ms: Math.round(a.seconds * 1000), fps: 25, levels: M.lipTrack(a.samples, a.rate, 25) } }; stat.made++; keep(k, y); save(k, y); return y; })().finally(() => finishing.delete(k)));
+        finishing.set(k, (async () => { const M = require("../../pptassist/core/media"), a = M.readWav(w.wav), z = await mp3(w.wav), y = { buf: z || w.wav, type: z ? "audio/mpeg" : "audio/wav", info: { ms: Math.round(a.seconds * 1000), fps: 25, levels: M.lipTrack(a.samples, a.rate, 25) } }; stat.made++; keep(k, y); if (!w.fast) save(k, y); return y; })().finally(() => finishing.delete(k)));
       }
       return await finishing.get(k);
     } finally { if (res) res.off("close", off); }

@@ -15,12 +15,13 @@ function list(file) {
       let sum = 0; for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : h[i];
       if (!(n >= 0) || sum !== parseInt(h.toString("ascii", 148, 156), 8)) throw new Error("这个文件坏了或者不是声音包，重新下载再传");
       if (p + 512 + n > size) throw new Error("文件没传完整，再传一次");
-      if (Object.values(NEED).includes(name)) out[name] = { at: p + 512, size: n };   // 别的名字一概不理，不按包里的路径写文件
+      if (Object.values(NEED).includes(name) || Object.values(MORE).includes(name)) out[name] = { at: p + 512, size: n };   // 别的名字一概不理，不按包里的路径写文件
       p += 512 + Math.ceil(n / 512) * 512;
     }
   } finally { fs.closeSync(fd); }
   return out;
 }
+const MORE = { vocoderfast: "vocoder-fast.onnx" };   // 可以没有：人多、电脑慢时换用的快声码器
 const read = (file, e) => { const fd = fs.openSync(file, "r"); try { const b = Buffer.alloc(e.size); fs.readSync(fd, b, 0, e.size, e.at); return b; } finally { fs.closeSync(fd); } };
 
 // → { name, label, version }；put(key, 源文件, 起点, 长度) 负责存
@@ -31,7 +32,7 @@ async function importPack({ file, cycle, put }) {
   const name = String(info.name || ""); if (!/^(laolao-voice|speaker-[a-z0-9-]{1,40})-lite$/.test(name)) throw new Error("声音包里的名字不对：" + name.slice(0, 60));
   const label = String(info.label || "").replace(/[<>&"'\s]/g, "").slice(0, 20);
   const dir = `models/${name}/${Date.now()}-${crypto.randomBytes(3).toString("hex")}`, files = [];
-  for (const [k, f] of Object.entries(NEED)) {
+  for (const [k, f] of [...Object.entries(NEED), ...Object.entries(MORE).filter((x) => L[x[1]] && L[x[1]].size)]) {
     const e = L[f], h = crypto.createHash("sha256"); await new Promise((ok, bad) => fs.createReadStream(file, { start: e.at, end: e.at + e.size - 1 }).on("data", (c) => h.update(c)).on("end", ok).on("error", bad));
     const key = `${dir}/${f}`; await put(key, file, e.at, e.size); files.push({ name: k, key, size: e.size, sha256: h.digest("hex") });
   }
