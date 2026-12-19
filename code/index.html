@@ -7,8 +7,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://br-brave-deer-5873ae6f.supabase2.aidap-global.cn-beijing.volces.com https://*.workers.dev https://github.githubassets.com https://ghfast.top https://gh-proxy.com https://ghproxy.net https://*.jsdelivr.net https://dl.laolaokechengbiao.cn https://*.myqcloud.com https://*.aliyuncs.com https://*.volces.com; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0a1433">
-<title>捞捞编程 · 不用装编译器，打开就能写代码</title>
-<meta name="description" content="捞捞编程 Windows 电脑版：自带 C、C++、Python 编译器和运行环境，Java、JavaScript、Go 一键安装；写完按 F5 运行；看不懂报错就问电脑里的本地模型，不联网也能答。和捞捞课程表同一个账号。">
+<title>捞捞编程：网页打开就能写代码、运行代码，手机也行</title>
+<meta name="description" content="捞捞编程在线版：手机、电脑打开网页就能写 C、C++、Python 并运行，代码不上传。Windows 电脑版：自带 C、C++、Python 编译器和运行环境，Java、JavaScript、Go 一键安装；写完按 F5 运行；看不懂报错就问电脑里的本地模型，不联网也能答。和捞捞课程表同一个账号。">
 <link rel="canonical" href="https://www.laolaokechengbiao.cn/code/">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../studio-v2.css?v=20261008-org1">
@@ -27,7 +27,7 @@
       <div class="v7-menu" id="ddProd">
         <a href="../index.html?guest=1"><span class="v7-mi cal">▦</span><span><b>捞捞课程表</b><small>课表、作业、班级消息、签到和提醒</small></span></a>
         <a href="../learn/"><span class="v7-mi learn">✺</span><span><b>捞捞学习</b><small>思维导图、课内学习、错题和公式</small></span></a>
-        <a href="../code/" aria-current="page"><span class="v7-mi code">&lt;/&gt;</span><span><b>捞捞编程</b><small>自带编译器，按 F5 运行，不懂就问本地模型</small></span></a>
+        <a href="../code/" aria-current="page"><span class="v7-mi code">&lt;/&gt;</span><span><b>捞捞编程</b><small>网页打开就能写、能运行，手机也行；另有 Windows 版</small></span></a>
         <a href="../xiaozhi/"><span class="v7-mi xz">✦</span><span><b>捞捞智能</b><small>捞小智智能体 + PPT 讲课：讲题、做 PPT、办事、老师的分身讲课</small></span></a>
         <a class="v7-mfoot" href="../app.html#products">四个板块的详细介绍</a>
       </div></div>
@@ -47,15 +47,16 @@
       </div></div>
     <div class="v8-nav-extra"><button class="lang-btn" type="button" data-lang-toggle>EN</button><a href="../app.html#login" data-acct-login>登录 / 注册</a><button type="button" data-acct-open hidden>账号管理</button></div>
   </nav>
-  <div class="s-header-actions"><button class="s-login-link lang-btn" type="button" data-lang-toggle>EN</button><a class="s-login-link" href="../app.html#login" data-acct-login>登录</a><button class="v8-acct-btn" type="button" data-acct-btn hidden></button><a class="s-button s-button-small " href="#get">下载电脑版 <span aria-hidden="true">↓</span></a></div>
+  <div class="s-header-actions"><button class="s-login-link lang-btn" type="button" data-lang-toggle>EN</button><a class="s-login-link" href="../app.html#login" data-acct-login>登录</a><button class="v8-acct-btn" type="button" data-acct-btn hidden></button><a class="s-button s-button-small " href="run/">在线写代码</a></div>
 </header>
 <main class="bd-main" id="main">
   <section class="bd-hero">
     <div>
       <span class="s-kicker">LAOLAO CODE · 捞捞编程</span>
       <h1>不会装编译器？<br><span>打开就能敲代码。</span></h1>
-      <p class="lead">刚学编程，最难的往往不是代码，是配环境：装 MinGW、配 PATH、装 Python、装 JDK……捞捞编程把这些都装好了。装完打开，选一种语言，写完按 <b>F5</b> 就能运行；看不懂报错，点一下问捞捞，电脑里的本地模型给你讲，不联网也能用。</p>
-      <div class="bd-acts"><a class="s-button s-button-code" id="getCode" data-get="code" href="https://github.com/hangyuan2024-hue/class-calendar/releases/download/laolao-code/LaolaoCode-Setup.exe">下载 Windows 版 <span aria-hidden="true">↓</span></a><small>Windows 10 / 11 · 64 位 · 约 1.5 GB<br>自带编译器和本地模型，所以比较大</small></div>
+      <p class="lead">刚学编程，最难的往往不是代码，是配环境：装 MinGW、配 PATH、装 Python、装 JDK……捞捞编程把这些都装好了。<b>手机和电脑打开网页就能写、就能运行</b>，什么都不用装；想要本地模型讲解报错、断网也能问，再装 Windows 版。</p>
+      <div class="bd-acts"><a class="s-button s-button-code" href="run/">在线写代码</a><small>手机、平板、电脑都行，不用登录<br>C、C++、Python，代码只在你的设备里运行</small></div>
+      <div class="bd-acts" style="margin-top:14px"><a class="s-text-link" id="getCode" data-get="code" href="https://github.com/hangyuan2024-hue/class-calendar/releases/download/laolao-code/LaolaoCode-Setup.exe">下载 Windows 版 <span aria-hidden="true">↓</span></a><small>Windows 10 / 11 · 64 位 · 约 1.5 GB<br>自带编译器和本地模型，所以比较大</small></div>
       <div class="bd-who" data-who="code/"></div>
     </div>
     <div class="bd-ide" aria-hidden="true">
@@ -102,7 +103,7 @@
       <div class="bd-card big"><span class="ic" style="background:#dfe9ff;color:#2f5fd0">⬇</span><h3>Windows 电脑版</h3>
         <ul><li>Windows 10 / 11，64 位；硬盘留 4 GB 空间</li><li>本地模型建议 8 GB 内存，4 GB 也能用（会慢一些）</li><li>安装时 Windows 提示「已保护你的电脑」：点「更多信息 → 仍要运行」</li></ul>
         <div class="bd-acts" style="margin-top:auto"><a class="s-button s-button-code" href="https://github.com/hangyuan2024-hue/class-calendar/releases/download/laolao-code/LaolaoCode-Setup.exe">下载安装包（约 1.5 GB） <span aria-hidden="true">↓</span></a><a class="s-text-link" href="https://github.com/hangyuan2024-hue/class-calendar/releases/tag/laolao-code" rel="noopener">所有版本 →</a></div></div>
-      <div class="bd-card"><span class="ic">🍎</span><h3>苹果、手机？</h3><p>捞捞编程目前只有 Windows 版。苹果电脑、手机可以先用<a href="../learn/">捞捞学习</a>整理知识点。</p></div>
+      <div class="bd-card"><span class="ic">🍎</span><h3>手机、平板、苹果电脑</h3><p>用<a href="run/">在线版</a>，打开网页就能写 C、C++、Python。第一次会下载编译器（C 约 16 MB，C++ 再加 11 MB，Python 约 7 MB），以后断网也能用。</p></div>
     </div>
   </section>
 
@@ -111,6 +112,7 @@
     <h2 id="code-faq">常见<span>问题</span></h2>
     <div class="bd-faq">
       <details><summary>为什么安装包这么大？</summary><p>里面装了 C / C++ 编译器（GCC）、Python，还有一个能在你电脑上运行的 AI 模型（通义千问 Qwen2.5-Coder 1.5B，约 1 GB）。装好以后写代码、问问题都不用联网。</p></details>
+      <details><summary>在线版和 Windows 版有什么不一样？</summary><p>在线版什么都不用装，手机也能用，有报错的中文讲解、数组越界提示和同一套 74 道题；做题进度只存在当前浏览器里。Windows 版多了本地模型问答、Java、JavaScript、Go，登录后进度跟着账号走。</p></details>
       <details><summary>问捞捞要联网吗？会把我的代码传上去吗？</summary><p>不用联网，也不上传。模型就在你的电脑里运行，代码只存在你自己的电脑上（默认在「文档 / 捞捞编程」文件夹）。</p></details>
       <details><summary>要登录吗？</summary><p>不登录也能用全部功能。登录捞捞调度账号（和捞捞课程表、捞捞学习同一个账号）后，练习进度会存到账号里，换电脑也接得上。</p></details>
       <details><summary>Java、JavaScript、Go 怎么装？</summary><p>在左上角选这门语言，第一次运行时会提示安装，点一下就自动下载装好（优先用国内镜像），以后直接用。不会改你电脑上的其他设置。</p></details>

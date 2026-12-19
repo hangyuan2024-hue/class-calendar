@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<script src="../../noframe.js?v=20261023-v715"></script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://wandbox.org; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#eef6fa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b2033" media="(prefers-color-scheme: dark)">
+<title>在线写 C、C++、Python，手机也能运行 | 捞捞编程</title>
+<meta name="description" content="打开网页就能写代码、运行代码，手机和电脑都行。真正的 Clang 编译器和 Python 在你自己的设备里跑，代码不上传；报错讲成中文，数组越界、空指针会指出是哪一行；自带 74 道练习题。">
+<link rel="canonical" href="https://www.laolaokechengbiao.cn/code/run/">
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="back" href="../" aria-label="回到捞捞编程"><img class="b" src="../../brand/laolao-mark.svg" alt="" width="26" height="26"><img class="w" src="../../brand/laolao-mark-white.svg" alt="" width="26" height="26"><span>捞捞编程</span></a>
+  <div class="langs" role="radiogroup" aria-label="编程语言">
+    <button role="radio" data-lang="c" aria-checked="true">C</button><button role="radio" data-lang="cpp" aria-checked="false">C++</button><button role="radio" data-lang="python" aria-checked="false">Python</button>
+  </div>
+  <button class="tbtn" id="bProb">题库</button>
+  <button class="tbtn" id="bMore" aria-label="更多" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="4" cy="10" r="1.7"/><circle cx="10" cy="10" r="1.7"/><circle cx="16" cy="10" r="1.7"/></svg></button>
+  <div class="menu" id="menu" role="menu" hidden>
+    <button role="menuitem" data-m="examples">看例子</button>
+    <button role="menuitem" data-m="new">清空重写</button>
+    <button role="menuitem" data-m="open">打开文件</button>
+    <button role="menuitem" data-m="save">下载代码</button>
+    <button role="menuitem" data-m="share">复制分享链接</button>
+    <button role="menuitem" data-m="gcc">用 Linux 上的 GCC 核对</button>
+    <button role="menuitem" data-m="set">设置</button>
+  </div>
+</header>
+
+<main class="desk" id="desk">
+  <section class="task" id="task" hidden aria-label="练习题">
+    <button class="task-h" id="taskH" aria-expanded="true"><b id="taskT"></b><span id="taskK"></span></button>
+    <div class="task-b" id="taskB"><div id="taskD"></div><div class="task-a"><button class="solid" id="bCheck">检查对不对</button><button class="plain" id="bNext">下一题</button><button class="plain" id="bQuit">不做题了</button></div></div>
+  </section>
+  <section class="sky" id="sky" aria-label="代码编辑区"></section>
+  <div class="line" id="line" role="separator" aria-orientation="horizontal" aria-label="拖动调整输出区大小" tabindex="0">
+    <svg class="wave" viewBox="0 0 1200 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 Q 37.5 0 75 12 T 150 12 T 225 12 T 300 12 T 375 12 T 450 12 T 525 12 T 600 12 T 675 12 T 750 12 T 825 12 T 900 12 T 975 12 T 1050 12 T 1125 12 T 1200 12 V 24 H 0 Z"/></svg>
+    <button class="buoy" id="run" aria-label="运行"><svg class="ring" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29"/></svg><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path class="p" d="M8 5.2v13.6L19 12z"/><path class="s" d="M7 7h10v10H7z"/></svg></button>
+  </div>
+  <section class="sea" id="sea" aria-label="运行结果">
+    <div class="state"><span id="st" role="status" aria-live="polite">按红色浮标运行</span><button id="mode" class="mode"></button></div>
+    <div class="scroll" id="scroll"><div id="term" class="term"></div>
+      <form id="ask" class="ask" hidden autocomplete="off"><input id="inp" type="text" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="给程序输入"><button type="submit">送进去</button><button type="button" id="eof" title="告诉程序没有更多输入了（Ctrl+D / Ctrl+Z）">输入完了</button></form>
+      <div id="after" class="after"></div></div>
+  </section>
+</main>
+<div class="keys" id="keys" hidden role="toolbar" aria-label="常用符号"></div>
+
+<dialog id="dProb" class="sheet wide"><div class="sh"><h2>题库</h2><button class="x" aria-label="关闭">关闭</button></div><div id="probs" class="probs"></div></dialog>
+<dialog id="dEx" class="sheet"><div class="sh"><h2>看例子</h2><button class="x" aria-label="关闭">关闭</button></div><div id="exs" class="exs"></div></dialog>
+<dialog id="dSet" class="sheet"><div class="sh"><h2>设置</h2><button class="x" aria-label="关闭">关闭</button></div>
+  <form method="dialog" class="set" id="setf">
+    <fieldset><legend>运行方式</legend>
+      <label class="opt"><input type="radio" name="check" value="1"><span><b>带检查</b>数组越界、空指针、整数溢出会告诉你是哪一行。学习、调试用这个。</span></label>
+      <label class="opt"><input type="radio" name="check" value="0"><span><b>全速</b>按 -O2 优化，不做检查。跑大数据、比速度用这个。</span></label></fieldset>
+    <label class="row">C 标准<select name="std_c"></select></label>
+    <label class="row">C++ 标准<select name="std_cpp"></select></label>
+    <label class="row">编译参数<input name="extra" placeholder="例如 -DN=100" spellcheck="false" autocapitalize="off"></label>
+    <label class="row">程序参数<input name="args" placeholder="argv，用空格隔开" spellcheck="false" autocapitalize="off"></label>
+    <label class="row">边写边检查<input type="checkbox" name="live"></label>
+    <label class="row">长的行自动折行<input type="checkbox" name="wrap"></label>
+    <p class="note">C 和 C++ 按 32 位程序编译：int 和 long 都是 4 字节，指针 4 字节，和计算机二级考试用的 VC++ 2010 一样。64 位 Linux 上 long 和指针是 8 字节，想看那边的结果，用菜单里的「用 Linux 上的 GCC 核对」。</p>
+    <p class="note">C 和 C++ 用 Clang 22，Python 用 CPython 3.14，都在这台设备上运行，代码不会上传。<a href="licenses.html">开源组件和许可</a></p>
+  </form></dialog>
+<dialog id="dAsk" class="sheet small"><h2 id="askT"></h2><p id="askP"></p><div class="acts"><button class="solid" id="askY"></button><button class="plain" id="askN">取消</button></div></dialog>
+<input type="file" id="file" accept=".c,.h,.cpp,.cc,.cxx,.hpp,.py,.txt,text/*" hidden>
+<div class="toast" id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
