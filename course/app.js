@@ -1,4 +1,4 @@
-/* 我的课 · 界面。地址：#/ 今天 · #/c/<课> 这门课 · #/p/<课>/<知识点> · #/play/<课>/<知识点> 讲一遍 · #/do/<课>/<today|wrong|mock|loose> 做题 · #/ask/<课> · #/up/<课> 丢资料 · #/class/<课> 全班 · #/set/<课> · #/join/<邀请码> · #/from/<课名> 从课表点过来 · #/give/<课> 布置练习 · #/task/<课>/<练习> · #/live/<课> 上课 · #/lesson/<课>/<录音> 这节课回顾 */
+/* 我的课 · 界面。地址：#/ 今天 · #/c/<课> 这门课 · #/p/<课>/<知识点> · #/play/<课>/<知识点> 讲一遍 · #/do/<课>/<today|wrong|mock|loose> 做题 · #/ask/<课> · #/up/<课> 丢资料 · #/class/<课> 全班 · #/set/<课> · #/join/<邀请码> · #/from/<课名> 从课表点过来 · #/give/<课> 布置练习 · #/task/<课>/<练习> · #/live/<课> 上课 · #/lesson/<课>/<录音> 这节课回顾 · #/sheet/<课> 考前一页纸 */
 (function () {
   "use strict";
   const $ = (s, r = document) => r.querySelector(s), main = $("#main"), side = $("#side"), sheet = $("#sheet"), esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -24,7 +24,7 @@
     const id = cur.id || (ME && ME.courses[0] && ME.courses[0].id) || "", v = V.get(id), cs = (ME && ME.courses) || [];
     side.innerHTML = `<a class="logo" href="../app.html"><img src="../brand/laolao-mark.svg" alt="" width="26" height="26"><span>捞捞 · 我的课</span></a>
       <div class="tabs"><a href="#/" ${cur.r === "" ? 'aria-current="page"' : ""}>${ic("today")}<span>今天</span></a>
-      ${id ? `<a href="#/c/${id}" ${["c", "p", "play", "do", "up", "class", "set", "give", "task", "live", "lesson"].includes(cur.r) ? 'aria-current="page"' : ""} class="only-s">${ic("book")}<span>课</span></a>
+      ${id ? `<a href="#/c/${id}" ${["c", "p", "play", "do", "up", "class", "set", "give", "task", "live", "lesson", "sheet"].includes(cur.r) ? 'aria-current="page"' : ""} class="only-s">${ic("book")}<span>课</span></a>
       <a href="#/ask/${id}" ${cur.r === "ask" ? 'aria-current="page"' : ""}>${ic("ask")}<span>问捞捞</span></a>` : ""}</div>
       <div class="list"><p>我的课</p>${cs.map((c) => `<a href="#/c/${c.id}" ${c.id === cur.id && cur.r !== "ask" ? 'aria-current="true"' : ""}><b>${esc(c.name)}</b>${c.exam_at && CoursePlan.diff(c.exam_at, day()) >= 0 ? `<small>还有 ${CoursePlan.diff(c.exam_at, day())} 天考试</small>` : ""}</a>`).join("") || "<span>还没有课</span>"}
       ${API.mode !== "demo" && ME ? '<button data-a="new">建一门课</button><button data-a="join">我有邀请码</button>' : ""}</div>
@@ -110,7 +110,7 @@
         <div class="bar" role="img" aria-label="${v.points.length} 个知识点，懂了 ${p.done} 个">${v.points.map((x) => `<i class="${st(x)}"></i>`).join("")}</div>
         <p>${v.points.length} 个知识点，懂了 ${p.done} 个${p.hard.length ? `，${Object.values(v.state).filter((s) => s === "hard").length} 个没懂` : ""}。${p.learn.length ? `今天学 ${p.learn.length} 个` : p.did ? "今天的学完了" : ""}${p.reviewAll ? `，复习 ${p.reviewAll} 道题` : ""}</p>
         ${p.tight && p.cut.length ? `<p class="warn">时间不够全学，先挑了题多、老师强调过的。有 ${p.cut.length} 个排到最后，有空再看。</p>` : ""}
-        <p class="acts"><a class="btn pri" href="#/do/${id}/today">开始今天的练习</a>${v.wrong ? `<a class="btn" href="#/do/${id}/wrong">错题 ${v.wrong}</a>` : ""}${c.voice && (p.learn[0] || v.points[0]) ? `<a class="btn" href="#/play/${id}/${p.learn[0] || v.points[0].id}">听${esc(c.voice === "设备自带的声音" ? "老师" : c.voice)}讲</a>` : ""}${v.questions >= 5 ? `<a class="btn" href="#/do/${id}/mock">模拟 15 题</a>` : ""}<button data-a="days">看每天的安排</button></p></section>
+        <p class="acts"><a class="btn pri" href="#/do/${id}/today">开始今天的练习</a>${v.wrong ? `<a class="btn" href="#/do/${id}/wrong">错题 ${v.wrong}</a>` : ""}${c.voice && (p.learn[0] || v.points[0]) ? `<a class="btn" href="#/play/${id}/${p.learn[0] || v.points[0].id}">听${esc(c.voice === "设备自带的声音" ? "老师" : c.voice)}讲</a>` : ""}${v.questions >= 5 ? `<a class="btn" href="#/do/${id}/mock">模拟 15 题</a>` : ""}<a class="btn" href="#/sheet/${id}">考前一页纸</a><button data-a="days">看每天的安排</button></p></section>
       ${hwH}${(v.tasks || []).length ? `<h2>${c.boss && !v.demo ? "布置的练习" : "老师布置的"}</h2><ul class="rows">${v.tasks.slice(0, c.boss ? 8 : 5).map((t) => taskRow(id, t)).join("")}</ul>` : ""}
       ${G.map((g) => `<h2>${esc(g.n || (G.length > 1 ? "其他" : "知识点"))}</h2><ul class="pts">${g.l.map((x) => `<li class="${st(x)}${x.hidden ? " hid" : ""}"><a href="#/p/${id}/${x.id}"><b>${esc(x.title)}</b><small>${x.pushed ? '<mark class="hl">老师发来的</mark>' : x.emph >= 2.5 ? '<mark class="hl">老师强调过</mark>' : ""}${[x.pages ? "课件 " + x.pages + " 页" : "", x.clips ? "有录音" : "", x.n ? x.n + " 道题" : ""].filter(Boolean).join("，")}${c.boss && c.need_ok && !x.ok ? "，未发布" : ""}</small></a></li>`).join("")}</ul>`).join("")}
       ${(v.lessons || []).length ? `<h2>上过的课</h2><ul class="rows">${v.lessons.slice(0, 6).map((x) => `<li><a href="#/lesson/${id}/${x.id}"><span><b>${esc(x.began ? lday(x.began) : x.name)}</b><small>${[x.secs ? mmss(x.secs) : "", x.state !== "ready" ? "正在整理" : "", x.lost ? `你有 ${x.lost} 处没听懂` : ""].filter(Boolean).join("，") || "看看讲了什么"}</small></span></a></li>`).join("")}</ul>` : ""}
@@ -276,6 +276,28 @@
       ${k.asks.length ? `<h2>大家最近在问</h2>${k.holes ? `<p class="note">有 ${k.holes} 个问题资料里没讲到，可以补一份资料。</p>` : ""}<ul class="rows plain">${k.asks.map((a) => `<li><span><b>${esc(a.q)}</b><small>${esc(a.title)}${a.found ? "" : (a.title ? "，" : "") + "资料里没找到"}</small></span></li>`).join("")}</ul>` : ""}`;
   }
 
+  // ---------- 考前一页纸 ----------
+  let SH = null; const CN = "零一二三四五六七八九十", cnum = (x) => (/^\d+$/.test(x) ? +x : x === "十" ? 10 : x[0] === "十" ? 10 + CN.indexOf(x[1]) : x.length > 1 && x.includes("十") ? CN.indexOf(x[0]) * 10 + (x[2] ? CN.indexOf(x[2]) : 0) : CN.indexOf(x));
+  const chno = (s) => { const m = /第?\s*([\d一二三四五六七八九十]+)\s*[章讲单]/.exec(s || ""); return m ? cnum(m[1]) : 0; };
+  // 考试范围写了「第 3～8 章」「第 3、5 章」就先按它勾
+  const inScope = (sc, ch) => { const n = chno(ch), N = "[\\d一二三四五六七八九十]+", L = new Set(); if (!n || !/章|讲|单元/.test(sc || "")) return true; const t = sc.replace(/[第章讲单元\s]/g, ""); let hit = false; for (const m of t.matchAll(new RegExp(`(${N})(?:[-–—~～至到](${N}))?`, "g"))) { hit = true; const a = cnum(m[1]), b = m[2] ? cnum(m[2]) : a; for (let i = a; i <= b && i < 100; i++) L.add(i); } return !hit || L.has(n); };
+  async function sheetV(id) {
+    const [v, d] = await Promise.all([course(id), API.call("GET", `/c/${id}/sheet`)]), ch = [...new Set(d.points.map((p) => p.chapter || "其他"))], on = ch.filter((x) => inScope(d.exam_scope, x)); SH = { id, d, on: new Set(on.length ? on : ch), size: 1 };
+    if (!d.points.length) return `<header class="top"><a class="back" href="#/c/${id}">${ic("back")}${esc(v.course.name)}</a><h1>考前一页纸</h1></header><section class="empty small"><h2>还没有知识点</h2><p>传了课件和复习题，这里会自动收成一页。</p><p class="acts"><a class="btn pri" href="#/up/${id}">丢资料进来</a></p></section>`;
+    setTimeout(fit, 0); return `<header class="top noprint"><a class="back" href="#/c/${id}">${ic("back")}${esc(v.course.name)}</a><h1>考前一页纸</h1><p>老师强调过的、你做错的、没懂的排在前面，放得下多少放多少。</p></header>
+      <div class="shc noprint">${ch.length > 1 ? `<fieldset><legend>考哪些章</legend><div class="chips">${ch.map((x) => `<label><input type="checkbox" name="shch" value="${esc(x)}" ${SH.on.has(x) ? "checked" : ""}><span>${esc(x)}</span></label>`).join("")}</div></fieldset>` : ""}
+      <fieldset><legend>多长</legend><div class="chips">${[[1, "一页"], [2, "两页"], [0, "全部"]].map((x) => `<label><input type="radio" name="shn" value="${x[0]}" ${x[0] === 1 ? "checked" : ""}><span>${x[1]}</span></label>`).join("")}</div></fieldset>
+      <p class="acts"><button class="pri" data-a="print">打印，或存成 PDF</button></p><p class="note" id="shm"></p></div><article id="sh" class="sh"></article>`;
+  }
+  const shItem = (p) => `<section class="${p.state}"><h3>${esc(p.title)}${p.pages.length ? `<small>课件 ${p.pages.join("、")} 页</small>` : ""}</h3>${p.text ? `<div class="t${codey(p.text) ? " mono" : ""}">${rich(p.text)}</div>` : ""}${p.say.map((x) => `<p class="s"><span class="hl">${esc(x.s)}</span></p>`).join("")}${p.wrong.map((q) => `<div class="w"><b>${q.still ? "还没做对" : "错过"}</b>${rich(q.stem)}<br>答案：${rich(q.answer) || "资料里没给"}</div>`).join("")}</section>`;
+  const shHtml = (L) => { const d = SH.d; let c = ""; return `<header><b>${esc(d.name)}</b><span>${[d.exam_at ? dname(d.exam_at) + "考试" : "", d.exam_scope ? "考" + d.exam_scope : ""].filter(Boolean).map(esc).join("，")}</span></header><div class="cols">${L.slice().sort((a, b) => a.i - b.i).map((p) => { const h = p.chapter && p.chapter !== c ? `<h2>${esc((c = p.chapter))}</h2>` : ""; return h + shItem(p); }).join("")}</div>`; };
+  // 在一张看不见的 A4 上排一遍，从最不要紧的开始去掉，直到放得下
+  function fit() {
+    const el = $("#sh"); if (!el || !SH) return; const all = SH.d.points.filter((p) => SH.on.has(p.chapter || "其他")).sort((a, b) => b.score - a.score); let L = all;
+    if (SH.size) { const box = document.createElement("article"); box.className = "sh a4"; document.body.append(box); const H = 1032 * SH.size - (SH.size > 1 ? 60 : 0), ok = (n) => { box.innerHTML = shHtml(all.slice(0, n)); return box.scrollHeight <= H; }; let a = 0, b = all.length; if (!ok(b)) { while (b - a > 1) { const m = (a + b) >> 1; ok(m) ? (a = m) : (b = m); } L = all.slice(0, Math.max(1, a)); } box.remove(); }
+    el.innerHTML = shHtml(L); $("#shm").textContent = L.length < all.length ? `放下了最要紧的 ${L.length} 个知识点，还有 ${all.length - L.length} 个没放。${SH.size === 1 ? "换成两页能放更多。" : "选「全部」都能看到。"}` : `${L.length} 个知识点都放下了。`;
+  }
+
   // ---------- 上课 ----------
   const hms = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }, lday = (t) => { const d = new Date(t); return dname(CoursePlan.key(d)) + " " + hms(t); };
   let LV = null, lvT = 0;
@@ -396,6 +418,7 @@
     async rstart(b) { if (!(await sure("老师同意录音了吗？", "没问过先问一声。录音只给这门课的同学复习用，不要发到别处。", "同意了，开始录"))) return; busy(b, true); try { await CourseRec.start(LV.id, V.get(LV.id).course.name); } finally { busy(b, false); } recs(); },
     async rstop(b) { busy(b, true, "正在存…"); await CourseRec.stop(); toast("停了，录音在这台设备上"); recs(); }, async rdel(b) { if (!(await sure("删掉这段录音？", "还没上传，删了就找不回来。", "删掉"))) return; await CourseRec.drop(b.dataset.id); recs(); },
     async rup(b) { const i = LV.id; if (!(await sure("上传这节课的录音？", "传到捞捞的服务器转成文字，压小以后只给这门课的同学听。老师要知道并且同意。", "老师同意，上传"))) return; busy(b, true); const f = await CourseRec.file(b.dataset.id); f.rec = b.dataset.id; go("#/up/" + i); take(i, [f], true); },
+    print: () => window.print(),
     due: (b) => { $("#givef [name=due]").value = b.dataset.d.replace(" ", "T"); },
     async tread(b) { busy(b, true); await API.call("POST", `/c/${TK.id}/tasks/${TK.t.id}/read`); V.delete(TK.id); toast("记下了"); route(true); }, retask: () => start(TK.t.questions.filter((q) => q.did === 0)),
     async tcopy() { const t = TK.t, s = t.stats, u = location.origin + location.pathname + `#/task/${TK.id}/${t.id}`; await navigator.clipboard.writeText(`【${TK.v.course.name}】${t.title}，${dueText(t.due)}${t.n ? "，" + t.n + " 道题" : ""}${s && s.done ? `，已经有 ${s.done} 人做完` : ""}。\n${u}`); toast("复制好了，去群里粘贴"); },
@@ -444,14 +467,14 @@
   document.addEventListener("input", (e) => { if (e.target.id === "aq") { e.target.style.height = "auto"; e.target.style.height = Math.min(160, e.target.scrollHeight) + "px"; } });
   document.addEventListener("keydown", (e) => { if (e.target.id === "aq" && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#askf").requestSubmit(); } else if (DO && cur.r === "do" && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !e.ctrlKey && !e.metaKey) { const k = e.key.toUpperCase(), b = document.querySelector(`.opts [data-k="${k}"]:not(:disabled)`) || (e.key === "Enter" && e.target.tagName !== "BUTTON" && $('[data-a="nq"]')); if (b) b.click(); } });
   for (const ev of ["dragover", "drop"]) document.addEventListener(ev, (e) => { if (!$("#drop")) return; e.preventDefault(); $("#drop").classList.toggle("over", ev === "dragover"); if (ev === "drop" && e.dataTransfer.files.length) take(id(), [...e.dataTransfer.files]); });
-  document.addEventListener("change", (e) => { if (e.target.closest("#givef") && /^(pt|n)$/.test(e.target.name)) picks(); });
+  document.addEventListener("change", (e) => { if (e.target.closest("#givef") && /^(pt|n)$/.test(e.target.name)) picks(); if (/^sh(ch|n)$/.test(e.target.name)) { if (e.target.name === "shn") SH.size = +e.target.value; else SH.on[e.target.checked ? "add" : "delete"](e.target.value); fit(); } });
   addEventListener("beforeunload", (e) => { if (UP.some((x) => x.st === "on") || CourseRec.on()) e.preventDefault(); });
 
   // ---------- 翻页 ----------
   async function route(quiet) {
     const n = ++seq, [r = "", a = "", b = "", c = ""] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent); clearTimeout(poll); cur = { r, id: r === "join" || r === "from" ? "" : a }; if (!quiet) { main.innerHTML = wait(); window.scrollTo(0, 0); } if (r !== "do") DO = null; stopL(); if (r === "play" && PL) { A.pause(); PL = null; pl.hidden = true; document.body.classList.remove("pl"); }
     document.body.dataset.r = r || "today"; let h;
-    try { if (!ME && r && r !== "join") ME = await API.call("GET", "/me"); h = r === "" ? await today() : r === "from" ? await fromV(a) : r === "live" ? await liveV(a) : r === "lesson" ? await lessonV(a, b) : r === "give" ? await giveV(a, b) : r === "task" ? await taskV(a, b) : r === "c" ? await home(a) : r === "p" ? await point(a, b) : r === "play" ? await playV(a, b) : r === "do" ? await practice(a, b, b === "these" ? THESE || [] : null) : r === "ask" ? await askView(a, b, c) : r === "up" ? await upView(a) : r === "class" ? await classV(a) : r === "set" ? await setV(a) : r === "join" ? await joinV(a) : (go("#/"), null); } catch (e) { h = oops(e); if (!e.status && e.status !== 0) console.error(e); }
+    try { if (!ME && r && r !== "join") ME = await API.call("GET", "/me"); h = r === "" ? await today() : r === "from" ? await fromV(a) : r === "sheet" ? await sheetV(a) : r === "live" ? await liveV(a) : r === "lesson" ? await lessonV(a, b) : r === "give" ? await giveV(a, b) : r === "task" ? await taskV(a, b) : r === "c" ? await home(a) : r === "p" ? await point(a, b) : r === "play" ? await playV(a, b) : r === "do" ? await practice(a, b, b === "these" ? THESE || [] : null) : r === "ask" ? await askView(a, b, c) : r === "up" ? await upView(a) : r === "class" ? await classV(a) : r === "set" ? await setV(a) : r === "join" ? await joinV(a) : (go("#/"), null); } catch (e) { h = oops(e); if (!e.status && e.status !== 0) console.error(e); }
     if (n !== seq || h == null) return; main.innerHTML = h; nav(); const t = $("h1", main); document.title = (t ? t.textContent + " · " : "") + "我的课"; if (!quiet) main.focus({ preventScroll: true }); if (r === "ask") { const l = $("#talk"); if (l.lastElementChild) l.lastElementChild.scrollIntoView({ block: "end" }); const q = $("#aq"); if (ASKQ) { q.value = ASKQ; ASKQ = ""; q.dispatchEvent(new Event("input", { bubbles: true })); } q.focus({ preventScroll: true }); }
   }
   setInterval(() => { if (cur.r === "" && ME && !document.hidden && !sheet.open && !document.activeElement.closest("#main a,#main button,#main input")) route(true); }, 300000);

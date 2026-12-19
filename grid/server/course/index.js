@@ -79,19 +79,25 @@ function create(o) {
   function listenOf(p, c) { const v = voiceOf(c), l = X.S.one("select ok, edited from lectures where point=?", p.id); if (!v) return c.boss && voices().length && c.voice !== "off" && (l || X.llm.on()) && hasSrc(p) ? { pick: true } : null; if ((!l && !X.llm.on()) || !hasSrc(p)) return null; if (c.need_ok && !c.boss && !(l && l.ok)) return null; return { label: v.label, ready: !!l, ok: l ? l.ok : 0 }; }
 
   // ---------- 一门课的全部（网页一次拿齐） ----------
-  function view(u, c) {
-    const { S } = X, seeAll = c.boss, pub = (x) => seeAll || (!x.hidden && (!c.need_ok || x.ok));
-    const emph = new Map(S.all("select point, sum(max(0,emph)) as e from chunks where course=? and t0 is not null and point is not null group by point", c.id).map((r) => [r.point, r.e]));
-    const qn = new Map(S.all("select point, count(*) as n from questions where course=? and hidden=0 and point is not null" + (c.need_ok && !seeAll ? " and ok=1" : "") + " group by point", c.id).map((r) => [r.point, r.n]));
+  // 全班都一样的部分算一次大家用：课程有改动（stamp 变了）马上重算，后台慢慢写进去的最多晚 8 秒
+  const CM = new Map();
+  function common(c) {
+    const { S } = X, h = CM.get(c.id), t = Date.now(); if (h && h.stamp === c.stamp && t - h.t < 8000) return h; const M = (q, f) => new Map(S.all(q, c.id).map((r) => [r.point, f(r)]));
+    const v = { stamp: c.stamp, t, points: S.all("select * from points where course=? order by ord", c.id), emph: M("select point, sum(max(0,emph)) as e from chunks where course=? and t0 is not null and point is not null group by point", (r) => r.e), src: M("select point, sum(page is not null) as pg, sum(t0 is not null) as au from chunks where course=? and point is not null group by point", (r) => r),
+      qn: M("select point, count(*) as n from questions where course=? and hidden=0 and point is not null group by point", (r) => r.n), qok: M("select point, count(*) as n from questions where course=? and hidden=0 and point is not null and ok=1 group by point", (r) => r.n), loose: S.one("select count(*) as n from questions where course=? and point is null and hidden=0", c.id).n, questions: S.one("select count(*) as n from questions where course=? and hidden=0", c.id).n };
+    CM.delete(c.id); CM.set(c.id, v); if (CM.size > 300) CM.delete(CM.keys().next().value); return v;
+  }
+  // lite：「今天」页用，不带资料、练习、录音的清单
+  function view(u, c, lite) {
+    const { S } = X, seeAll = c.boss, pub = (x) => seeAll || (!x.hidden && (!c.need_ok || x.ok)), G = common(c), emph = G.emph, src = G.src, qn = c.need_ok && !seeAll ? G.qok : G.qn;
     const pushes = S.all("select * from pushes where course=? order by id desc limit 5", c.id).map((p) => ({ id: p.id, point: p.point, note: p.note, questions: JSON.parse(p.questions), at: p.at })), pushed = new Set(pushes.filter((p) => now() - p.at < 7 * 864e5).map((p) => p.point));
-    const src = new Map(); for (const r of S.all("select point, sum(page is not null) as pg, sum(t0 is not null) as au from chunks where course=? and point is not null group by point", c.id)) src.set(r.point, r);
-    const points = S.all("select * from points where course=? order by ord", c.id).filter(pub).map((p) => ({ id: p.id, chapter: p.chapter, title: p.title, ok: p.ok, hidden: p.hidden, by: p.by, n: qn.get(p.id) || 0, emph: +(emph.get(p.id) || 0).toFixed(1), pushed: pushed.has(p.id) ? 1 : 0, pages: (src.get(p.id) || {}).pg || 0, clips: (src.get(p.id) || {}).au || 0 }));
+    const points = G.points.filter(pub).map((p) => ({ id: p.id, chapter: p.chapter, title: p.title, ok: p.ok, hidden: p.hidden, by: p.by, n: qn.get(p.id) || 0, emph: +(emph.get(p.id) || 0).toFixed(1), pushed: pushed.has(p.id) ? 1 : 0, pages: (src.get(p.id) || {}).pg || 0, clips: (src.get(p.id) || {}).au || 0 }));
     const state = {}; let did = 0; const t0 = new Date(today() + "T00:00:00+08:00").getTime(); for (const r of S.all("select * from learned where user=? and course=?", u.id, c.id)) { state[r.point] = r.state; if (r.at >= t0 && r.state === "ok") did++; }
     const cards = S.all("select k.* from cards k join questions q on q.id=k.question where k.user=? and k.course=?", u.id, c.id);
     const plan = Plan.build({ today: today(), exam: c.exam_at || "", points, state, cards, doneToday: did });
     return { course: { id: c.id, name: c.name, teacher: c.teacher, role: c.mine, boss: c.boss, exam_at: c.exam_at, exam_scope: c.exam_scope, exam_src: c.exam_src, open_upload: c.open_upload, need_ok: c.need_ok, voice: (voiceOf(c) || {}).label || "", ...(c.boss ? { cls: c.cls || "", cls_name: c.cls_name || "", voice_set: c.voice || "", voices: voices().map((v) => ({ key: v.key, label: v.label })) } : {}), invite: c.boss || !c.need_ok ? c.invite : "", members: S.one("select count(*) as n from members where course=?", c.id).n, stamp: c.stamp },
-      points, state, plan, pushes, tasks: X.tasks.list(u, c), lessons: X.live.list(u, c), wrong: cards.filter((k) => k.last_ok === 0).length, didQ: cards.length, loose: S.one("select count(*) as n from questions where course=? and point is null and hidden=0", c.id).n, questions: S.one("select count(*) as n from questions where course=? and hidden=0", c.id).n,
-      files: S.all("select id,kind,name,size,state,msg,progress,pages,secs,created,user from files where course=? and state!='part' order by created desc", c.id).map((f) => ({ ...f, mine: f.user === u.id, user: undefined, label: KIND[f.kind] })), ai: X.llm.on(), asr: X.brain.asrOn(), ocr: X.ocr.on() };
+      points, state, plan, pushes, ...(lite ? {} : { tasks: X.tasks.list(u, c), lessons: X.live.list(u, c) }), wrong: cards.filter((k) => k.last_ok === 0).length, didQ: cards.length, loose: G.loose, questions: G.questions,
+      files: S.all(`select id,kind,name,size,state,msg,progress,pages,secs,created,user from files where course=? and state${lite ? " in ('queued','working')" : "!='part'"} order by created desc`, c.id).map((f) => ({ ...f, mine: f.user === u.id, user: undefined, label: KIND[f.kind] })), ai: X.llm.on(), asr: X.brain.asrOn(), ocr: X.ocr.on() };
   }
   // 一个知识点：课件页、录音片段、题
   function point(u, p, c) {
@@ -99,6 +105,16 @@ function create(o) {
     const clips = []; for (const r of S.all("select c.*, f.name, f.has_media from chunks c join files f on f.id=c.file where c.point=? and c.t0 is not null order by f.created, c.ord", p.id)) { const q = clips[clips.length - 1]; if (q && q.file === r.file && r.t0 - q.t1 < 25) { q.t1 = r.t1; q.text.push({ t: r.t0, s: r.text, e: r.emph >= 1.5 ? r.why : "" }); q.emph += Math.max(0, r.emph); } else clips.push({ file: r.file, name: r.name, t0: r.t0, t1: r.t1, emph: Math.max(0, r.emph), src: r.has_media ? media(r.file, "a.mp3") : "", text: [{ t: r.t0, s: r.text, e: r.emph >= 1.5 ? r.why : "" }] }); }
     const qs = S.all("select * from questions where point=? and (hidden=0 or ?=1) order by id", p.id, c.boss ? 1 : 0).filter((q) => c.boss || !c.need_ok || q.ok), push = S.one("select * from pushes where point=? order by id desc limit 1", p.id); if (push) for (const id of JSON.parse(push.questions)) { const q = S.one("select * from questions where id=?", id); if (q && !qs.some((x) => x.id === id)) qs.push(q); }
     return { id: p.id, course: p.course, chapter: p.chapter, title: p.title, summary: p.summary, by: p.by, ok: p.ok, hidden: p.hidden, pages, clips: clips.sort((a, b) => b.emph - a.emph || b.t1 - b.t0 - (a.t1 - a.t0)).slice(0, 12), questions: qs.map((q) => qview(u, q)), note: push ? push.note : "", listen: listenOf(p, c), state: (S.one("select state from learned where user=? and point=?", u.id, p.id) || {}).state || "" };
+  }
+  // 考前一页纸：每个知识点留最要紧的几行，按「对你有多要紧」打分，网页按分量挑到放得下为止
+  function sheet(u, c) {
+    const { S } = X, v = view(u, c, 1), by = (q, ...a) => { const m = new Map(); for (const r of S.all(q, ...a)) { if (!m.has(r.point)) m.set(r.point, []); m.get(r.point).push(r); } return m; };
+    const say = by("select point, text, why, emph from chunks where course=? and t0 is not null and emph>=1.5 and point is not null order by emph desc", c.id), pg = by("select point, page, text from chunks where course=? and page is not null and point is not null order by page", c.id);
+    const bad = by(`select q.point, q.stem, q.options, q.answer, q.solved, q.kind, k.wrong_n, k.last_ok from cards k join questions q on q.id=k.question where k.user=? and k.course=? and k.wrong_n>0 and q.hidden=0${c.need_ok && !c.boss ? " and q.ok=1" : ""} order by k.last_ok, k.wrong_n desc`, u.id, c.id);
+    const L = v.points.filter((p) => !p.hidden).map((p, i) => { const w = bad.get(p.id) || [], st = v.state[p.id] || "", raw = S.one("select summary from points where id=?", p.id).summary || ((pg.get(p.id) || [])[0] || {}).text || "", lines = raw.split("\n").map((x) => x.trim()).filter((x) => x && x !== p.title && x.length > 1);
+      return { id: p.id, i, title: p.title, chapter: p.chapter, state: st, pages: (pg.get(p.id) || []).map((x) => x.page).slice(0, 4), n: p.n, text: clip(lines.join("\n"), 260), say: (say.get(p.id) || []).slice(0, 2).map((x) => ({ s: clip(x.text, 90), why: x.why })),
+        wrong: w.slice(0, 2).map((q) => { const a = q.answer || q.solved, o = JSON.parse(q.options).filter((x) => a.includes(x.k)).map((x) => x.k + ". " + x.t).join("；"); return { stem: clip(q.stem, 140), answer: clip(o || a, 120), still: q.last_ok === 0 }; }), score: +(Plan.weight(p) + (st === "hard" ? 8 : st === "ok" ? -1.5 : 0) + w.reduce((m, q) => m + (q.last_ok === 0 ? 4 : 1.5), 0)).toFixed(2) }; });
+    return { name: c.name, exam_at: c.exam_at, exam_scope: c.exam_scope, points: L };
   }
   function qview(u, q) { const k = X.S.one("select * from cards where user=? and question=?", u.id, q.id); return { id: q.id, point: q.point, no: q.no, kind: q.kind, stem: q.stem, options: JSON.parse(q.options), by: q.by, hidden: q.hidden, ok: q.ok, graded: (q.kind === "choice" || q.kind === "multi" || q.kind === "judge") && !!(q.answer || q.solved), last: k ? k.last_ok : null, from: q.file ? (X.S.one("select name from files where id=?", q.file) || {}).name : "" }; }
   const answerOf = (q) => ({ answer: q.answer || q.solved, explain: q.explain, steps: q.steps ? JSON.parse(q.steps) : [], mine: q.answer ? "资料里给的答案" : q.solved ? "AI 解的，可能有错，和同学、老师对一下" : "" });
@@ -138,7 +154,7 @@ function create(o) {
     const u = user(req), [a, b, c, d] = P; rate("u" + u.id, 600, 60e3);
     if (M === "POST" && a === "logout") { S.run("delete from tokens where hash=?", hash(String(req.headers.authorization).replace(/^Bearer\s+/i, "").trim())); return J(); }
     if (a === "agent") return await X.agent.api(u, M, b, c, { req, res, body, J, rate });
-    if (M === "GET" && a === "me") return J({ name: u.name, role: u.role, courses: S.all("select c.*, m.role as mine from courses c join members m on m.course=c.id where m.user=? order by m.joined desc", u.id).map((x) => { x.boss = x.mine !== "student"; const v = view(u, x); return { ...v.course, plan: { ...v.plan, days: undefined }, points: v.points.length, tasks: X.tasks.todo(u, x), lost: X.live.todo(u, x), names: Object.fromEntries(v.points.filter((p) => v.plan.learn.includes(p.id) || v.plan.hard.includes(p.id)).map((p) => [p.id, { t: p.title, why: Plan.why(p) }])), wrong: v.wrong, working: v.files.filter((f) => ["queued", "working"].includes(f.state)).length, push: v.pushes[0] && now() - v.pushes[0].at < 7 * 864e5 && v.state[v.pushes[0].point] !== "ok" ? v.pushes[0] : null }; }) });
+    if (M === "GET" && a === "me") return J({ name: u.name, role: u.role, courses: S.all("select c.*, m.role as mine from courses c join members m on m.course=c.id where m.user=? order by m.joined desc", u.id).map((x) => { x.boss = x.mine !== "student"; const v = view(u, x, 1); return { ...v.course, plan: { ...v.plan, days: undefined }, points: v.points.length, tasks: X.tasks.todo(u, x), lost: X.live.todo(u, x), names: Object.fromEntries(v.points.filter((p) => v.plan.learn.includes(p.id) || v.plan.hard.includes(p.id)).map((p) => [p.id, { t: p.title, why: Plan.why(p) }])), wrong: v.wrong, working: v.files.filter((f) => ["queued", "working"].includes(f.state)).length, push: v.pushes[0] && now() - v.pushes[0].at < 7 * 864e5 && v.state[v.pushes[0].point] !== "ok" ? v.pushes[0] : null }; }) });
     if (M === "POST" && a === "classes") { rate("cl" + u.id, 30, 600e3); await classes(u, await body(req, 8e3)); return J({ classes: inCls(u), near: near(u) }); }
     if (M === "POST" && a === "near" && b) {   // 进同班同学开放的课
       const x = near(u).find((y) => y.id === b); if (!x) { if (S.one("select 1 as x from members where course=? and user=?", b, u.id)) return J({ id: b }); throw err(404, "这门课没有开放给你的班，找建课的人要邀请链接"); }
@@ -173,6 +189,7 @@ function create(o) {
       if (M === "GET" && c === "asks") return J({ asks: S.all("select id,point,q,a,cites,grounded,at from asks where course=? and user=? order by id desc limit 30", k.id, u.id).map((x) => ({ ...x, cites: cites(k, JSON.parse(x.cites)) })) });
       if (M === "POST" && c === "ask") return ask(u, k, await body(req, 8e3), res);
       if (M === "GET" && c === "class") { boss(k); return J(classView(k)); }
+      if (M === "GET" && c === "sheet") return J(sheet(u, k));
       if (M === "GET" && c === "live") { rate("lv" + u.id, 60, 60e3); return J(X.live.live(u, k)); }
       if (M === "GET" && c === "lesson" && d) return J(X.live.lesson(u, k, d));
       if (c === "marks") { if (M === "POST" && !d) { beat(u, k.id); return J(X.live.mark(u, k, await body(req, 2e3))); } if (M === "PATCH" && d) { X.live.edit(u, k, d, await body(req, 2e3)); return J(); } if (M === "DELETE" && d) { X.live.drop(u, k, d); return J(); } }

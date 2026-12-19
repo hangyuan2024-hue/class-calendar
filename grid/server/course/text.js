@@ -125,7 +125,8 @@ function answerKey(L) {
 const JUNK = /^(目录|contents?|谢谢|感谢|thank|q\s*&\s*a|参考文献|课后作业|作业|小结|本章小结|本节小结|复习|回顾|提问|讨论|思考题?|例题?\s*\d*|练习)\s*[:：！!]?$/i;
 function outline(pages) {   // [{page, text}] → [{chapter, title, pages, summary}]
   const pts = []; let chapter = "";
-  const clean = (l) => l.replace(/^[\s•·▪●○■□◆➢✓\-—–*]+/, "").trim();
+  // 「*p = 10;」「--i」「-1」开头的符号是内容，不是列表的点
+  const clean = (l) => l.replace(/^[\s•·▪●○■□◆➢✓—–]+/, "").replace(/^[*\-](?:\s+(?![a-z]\s*=)|(?=[\u4e00-\u9fff]))/, "").trim();
   // 每一页都有的页眉页脚不算标题
   const freq = new Map(); for (const p of pages) for (const l of new Set(p.text.split("\n").map(clean))) if (l) freq.set(l, (freq.get(l) || 0) + 1);
   const common = (l) => pages.length >= 6 && freq.get(l) > pages.length * 0.4;
