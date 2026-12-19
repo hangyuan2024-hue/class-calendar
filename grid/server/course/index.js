@@ -9,6 +9,7 @@ const Store = require("./store"), Llm = require("./llm"), Brain = require("./bra
 const { SB_URL, SB_ANON } = require("../calacct");
 const ORIGINS = /^https:\/\/(www\.)?laolaokechengbiao\.cn$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const KIND = { slides: "课件", audio: "录音", questions: "复习题", notes: "资料" };
+const Tasks = require("./tasks");
 const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex"), clip = (s, n) => String(s == null ? "" : s).trim().slice(0, n);
 const err = (status, message) => Object.assign(new Error(message), { status });
 
@@ -20,7 +21,7 @@ function create(o) {
   function boot() {
     if (X) return X; const S = Store.open(dir), llm = Llm.create({ env, log, store: S, today }), brain = Brain.create({ store: S, llm, log, env, dataDir: o.dataDir, ...(o.brain || {}) });
     const sf = path.join(dir, "secret"); let secret; try { secret = fs.readFileSync(sf, "utf8"); } catch (e) { secret = crypto.randomBytes(32).toString("hex"); fs.writeFileSync(sf, secret, { mode: 0o600 }); }
-    return (X = { S, llm, brain, secret, ocr: Ocr.create({ dataDir: o.dataDir, dir, env, log, freeMB: brain.freeMB, ...(o.ocr || {}) }), agent: Agent.create({ S, llm, env, log, today, now }) });
+    return (X = { S, llm, brain, tasks: Tasks.create({ S, now, qview: (u, q) => qview(u, q), answerOf: (q) => answerOf(q), heat: (c) => classView(c).rows }), secret, ocr: Ocr.create({ dataDir: o.dataDir, dir, env, log, freeMB: brain.freeMB, ...(o.ocr || {}) }), agent: Agent.create({ S, llm, env, log, today, now }) });
   }
   if (on()) try { boot(); } catch (e) { log("我的课没起来：" + e.message); }
 
@@ -54,7 +55,7 @@ function create(o) {
   const boss = (c) => { if (!c.boss) throw err(403, "只有建课的人和老师能改"); return c; };
   const ofFile = (u, id) => { const f = X.S.one("select * from files where id=?", String(id)); if (!f) throw err(404, "没有这份资料"); return { f, c: member(u, f.course) }; };
   const ofPoint = (u, id) => { const p = X.S.one("select * from points where id=?", +id || 0); if (!p) throw err(404, "这个知识点不在了（资料可能重新整理过）"); const c = member(u, p.course); if (!c.boss && (p.hidden || (c.need_ok && !p.ok))) throw err(404, "老师还没发布这个知识点"); return { p, c }; };
-  const ofQ = (u, id) => { const q = X.S.one("select * from questions where id=?", +id || 0); if (!q) throw err(404, "这道题不在了"); const c = member(u, q.course); if (!c.boss && (q.hidden || (c.need_ok && !q.ok)) && !X.S.all("select questions from pushes where course=?", q.course).some((x) => JSON.parse(x.questions).includes(q.id))) throw err(404, "老师还没发布这道题"); return { q, c }; };
+  const ofQ = (u, id) => { const q = X.S.one("select * from questions where id=?", +id || 0); if (!q) throw err(404, "这道题不在了"); const c = member(u, q.course); if (!c.boss && (q.hidden || (c.need_ok && !q.ok)) && !X.S.all("select questions from pushes where course=?", q.course).some((x) => JSON.parse(x.questions).includes(q.id)) && !X.tasks.has(q.course, q.id)) throw err(404, "老师还没发布这道题"); return { q, c }; };
 
   // ---------- 声音、课件图片：地址带签名，两小时后失效 ----------
   const sign = (f, e) => crypto.createHmac("sha256", X.secret).update(f + "|" + e).digest("base64url").slice(0, 24);
@@ -89,7 +90,7 @@ function create(o) {
     const cards = S.all("select k.* from cards k join questions q on q.id=k.question where k.user=? and k.course=?", u.id, c.id);
     const plan = Plan.build({ today: today(), exam: c.exam_at || "", points, state, cards, doneToday: did });
     return { course: { id: c.id, name: c.name, teacher: c.teacher, role: c.mine, boss: c.boss, exam_at: c.exam_at, exam_scope: c.exam_scope, exam_src: c.exam_src, open_upload: c.open_upload, need_ok: c.need_ok, voice: (voiceOf(c) || {}).label || "", ...(c.boss ? { cls: c.cls || "", cls_name: c.cls_name || "", voice_set: c.voice || "", voices: voices().map((v) => ({ key: v.key, label: v.label })) } : {}), invite: c.boss || !c.need_ok ? c.invite : "", members: S.one("select count(*) as n from members where course=?", c.id).n, stamp: c.stamp },
-      points, state, plan, pushes, wrong: cards.filter((k) => k.last_ok === 0).length, didQ: cards.length, loose: S.one("select count(*) as n from questions where course=? and point is null and hidden=0", c.id).n, questions: S.one("select count(*) as n from questions where course=? and hidden=0", c.id).n,
+      points, state, plan, pushes, tasks: X.tasks.list(u, c), wrong: cards.filter((k) => k.last_ok === 0).length, didQ: cards.length, loose: S.one("select count(*) as n from questions where course=? and point is null and hidden=0", c.id).n, questions: S.one("select count(*) as n from questions where course=? and hidden=0", c.id).n,
       files: S.all("select id,kind,name,size,state,msg,progress,pages,secs,created,user from files where course=? and state!='part' order by created desc", c.id).map((f) => ({ ...f, mine: f.user === u.id, user: undefined, label: KIND[f.kind] })), ai: X.llm.on(), asr: X.brain.asrOn(), ocr: X.ocr.on() };
   }
   // 一个知识点：课件页、录音片段、题
@@ -137,7 +138,7 @@ function create(o) {
     const u = user(req), [a, b, c, d] = P; rate("u" + u.id, 600, 60e3);
     if (M === "POST" && a === "logout") { S.run("delete from tokens where hash=?", hash(String(req.headers.authorization).replace(/^Bearer\s+/i, "").trim())); return J(); }
     if (a === "agent") return await X.agent.api(u, M, b, c, { req, res, body, J, rate });
-    if (M === "GET" && a === "me") return J({ name: u.name, role: u.role, courses: S.all("select c.*, m.role as mine from courses c join members m on m.course=c.id where m.user=? order by m.joined desc", u.id).map((x) => { x.boss = x.mine !== "student"; const v = view(u, x); return { ...v.course, plan: { ...v.plan, days: undefined }, points: v.points.length, names: Object.fromEntries(v.points.filter((p) => v.plan.learn.includes(p.id) || v.plan.hard.includes(p.id)).map((p) => [p.id, { t: p.title, why: Plan.why(p) }])), wrong: v.wrong, working: v.files.filter((f) => ["queued", "working"].includes(f.state)).length, push: v.pushes[0] && now() - v.pushes[0].at < 7 * 864e5 && v.state[v.pushes[0].point] !== "ok" ? v.pushes[0] : null }; }) });
+    if (M === "GET" && a === "me") return J({ name: u.name, role: u.role, courses: S.all("select c.*, m.role as mine from courses c join members m on m.course=c.id where m.user=? order by m.joined desc", u.id).map((x) => { x.boss = x.mine !== "student"; const v = view(u, x); return { ...v.course, plan: { ...v.plan, days: undefined }, points: v.points.length, tasks: X.tasks.todo(u, x), names: Object.fromEntries(v.points.filter((p) => v.plan.learn.includes(p.id) || v.plan.hard.includes(p.id)).map((p) => [p.id, { t: p.title, why: Plan.why(p) }])), wrong: v.wrong, working: v.files.filter((f) => ["queued", "working"].includes(f.state)).length, push: v.pushes[0] && now() - v.pushes[0].at < 7 * 864e5 && v.state[v.pushes[0].point] !== "ok" ? v.pushes[0] : null }; }) });
     if (M === "POST" && a === "classes") { rate("cl" + u.id, 30, 600e3); await classes(u, await body(req, 8e3)); return J({ classes: inCls(u), near: near(u) }); }
     if (M === "POST" && a === "near" && b) {   // 进同班同学开放的课
       const x = near(u).find((y) => y.id === b); if (!x) { if (S.one("select 1 as x from members where course=? and user=?", b, u.id)) return J({ id: b }); throw err(404, "这门课没有开放给你的班，找建课的人要邀请链接"); }
@@ -159,7 +160,7 @@ function create(o) {
         const ks = Object.keys(s); if (ks.length) S.run(`update courses set ${ks.map((f) => f + "=?").join(",")}, stamp=stamp+1 where id=?`, ...ks.map((f) => s[f]), k.id); return J(view(u, member(u, b)));
       }
       if (M === "DELETE" && !c) { if (k.owner !== u.id) throw err(403, "只有建课的人能删"); const fs0 = S.all("select id from files where course=?", k.id); S.tx(() => { S.run("delete from jobs where course=?", k.id); for (const t of ["cards", "learned", "days"]) S.run(`delete from ${t} where course=?`, k.id); S.run("delete from courses where id=?", k.id); }); fs0.forEach((f) => S.drop(f.id)); return J(); }
-      if (M === "POST" && c === "leave") { if (k.owner === u.id) throw err(400, "你是建课的人，不能退出；不要了就删掉这门课"); S.tx(() => { for (const t of ["cards", "learned", "days", "asks"]) S.run(`delete from ${t} where course=? and user=?`, k.id, u.id); S.run("delete from members where course=? and user=?", k.id, u.id); }); return J(); }
+      if (M === "POST" && c === "leave") { if (k.owner === u.id) throw err(400, "你是建课的人，不能退出；不要了就删掉这门课"); S.tx(() => { for (const t of ["cards", "learned", "days", "asks"]) S.run(`delete from ${t} where course=? and user=?`, k.id, u.id); X.tasks.leave(k.id, u.id); S.run("delete from members where course=? and user=?", k.id, u.id); }); return J(); }
       if (M === "POST" && c === "invite") { boss(k); const v = S.id(8); S.run("update courses set invite=? where id=?", v, k.id); return J({ invite: v }); }
       if (M === "GET" && c === "members") { boss(k); return J({ members: S.all("select u.id, u.name, u.account, m.role from members m join users u on u.id=m.user where m.course=? order by m.role desc, m.joined", k.id).map((m) => ({ ...m, owner: m.id === k.owner, me: m.id === u.id })) }); }
       if (M === "POST" && c === "members") { boss(k); const x = await body(req, 2e3); if (+x.id === k.owner) throw err(400, "建课的人不用改"); if (x.remove) S.run("delete from members where course=? and user=?", k.id, +x.id); else if (["teacher", "student"].includes(x.role)) S.run("update members set role=? where course=? and user=?", x.role, k.id, +x.id); return J(); }
@@ -172,6 +173,11 @@ function create(o) {
       if (M === "GET" && c === "asks") return J({ asks: S.all("select id,point,q,a,cites,grounded,at from asks where course=? and user=? order by id desc limit 30", k.id, u.id).map((x) => ({ ...x, cites: cites(k, JSON.parse(x.cites)) })) });
       if (M === "POST" && c === "ask") return ask(u, k, await body(req, 8e3), res);
       if (M === "GET" && c === "class") { boss(k); return J(classView(k)); }
+      if (c === "tasks") {
+        const T = X.tasks; if (M === "GET" && !d) return J({ tasks: T.list(u, k) }); if (M === "GET" && d === "pick") { boss(k); return J({ questions: T.pick(u, k, (u0.searchParams.get("p") || "").split(",").map(Number).filter(Boolean), +u0.searchParams.get("n")) }); }
+        if (M === "GET") return J(T.full(u, k, d)); if (M === "POST" && d && P[4] === "read") return J(T.read(u, k, d));
+        boss(k); if (M === "POST" && !d) { rate("tk" + u.id, 40, 3600e3); return J(T.give(u, k, await body(req, 2e4))); } if (M === "PATCH" && d) { T.edit(k, d, await body(req, 8e3)); return J(T.full(u, k, d)); } if (M === "DELETE" && d) { T.drop(k, d); return J(); }
+      }
       if (M === "POST" && c === "push") { boss(k); const x = await body(req, 8e3), p = S.one("select id from points where id=? and course=?", +x.point || 0, k.id); if (!p) throw err(404, "没有这个知识点"); const qs = (Array.isArray(x.questions) ? x.questions : []).map(Number).filter((i) => S.one("select 1 as x from questions where id=? and course=?", i, k.id)).slice(0, 10); S.run("insert into pushes(course,user,point,note,questions,at) values(?,?,?,?,?,?)", k.id, u.id, p.id, clip(x.note, 300), JSON.stringify(qs), now()); S.run("update points set ok=1, hidden=0 where id=?", p.id); for (const i of qs) S.run("update questions set ok=1 where id=?", i); S.run("delete from learned where point=? and state='ok'", p.id); S.touch(k.id); return J(); }
       if (M === "POST" && c === "okall") { boss(k); S.run("update points set ok=1 where course=? and hidden=0", k.id); S.run("update questions set ok=1 where course=? and hidden=0", k.id); S.touch(k.id); return J(); }
       if (M === "POST" && c === "redo") { boss(k); brain.push(k.id, "match", k.id); return J(); }
@@ -207,8 +213,8 @@ function create(o) {
         if (x.choice != null && right && ["choice", "multi", "judge"].includes(q.kind)) { const norm = (s) => (q.kind === "judge" ? (/^(对|√|正确)/.test(s) ? "对" : "错") : [...new Set(String(s).replace(/[^A-H]/g, ""))].sort().join("")); ok = norm(String(x.choice)) === norm(right); graded = true; }
         if (x.choice != null && !graded && x.ok == null) return J({ graded: false, ...answerOf(q), steps: [], src: hintSrc(q) });
         const old = S.one("select * from cards where user=? and question=?", u.id, q.id), nx = Plan.next(old, ok, today(), k.exam_at || "");
-        S.run("insert into cards(user,question,course,box,due,right_n,wrong_n,last_ok,at) values(?,?,?,?,?,?,?,?,?) on conflict(user,question) do update set box=excluded.box, due=excluded.due, right_n=right_n+excluded.right_n, wrong_n=wrong_n+excluded.wrong_n, last_ok=excluded.last_ok, at=excluded.at", u.id, q.id, k.id, nx.box, nx.due, ok ? 1 : 0, ok ? 0 : 1, ok ? 1 : 0, now()); beat(u, k.id, 1);
-        return J({ ok, graded, due: nx.due, ...answerOf(q), steps: [], src: hintSrc(q) });
+        S.run("insert into cards(user,question,course,box,due,right_n,wrong_n,last_ok,at) values(?,?,?,?,?,?,?,?,?) on conflict(user,question) do update set box=excluded.box, due=excluded.due, right_n=right_n+excluded.right_n, wrong_n=wrong_n+excluded.wrong_n, last_ok=excluded.last_ok, at=excluded.at", u.id, q.id, k.id, nx.box, nx.due, ok ? 1 : 0, ok ? 0 : 1, ok ? 1 : 0, now()); beat(u, k.id, 1); const task = x.task ? X.tasks.record(u, k, x.task, q.id, ok) : null;
+        return J({ ok, graded, due: nx.due, ...(task ? { task } : {}), ...answerOf(q), steps: [], src: hintSrc(q) });
       }
       if (M === "PATCH") { boss(k); const x = await body(req, 2e4), s = {}; if (x.answer != null) s.answer = clip(x.answer, 4000); if (x.stem != null && clip(x.stem, 6000)) s.stem = clip(x.stem, 6000); if (x.hidden != null) s.hidden = x.hidden ? 1 : 0; if (x.point != null) { const p = +x.point ? S.one("select id from points where id=? and course=?", +x.point, k.id) : { id: null }; if (!p) throw err(400, "没有这个知识点"); s.point = p.id; s.score = 1; } s.ok = 1; const ks = Object.keys(s); S.run(`update questions set ${ks.map((f) => f + "=?").join(",")} where id=?`, ...ks.map((f) => s[f]), q.id); if (s.answer != null || s.stem) S.run("update questions set hint='', steps='', solved='' where id=?", q.id); S.touch(k.id); return J(qview(u, S.one("select * from questions where id=?", q.id))); }
     }
