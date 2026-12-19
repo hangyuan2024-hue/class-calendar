@@ -39,7 +39,7 @@ function create(o) {
     set(id, { state: "working", msg: "正在看内容", progress: 0.2 });
     const rows = S.all("select * from chunks where file=? order by ord", id);
     if (f.kind === "slides") await slides(f, rows); else if (f.kind === "questions") await paper(f, rows);
-    set(id, { state: "ready", msg: "", progress: 1 }); push(f.course, "match", f.course, o.matchDelay == null ? 1500 : o.matchDelay);
+    set(id, { state: "ready", ...(f.kind === "questions" ? {} : { msg: "" }), progress: 1 }); push(f.course, "match", f.course, o.matchDelay == null ? 1500 : o.matchDelay);
   }
   async function slides(f, rows) {
     const pages = rows.filter((r) => r.text.trim()).map((r) => ({ page: r.page, text: r.text })); if (!pages.length) throw new Error("这份课件里没有读到字（可能是图片或扫描件），换成能复制文字的 PDF 或 PPT 再传");
@@ -70,9 +70,10 @@ function create(o) {
       const out = []; for (let i = 0; i < txt.length && i < 60000; i += 5500) { const r = await llm.ask(`把这段复习资料拆成一道一道题，原文照抄，不要改、不要补题。输出 JSON：{"questions":[{"kind":"choice|multi|judge|blank|code|solve|short","stem":"题干","options":["选项内容，不带 A B C"],"answer":"资料里给了答案才写，没给就留空"}]}。不是题目的内容（通知、知识点罗列）跳过。`, txt.slice(Math.max(0, i - 300), i + 5500), { max: 8000 }); for (const q of (r && r.questions) || []) if (q && q.stem && !out.some((x) => x.stem === q.stem)) out.push({ no: out.length + 1, kind: KINDS.includes(q.kind) ? q.kind : "short", stem: cut(q.stem, 4000), options: (q.options || []).slice(0, 8).map((t, k) => ({ k: "ABCDEFGH"[k], t: String(t).replace(/^[A-H]\s*[.、．:：)）]\s*/, "") })), answer: cut(q.answer, 4000), explain: "" }); }
       const norm = (s) => s.replace(/\s/g, ""), src = norm(txt); const real = out.filter((q) => src.includes(norm(q.stem).slice(0, 14))); if (real.length > qs.length) qs = real;   // 题干在原文里找不到的，是它编的，不要
     }
-    if (!qs.length) throw new Error("没认出题目：每道题前面要有 1、2、3 这样的编号；也可以把题直接粘贴成文字再传");
+    const n0 = qs.length; const bare = (t) => t.replace(/〔公式〕|[\s，。,.；;、_（）()]/g, ""); qs = qs.filter((q) => q.options.filter((x) => !bare(x.t) && (!x.t || x.t.includes("〔"))).length < 2 && !(q.stem.includes("〔公式〕") && bare(q.stem).length < 6)); const gone = n0 - qs.length;   // 选项全是图片公式，收进来也没法做
+    if (!qs.length) throw new Error(gone ? "这份题的公式都是图片，读不出来。把它打印成 PDF 再截图，用「照片」传" : "没认出题目：每道题前面要有 1、2、3 这样的编号；也可以把题直接粘贴成文字再传");
     S.tx(() => { S.run("delete from questions where file=? and ok=0", f.id); for (const q of qs.slice(0, 400)) S.run("insert into questions(course,file,no,kind,stem,options,answer,explain,by) values(?,?,?,?,?,?,?,?,?)", f.course, f.id, q.no, q.kind, cut(q.stem, 6000), JSON.stringify(q.options), q.answer, q.explain || "", by); });
-    set(f.id, { pages: Math.min(400, qs.length) });
+    set(f.id, { pages: Math.min(400, qs.length), msg: gone ? `有 ${gone} 道题的选项是图片公式，读不出来，没收进来` : "" });
   }
 
   // ---------- 录音 ----------

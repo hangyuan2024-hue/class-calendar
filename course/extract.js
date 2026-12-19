@@ -24,20 +24,43 @@
     const ids = tags(xml(await P.async("string")), "sldId").map((s) => rel[s.getAttribute("r:id") || s.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id")]).filter(Boolean), pages = [];
     for (let i = 0; i < ids.length && i < 600; i++) {
       const f = z.file(ids[i]); if (!f) continue; const d = xml(await f.async("string")), ti = [], rest = [];
-      for (const sp of tags(d, "sp")) { const ph = tags(sp, "ph")[0], isT = ph && /title/i.test(ph.getAttribute("type") || ""); if (ph && /^(sldNum|dt|ftr)$/.test(ph.getAttribute("type") || "")) continue; const t = tags(sp, "p").map((p) => tags(p, "t").map((x) => x.textContent).join("")).filter((x) => x.trim()).join("\n"); if (t) (isT ? ti : rest).push(t); }
+      for (const sp of tags(d, "sp")) { const ph = tags(sp, "ph")[0], isT = ph && /title/i.test(ph.getAttribute("type") || ""); if (ph && /^(sldNum|dt|ftr)$/.test(ph.getAttribute("type") || "")) continue; const t = tags(sp, "p").map((p) => tags(p, "t").map((x) => { const b = +at(kid(x.parentNode, "rPr"), "baseline"); return b > 0 ? pow(x.textContent, 1) : b < 0 ? pow(x.textContent, 0) : x.textContent; }).join("")).filter((x) => x.trim()).join("\n"); if (t) (isT ? ti : rest).push(t); }
       for (const tr of tags(d, "tr")) rest.push(tags(tr, "tc").map((c) => tags(c, "t").map((x) => x.textContent).join("")).join(" | "));
       pages.push({ page: i + 1, text: [...ti, ...rest].join("\n") }); if (i % 8 === 0) step(i + 1, ids.length);
     }
     return { pages, unit: "页" };
   }
+  const at = (n, k) => { if (!n) return ""; for (const a of n.attributes) if (a.localName === k) return a.value; return ""; }, kid = (n, t) => n && [...n.childNodes].find((x) => x.localName === t);
+  // 上标下标：N 的平方写成 N^2，不然「O(N2)」「2k」意思就变了
+  const pow = (t, up) => { const x = t.trim(); return !x || x.length > 6 || /[\u4e00-\u9fff〔]/.test(x) ? t : /^\s*/.exec(t)[0] + (up ? "^" : "_") + (x.length > 1 ? "{" + x + "}" : x) + /\s*$/.exec(t)[0]; };
+  // 符号字体：文件里存的是字母 p，显示出来是 π
+  const SYM = Object.fromEntries([..."ABCDEFGHIKLMNOPQRSTUWXYZabcdefghiklmnopqrstuwxyzVJjv"].map((c, i) => [c, "ΑΒΧ∆ΕΦΓΗΙΚΛΜΝΟΠΘΡΣΤΥΩΞΨΖαβχδεφγηικλμνοπθρστυωξψζςϑφϖ"[i]])), SY2 = { 0xa3: "≤", 0xb3: "≥", 0xb1: "±", 0xb4: "×", 0xb8: "÷", 0xb9: "≠", 0xbb: "≈", 0xa5: "∞", 0xb0: "°", 0xd6: "√", 0xd7: "⋅", 0xae: "→", 0xac: "←", 0xde: "⇒", 0xdb: "⇔", 0xce: "∈", 0xcf: "∉", 0xc7: "∩", 0xc8: "∪", 0xc6: "∅", 0xcc: "⊂", 0xca: "⊃", 0xcd: "⊆", 0xb6: "∂", 0xd1: "∇", 0xf2: "∫", 0xe5: "∑", 0xd5: "∏", 0x22: "∀", 0x24: "∃", 0xd9: "∧", 0xda: "∨", 0xd8: "¬", 0x2d: "−", 0xa2: "′", 0xb2: "″", 0xba: "≡", 0xa9: "♥" };
+  const symc = (n) => { n &= 0xff; return SY2[n] || SYM[String.fromCharCode(n)] || String.fromCharCode(n); }, isSym = (pr) => { const f = kid(pr, "rFonts"); return !!f && /^symbol$/i.test(at(f, "ascii")) && /^(symbol|)$/i.test(at(f, "hAnsi")); };
+  const CNN = (n) => (n <= 10 ? "零一二三四五六七八九十"[n] : n < 20 ? "十" + "一二三四五六七八九"[n - 11] : n < 100 ? "一二三四五六七八九"[Math.floor(n / 10) - 1] + "十" + (n % 10 ? "一二三四五六七八九"[(n % 10) - 1] : "") : String(n));
+  const fmt = (n, f) => (/chinese|ideograph|japaneseCounting/i.test(f) && !/Circle/i.test(f) ? CNN(n) : f === "upperLetter" ? String.fromCharCode(64 + ((n - 1) % 26) + 1) : f === "lowerLetter" ? String.fromCharCode(96 + ((n - 1) % 26) + 1) : /roman/i.test(f) ? (f === "upperRoman" ? "ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ" : "ⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹ")[n - 1] || String(n) : String(n));
+  // Word 自动编的「1.」「一、」「A.」不在文字里，要照编号定义自己数出来
+  async function numberer(z) {
+    const f = z.file("word/numbering.xml"); if (!f) return () => ""; const d = xml(await f.async("string")), A = {}, N = {}, C = {}, sty = {};
+    for (const a of tags(d, "abstractNum")) { const l = {}; for (const v of tags(a, "lvl")) { l[at(v, "ilvl")] = { start: +at(kid(v, "start"), "val") || (at(kid(v, "start"), "val") === "0" ? 0 : 1), f: at(kid(v, "numFmt"), "val"), t: at(kid(v, "lvlText"), "val") }; } A[at(a, "abstractNumId")] = l; }
+    for (const n of tags(d, "num")) { const o = {}; for (const v of [...n.childNodes].filter((x) => x.localName === "lvlOverride")) { const st = kid(v, "startOverride"); if (st) o[at(v, "ilvl")] = +at(st, "val"); } N[at(n, "numId")] = { a: at(kid(n, "abstractNumId"), "val"), o }; }
+    const sf = z.file("word/styles.xml"); if (sf) for (const x of tags(xml(await sf.async("string")), "style")) { const n = tags(x, "numPr")[0]; if (n) sty[at(x, "styleId")] = [at(kid(n, "numId"), "val"), at(kid(n, "ilvl"), "val") || "0"]; }
+    return (p) => { const pr = kid(p, "pPr"), np = kid(pr, "numPr"), by = sty[at(kid(pr, "pStyle"), "val")] || [], id = np ? at(kid(np, "numId"), "val") || by[0] : by[0], lv = (np && at(kid(np, "ilvl"), "val")) || by[1] || "0", n = N[id], L = n && A[n.a]; if (!L || !L[lv] || L[lv].f === "bullet" || L[lv].f === "none") return ""; const c = (C[n.a] = C[n.a] || {}); if (n.o[lv] != null && !n.u) { c[lv] = n.o[lv] - 1; n.u = 1; } c[lv] = c[lv] == null ? L[lv].start : c[lv] + 1; for (const k in c) if (+k > +lv) delete c[k]; return L[lv].t.replace(/%(\d)/g, (m, k) => fmt(c[k - 1] == null ? (L[k - 1] || { start: 1 }).start : c[k - 1], (L[k - 1] || {}).f)) + " "; };
+  }
   async function docx(file) {
     const z = await (await zip()).loadAsync(file), f = z.file("word/document.xml"); if (!f) throw new Error("这个 Word 打不开，另存为 .docx 再传");
-    const d = xml(await f.async("string")), L = []; for (const p of tags(d, "p")) { let s = ""; const st = (tags(p, "pStyle")[0] || { getAttribute: () => "" }), h = /heading|^[1-4]$|标题/i.test(st.getAttribute("w:val") || st.getAttributeNS && st.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val") || ""); for (const n of tags(p, "r")) for (const c of n.childNodes) { if (c.localName === "t") s += c.textContent; else if (c.localName === "tab") s += " "; else if (c.localName === "br") s += "\n"; } L.push({ s, h }); }
-    return parts(L);
+    const d = xml(await f.async("string")), num = await numberer(z), L = []; let lost = 0; const inFb = (n) => { for (; n; n = n.parentNode) if (n.localName === "Fallback") return true; return false; }, own = (n, p) => { for (n = n.parentNode; n; n = n.parentNode) if (n.localName === "p") return n === p; return false; };
+    const line = (p) => { let s = num(p); for (const n of tags(p, "r")) { if (!own(n, p)) continue; const va = at(kid(kid(n, "rPr"), "vertAlign"), "val"); let t = ""; for (const c of n.childNodes) { if (c.localName === "t") t += isSym(kid(n, "rPr")) || /[\uf020-\uf0ff]/.test(c.textContent) ? [...c.textContent].map((x) => (x === " " ? x : isSym(kid(n, "rPr")) || x >= "\uf020" && x <= "\uf0ff" ? symc(x.charCodeAt(0)) : x)).join("") : c.textContent; else if (c.localName === "sym") t += /symbol/i.test(at(c, "font")) ? symc(parseInt(at(c, "char"), 16)) : ""; else if (c.localName === "tab") t += " "; else if (c.localName === "br" || c.localName === "cr") t += "\n"; else if (c.localName === "object" || c.localName === "pict" || c.localName === "drawing") { if (!tags(c, "imagedata").length && !tags(c, "blip").length) continue; const ex = tags(c, "extent")[0], big = ex ? +at(ex, "cy") > 9e5 : /height:\s*(\d+)/.test(c.innerHTML || "") && +/height:\s*(\d+)/.exec(c.innerHTML)[1] > 70; t += big ? "〔图〕" : "〔公式〕"; if (!big) lost++; } } s += va === "superscript" ? pow(t, 1) : va === "subscript" ? pow(t, 0) : t; } return s; };
+    const body = tags(d, "body")[0], done = new Set();
+    for (const p of tags(d, "p")) {
+      if (done.has(p) || inFb(p)) continue; let tb = null; for (let n = p.parentNode; n && n !== body; n = n.parentNode) if (n.localName === "tbl") tb = n;
+      if (tb) { const R = tags(tb, "tr").map((r) => [...r.childNodes].filter((c) => c.localName === "tc").map((c) => tags(c, "p").map((q) => { done.add(q); return line(q); }))); for (const r of R) { const short = r.every((c) => c.join("").length <= 24); if (short) { const t = r.map((c) => c.join(" ").trim()).join(" | "); if (t.replace(/[|\s]/g, "")) L.push({ s: t }); } else for (const c of r) for (const x of c) L.push({ s: x }); } continue; }   // 格子里字少的（答案表、对照表）一行放一起
+      const st = at(kid(kid(p, "pPr"), "pStyle"), "val"); L.push({ s: line(p), h: /heading|^[1-4]$|标题/i.test(st) });
+    }
+    return { ...parts(L), lost };
   }
   // Word、文字没有「页」：有标题按标题分，没有就五百字一段
   function parts(L) { const out = []; let cur = ""; const push = () => { if (cur.trim()) out.push({ page: out.length + 1, text: cur.trim() }); cur = ""; }; for (const { s, h } of L) { if ((h && cur.length > 30) || cur.length > 650) push(); cur += s + "\n"; } push(); return { pages: out, unit: "段" }; }
-  const looksQ = (t) => { const n = (t.match(/^\s*(?:第\s*)?\d{1,3}\s*(?:题)?\s*[、.．:：)）]/gm) || []).length, o = (t.match(/(^|\s)[A-D]\s*[、.．:：)）]/g) || []).length, b = (t.match(/[（(]\s*[)）]|_{3,}/g) || []).length; return /复习题|练习题?|习题|试卷|试题|题库|单选|判断题|填空题/.test(t.slice(0, 200)) && n >= 2 ? true : n >= 4 && (o >= 8 || b >= 4); };
+  const looksQ = (t) => { const c = (re) => (t.match(re) || []).length, n = c(/^\s*(?:第\s*)?\d{1,3}\s*(?:题)?\s*[、.．:：)）]/gm), o = c(/(^|[\s（(])[A-Da-d]\s*[、.．:：)）]/g), b = c(/[（(]\s*[)）]|_{3,}/g), k = c(/^\s*[-*]\s*\[[ xX]\]/gm), sec = c(/^\s*\S{0,8}\s*(单选|多选|不定(项)?选|判断|填空|选择|简答|改错)题?/gm); return (/复习题|练习题?|习题|试卷|试题|题库|单选|判断题|填空题/.test(t.slice(0, 200)) && (n >= 2 || o >= 6)) || (n >= 4 && (o >= 8 || b >= 4)) || k >= 6 || (sec >= 2 && o >= 8); };
   const hasTime = (t) => /-->/.test(t) || (t.match(/(^|\n)[^\n]{0,14}\d{1,2}:\d{2}(:\d{2})?/g) || []).length >= 6;
   const toSec = (s) => s.replace(",", ".").split(":").map(Number).reduce((a, b) => a * 60 + b, 0);
   function segs(T) {   // 和服务器 text.js 的 transcript 一样的规则
@@ -51,6 +74,7 @@
     const e = ext(file.name); if (AUDIO.test(e) || /^(audio|video)\//.test(file.type)) return { kind: "audio", raw: true, pages: [] };
     if (e === "ppt" || e === "doc") throw new Error("老格式（." + e + "）读不了，用 WPS 或 Office 另存为 ." + e + "x，或者导出 PDF 再传");
     let r; if (e === "pdf") r = await pdf(file, step); else if (e === "pptx") r = await pptx(file, step); else if (e === "docx") r = await docx(file); else if (/^(txt|md|srt|vtt|csv)$/.test(e) || /^text\//.test(file.type)) { const b = await file.arrayBuffer(); let t = new TextDecoder("utf-8").decode(b); if (t.includes("\ufffd")) try { t = new TextDecoder("gb18030").decode(b); } catch (x) {} return text(t); } else throw new Error("不认识这种文件，能传 PDF、PPT、Word、文字和录音");
+    if (e === "pdf" && r.pages.length > 2) { const n = new Map(); for (const p of r.pages) for (const l of new Set(p.text.split("\n"))) n.set(l, (n.get(l) || 0) + 1); const real = r.pages.map((p) => p.text.split("\n").filter((l) => n.get(l) < r.pages.length * 0.8).join("")).join(""); if (real.replace(/\s/g, "").length < r.pages.length * 8) return { ...r, scan: true }; }   // 每页只有一样的页眉、水印：其实是扫描件
     const all = r.pages.map((p) => p.text).join("\n"); if (all.replace(/\s/g, "").length < Math.max(12, r.pages.length * 4)) { if (r.image) return { ...r, scan: true }; throw new Error("没读到文字，里面可能都是图片。导出成 PDF 再传，或者直接拍照"); } r.kind = looksQ(all) || /复习题|习题|试卷|试题|练习/.test(file.name) ? "questions" : "slides"; return r;
   }
   // 照片：转正、缩到够认字的大小（原图不上传）
