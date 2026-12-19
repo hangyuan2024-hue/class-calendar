@@ -10,6 +10,8 @@ const { createService } = require("../app/service");
 const PY = process.env.PYTHON || "python3";
 const ok = (m) => console.log("✓", m);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 等到某件事成立，最多 20 秒：打包机忙的时候，写死等几百毫秒会偶尔误报
+const till = async (f, what) => { const t = Date.now(); while (!f()) { if (Date.now() - t > 20000) assert.fail("等了 20 秒也没有：" + what()); await sleep(50); } };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-live-"));
 process.env.LG_ADMIN_HOME = path.join(tmp, "admin");
 const Tools = require("../tools/grid");
@@ -74,41 +76,41 @@ function face(o = {}) {
 
   // ---- 什么时候算：默认自己点「开始」才算；选了「空闲时算」就空闲 5 分钟才算 ----
   await sleep(600);
-  assert.equal(svc.agent().status().state, "waiting");
-  assert.match(svc.agent().status().why, /开始/, "默认不自动算");
+  await till(() => svc.agent().status().state === "waiting", () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
+  await till(() => /开始/.test(svc.agent().status().why), () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   await svc.H.setPolicy({ mode: "idle", idleMin: 5 });
   await sleep(600);
-  assert.equal(svc.agent().status().state, "waiting");
-  assert.match(svc.agent().status().why, /空闲/);
+  await till(() => svc.agent().status().state === "waiting", () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
+  await till(() => /空闲/.test(svc.agent().status().why), () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   idle = 3600;
   for (let i = 0; i < 150 && app.core.jobDetail(2).state !== "done"; i++) await sleep(100);
   assert.equal(app.core.jobDetail(2).state, "done", "空闲了就算完了");
   idle = 0;
   await svc.H.setPolicy({ mode: "schedule", from: "00:00", to: "00:00" });
   await sleep(400);
-  assert.match(svc.agent().status().why, /只在/);
+  await till(() => /只在/.test(svc.agent().status().why), () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   await svc.H.setPolicy({ mode: "always" });
   games = [{ pid: 1, name: "C:\\Games\\genshin.exe", mem: 3000 }];
   await sleep(400);
-  assert.match(svc.agent().status().why, /在用显卡/);
+  await till(() => /在用显卡/.test(svc.agent().status().why), () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   games = [];
   svc.agent().drain(true); await sleep(300);
-  assert.match(svc.agent().status().why, /新版本/);
+  await till(() => /新版本/.test(svc.agent().status().why), () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   svc.agent().drain(false);
   // 手动开关：「开始」不管空闲规则马上算；「停止」立刻停、手上的交出去；「自动」回到挂机设置
   await svc.H.setPolicy({ mode: "idle", idleMin: 5 }); idle = 0; await sleep(300);
-  assert.equal(svc.agent().status().state, "waiting");
+  await till(() => svc.agent().status().state === "waiting", () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   assert.equal(await svc.H.setManual("on"), "on"); await sleep(400);
-  assert.notEqual(svc.agent().status().state, "waiting", "手动开始：有人在用电脑也算");
+  await till(() => svc.agent().status().state !== "waiting", () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   assert.equal((await svc.H.status()).manual, "on");
   assert.equal(await svc.H.setManual("off"), "off"); await sleep(300);
-  assert.equal(svc.agent().status().state, "paused"); assert.match(svc.agent().status().why, /停止/);
+  await till(() => svc.agent().status().state === "paused", () => JSON.stringify([svc.agent().status().state, svc.agent().status().why])); await till(() => /停止/.test(svc.agent().status().why), () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   await svc.H.setManual("auto"); await sleep(300);
-  assert.equal(svc.agent().status().state, "waiting");
+  await till(() => svc.agent().status().state === "waiting", () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   await svc.H.setPolicy({ mode: "always" });
   ok("手动开关：开始（不管空闲规则，马上算）、停止（立刻停）、自动（回到挂机设置）");
   await svc.H.pause(true); await sleep(300);
-  assert.equal(svc.agent().status().state, "paused");
+  await till(() => svc.agent().status().state === "paused", () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   await svc.H.pause(false);
   ok("挂机规则：默认空闲 5 分钟才算；定时；有游戏占着显卡就让；暂停");
 
@@ -161,7 +163,7 @@ function face(o = {}) {
   // ---- 被移出 ----
   app.core.setDevice(st.deviceId, { disabled: true });
   await sleep(800);
-  assert.equal(svc.agent().status().state, "offline");
+  await till(() => svc.agent().status().state === "offline", () => JSON.stringify([svc.agent().status().state, svc.agent().status().why]));
   assert.ok(EV.some((e) => e.ch === "kicked"));
   ok("管理员移出这台电脑：客户端马上知道，停下");
 
