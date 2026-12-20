@@ -5,14 +5,15 @@
  *   3. 从课程表导入课程（登录后读账号里的课表）
  *   4. 把原来课程表里「学习」页（kn_* 表）的内容搬过来（每个账号只搬一次）
  *   5. 有截止日期的考核同步给课程表：首页、日历、作业提醒里照旧能看到
- *   6. 从课程表点考核过来：#open=assessment:<课程>:<考核> 直接打开那门课的考核 */
+ *   6. 从课程表点考核过来：#open=assessment:<课程>:<考核> 直接打开那门课的考核；#open=mistake:<课程>:<错题> 打开那道错题
+ *   7. 错题和「我的课」合成一份（../../course-wrong.js）：这里没复习的给那边一起做，那边做完的补记回来；「错题」页上面看得到那边做错的 */
 (function () {
   "use strict";
   var A = function () { return window.CCAuth || null; };
   var $ = function (id) { return document.getElementById(id); };
   var api = function (p, opt) {
     return fetch(window.COURSES_API_BASE + p, Object.assign({ cache: "no-store" }, opt || {})).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) throw new Error(d.message || d.error || ("HTTP " + r.status)); return d; });
+      return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) throw Object.assign(new Error(d.message || d.error || ("HTTP " + r.status)), { status: r.status }); return d; });
     });
   };
   var json = function (o) { return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) }; };
@@ -274,17 +275,51 @@
     await window.LearnSync.putMeta("due.json", { at: Date.now(), items: out, courses: outline });
     lastDue = sig; try { localStorage.setItem("learn_due_sig_v1", sig); } catch (e) {}
   }
-  function scheduleDue(ms) { clearTimeout(dueTimer); dueTimer = setTimeout(function () { pushDue().catch(function (e) { console.warn("[learn] 考核同步失败", e); }); }, ms); }
+  function scheduleDue(ms) { clearTimeout(dueTimer); dueTimer = setTimeout(function () { pushDue().catch(function (e) { console.warn("[learn] 考核同步失败", e); }); syncWrong().catch(function (e) { console.warn("[learn] 错题同步失败", e); }); }, ms); }
+
+  // ---------- 7. 错题和「我的课」合成一份 ----------
+  async function syncWrong() {
+    var uid = await loggedIn(); if (!uid || !window.KnWrong || !window.LearnSync || window.LearnSync.state().state !== "ok") return;
+    var r = await window.KnWrong.sync(api, uid);
+    if (r.n) { toastMsg("在「我的课」里做过的 " + r.n + " 道错题，已经记到这边了"); var p = $("pane-mistakes"); if (p && p.offsetParent && typeof loadMistakes === "function") loadMistakes(); }
+    drawWrong(true);
+  }
+  // 「错题」页最上面：这门课在「我的课」里做错的。借用那边的共用中枢（只拿数据，不显示番茄钟）
+  var hub = null, wrongBox = null, wrongSeq = 0;
+  function loadHub() {
+    return (hub = hub || (async function () {
+      window.HUB_QUIET = 1; var L = ["course/plan.js?v=20261219", "course/day.js?v=20261229", "course-hub.js?v=20261229"];
+      for (var i = 0; i < L.length; i++) await new Promise(function (ok, no) { var s = document.createElement("script"); s.src = "../../" + L[i]; s.onload = ok; s.onerror = function () { no(new Error("没加载出来")); }; document.head.appendChild(s); });
+      return window.Hub;
+    })().catch(function (e) { hub = null; throw e; }));
+  }
+  var escw = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  async function drawWrong(force) {
+    var host = $("mistakeCategories"); if (!host) return;
+    if (!wrongBox) { wrongBox = document.createElement("div"); wrongBox.className = "learn-wrong"; wrongBox.hidden = true; host.parentNode.insertBefore(wrongBox, host); }
+    var cid = typeof currentCourseId === "undefined" ? null : currentCourseId, n = ++wrongSeq;
+    if (!cid || host.style.display === "none" || !host.offsetParent || !(await loggedIn())) { wrongBox.hidden = true; return; }
+    if (wrongBox.dataset.cid !== String(cid)) wrongBox.hidden = true; else if (!force && Date.now() - wrongBox.dataset.at < 60000) { wrongBox.hidden = !wrongBox.innerHTML; return; }
+    try {
+      var H = await loadHub(); await H.refresh(force); var c0 = (await api("/courses")).find(function (x) { return x.id === cid; }), c = c0 && window.KnWrong.find(c0.name, H.courses()), qs = c && c.own !== 0 ? (await H.call("GET", "/c/" + c.id + "/practice?m=wrong")).questions : [];
+      if (n !== wrongSeq) return; wrongBox.dataset.cid = cid; wrongBox.dataset.at = Date.now();
+      if (!c || !qs.length) { wrongBox.innerHTML = ""; wrongBox.hidden = true; return; }
+      var u = H.url("#/do/" + c.id + "/wrong"), t = window.top !== window ? ' target="_top"' : "";
+      wrongBox.innerHTML = "<p><b>「我的课」里这门课还有 " + qs.length + " 道做错的</b><span>和这里没复习的错题合在一起，做一遍，两边都会记上。</span></p><a class=\"lw-go\" href=\"" + escw(u) + "\"" + t + ">一起做</a><details><summary>是哪几道</summary><ul>" + qs.slice(0, 20).map(function (q) { return "<li>" + escw(String(q.stem).replace(/〔图[^〕]*〕/g, "〔图〕").split("\n")[0].slice(0, 80)) + "</li>"; }).join("") + "</ul></details>";
+      wrongBox.hidden = false;
+    } catch (e) { if (n === wrongSeq) wrongBox.hidden = true; }   // 没开通「我的课」、连不上：不打扰
+  }
 
   // ---------- 6. 从课程表点过来 ----------
   async function openFromHash() {
-    var m = /open=assessment:(\d+):(\d+)/.exec(location.hash); if (!m) return;
+    var m = /open=(?:assessment|mistake):(\d+):(\d+)/.exec(location.hash), mis = /open=mistake/.test(location.hash); if (!m) return;
     history.replaceState(null, "", location.pathname + location.search);
     for (var i = 0; i < 40 && typeof openCourse !== "function"; i++) await new Promise(function (r) { setTimeout(r, 100); });
     try {
       var c = (await api("/courses")).find(function (x) { return String(x.id) === m[1]; });
       if (!c) { toastMsg("这门课在这台设备上还没有（可能还在从账号同步），稍等一会儿再试"); return; }
-      openCourse(c.id, c.name, "assessments");
+      openCourse(c.id, c.name, mis ? "mistakes" : "assessments");
+      if (mis) setTimeout(function () { openMistakeDetail(+m[2]); }, 300);
     } catch (e) {}
   }
 
@@ -302,6 +337,7 @@
     if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (e) { if (e.data && e.data.learnSync === "dirty") scheduleDue(6000); });
     refreshImportBtn();
     if ($("courseList")) { decorateCourses(); new MutationObserver(decorateCourses).observe($("courseList"), { childList: true }); }
+    if ($("mistakeCategories")) new MutationObserver(function () { drawWrong(); }).observe($("mistakeCategories"), { childList: true });
     openFromHash();
     window.addEventListener("hashchange", openFromHash);
   }

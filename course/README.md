@@ -12,7 +12,8 @@
 - 认字：`ocr.js` 管小进程（一次一张、闲 90 秒关、内存不够不硬来），`ocr-worker.js` 认字和排版。照片认完就删
 - 讲一遍：`brain.js` 的 `lecture()` 照课件和录音写讲稿，声音走 `readaloud.js`；真人声音的讲稿只有老师账号能改，开关 `GRID_COURSE_VOICE=0`
 - 开通：`sudo bash grid/server/course-setup.sh`；看情况加 `--status`
+- 错题本：`#/wrong`，这里做错的和「课内学习」里自己记的合成一份（网站根目录 `course-wrong.js`）。题目不复制：课内学习把没复习好的写进本人账号的 `/meta/wrong.json`，这里做完写 `/meta/wrong-done.json`，课内学习下次打开时按它自己的步骤补记。不经过课程服务器，老师的统计里没有
 - 示例课程：`demo/src.json` 是原文，`demo/demo.json` 是用真的服务器程序跑出来的结果（全班数据、AI 讲解是手写的示例）
-- 测试：`cd grid && node test/course.test.js && node test/coursemore.test.js && node test/courseday.test.js && node test/coursetask.test.js && node test/courselive.test.js && node test/coursepaper.test.js && node test/courseformula.test.js`
+- 测试：`cd grid && node test/course.test.js && node test/coursemore.test.js && node test/courseday.test.js && node test/coursetask.test.js && node test/courselive.test.js && node test/coursepaper.test.js && node test/courseformula.test.js && node test/coursewrong.test.js`
 
 原则：对应关系只能从真的存在的页码、录音段、知识点里选；对不上就不配；老师只看合计；人改过的，重新整理时不覆盖。

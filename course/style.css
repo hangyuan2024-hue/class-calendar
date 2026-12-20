@@ -94,3 +94,4 @@ img.fx,img.fig{background:#fff;max-width:100%;height:auto;border-radius:3px}img.
 #notef{display:flex;gap:10px;align-items:flex-end;margin-top:10px}#notef textarea{flex:1;min-width:0;resize:vertical}.nts{margin-top:14px}.nts summary{cursor:pointer;min-height:40px;display:flex;align-items:center}
 pre.out{margin:8px 0 0;padding:12px;border-radius:10px;background:#10182b;color:#e8eefc;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto}
 @media print{#notes,.nts{display:none}}
+.rows .go{flex:none;align-self:center;font-style:normal;font-weight:600;color:var(--pri)}.rows a.lnk{flex:none;padding:13px 4px;color:var(--pri)}

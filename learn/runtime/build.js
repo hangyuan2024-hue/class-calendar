@@ -81,7 +81,7 @@ if (COURSES) {
     ["<h1>课内</h1>", "<h1>课内学习</h1>"],
     [/<title>[^<]*<\/title>/, "<title>课内学习 · 捞捞学习</title>\n  <link rel=\"icon\" href=\"../../favicon.svg\" type=\"image/svg+xml\">"],
     [/(<link rel="stylesheet" href="style\.css[^"]*" \/>)/, `$1\n  <link rel="stylesheet" href="site.css?v=${V}" />\n  <script src="../../config.js"></script>\n  <script src="../../auth.js"></script>\n  <script src="site-pre.js?v=${V}"></script>`],
-    ['<script src="app.js"></script>', `<script src="site-bridge.js?v=${V}"></script>\n  <script src="office-preview.js?v=${V}"></script>\n  <script src="../learn-sync.js?v=${V}"></script>\n  <script src="app.js"></script>`],
+    ['<script src="app.js"></script>', `<script src="../../course-wrong.js?v=${V}"></script>\n  <script src="site-bridge.js?v=${V}"></script>\n  <script src="office-preview.js?v=${V}"></script>\n  <script src="../learn-sync.js?v=${V}"></script>\n  <script src="app.js"></script>`],
   ]);
   // 7.5 导图模块：本机版在 /mindmap/，网站上在 learn/mindmap/（课内学习页面是 learn/courses/）
   patch(path.join(OUT, "index.html"), [[/(["'])\/mindmap\//g, "$1../mindmap/"]]);

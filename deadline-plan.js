@@ -315,7 +315,7 @@
       units.push({ crs: o && o.cid, crp: o && o.cid ? (topics[i] || {}).id : 0, subject: "复习｜" + e.course + "：" + grp.join("、").slice(0, 28) + (grp.join("、").length > 28 ? "…" : ""), note: "过一遍：" + grp.join("、") + "。合上书能讲出来才算过", min: block * (w >= 3 ? 1.5 : 1) });
     }
     var mis = o ? o.mistakes : 0;
-    units.push({ crs: o && o.cid, subject: "复习｜" + e.course + "：" + (mis ? "错题 " + mis + " 道" : "整理错题和易错点"), note: mis ? (o.cid ? "我的课里还没做对的 " : "课内学习里还没复习的 ") + mis + " 道错题，重做一遍" : "把作业、练习里错过的再做一遍", min: block * (mis > 15 ? 2 : 1) });
+    units.push({ crs: o && o.cid, subject: "复习｜" + e.course + "：" + (mis ? "错题 " + mis + " 道" : "整理错题和易错点"), note: mis ? (o.cid ? "错题本里还没做对的 " : "课内学习里还没复习的 ") + mis + " 道错题，重做一遍" : "把作业、练习里错过的再做一遍", min: block * (mis > 15 ? 2 : 1) });
     for (var k = 0; k < Math.max(1, w - 1); k++) units.push({ crs: o && o.cid, subject: "复习｜" + e.course + "：做一套往年题 / 模拟题" + (w > 2 ? "（" + (k + 1) + "）" : ""), note: "限时做，做完对答案，错的记下来", min: Math.max(block, 90) });
     return units;
   }

@@ -63,3 +63,14 @@ html[data-tone=dark] .learn-sync-chip { background: color-mix(in srgb, var(--lb-
 html.learn-in-app .learn-bar { padding: 4px 12px; border-bottom: 0; background: transparent; }
 html.learn-in-app .learn-bar:not(:has(#learnImport:not([hidden]))) { display: none; }
 @media (min-width: 900px) { html.learn-in-app body > div[id$="Page"] > .header { border-radius: 0 0 14px 14px; } }
+
+/* ---------- 错题页最上面：「我的课」里做错的 ---------- */
+.learn-wrong { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 14px; padding: 14px 16px; border: 1px solid var(--lb-line); border-radius: 12px; background: var(--lb-bg); }
+.learn-wrong[hidden] { display: none; }
+.learn-wrong p { flex: 1 1 240px; margin: 0; display: grid; gap: 2px; font-size: 14px; line-height: 1.5; color: var(--lb-ink); }
+.learn-wrong p span { color: var(--lb-sub); font-size: 13px; }
+.learn-wrong .lw-go { flex: none; min-height: 40px; display: inline-flex; align-items: center; padding: 0 18px; border-radius: 10px; background: var(--lb-accent); color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; }
+.learn-wrong .lw-go:focus-visible { outline: 2px solid var(--lb-ink); outline-offset: 2px; }
+.learn-wrong details { flex: 1 0 100%; font-size: 13px; color: var(--lb-sub); }
+.learn-wrong summary { cursor: pointer; }
+.learn-wrong ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }

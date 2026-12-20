@@ -61,7 +61,8 @@
       for (const t of c.tasks || []) if (P.diff(t.due.slice(0, 10), today) <= 2) add(-1, "task", { min: t.n ? Math.min(45, Math.max(5, t.left * 2)) : 10, h: `#/task/${c.id}/${t.id}`, t: t.title, s: t.over ? "过了截止时间，还能补" : dname(t.due.slice(0, 10), today) + " " + t.due.slice(11) + " 截止", k: "布置", due: t.due, by: !t.over && t.due.slice(0, 10) === today ? min(t.due.slice(11)) : 0 });
       if (c.push) add(0, "push", { h: `#/p/${c.id}/${c.push.point}`, t: "老师发来：" + (N(c.push.point).t || "补充讲解"), s: c.push.note, k: "老师" });
       if (c.lost) add(0.5, "lost", { min: Math.min(25, c.lost.n * 4), h: `#/lesson/${c.id}/${c.lost.file}`, t: `课上没听懂的 ${c.lost.n} 处`, s: "回到老师讲那句话的地方", k: "回看" });
-      if (p.review.length) add(1, "review", { min: Math.min(25, Math.max(5, p.review.length * 2)), h: `#/do/${c.id}/today`, t: `复习 ${p.review.length} 道做过的题`, s: "隔几天再做一次，才记得牢", k: "复习" });
+      const rv = p.review.length + (c.knDue || 0);   // knDue：课内学习里记的错题，今天排几道（course-wrong.js）
+      if (rv) add(1, "review", { min: Math.min(25, Math.max(5, rv * 2)), h: `#/do/${c.id}/today`, t: `复习 ${rv} 道做过的题`, s: "隔几天再做一次，才记得牢", k: "复习" });
       p.hard.forEach((i) => add(2, "hard", { h: `#/p/${c.id}/${i}`, t: N(i).t, s: "你标过「没懂」", k: "没懂" }));
       p.learn.forEach((i) => add(3, "learn", { h: `#/p/${c.id}/${i}`, t: N(i).t, s: N(i).why, k: "新学" }));
     }
