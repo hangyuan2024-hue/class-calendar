@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<script src="noframe.js?v=20261023-v715"></script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://br-brave-deer-5873ae6f.supabase2.aidap-global.cn-beijing.volces.com https://*.workers.dev; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action https://zhili.laolaokechengbiao.cn https://zhili-test.laolaokechengbiao.cn">
+<!-- 枝里靠来源判断请求是不是捞捞发的，所以这一页要带上来源（只带域名） -->
+<meta name="referrer" content="strict-origin">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>进入枝里 · 捞捞调度</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>body{margin:0;background:#f5f7fb;color:#1c2740;font:16px/1.8 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}main{max-width:26rem;margin:16vh auto;padding:0 24px;text-align:center}img{width:56px;height:56px}h1{font-size:1.5rem;margin:.6em 0 .2em}.b{display:inline-block;margin-top:12px;padding:10px 26px;border:0;border-radius:10px;background:#3b6cf0;color:#fff;font:inherit;text-decoration:none;cursor:pointer}[hidden]{display:none}a.back{display:block;margin-top:20px;color:#5a6785}</style>
+</head>
+<body>
+<main>
+  <img src="brand/laolao-mark.svg" alt="">
+  <h1>枝里</h1>
+  <p id="msg" role="status">正在进入…</p>
+  <button class="b" id="go" type="button" hidden>进入枝里</button>
+  <a class="b" id="login" hidden>登录捞捞账号</a>
+  <a class="back" href="index.html">回到捞捞调度</a>
+  <noscript>请打开浏览器的 JavaScript 后再试。</noscript>
+</main>
+<script src="config.js"></script>
+<script src="auth.js?v=20261106-v133"></script>
+<script src="zhili-entry.js?v=1"></script>
+</body>
+</html>
