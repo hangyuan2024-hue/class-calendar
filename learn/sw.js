@@ -243,8 +243,8 @@
         statSync(p, opt) {
           p = norm(p);
           const f = files.get(p);
-          if (f) return { size: f.data.length, mtimeMs: f.mtime, mtime: new Date(f.mtime), isFile: () => true, isDirectory: () => false };
-          if (dirs.has(p)) return { size: 0, mtimeMs: 0, mtime: /* @__PURE__ */ new Date(0), isFile: () => false, isDirectory: () => true };
+          if (f) return { size: f.data.length, mtimeMs: f.mtime, mtime: new Date(f.mtime), isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false };
+          if (dirs.has(p)) return { size: 0, mtimeMs: 0, mtime: /* @__PURE__ */ new Date(0), isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false };
           if (opt && opt.throwIfNoEntry === false) return void 0;
           throw err("ENOENT", "no such file or directory", p);
         },
@@ -258,7 +258,7 @@
           for (const f of files.keys()) if (f.startsWith(pre) && !f.slice(pre.length).includes("/")) out.set(f.slice(pre.length), true);
           for (const d of dirs) if (d !== p && d.startsWith(pre) && !d.slice(pre.length).includes("/")) out.set(d.slice(pre.length), false);
           const names = [...out.keys()].sort();
-          return opt && opt.withFileTypes ? names.map((name) => ({ name, isFile: () => out.get(name), isDirectory: () => !out.get(name) })) : names;
+          return opt && opt.withFileTypes ? names.map((name) => ({ name, isFile: () => out.get(name), isDirectory: () => !out.get(name), isSymbolicLink: () => false })) : names;
         },
         unlinkSync(p) {
           p = norm(p);

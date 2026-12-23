@@ -369,7 +369,7 @@ ${cur ? `现在手上的 PPT：「${cur.title}」，一共 ${cur.pages} 页（�
   // 先核对再回答：本机知识库（dir/kb 里的 .txt / .md）+ 需要时联网；照资料答、逐句核对（core/ground.js）
   const GROUND = require("./ground");
   const kb = o.kb || GROUND.kb(path.join(dir, "kb"), o.kbOpt || {});
-  // 捞捞思维导图（学习捞捞队的模块）：只走它公开的本机接口 / 存下来的 map.json，不改它的代码（core/mindmap.js）
+  // 捞捞思维导图（最初由原学习捞捞队成员开发）：只走它公开的本机接口 / 存下来的 map.json，不改它的代码（core/mindmap.js）
   const mindmap = o.mindmap === false ? null : (o.mindmap || require("./mindmap").create(o.mindmapOpt || {}));
   const mindmapTools = mindmap ? mindmap.tools() : [];
   const ground = o.ground || GROUND.create({ llm: o.llm, kb, sources: mindmap ? [mindmap] : [], web: o.web === false ? null : (() => { const W = require("./websearch"); return { search: (q) => W.search(q, webOpt), read: (u) => W.read(u, webOpt) }; })(), onStep: (m) => { if (o.onEvent) o.onEvent({ type: "note", text: m }); } });

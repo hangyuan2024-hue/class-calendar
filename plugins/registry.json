@@ -5,7 +5,7 @@
       "name": "个性化主题（已迁移）",
       "icon": "🎨",
       "version": "1.0.1",
-      "author": "信息捞捞队",
+      "author": "捞捞队",
       "description": "主题功能已合并到“我的 → 外观”，旧插件不再默认启用。",
       "default": false
     },

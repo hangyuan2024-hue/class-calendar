@@ -1,6 +1,6 @@
 /* =========================================================================
  * 课内学习：按课程管理资料、笔记、考核、错题，用「知识框架」（分类 / 知识点）给它们打标签。
- * 功能来自合作队伍的「课内」（github.com/RainyyyyDay/courses_app，原始代码在 partners/courses_app/），
+ * 功能来自「课内」（github.com/RainyyyyDay/courses_app，原始代码在 partners/courses_app/），
  * 这里改成捞捞课程表的样式，数据存在捞捞的账号里（数据库函数 kn_*，见 deploy/study.sql）：
  *   · 换设备、换浏览器都在；一台设备改了，别的设备几秒内跟着变（随「我的数据」同步一个版本号 kn_rev_v1）
  *   · 课程可以从「课程表」一键导入
@@ -120,7 +120,7 @@
     el.innerHTML = (view.page === "course" ? coursePage() : listPage()) + (loadErr ? `<div class="kn-warn">${esc(loadErr)}</div>` : "") + footHtml();
     if (view.page === "list") { const s = $("knQ"); if (s && document.activeElement !== s) { s.value = q; } }
   }
-  const footHtml = () => `<div class="kn-foot">「课内学习」由合作队伍设计（<a href="https://github.com/RainyyyyDay/courses_app" target="_blank" rel="noopener">courses_app</a>），已接入捞捞课程表的账号和数据。
+  const footHtml = () => `<div class="kn-foot">「课内学习」最初由原学习捞捞队成员设计（<a href="https://github.com/RainyyyyDay/courses_app" target="_blank" rel="noopener">courses_app</a>），已接入捞捞课程表的账号和数据。
     ${mine() ? `附件已用 ${fmtSize(data.used)} / 100 MB。` : ""}</div>`;
 
   function timetableNames() {

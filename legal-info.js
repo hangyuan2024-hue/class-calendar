@@ -3,7 +3,7 @@
 //   ver：协议版本，内容有大改时改成新日期，已经勾选过同意的人会被要求重新勾选
 window.LEGAL_INFO = {
   app: "捞捞课程表",
-  team: "信息捞捞队",
+  team: "捞捞队",
   contact: "laolaokechengbiao@163.com",
   updated: "2026年12月19日",
   ver: "2026-11-01",

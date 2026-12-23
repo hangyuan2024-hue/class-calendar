@@ -106,7 +106,7 @@
 2105	Your timetable is still empty
 2106	Use the class times from the screenshot
 2107	Save to timetable
-2108	Laolao Info Team
+2108	Laolao Team
 2109	Cancel {0} classes
 2110	Which classes are cancelled
 2111	Join a class first
