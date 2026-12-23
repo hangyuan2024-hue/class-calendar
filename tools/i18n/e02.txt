@@ -4,7 +4,7 @@
 503	Save location
 504	Save choice
 505	False information
-506	Laolao Info Team · class group message assistant
+506	Laolao Team · class group message assistant
 507	Not confirmed yet (remind classmates to verify in the group)
 508	What they contributed (e.g. came up with charts and completion rewards)
 509	Stop

@@ -218,7 +218,7 @@ const CourseKit = (() => {
   // ---------- 内置插件 ----------
   async function injectBuiltin(list) {
     if (!on()) return list;
-    const meta = { id: NS, key: NS, ns: NS, name: "课程表", icon: "📚", version: "2", author_name: "信息捞捞队",
+    const meta = { id: NS, key: NS, ns: NS, name: "课程表", icon: "📚", version: "2", author_name: "捞捞队",
       description: "组员做的课程表：拍照导入课表、每晚提醒明天的课、同步到手机日历", default_on: true, channel: "builtin" };
     return [meta, ...list.filter((p) => !(p.id === NS && p.channel === "published"))];
   }
