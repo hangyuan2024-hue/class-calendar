@@ -10,7 +10,8 @@
   function show(on) {
     if (door.on === on) return;
     door.on = on;
-    ["qZhili", "meZhili"].forEach(function (id) { var b = document.getElementById(id); if (b) b.classList.toggle("hidden", !on); });   // 首页的快捷按钮、手机「我的」
+    // 工作台的快捷按钮、手机「我的」；官网首页的卡片、「全部板块」菜单
+    ["qZhili", "meZhili", "zhiliCard", "menuZhili"].forEach(function (id) { var b = document.getElementById(id); if (b) { b.classList.toggle("hidden", !on); b.hidden = !on; } });
     try { renderTabs(); } catch (e) {}
   }
   async function markOf(account) {
@@ -19,7 +20,7 @@
   }
   async function check() {
     try {
-      if (typeof bootstrap === "function") await bootstrap();   // 和首页共用那一次请求，不另外去查账号
+      if (typeof bootstrap === "function") await bootstrap();   // 工作台：和页面共用那一次请求，不另外去查账号
       var me = await CCAuth.me(); if (!me) return show(false);
       if (me.role === "admin") return show(true);
       var old = read(), same = old.id === me.id && !!old.ok;

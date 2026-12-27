@@ -1,0 +1,14 @@
+/* 官网首页（app.html）的「枝里数字人」：卡片占一整排，左边写字、右边是课堂的真实画面；「全部板块」菜单里也有一条。
+   平时藏着，由 zhili-door.js 给管理员和放行的账号打开。颜色用枝里自己的靛蓝 */
+#zhiliCard[hidden], #menuZhili[hidden] { display: none !important; }
+.v7-mi.zhili { background: #e4e6ff; color: #4246b5; }
+.h6-prod-4 .h6-prod-zhili { grid-column: 1 / -1; background: linear-gradient(160deg, #eff0ff 0%, #fff 55%); }
+.h6-prod-zhili .h6-prod-ic { background: #e0e2ff; color: #4246b5; }
+.h6-prod-zhili .h6-prod-list li::before { background: #4246b5; }
+.s-button.s-button-zhili { background: #4246b5; color: #fff; }
+.s-button.s-button-zhili:hover { background: #303c90; }
+.h6-zhili-pic { display: block; width: 100%; height: auto; border-radius: 12px; background: #ece7dd; }
+@media (min-width: 761px) {
+  .h6-prod-4 .h6-prod-zhili { min-height: 440px; padding-right: calc(50% + 34px); }
+  .h6-zhili-pic { position: absolute; inset: 0 0 0 auto; width: 50%; height: 100%; object-fit: cover; object-position: 74% 50%; border-radius: 0; }
+}
