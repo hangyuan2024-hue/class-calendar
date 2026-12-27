@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-skin="fresh">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-4Ss7P6DROgF1wQ/X/Rt8C1DejNzksSTArGXdKWYrVt0=' 'sha256-LKJ+mo2uVpzerEJ1LtGu0a/v9/GSgtPMEsCqpUoIvAQ=' 'sha256-KsOFcNldfNSqeBoBNlB2wJo9zdEO1MOn6bmIN6p/6RI=' 'sha256-VSJgs2BX8TFGDzSpHfZjJ6nxbk3Wa+LBOu/bdk7KvCc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://dl.laolaokechengbiao.cn https://br-brave-deer-5873ae6f.supabase2.aidap-global.cn-beijing.volces.com https://*.workers.dev wss://*.workers.dev http://localhost:* http://127.0.0.1:*; frame-src 'self'; media-src 'self' data: blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; manifest-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-4Ss7P6DROgF1wQ/X/Rt8C1DejNzksSTArGXdKWYrVt0=' 'sha256-LKJ+mo2uVpzerEJ1LtGu0a/v9/GSgtPMEsCqpUoIvAQ=' 'sha256-KsOFcNldfNSqeBoBNlB2wJo9zdEO1MOn6bmIN6p/6RI=' 'sha256-VSJgs2BX8TFGDzSpHfZjJ6nxbk3Wa+LBOu/bdk7KvCc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://dl.laolaokechengbiao.cn https://zhili-test.laolaokechengbiao.cn https://br-brave-deer-5873ae6f.supabase2.aidap-global.cn-beijing.volces.com https://*.workers.dev wss://*.workers.dev http://localhost:* http://127.0.0.1:*; frame-src 'self'; media-src 'self' data: blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; manifest-src 'self'">
 <meta name="referrer" content="no-referrer">
 <script src="i18n.js?v=20261023-v700"></script>
 <script src="guard.js?v=20261024-v9b"></script>
@@ -2010,6 +2010,7 @@
       <button class="qbtn hidden" id="cAddBtn"><span class="qi">📣</span>发布事项</button>
       <button class="qbtn" id="qMine"><span class="qi">✏️</span>记一件事</button>
       <a class="qbtn" id="qMyCourse" href="course/" style="text-decoration:none"><span class="qi">📚</span>我的课</a>
+      <a class="qbtn hidden" id="qZhili" href="zhili.html?to=world" style="text-decoration:none"><span class="qi">🤖</span>枝里数字人</a>
       <button class="qbtn" id="qPlan" data-tab="plan"><span class="qi">🎯</span>时间管理</button>
       <button class="qbtn" id="qIcs" data-tab="growth"><span class="qi">🔥</span>打卡成长</button>
       <button class="qbtn" id="qFarm" data-tab="farm"><span class="qi">🐣</span>云宠农场</button>
@@ -2268,6 +2269,7 @@
       <button data-tab="rank" data-feat="rank"><span class="ic">🏆</span><b>排行榜</b><small>班级成长值</small></button>
       <button data-tab="plan" data-feat="plan"><span class="ic">🎯</span><b>规划与专注</b><small>四象限、番茄钟</small></button>
       <a href="course/"><span class="ic">📘</span><b>我的课</b><small>资料丢进来，AI 排好怎么学</small></a>
+      <a class="hidden" id="meZhili" href="zhili.html?to=world"><span class="ic">🤖</span><b>枝里数字人</b><small>数字老师讲课，做自己的数字人</small></a>
       <a href="learn/"><span class="ic">📚</span><b>捞捞学习</b><small>思维导图、课内学习</small></a>
       <button data-tab="tools"><span class="ic">🧩</span><b>工具</b><small>课程表、日记、插件</small></button>
       <button data-tab="settings"><span class="ic">⚙️</span><b>设置</b><small>同步、外观、通知、安全</small></button>
@@ -2759,7 +2761,7 @@
 <script src="course/day.js?v=20261229"></script>
 <script src="course-wrong.js?v=20261229"></script>
 <script src="course-hub.js?v=20261229"></script>
-<script src="app.js?v=20261229"></script>
+<script src="app.js?v=20261229b"></script>
 <script src="level-ui.js?v=20261021-v69"></script>
 <script src="qr-lite.js?v=20261022-v697"></script>
 <script src="checkin-ui.js?v=20261106-v133"></script>
@@ -2790,6 +2792,7 @@
 <script src="live.js?v=20261009-live1"></script>
 <script src="ui-icons.js?v=20261025-v9d"></script>
 <script src="ui-v9.js?v=20261025-v9e"></script>
+<script src="zhili-door.js?v=1"></script>
 <script src="float-wm.js?v=20261028-v775"></script>
 <script src="mailbox-ui.js?v=20261028-v775"></script>
 <script src="mailbox.js?v=20261028-v775"></script>
